@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // ponytail: HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -231,6 +231,49 @@ function reloadSessions(): number {
   return count;
 }
 
+// ---------- 供应商（读 pi auth.json + models-store.json；写回 auth.json）----------
+// ponytail: 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
+const AUTH_FILE = join(AGENT_DIR, "auth.json");
+const MODELS_FILE = join(AGENT_DIR, "models-store.json");
+
+interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; models: { id: string; name: string; reasoning: boolean }[] }
+
+function listProviders(): ProviderInfo[] {
+  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
+  const store = existsSync(MODELS_FILE) ? JSON.parse(readFileSync(MODELS_FILE, "utf8")) : {};
+  const names = new Set([...Object.keys(auth), ...Object.keys(store)]);
+  return [...names].filter((n) => n !== "schemaVersion").map((name) => ({
+    name,
+    hasKey: Boolean(auth[name]?.key),
+    baseUrl: store[name]?.models?.[0]?.baseUrl,
+    models: (store[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning) })),
+  }));
+}
+
+function saveProviderKey(name: string, apiKey: string): void {
+  if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
+  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
+  auth[name] = { type: auth[name]?.type ?? "api", key: apiKey };
+  writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2));
+}
+
+// ---------- 工作区（projects/*/ + agents/*）----------
+// ponytail: 目录即工作区，workspace.json 存在即合法
+function listWorkspaces(): { name: string; kind: "project" | "agent" }[] {
+  const out: { name: string; kind: "project" | "agent" }[] = [];
+  for (const kind of ["projects", "agents"] as const) {
+    const dir = join(WF_ROOT, kind);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (existsSync(join(dir, name, "workspace.json")) || kind === "agents") out.push({ name, kind: kind === "projects" ? "project" : "agent" });
+    }
+  }
+  return out;
+}
+
+let currentWorkspace = "hlk-be-parent";
+const workspaceFile = () => projectConfigFile(currentWorkspace);
+
 // ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
 // ponytail: cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
 interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean } }
@@ -333,20 +376,34 @@ if (import.meta.main) {
       try { return Response.json(await runTask(name)); }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
-    "GET /mcp": () => Response.json(listMcp(projectConfigFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
+    "GET /mcp": () => Response.json(listMcp(workspaceFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
     "POST /mcp/toggle": async (req) => {
       try {
-        const { name, enabled, project = "hlk-be-parent" } = await req.json();
-        const connector = toggleMcp(projectConfigFile(project), name, enabled);
+        const { name, enabled } = await req.json();
+        const connector = toggleMcp(workspaceFile(), name, enabled);
         return Response.json({ connector, reloadedSessions: reloadSessions() });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /mcp/test": async (req) => {
-      const { name, project = "hlk-be-parent" } = await req.json();
-      const connector = listMcp(projectConfigFile(project)).find((x) => x.name === name);
+      const { name } = await req.json();
+      const connector = listMcp(workspaceFile()).find((x) => x.name === name);
       return connector ? Response.json(await testMcp(connector)) : Response.json({ error: `未知 MCP ${name}` }, { status: 404 });
     },
     "POST /mcp/reload": () => Response.json({ reloadedSessions: reloadSessions() }),
+    "GET /providers": () => Response.json(listProviders()),
+    "POST /providers": async (req) => {
+      // ponytail: 只管 key 落盘；连接测试用 pi 真源（models-store 的 baseUrl + key 发一次 chat）
+      try { const { name, apiKey } = await req.json(); saveProviderKey(name, apiKey); return Response.json({ ok: true }); }
+      catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "GET /workspaces": () => Response.json({ current: currentWorkspace, list: listWorkspaces() }),
+    "POST /workspaces/select": async (req) => {
+      const { name } = await req.json();
+      if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
+      currentWorkspace = name;
+      reloadSessions();
+      return Response.json({ current: currentWorkspace });
+    },
   };
 
   Bun.serve({
