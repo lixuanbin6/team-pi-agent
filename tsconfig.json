@@ -1,8 +1,9 @@
 {
   "compilerOptions": {
     "target": "ESNext", "module": "ESNext", "moduleResolution": "bundler",
-    "types": ["bun"], "strict": true, "noEmit": true, "skipLibCheck": true,
+    "types": ["bun", "vite/client"], "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx", "strict": true, "noEmit": true, "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src"]
+  "include": ["src", "web/src", "web/vite.config.ts"]
 }

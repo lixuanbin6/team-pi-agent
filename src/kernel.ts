@@ -1,15 +1,29 @@
 // kernel.ts — 团队 pi-agent：工单状态机 × 角色门控 × 会话钉 worktree
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // ponytail: HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
-import { createAgentSession, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
+import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
+import { contentType, uiFile } from "./static-ui";
+import { commandAllowed, createSafeBash } from "./security";
 
 const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces/pi-workflows");
 const STATE_FILE = join(WF_ROOT, "state.json");
 const ARTIFACT_DIR = join(WF_ROOT, "artifacts");
-const PORT = Number(process.env.PORT ?? 9800);
+const PORT = Number(process.env.TEAM_PI_PORT ?? 9800);
+const UI_ROOT = join(import.meta.dir, "../dist/ui");
+const AGENT_DIR = join(homedir(), ".pi/agent");
+
+// ponytail: .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
+const envFile = join(WF_ROOT, ".env");
+if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(/\r?\n/)) {
+  const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line);
+  if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+}
+
+const projectConfigFile = (project = "hlk-be-parent") => join(WF_ROOT, "projects", project, "workspace.json");
 
 // ---------- 配置（pi-workflows 仓库，MR 评审后生效）----------
 type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "deployed";
@@ -63,20 +77,6 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
   return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? "hlk-be-parent", "repo");
 }
 
-// bash 子命令过滤：prompt 级约束 + 角色白/黑名单兜底（customTools 拦截是进程级，见 createAgentSession）
-function bashAllowed(cmd: string, role: RoleCfg): boolean {
-  const norm = cmd.trim();
-  const deny = (role.bashDenylist ?? []).some((p) => matchPat(norm, p));
-  if (deny) return false;
-  if (role.bashAllowlist?.length) return role.bashAllowlist.some((p) => matchPat(norm, p));
-  return true;
-}
-function matchPat(cmd: string, pat: string): boolean {
-  // ponytail: 极简 glob——* 结尾=前缀匹配，否则全等。够用，真需要再上 minimatch
-  if (pat.endsWith("*")) return cmd.startsWith(pat.slice(0, -1));
-  return cmd === pat;
-}
-
 async function runRole(ticketId: string, roleName: string): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
   if (!role) throw new Error(`未知角色 ${roleName}（roles.json）`);
@@ -93,11 +93,22 @@ async function runRole(ticketId: string, roleName: string): Promise<{ reply: str
   let session = sessions.get(key);
   if (!session) {
     const [modelId, thinking] = role.model.split(":");
+    const enabledExtensions = listMcp(projectConfigFile(t.project)).filter((x) => x.enabled).map((x) => resolvePath(WF_ROOT, x.path));
+    const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
+    const resourceLoader = new DefaultResourceLoader({
+      cwd, agentDir: AGENT_DIR, settingsManager,
+      noExtensions: true,
+      additionalExtensionPaths: enabledExtensions,
+    });
+    await resourceLoader.reload();
+    const constrainedBash = role.tools.includes("bash");
+    const activeTools = role.tools.map((x) => x === "bash" ? "safe_bash" : x);
     const { session: s } = await createAgentSession({
       cwd,
-      // SDK 白名单：only listed tools exposed。bash 风险由 prompt + bashAllowed 兜底
-      tools: role.tools,
+      tools: activeTools,
+      customTools: constrainedBash ? [createSafeBash(cwd, role)] : undefined,
       thinkingLevel: (thinking as any) ?? "high",
+      resourceLoader,
       // ponytail: model 传 id 需要 modelRuntime 解析，首版用默认模型+thinking 分档
     });
     session = s;
@@ -176,10 +187,10 @@ if (import.meta.main && process.argv.includes("--selftest")) {
     { const s = loadState(); s.tickets["TEST-1"].stage = "picked"; saveState(s); }
     // bash 过滤
     const rev = ROLES.reviewer, dev = ROLES.developer;
-    console.assert(!bashAllowed("git push origin main", dev), "deny push");
-    console.assert(bashAllowed("mvn compile -pl x", rev), "allow mvn");
-    console.assert(!bashAllowed("rm -rf /", { ...dev, bashAllowlist: undefined }), "deny rm");
-    console.assert(bashAllowed("git push x", rev) === false, "reviewer push not in allowlist");
+    console.assert(!commandAllowed("git push origin main", dev), "deny push");
+    console.assert(commandAllowed("mvn compile -pl x", rev), "allow mvn");
+    console.assert(!commandAllowed("rm -rf /", { ...dev, bashAllowlist: undefined }), "deny rm");
+    console.assert(commandAllowed("git push x", rev) === false, "reviewer push not in allowlist");
     // 人工闸门
     let threw = false;
     try { await advance("TEST-1", "confirmed"); } catch { threw = true; }
@@ -198,6 +209,26 @@ if (import.meta.main && process.argv.includes("--selftest")) {
     backup !== null ? writeFileSync(STATE_FILE, backup) : (() => {})();
   }
   process.exit(0);
+}
+
+async function testMcp(connector: McpConnector): Promise<{ ok: boolean; message: string }> {
+  const extPath = resolvePath(WF_ROOT, connector.path);
+  if (!existsSync(extPath)) return { ok: false, message: "extension 文件不存在" };
+  if (connector.env && !process.env[connector.env]) return { ok: false, message: `缺少环境变量 ${connector.env}` };
+  if (!connector.testUrl) return { ok: true, message: "extension 文件可读" };
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  if (connector.env) headers.authorization = /^Bearer\s/i.test(process.env[connector.env]!) ? process.env[connector.env]! : `Bearer ${process.env[connector.env]}`;
+  try {
+    const r = await fetch(connector.testUrl, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "team-pi-agent", version: "0.1.0" } } }) });
+    return r.ok ? { ok: true, message: `连接成功 (HTTP ${r.status})` } : { ok: false, message: `HTTP ${r.status}` };
+  } catch (e: any) { return { ok: false, message: e.message }; }
+}
+
+function reloadSessions(): number {
+  const count = sessions.size;
+  for (const s of sessions.values()) s.dispose();
+  sessions.clear(); lastReplyOf.clear();
+  return count;
 }
 
 // ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
@@ -302,12 +333,34 @@ if (import.meta.main) {
       try { return Response.json(await runTask(name)); }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
+    "GET /mcp": () => Response.json(listMcp(projectConfigFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
+    "POST /mcp/toggle": async (req) => {
+      try {
+        const { name, enabled, project = "hlk-be-parent" } = await req.json();
+        const connector = toggleMcp(projectConfigFile(project), name, enabled);
+        return Response.json({ connector, reloadedSessions: reloadSessions() });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /mcp/test": async (req) => {
+      const { name, project = "hlk-be-parent" } = await req.json();
+      const connector = listMcp(projectConfigFile(project)).find((x) => x.name === name);
+      return connector ? Response.json(await testMcp(connector)) : Response.json({ error: `未知 MCP ${name}` }, { status: 404 });
+    },
+    "POST /mcp/reload": () => Response.json({ reloadedSessions: reloadSessions() }),
   };
 
   Bun.serve({
     port: PORT,
     async fetch(req) {
-      const key = `${req.method} ${new URL(req.url).pathname}`;
+      const url = new URL(req.url);
+      if (url.pathname === "/") return Response.redirect(`${url.origin}/ui/`, 302);
+      if (url.pathname.startsWith("/ui")) {
+        const file = uiFile(UI_ROOT, url.pathname);
+        if (!file) return new Response("invalid path", { status: 400 });
+        const asset = Bun.file(file);
+        return await asset.exists() ? new Response(asset, { headers: { "content-type": contentType(file), "cache-control": file.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable" } }) : new Response("not found", { status: 404 });
+      }
+      const key = `${req.method} ${url.pathname}`;
       const h = routes[key];
       return h ? await h(req) : new Response("not found", { status: 404 });
     },

@@ -1,0 +1,21 @@
+export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "deployed"] as const;
+export type Stage = typeof STAGES[number];
+export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; artifacts?: Record<string, unknown> };
+
+export function groupTickets(tickets: Record<string, Ticket>): Record<Stage, Ticket[]> {
+  const out = {} as Record<Stage, Ticket[]>;
+  STAGES.forEach((s) => { out[s] = []; });
+  Object.values(tickets).filter((t) => !t.id.startsWith("sched:")).forEach((t) => out[t.stage].push(t));
+  STAGES.forEach((s) => out[s].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+  return out;
+}
+
+const ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolean }>> = {
+  picked: { to: "confirmed", label: "确认需求", confirm: true },
+  confirmed: { to: "developing", label: "开始开发", confirm: false },
+  developing: { to: "done", label: "提交审查", confirm: false },
+  done: { to: "cased", label: "生成 Case", confirm: false },
+  cased: { to: "deployed", label: "确认部署", confirm: true },
+};
+
+export const stageAction = (stage: Stage) => ACTIONS[stage] ?? null;
