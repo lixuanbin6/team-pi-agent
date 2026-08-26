@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, base } from "./api";
 import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "./model";
 import "./style.css";
 
@@ -82,10 +82,16 @@ function Board({ state, selected, onSelect, onRefresh, onChat, onError }: { stat
 function Chat({ ticket, roles, onError }: { ticket?: Ticket; roles: Record<string, Role>; onError: (e: string) => void }) {
   const [role, setRole] = useState("analyst"); const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<{ who: string; text: string }[]>([]);
-  const send = async () => { if (!ticket || !message.trim()) return; const q = message; setMessage(""); setHistory((h) => [...h, { who: "你", text: q }]); setBusy(true); try { const r = await api<{ reply: string }>("/prompt", { id: ticket.id, role, message: q }); setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]); } catch (e: any) { onError(e.message); } finally { setBusy(false); } };
+  const [liveTool, setLiveTool] = useState("");
+  useEffect(() => {
+    const es = new EventSource(base + "/events");
+    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "done") setLiveTool(""); } catch {} };
+    return () => es.close();
+  }, []);
+  const send = async () => { if (!ticket || !message.trim()) return; const q = message; setMessage(""); setHistory((h) => [...h, { who: "你", text: q }]); setBusy(true); try { const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q }); if (r.queued) { setHistory((h) => [...h, { who: "系统", text: "已排队：上一条完成后自动送达" }]); } else setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]); } catch (e: any) { onError(e.message); } finally { setBusy(false); } };
   if (!ticket) return <section className="page blank">请先在工作流看板选择工单</section>;
   const cfg = roles[role];
-  return <section className="page chat-layout"><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span><small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="typing"><i/><i/><i/></div>}</div><div className="composer"><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={busy || !message.trim()} onClick={send}>{busy ? "…" : "发送"}</button></div></div>
+  return <section className="page chat-layout"><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span><small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="typing"><i/><i/><i/>{liveTool && <code className="live-tool">{liveTool}</code>}</div>}</div><div className="composer"><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={!message.trim()} onClick={send}>{busy ? "排队 ⇥" : "发送"}</button></div></div>
     <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => <code key={t}>{t}</code>)}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }

@@ -1,4 +1,4 @@
-const base = import.meta.env.DEV ? "/api" : "";
+export const base = import.meta.env.DEV ? "/api" : "";
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(base + path, body === undefined ? undefined : {

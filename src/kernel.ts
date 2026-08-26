@@ -68,6 +68,15 @@ export function pinWorktree(id: string, worktree: string, project?: string): Tic
 const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 const lastReplyOf = new Map<string, string>();
 
+// ---------- SSE 事件总线（对齐 Hermes：工具调用/阶段推进实时可见）----------
+// ponytail: 内存广播，无历史回放——刷新页面丢旧事件可接受，UI 有 /state 兜底
+type Listener = (data: string) => void;
+const listeners = new Set<Listener>();
+const emit = (event: object) => {
+  const frame = `data: ${JSON.stringify(event)}\n\n`;
+  for (const l of listeners) l(frame);
+};
+
 function resolveCwd(role: RoleCfg, t: Ticket): string {
   if (role.cwd === "$worktree") {
     if (!t.worktree) throw new Error(`工单 ${t.id} 未钉 worktree，写角色拒绝召唤（POST /pin 先钉）`);
@@ -119,6 +128,10 @@ async function runRole(ticketId: string, roleName: string): Promise<{ reply: str
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) lastReplyOf.set(key, text);
       }
+      // SSE：工具调用与阶段事件实时推给 UI（对齐 Hermes 事件流）
+      if (e?.type === "tool_execution_start") emit({ key, type: "tool", name: e.toolName, args: e.args });
+      else if (e?.type === "message_update") { const d = e.assistantMessageEvent?.delta ?? e.assistantMessageEvent?.text; if (d) emit({ key, type: "delta", text: String(d).slice(0, 200) }); }
+      else if (e?.type === "agent_end" || e?.type === "agent_settled") emit({ key, type: "done" });
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）
     await session.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`);
@@ -329,6 +342,20 @@ function startScheduler() {
 if (import.meta.main) {
   const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     "GET /state": () => new Response(readFileSync(STATE_FILE, "utf8"), { headers: { "content-type": "application/json" } }),
+    "GET /events": () => {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          const send: Listener = (frame) => { try { controller.enqueue(enc.encode(frame)); } catch { listeners.delete(send); } };
+          listeners.add(send);
+          // ponytail: 定期注释帧防代理超时 + 作为存活信号
+          const keepAlive = setInterval(() => { try { controller.enqueue(enc.encode(": ka\n\n")); } catch { clearInterval(keepAlive); listeners.delete(send); } }, 15000);
+          (send as any)._ka = keepAlive;
+        },
+        cancel() { /* 单连接场景：断开由 enqueue throw 兜底清理 */ },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
+    },
     "GET /roles": () => Response.json(ROLES),
     "POST /pin": async (req) => {
       const { id, worktree, project } = await req.json();
@@ -349,6 +376,8 @@ if (import.meta.main) {
         await runRole(id, roleName); // 建立/复用会话 + 门控校验
         const key = `${id}:${roleName}`;
         const session = sessions.get(key)!;
+        // Hermes 同款：运行中插话 → steer 排队，不再报错
+        if (session.agent.state.isStreaming) { await session.steer(message); return Response.json({ reply: "", queued: true }); }
         await session.prompt(message);
         await session.waitForIdle();
         return Response.json({ reply: lastReplyOf.get(key) ?? "" });
