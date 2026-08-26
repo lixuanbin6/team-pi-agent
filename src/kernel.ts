@@ -190,11 +190,65 @@ if (import.meta.main && process.argv.includes("--selftest")) {
     threw = false;
     try { await runRole("TEST-1", "developer"); } catch { threw = true; }
     console.assert(threw, "developer gated to developing stage");
-    console.log("✓ selftest: bash filter + gates + stage-guard");
+    console.assert(cronMatches("*/30 * * * *", new Date("2026-08-26T10:30:00")), "cron */30");
+    console.assert(!cronMatches("0 9 * * *", new Date("2026-08-26T10:30:00")), "cron 9am mismatch");
+    console.assert(!cronMatches("0 9 * * 1-5", new Date("2026-08-26T09:00:00")), "range not supported → false");
+    console.log("✓ selftest: bash filter + gates + stage-guard + cron");
   } finally {
     backup !== null ? writeFileSync(STATE_FILE, backup) : (() => {})();
   }
   process.exit(0);
+}
+
+// ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
+// ponytail: cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
+interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean } }
+const SCHED_FILE = join(WF_ROOT, "schedule.json");
+const loadSched = (): Record<string, SchedTask> =>
+  existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
+const saveSched = (t: Record<string, SchedTask>) => writeFileSync(SCHED_FILE, JSON.stringify(t, null, 2));
+
+function cronMatches(cron: string, d: Date): boolean {
+  const f = cron.trim().split(/\s+/);
+  if (f.length !== 5) return false;
+  const vals = [d.getMinutes(), d.getHours(), d.getDate(), d.getMonth() + 1, d.getDay()];
+  return f.every((p, i) => {
+    if (p === "*") return true;
+    if (p.startsWith("*/")) return vals[i] % Number(p.slice(2)) === 0;
+    return p.split(",").some((x) => Number(x) === vals[i]);
+  });
+}
+
+async function runTask(name: string): Promise<SchedTask> {
+  const tasks = loadSched();
+  const task = tasks[name];
+  if (!task) throw new Error(`未知任务 ${name}`);
+  // 定时任务走 ops/explorer 等只读角色，无工单 → 门控跳过（runRole 的门控只拦写角色）
+  const fakeTicket = `sched:${name}`;
+  pinWorktree(fakeTicket, join(WF_ROOT, "projects", "hlk-be-parent", "repo"));
+  await runRole(fakeTicket, task.role);
+  const key = `${fakeTicket}:${task.role}`;
+  const session = sessions.get(key)!;
+  await session.prompt(task.prompt);
+  await session.waitForIdle();
+  const reply = lastReplyOf.get(key) ?? "";
+  task.lastRun = { at: new Date().toISOString(), reply: reply.slice(0, 2000), ok: reply.length > 0 };
+  tasks[name] = task; saveSched(tasks);
+  // ponytail: 企微通知——有 webhook 才发，失败不阻塞
+  const hook = process.env.WECOM_WEBHOOK;
+  if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
+  return task;
+}
+
+let schedTimer: ReturnType<typeof setInterval> | null = null;
+function startScheduler() {
+  if (schedTimer) return;
+  schedTimer = setInterval(() => {
+    const now = new Date();
+    for (const [name, t] of Object.entries(loadSched())) {
+      if (t.enabled && cronMatches(t.cron, now)) runTask(name).catch((e) => console.error(`[sched:${name}]`, e.message));
+    }
+  }, 60_000);
 }
 
 // ---------- HTTP ----------
@@ -226,6 +280,28 @@ if (import.meta.main) {
         return Response.json({ reply: lastReplyOf.get(key) ?? "" });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
+    "GET /schedule": () => Response.json(loadSched()),
+    "POST /schedule": async (req) => {
+      const { name, cron, role, prompt, enabled = true } = await req.json();
+      if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
+      if (cron.trim().split(/\s+/).length !== 5) return Response.json({ error: "cron 需 5 字段" }, { status: 400 });
+      const tasks = loadSched();
+      tasks[name] = { name, cron, role, prompt, enabled, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
+      saveSched(tasks);
+      return Response.json(tasks[name]);
+    },
+    "POST /schedule/toggle": async (req) => {
+      const { name, enabled } = await req.json();
+      const tasks = loadSched();
+      if (!tasks[name]) return Response.json({ error: `未知任务 ${name}` }, { status: 404 });
+      tasks[name].enabled = enabled; saveSched(tasks);
+      return Response.json(tasks[name]);
+    },
+    "POST /schedule/run": async (req) => {
+      const { name } = await req.json();
+      try { return Response.json(await runTask(name)); }
+      catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
   };
 
   Bun.serve({
@@ -237,4 +313,5 @@ if (import.meta.main) {
     },
   });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
+  startScheduler();
 }
