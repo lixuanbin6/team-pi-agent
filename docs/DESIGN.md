@@ -218,9 +218,38 @@ SSE（v1.1）：`/events` 推 agent_start/end、review verdict、schedule 完成
 
 已落仓库：`~/workspace/team-pi-agent`（bun + @earendil-works/pi-coding-agent + @types/bun；smoke/kernel 自检全绿）。
 
-## 12. 风险与开放问题
+## 12. 延后组件设计（v2，本文为占位蓝图，实施前需再评审）
+
+> 三件套在 v1 明确跳过。这里是触发条件 + 到时候怎么做，不是现在的任务。
+
+### 12.1 Next/SSR —— 触发前不引入
+
+- **触发条件**（满足其一才启动）：(a) 团队 >8 人且要手机浏览器顺滑用看板；(b) 出现 SEO/分享只读页需求（如产物链接给非开发岗）。
+- **届时方案**：不迁移现有 SPA。新增 `web-ssr/` 只包需要 SSR 的路由（看板只读镜像），与 SPA 共用 kernel API。React Router → Next app router 的 4 页面重写约 1 天，但收益只有首屏——届时再算这笔账。
+- **现在做对的事**：SPA 保持纯静态构建（`bun build` 产物挂 kernel `/ui` 路径直接 serve），零部署依赖。这条已经让"上不上 Next"变成纯技术选型，不带迁移包袱。
+
+### 12.2 DAG 引擎 —— 用 roles 数组顶住，直到顶不住
+
+- **触发条件**：出现真实的并行阶段（首个例子大概率是 done 阶段 reviewer + tester 并行，verdict AND 合并）。
+- **届时方案（递进，各 ~20 行）**：
+  1. workflow.json 某阶段 `"roles": ["reviewer","tester"]`，kernel `Promise.all` 召唤，verdict 全 PASS 才放行——**先做这个，大概率永远够**
+  2. 同阶段失败重试单角色：`Promise.allSettled` + 只重跑 FAIL 的
+  3. 跨阶段依赖图（真正的 DAG）：**只有当 1+2 都用过且出现第 3 条并行链时才立项**。形态：workflow.json 里 stages 从 map 变 `{after: ["done","tested"]}`，kernel 拓扑序展开——依然无引擎、无节点类层次，就是两层 map + 一个排序函数
+- **永不做的**：可视化拖拽编排器、条件分支 DSL、子图复用。状态机 6 阶段是团队流程的事实，不是可任意拓扑的通用图。
+
+### 12.3 鉴权 —— 两级 token，不建用户系统
+
+- **触发条件**：kernel 离开本机（部署到团队跳板机/mac mini 那天）。
+- **届时方案（半天）**：
+  1. `AUTH_TOKEN` env：所有 mutating 路由（advance/pin/prompt/schedule）查 `Authorization: Bearer`；GET 放行（看板只读可匿名）
+  2. `ADMIN_TOKEN` env：schedule 创建/MCP reload 用更高一级 token——防止普通成员改定时任务影响所有人
+  3. 挂在内网 + `Bun.serve` 前面加 20 行 middleware，完事
+- **永不做的**：用户表、登录页、RBAC、session。团队 8 人，token 分发靠嘴，审计靠 state.json 的 updatedAt + 操作日志（v1.1 加一行 console 记录即可）。
+- **现在的坑位**：kernel.ts 的 fetch handler 已是唯一入口，届时 middleware 插一处，不伤结构。
+
+## 13. 风险与开放问题
 
 - pi SDK `createAgentSession` 的 tools 白名单语义需实测 excludeTools 优先级（步骤 2 第一件事）
 - GLM coding plan 并发多角色会话的限流窗口未测——developing+review 同时跑时观察
 - 产物文件 schema 无版本号——第一版直接 md，痛了再加 version 字段
-- WebUI 鉴权：本机 localhost 起步，团队部署时加 token（不建用户系统）
+- WebUI 鉴权：本机 localhost 起步，团队部署时加 token（不建用户系统）→ 已详设于 12.3
