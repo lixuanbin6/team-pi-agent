@@ -1,0 +1,14 @@
+{
+  "name": "team-pi-agent",
+  "private": true,
+  "scripts": {
+    "dev": "bun run src/kernel.ts",
+    "smoke": "bun run src/smoke.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^0.84.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0"
+  }
+}
