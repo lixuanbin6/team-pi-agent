@@ -3,7 +3,7 @@ import { api, base } from "./api";
 import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "./model";
 import "./style.css";
 
-type Tab = "board" | "chat" | "schedule" | "mcp" | "providers";
+type Tab = "board" | "chat" | "schedule" | "mcp" | "providers" | "skills";
 type State = { tickets: Record<string, Ticket> };
 type Role = { displayName: string; tools: string[]; cwd: string; readOnly: boolean };
 type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean } };
@@ -18,6 +18,7 @@ const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
   { id: "schedule", icon: "◷", label: "定时任务", desc: "定时触发只读智能体" },
   { id: "mcp", icon: "◇", label: "MCP", desc: "项目级 extension 连接器" },
   { id: "providers", icon: "⚡", label: "供应商", desc: "AI 模型供应商与密钥" },
+  { id: "skills", icon: "✦", label: "技能", desc: "pi-workflows 团队技能库" },
 ];
 
 export default function App() {
@@ -56,6 +57,7 @@ export default function App() {
       {tab === "schedule" && <Schedule roles={roles} onError={setError}/>}
       {tab === "mcp" && <McpPanel onError={setError}/>}
       {tab === "providers" && <Providers onError={setError}/>}
+      {tab === "skills" && <SkillsPanel onError={setError}/>}
     </main>
   </div>;
 }
@@ -81,28 +83,36 @@ function Board({ state, selected, onSelect, onRefresh, onChat, onError }: { stat
 
 function Chat({ ticket, roles, onError }: { ticket?: Ticket; roles: Record<string, Role>; onError: (e: string) => void }) {
   const [role, setRole] = useState("analyst"); const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
+  const [thinking, setThinking] = useState("high");
+  const [thinkBuf, setThinkBuf] = useState("");
   const [history, setHistory] = useState<{ who: string; text: string }[]>([]);
   const [liveTool, setLiveTool] = useState("");
   useEffect(() => {
     const es = new EventSource(base + "/events");
-    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "done") setLiveTool(""); } catch {} };
+    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") setThinkBuf((b) => (b + d.text).slice(-600)); if (d.type === "done") { setLiveTool(""); setThinkBuf(""); } } catch {} };
     return () => es.close();
   }, []);
-  const send = async () => { if (!ticket || !message.trim()) return; const q = message; setMessage(""); setHistory((h) => [...h, { who: "你", text: q }]); setBusy(true); try { const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q }); if (r.queued) { setHistory((h) => [...h, { who: "系统", text: "已排队：上一条完成后自动送达" }]); } else setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]); } catch (e: any) { onError(e.message); } finally { setBusy(false); } };
+  const send = async () => { if (!ticket || !message.trim()) return; const q = message; setMessage(""); setHistory((h) => [...h, { who: "你", text: q }]); setBusy(true); try { const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking }); if (r.queued) { setHistory((h) => [...h, { who: "系统", text: "已排队：上一条完成后自动送达" }]); } else setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]); } catch (e: any) { onError(e.message); } finally { setBusy(false); } };
   if (!ticket) return <section className="page blank">请先在工作流看板选择工单</section>;
   const cfg = roles[role];
-  return <section className="page chat-layout"><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span><small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="typing"><i/><i/><i/>{liveTool && <code className="live-tool">{liveTool}</code>}</div>}</div><div className="composer"><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={!message.trim()} onClick={send}>{busy ? "排队 ⇥" : "发送"}</button></div></div>
+  return <section className="page chat-layout"><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span><small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="live-block">{(thinkBuf || liveTool) && <details open className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && <div className="typing"><i/><i/><i/></div>}</div>}</div><div className="composer"><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{["off","low","medium","high","max"].map((x) => <option key={x} value={x}>{x === "high" ? "思考 high" : x === "off" ? "思考 off" : x}</option>)}</select><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={!message.trim()} onClick={send}>{busy ? "排队 ⇥" : "发送"}</button></div></div>
     <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => <code key={t}>{t}</code>)}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }
 
 function Schedule({ roles, onError }: { roles: Record<string, Role>; onError: (e: string) => void }) {
   const [tasks, setTasks] = useState<Record<string, Task>>({}); const [running, setRunning] = useState("");
+  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string } | null>(null);
   const refresh = () => api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message));
   useEffect(() => { refresh(); }, []);
   const toggle = (t: Task) => api("/schedule/toggle", { name: t.name, enabled: !t.enabled }).then(refresh).catch((e) => onError(e.message));
   const run = async (t: Task) => { setRunning(t.name); try { await api("/schedule/run", { name: t.name }); await refresh(); } catch (e: any) { onError(e.message); } finally { setRunning(""); } };
-  return <section className="page"><div className="stats"><Stat label="任务数" value={Object.keys(tasks).length}/><Stat label="启用中" value={Object.values(tasks).filter((t) => t.enabled).length}/><Stat label="上次成功" value={Object.values(tasks).filter((t) => t.lastRun?.ok).length}/></div><div className="list">{Object.values(tasks).map((t) => <article className="row-card" key={t.name}><button className={t.enabled ? "switch on" : "switch"} onClick={() => toggle(t)} aria-label={`${t.name} 开关`}><i/></button><div className="row-body"><div><strong>{t.name}</strong><span className="pill">{roles[t.role]?.displayName ?? t.role}</span></div><code>{t.cron}</code><p>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "!"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}</div><button onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button></article>)}</div></section>;
+  const del = (t: Task) => { if (confirm(`删除任务 ${t.name}？`)) fetch(base + "/schedule", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
+  const save = async () => { if (!form) return; try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { onError(e.message); } };
+  return <section className="page">
+    {form ? <div className="sched-form"><input placeholder="任务名" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/><input placeholder="cron（*/30 * * * *）" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })}/><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select><textarea placeholder="prompt" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/><button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt}>保存</button><button onClick={() => setForm(null)}>取消</button></div>
+    : <div className="create-bar"><button className="primary" onClick={() => setForm({ name: "", cron: "*/30 * * * *", role: "ops", prompt: "" })}>+ 新建任务</button></div>}
+    <div className="stats"><Stat label="任务数" value={Object.keys(tasks).length}/><Stat label="启用中" value={Object.values(tasks).filter((t) => t.enabled).length}/><Stat label="上次成功" value={Object.values(tasks).filter((t) => t.lastRun?.ok).length}/></div><div className="list">{Object.values(tasks).map((t) => <article className="row-card" key={t.name}><button className={t.enabled ? "switch on" : "switch"} onClick={() => toggle(t)} aria-label={`${t.name} 开关`}><i/></button><div className="row-body"><div><strong>{t.name}</strong><span className="pill">{roles[t.role]?.displayName ?? t.role}</span></div><code>{t.cron}</code><p>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "!"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}</div><div className="row-actions"><button onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button><button onClick={() => setForm({ name: t.name, cron: t.cron, role: t.role, prompt: t.prompt })}>编辑</button><button className="danger-btn" onClick={() => del(t)}>删除</button></div></article>)}</div></section>;
 }
 
 function McpPanel({ onError }: { onError: (e: string) => void }) {
@@ -127,6 +137,12 @@ function Providers({ onError }: { onError: (e: string) => void }) {
         : <button onClick={() => { setEditing(p.name); setKey(""); }}>{p.hasKey ? "更换密钥" : "配置密钥"}</button>}
     </article>)}</div>
   </section>;
+}
+
+function SkillsPanel({ onError }: { onError: (e: string) => void }) {
+  const [items, setItems] = useState<{ name: string; description: string }[]>([]);
+  useEffect(() => { api<{ name: string; description: string }[]>("/skills").then(setItems).catch((e) => onError(e.message)); }, []);
+  return <section className="page"><div className="notice"><span>✦</span><div><b>团队技能库</b><p>来自 pi-workflows/_shared/skills（MR 评审后生效），会话自动加载。</p></div></div><div className="list">{items.map((s) => <article className="row-card" key={s.name}><div className="row-body"><div><strong>{s.name}</strong></div><p>{s.description}</p></div></article>)}</div></section>;
 }
 
 const Stat = ({ label, value }: { label: string; value: number }) => <div className="stat"><strong>{value}</strong><span>{label}</span></div>;

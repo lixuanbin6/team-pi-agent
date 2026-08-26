@@ -86,7 +86,7 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
   return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? "hlk-be-parent", "repo");
 }
 
-async function runRole(ticketId: string, roleName: string): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
+async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
   if (!role) throw new Error(`未知角色 ${roleName}（roles.json）`);
   const t = upsert(ticketId);
@@ -100,8 +100,10 @@ async function runRole(ticketId: string, roleName: string): Promise<{ reply: str
   const cwd = resolveCwd(role, t);
   const key = `${ticketId}:${roleName}`;
   let session = sessions.get(key);
+  // 会话级 thinking 覆盖（UI 切档后下一轮生效，Hermes 同款）
+  if (session && opts?.thinking) session.setThinkingLevel(opts.thinking as any);
   if (!session) {
-    const [modelId, thinking] = role.model.split(":");
+    const [, roleThinking] = role.model.split(":");
     const enabledExtensions = listMcp(projectConfigFile(t.project)).filter((x) => x.enabled).map((x) => resolvePath(WF_ROOT, x.path));
     const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
     const resourceLoader = new DefaultResourceLoader({
@@ -116,21 +118,25 @@ async function runRole(ticketId: string, roleName: string): Promise<{ reply: str
       cwd,
       tools: activeTools,
       customTools: constrainedBash ? [createSafeBash(cwd, role)] : undefined,
-      thinkingLevel: (thinking as any) ?? "high",
+      thinkingLevel: (opts?.thinking ?? roleThinking ?? "high") as any,
       resourceLoader,
       // ponytail: model 传 id 需要 modelRuntime 解析，首版用默认模型+thinking 分档
     });
     session = s;
     sessions.set(key, s);
-    s.subscribe((e: any) => {
+    s.subscribe((e: any) => { if (process.env.DEBUG_EVT) console.log("[evt]", e?.type, e?.assistantMessageEvent?.type ?? "");
       if (e?.type === "message_end" && e.message?.role === "assistant") {
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) lastReplyOf.set(key, text);
       }
-      // SSE：工具调用与阶段事件实时推给 UI（对齐 Hermes 事件流）
+      // SSE：工具调用/思考/增量实时推给 UI（对齐 Hermes 事件流）
       if (e?.type === "tool_execution_start") emit({ key, type: "tool", name: e.toolName, args: e.args });
-      else if (e?.type === "message_update") { const d = e.assistantMessageEvent?.delta ?? e.assistantMessageEvent?.text; if (d) emit({ key, type: "delta", text: String(d).slice(0, 200) }); }
+      else if (e?.type === "message_update") {
+        const ev = e.assistantMessageEvent;
+        if (ev?.type === "thinking_delta" && ev.delta) emit({ key, type: "thinking", text: String(ev.delta).slice(0, 300) });
+        else if (ev?.type === "text_delta" && ev.delta) emit({ key, type: "delta", text: String(ev.delta).slice(0, 200) });
+      }
       else if (e?.type === "agent_end" || e?.type === "agent_settled") emit({ key, type: "done" });
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）
@@ -270,6 +276,17 @@ function saveProviderKey(name: string, apiKey: string): void {
   writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2));
 }
 
+function loadSkillsList() {
+  const dir = join(WF_ROOT, "_shared", "skills");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).map((name) => {
+    const md = join(dir, name, "SKILL.md");
+    if (!existsSync(md)) return null;
+    const m = /^description:\s*(.+)$/m.exec(readFileSync(md, "utf8"));
+    return { name, description: m?.[1]?.replace(/^["']|["']$/g, "").slice(0, 120) ?? "" };
+  }).filter(Boolean);
+}
+
 // ---------- 工作区（projects/*/ + agents/*）----------
 // ponytail: 目录即工作区，workspace.json 存在即合法
 function listWorkspaces(): { name: string; kind: "project" | "agent" }[] {
@@ -354,7 +371,7 @@ if (import.meta.main) {
         },
         cancel() { /* 单连接场景：断开由 enqueue throw 兜底清理 */ },
       });
-      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
+      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     },
     "GET /roles": () => Response.json(ROLES),
     "POST /pin": async (req) => {
@@ -369,11 +386,11 @@ if (import.meta.main) {
     "POST /prompt": async (req): Promise<Response> => {
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
       try {
-        const { id, message, role } = await req.json();
+        const { id, message, role, thinking } = await req.json();
         const t = upsert(id);
         const roleName = role ?? WORKFLOW[t.stage]?.role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
-        await runRole(id, roleName); // 建立/复用会话 + 门控校验
+        await runRole(id, roleName, thinking ? { thinking } : undefined); // 建立/复用会话 + 门控校验
         const key = `${id}:${roleName}`;
         const session = sessions.get(key)!;
         // Hermes 同款：运行中插话 → steer 排队，不再报错
@@ -400,6 +417,13 @@ if (import.meta.main) {
       tasks[name].enabled = enabled; saveSched(tasks);
       return Response.json(tasks[name]);
     },
+    "DELETE /schedule": async (req) => {
+      const { name } = await req.json();
+      const tasks = loadSched();
+      if (!tasks[name]) return Response.json({ error: `未知任务 ${name}` }, { status: 404 });
+      delete tasks[name]; saveSched(tasks);
+      return Response.json({ ok: true });
+    },
     "POST /schedule/run": async (req) => {
       const { name } = await req.json();
       try { return Response.json(await runTask(name)); }
@@ -419,6 +443,7 @@ if (import.meta.main) {
       return connector ? Response.json(await testMcp(connector)) : Response.json({ error: `未知 MCP ${name}` }, { status: 404 });
     },
     "POST /mcp/reload": () => Response.json({ reloadedSessions: reloadSessions() }),
+    "GET /skills": () => Response.json(loadSkillsList()),
     "GET /providers": () => Response.json(listProviders()),
     "POST /providers": async (req) => {
       // ponytail: 只管 key 落盘；连接测试用 pi 真源（models-store 的 baseUrl + key 发一次 chat）
