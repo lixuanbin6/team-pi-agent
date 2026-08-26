@@ -1,0 +1,84 @@
+# Team Pi Agent — 使用说明
+
+工单状态机驱动的团队智能体平台。设计文档见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+## 启动
+
+```bash
+cd ~/workspace/team-pi-agent
+bun run build:web      # 前端构建（改了 web/ 才需要）
+bun run dev            # kernel + WebUI，默认 :9800
+```
+
+打开 **http://localhost:9800/ui/**
+
+依赖：bun ≥1.4、pi（`~/.pi/agent`）、GLM 密钥已配在 `auth.json`。
+
+## WebUI 五个页面
+
+| 页面 | 干什么 |
+|---|---|
+| **工作流** | 看板按 6 阶段分列工单：新建（编号+worktree 路径）→ 点卡选中 → 推进到下一阶段。带 ⏎ 的按钮是人工闸门（confirmed/deployed），点了才算确认 |
+| **对话** | 选工单 + 选角色发消息。右侧徽章显示该角色的工具白名单、钉定 cwd、读写模式——边界可见 |
+| **定时任务** | 启停/立即运行/看上次执行结果（如 ticket-watch 每 30 分钟查生产 ERROR） |
+| **MCP** | 当前工作区的 extension 连接器：连接测试、启停（启停会销毁旧会话重载） |
+| **供应商** | AI 供应商密钥管理，读写 `~/.pi/agent/auth.json`（pi 真源），显示模型列表 |
+
+**顶栏 ⌗ 选择器**：切换工作区（projects/* 项目 / agents/* 智能体）。切换后 MCP、会话全部跟着切。
+
+## 一个工单的完整流程
+
+```
+新建工单（编号 + worktree）
+  → picked：分析师（只读，读文档/代码出设计）
+  → 确认需求 ⏎（人工闸门）
+  → developing：开发者（可写，钉死在 worktree，禁 git push）
+  → 提交审查 → reviewer 自动跑（白名单 mvn/git diff，输出 VERDICT）
+      PASS → done；FAIL → 弹回 developing 修
+  → 生成 Case（分析师）
+  → 确认部署 ⏎（人工闸门，生产动作永远人拍板）
+```
+
+- 每阶段产物落 `pi-workflows/artifacts/<工单>/`，中断后从状态继续——**断点续跑不丢上下文**
+- FAIL 弹回后改完再点"提交审查"即可
+
+## 角色与边界（roles.json）
+
+| 角色 | 模式 | 工具 | 什么时候可用 |
+|---|---|---|---|
+| 分析师 | 只读 | read/grep/find/ls/腾讯文档 | picked、cased + 任意 |
+| 探索者 | 只读 | read/grep/find/ls | 任意 |
+| 开发者 | 可写 | + edit/write/bash（禁 push/reset） | 仅 developing |
+| 审查者 | 只读 | + bash（白名单 mvn/git diff/log） | 仅 done（自动触发） |
+| 运维 | 只读 | + bash（白名单 es_query） | 任意 |
+
+bash 是进程级拦截（safe_bash）：越权命令返回 `ROLE_BOUNDARY: rejected`，不是 prompt 约束。
+
+改角色/流程：编辑 `~/.pi/workspaces/pi-workflows/` 下 `roles.json`/`workflow.json`，走 git MR。
+
+## API（curl 同权）
+
+```bash
+curl localhost:9800/state                          # 全部工单状态
+curl -X POST localhost:9800/pin -d '{"id":"HLKCRM-100","worktree":"/path/wt"}' -H 'content-type: application/json'
+curl -X POST localhost:9800/advance -d '{"id":"HLKCRM-100","to":"confirmed","confirm":true}' -H 'content-type: application/json'
+curl -X POST localhost:9800/prompt -d '{"id":"HLKCRM-100","role":"analyst","message":"分析这个需求"}' -H 'content-type: application/json'
+curl -X POST localhost:9800/schedule/run -d '{"name":"ticket-watch"}' -H 'content-type: application/json'
+```
+
+## 常见问题
+
+- **页面 404/旧样式** → 重跑 `bun run build:web` 再重启
+- **对话报 "Agent is already processing"** → 上一条还在跑，等完再发
+- **写角色被拒绝召唤** → 工单不在对应阶段（如 picked 想用开发者）；先推进阶段
+- **端口冲突** → `TEAM_PI_PORT=xxx bun run dev`
+
+## 目录
+
+```
+~/workspace/team-pi-agent/     # 本项目：kernel + WebUI
+  src/kernel.ts                # 全部后端逻辑（状态机/角色/调度/MCP/供应商）
+  web/                         # React 前端
+~/.pi/workspaces/pi-workflows/ # 团队规范仓库（roles/workflow/prompts/skills）
+~/.pi/agent/                   # pi 引擎配置（auth.json 密钥 / models 模型）
+```
