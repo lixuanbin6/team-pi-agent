@@ -7,7 +7,7 @@ type WorkspaceConfig = { mcp?: McpConnector[]; [key: string]: unknown };
 // ponytail: path 支持相对 pi-workflows 根（团队分发），绝对路径继续兼容
 export const resolvePath = (wfRoot: string, p: string) => isAbsolute(p) ? p : pathJoin(wfRoot, p);
 
-const read = (file: string): WorkspaceConfig => JSON.parse(readFileSync(file, "utf8"));
+const read = (file: string): WorkspaceConfig => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } };
 export const listMcp = (file: string): McpConnector[] => read(file).mcp ?? [];
 
 export function toggleMcp(file: string, name: string, enabled: boolean): McpConnector {
