@@ -170,7 +170,7 @@ function Chat({ ticket, roles, onSelectTicket, onRefresh, onError }: { ticket?: 
   const [liveTool, setLiveTool] = useState("");
   useEffect(() => {
     const es = new EventSource(base + "/events");
-    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key && d.key !== activeKey.current) return; if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") setThinkBuf((b) => (b + d.text).slice(-600)); if (d.type === "delta") setThinkBuf(""); if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); } } catch {} };
+    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key && d.key !== activeKey.current) return; if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") setThinkBuf((b) => (b + d.text).slice(-600)); if (d.type === "delta") setThinkBuf(""); if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); } } catch {} };
     return () => es.close();
   }, []);
   useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);

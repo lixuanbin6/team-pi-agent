@@ -163,13 +163,17 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
 }
 
 // ---------- 全局并发闸 ----------
-// ponytail: 全局单信号量顶到天；按 provider 拆池/优先级等真撞了再说（env 可调）
+// ponytail: per-provider 池（默认 2，AGENT_MAX_CONCURRENT 统一设）；撞 429 把 env 调小即可，按模型再拆等真痛了再说
 const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
-let agentInFlight = 0;
-const agentWaiters: (() => void)[] = [];
-const withAgentSlot = <T,>(fn: () => Promise<T>): Promise<T> => new Promise((res) => {
-  const run = () => { agentInFlight++; fn().then(res, res).finally(() => { agentInFlight--; agentWaiters.shift()?.(); }); };
-  if (agentInFlight < MAX_CONCURRENT) run(); else agentWaiters.push(run);
+const providerInFlight = new Map<string, number>();
+const agentWaiters: { provider: string; run: () => void }[] = [];
+const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>): Promise<T> => new Promise((res) => {
+  const run = () => { providerInFlight.set(provider, (providerInFlight.get(provider) ?? 0) + 1); fn().then(res, res).finally(() => {
+    providerInFlight.set(provider, providerInFlight.get(provider)! - 1);
+    const next = agentWaiters.findIndex((w) => (providerInFlight.get(w.provider) ?? 0) < MAX_CONCURRENT);
+    if (next >= 0) agentWaiters.splice(next, 1)[0].run();
+  }); };
+  if ((providerInFlight.get(provider) ?? 0) < MAX_CONCURRENT) run(); else agentWaiters.push({ provider, run });
 });
 const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
 
@@ -266,6 +270,9 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       }
       // SSE：工具调用/思考/增量实时推给 UI（对齐 Hermes 事件流）
       if (e?.type === "message_start" && e.message?.role === "assistant") emit({ key, type: "model", source: "response", provider: e.message.provider, model: e.message.model });
+      // pi 引擎 auto-retry（429/5xx 指数退避，settings.retry 控制）透传给 UI，不再静默黑盒
+      else if (e?.type === "auto_retry_start") emit({ key, type: "retry", attempt: e.attempt, maxAttempts: e.maxAttempts, delayMs: e.delayMs, message: e.errorMessage });
+      else if (e?.type === "auto_retry_end") emit({ key, type: "retry_end" });
       else if (e?.type === "tool_execution_start") emit({ key, type: "tool", name: e.toolName, args: e.args });
       else if (e?.type === "message_update") {
         const ev = e.assistantMessageEvent;
@@ -276,7 +283,7 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
     // 原生 SessionManager 已恢复上下文时不重复发系统提示
-    if (!hadContext) await withAgentSlot(() => session!.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
+    if (!hadContext) await withAgentSlot(mProvider, () => session!.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
   }
   return { reply: lastReplyOf.get(key) ?? "" };
 }
@@ -300,7 +307,7 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
   })();
   // 上一次阶段任务可能仍在流（HTTP 断开不中断内核侧 agent）——排队等它跑完再发，不再抛 already processing
   if (session.agent.state.isStreaming) await session.waitForIdle();
-  await withAgentSlot(() => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }));
+  await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }));
   await session.waitForIdle();
   const reply = lastReplyOf.get(key) ?? "";
   const verdict = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
