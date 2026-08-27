@@ -14,15 +14,16 @@ bun run dev            # kernel + WebUI，默认 :9800
 
 依赖：bun ≥1.4、pi（`~/.pi/agent`）、GLM 密钥已配在 `auth.json`。
 
-## WebUI 五个页面
+## WebUI 六个页面
 
 | 页面 | 干什么 |
 |---|---|
 | **工作流** | 看板按 6 阶段分列工单：新建（编号+worktree 路径）→ 点卡选中 → 推进到下一阶段。带 ⏎ 的按钮是人工闸门（confirmed/deployed），点了才算确认 |
-| **对话** | 选工单 + 选角色发消息。右侧徽章显示该角色的工具白名单、钉定 cwd、读写模式——边界可见 |
-| **定时任务** | 启停/立即运行/看上次执行结果（如 ticket-watch 每 30 分钟查生产 ERROR） |
+| **对话** | 选工单 + 选角色发消息；可切供应商/模型与该模型支持的思考档位。思考、工具和模型通过 SSE 实时显示；运行中可继续发消息排队 |
+| **定时任务** | 新建/编辑/删除/启停/立即运行；防同名任务重入并保留最近 10 次执行历史 |
 | **MCP** | 当前工作区的 extension 连接器：连接测试、启停（启停会销毁旧会话重载） |
-| **供应商** | AI 供应商密钥管理，读写 `~/.pi/agent/auth.json`（pi 真源），显示模型列表 |
+| **供应商** | 新增供应商时选择 API 格式（Anthropic Messages / Chat Completions / Responses），手动添加至少一个初始模型或从 OpenAI 兼容 `/v1/models` 自动获取；支持密钥配置、连接测试与模型刷新；读写 pi 的 `auth.json`、`models.json`、`models-store.json` 真源 |
+| **技能** | 当前工作区技能列表与启停；共享技能和工作区专属技能合并显示，切换后重建会话 |
 
 **顶栏 ⌗ 选择器**：切换工作区（projects/* 项目 / agents/* 智能体）。切换后 MCP、会话全部跟着切。
 
@@ -69,7 +70,8 @@ curl -X POST localhost:9800/schedule/run -d '{"name":"ticket-watch"}' -H 'conten
 ## 常见问题
 
 - **页面 404/旧样式** → 重跑 `bun run build:web` 再重启
-- **对话报 "Agent is already processing"** → 上一条还在跑，等完再发
+- **运行中再次发送** → 消息通过 `steer` 排队，本轮完成后自动送达
+- **模型请求失败** → HTTP 502 + UI 错误提示；供应商限流不会再表现为空回复
 - **写角色被拒绝召唤** → 工单不在对应阶段（如 picked 想用开发者）；先推进阶段
 - **端口冲突** → `TEAM_PI_PORT=xxx bun run dev`
 

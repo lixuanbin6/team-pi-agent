@@ -2,7 +2,7 @@ import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
 
 type BashPolicy = { bashAllowlist?: string[]; bashDenylist?: string[] };
 
-// ponytail: 模式形如 "python3 *es_query*"——按 * 切段，段间按序子串匹配（首段锚开头，末段锚结尾）
+// 模式形如 "python3 *es_query*"——按 * 切段，段间按序子串匹配（首段锚开头，末段锚结尾）
 function matchesPattern(cmd: string, pattern: string): boolean {
   const parts = pattern.split("*").filter(Boolean);
   if (!parts.length) return true;
@@ -19,10 +19,10 @@ function matchesPattern(cmd: string, pattern: string): boolean {
 
 export function commandAllowed(command: string, policy: BashPolicy): boolean {
   const cmd = command.trim();
-  // ponytail: denylist 用子串语义（段全部出现即拒），防 "mvn x && git push" 绕过
+  // denylist 用子串语义（段全部出现即拒），防 "mvn x && git push" 绕过
   if ((policy.bashDenylist ?? []).some((p) => p.split("*").filter(Boolean).every((seg) => cmd.includes(seg)))) return false;
   if (!policy.bashAllowlist?.length) return true;
-  // ponytail: 白名单角色不需要管道/组合；shell 元字符一律拒，避免前缀伪装绕过
+  // 白名单角色不需要管道/组合；shell 元字符一律拒，避免前缀伪装绕过
   if (/[;&|`$<>\n]/.test(cmd)) return false;
   return policy.bashAllowlist.some((p) => matchesPattern(cmd, p));
 }

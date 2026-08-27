@@ -1,6 +1,6 @@
 # team-pi-agent 详细设计 v2（会话控制层）
 
-> 承接 [DESIGN.md](DESIGN.md)（架构/状态机/边界守卫已定）。本文补齐此前"ponytail 跳过"的部分：会话内供应商/模型选择、思考级别完整档位、技能启停、以及既有实现的固化。每项含：数据流、API、UI、验证标准。
+> 承接 [DESIGN.md](DESIGN.md)（架构/状态机/边界守卫已定）。本文补齐会话控制层：会话内供应商/模型选择、思考级别完整档位、技能启停、以及既有实现的固化。每项含：数据流、API、UI、验证标准。
 
 ## 0. 范围与不做
 
@@ -15,7 +15,7 @@
 
 ### 1.1 现状与差距
 
-- 现状：所有角色会话用 `createAgentSession` 默认模型（settings.json 的 glm-5.2）。roles.json 里 `model: "glm-5.2:high"` 的模型部分**实际没生效**（此前标记 ponytail 跳过）。
+- 现状：所有角色会话用 `createAgentSession` 默认模型（settings.json 的 glm-5.2）。roles.json 里 `model: "glm-5.2:high"` 的模型部分**实际没生效**（已在 v2 实现中修复）。
 - 供应商页已有 `GET /providers`（auth.json + models-store.json 聚合），但对话页用不到它。
 
 ### 1.2 数据流
@@ -159,7 +159,20 @@ runTask: if (running.has(name)) return {skipped:true}; running.add(name); try{..
 
 合计 ~400 行，全部落在既有文件（kernel.ts / App.tsx / style.css），无新文件、无新依赖。每步验收标准已写在对应节，不新增框架级测试——现有 bun:test 补 3 个用例（levels 计算、key 脱敏、防重入）。
 
-## 7. 风险
+## 8. 实施状态（2026-08-26）
+
+| 设计项 | 状态 | 验证证据 |
+|---|---|---|
+| 模型/供应商会话级切换 | 已实现 | UI 默认 `zai/glm-5.2`；SSE `selected`/`response` 均报告真实模型 |
+| thinking 动态档位与校验 | 已实现 | glm-5.2=`off/high/max`；非法 low 返回 HTTP 400 |
+| thinking 过程流 | 已实现 | GLM max 档实测 308 个 `thinking` SSE 帧；正文开始清空思考缓冲 |
+| 技能启停与工作区隔离 | 已实现 | hlk 两技能启用；ops 专属 log-routing 启用、HLK 技能停用 |
+| 定时任务防重入 | 已实现 | 并发第二次运行返回 `skipped:true` |
+| 定时任务历史 | 已实现 | 手动运行后 history=1，最多保留 10 条 |
+| 供应商连接测试/新增 | 已实现 | zai 探测返回 HTTP 429（链路成功、供应商限流）；key 永不回传测试通过 |
+| 模型错误透传 | 已实现 | 429 返回 HTTP 502 + SSE error，不再返回空 reply |
+
+## 9. 风险
 
 - `setModel` 在流式进行中调用的行为未实测——设计上 kernel 只在 steer 分支外（非 streaming 时）调用，流中切模型返回 400 提示等本轮结束
 - models-store.json 被 `pi` 命令更新（etag 缓存）时 kernel 读到旧目录——`/models` 每次实时读文件（已如此），不缓存

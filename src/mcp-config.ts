@@ -4,7 +4,7 @@ import { isAbsolute, join as pathJoin } from "node:path";
 export interface McpConnector { name: string; path: string; enabled: boolean; env?: string; testUrl?: string }
 type WorkspaceConfig = { mcp?: McpConnector[]; [key: string]: unknown };
 
-// ponytail: path 支持相对 pi-workflows 根（团队分发），绝对路径继续兼容
+// path 支持相对 pi-workflows 根（团队分发），绝对路径继续兼容
 export const resolvePath = (wfRoot: string, p: string) => isAbsolute(p) ? p : pathJoin(wfRoot, p);
 
 const read = (file: string): WorkspaceConfig => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } };

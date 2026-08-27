@@ -1,5 +1,5 @@
 // smoke.ts — 验证 AgentSession SDK + GLM 跑通。成功即地基成立。
-// ponytail: createAgentSession 是官方入口，默认读 ~/.pi/agent（auth/models/settings 全继承）。
+// createAgentSession 是官方入口，默认读 ~/.pi/agent（auth/models/settings 全继承）。
 import { createAgentSession } from "@earendil-works/pi-coding-agent";
 
 const { session } = await createAgentSession({ cwd: "/tmp" });
