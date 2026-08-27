@@ -506,6 +506,25 @@ if (import.meta.main) {
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       return Response.json(loadHist(`${id}:${role}`));
     },
+    "GET /conversations": () => {
+      if (!existsSync(HIST_DIR)) return Response.json([]);
+      const out = readdirSync(HIST_DIR).filter((f) => f.endsWith(".json")).map((f) => {
+        const key = f.slice(0, -5).split("__").join(":");
+        const msgs = loadHist(key);
+        const last = msgs[msgs.length - 1];
+        return { id: key.split(":")[0], role: key.split(":")[1], count: msgs.length, updatedAt: last?.at ?? "", preview: (last?.text ?? "").slice(0, 60) };
+      }).filter((x) => x.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return Response.json(out);
+    },
+    "POST /conversations/new": async (req) => {
+      const { id, role } = await req.json();
+      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
+      const key = `${id}:${role}`;
+      writeFileSync(histFile(key), "[]");
+      sessions.get(key)?.dispose(); sessions.delete(key);
+      lastReplyOf.delete(key); lastErrorOf.delete(key);
+      return Response.json({ ok: true });
+    },
     "GET /state": () => new Response(readFileSync(STATE_FILE, "utf8"), { headers: { "content-type": "application/json" } }),
     "GET /events": () => {
       const enc = new TextEncoder();
