@@ -1,7 +1,7 @@
 // kernel.ts — 团队 pi-agent：工单状态机 × 角色门控 × 会话钉 worktree
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
@@ -19,13 +19,14 @@ const UI_ROOT = join(import.meta.dir, "../dist/ui");
 const AGENT_DIR = join(homedir(), ".pi/agent");
 
 // .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
-const envFile = join(WF_ROOT, ".env");
+// 凭据放仓库外一层（~/.pi/workspaces/.env）；仓库根旧位置仍读，兼容已部署机器
+const envFile = [join(WF_ROOT, ".env"), join(WF_ROOT, "..", ".env")].find((x) => existsSync(x)) ?? join(WF_ROOT, "..", ".env");
 if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(/\r?\n/)) {
   const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line);
   if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
 }
 
-const projectConfigFile = (project = "hlk-be-parent") => join(WF_ROOT, "projects", project, "workspace.json");
+const projectConfigFile = (project: string) => join(WF_ROOT, "projects", project, "workspace.json");
 const workspaceConfigFile = (name: string) => {
   const project = join(WF_ROOT, "projects", name, "workspace.json");
   return existsSync(project) ? project : join(WF_ROOT, "agents", name, "workspace.json");
@@ -48,8 +49,15 @@ const NEXT: Record<Stage, Stage[]> = {
 };
 
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
+// ponytail: 文件结构 {title?, msgs}；旧文件是纯数组，读取时兼容
 interface HistMsg { at: string; role: string; who: string; text: string }
+interface HistFile { title?: string; sessionFile?: string; msgs: HistMsg[] }
 const HIST_DIR = join(WF_ROOT, "history");
+const PI_SESSION_DIR = join(HIST_DIR, "sessions");
+const readHistFile = (file: string): HistFile => {
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  return Array.isArray(raw) ? { msgs: raw } : raw; // 旧版纯数组 → 无 title
+};
 
 function histFile(key: string, seq = 1) {
   const [ticket, roleName] = key.split(":");
@@ -64,7 +72,7 @@ function histFile(key: string, seq = 1) {
 // 当前活跃会话序号（每 工单:角色 一条时间线，可开多条）
 const activeSeqOf = new Map<string, number>();
 function maxSeqInDir(key: string): number {
-  if (!existsSync(HIST_DIR)) return 1;
+  if (!existsSync(HIST_DIR)) return 0;
   const [ticket, roleName] = key.split(":");
   const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
   const prefix = `${safe}__${roleName}__`;
@@ -77,15 +85,35 @@ function maxSeqInDir(key: string): number {
   return max;
 }
 const curSeq = (key: string) => activeSeqOf.get(key) ?? Math.max(1, maxSeqInDir(key));
-const loadHist = (key: string): HistMsg[] => {
-  try { return JSON.parse(readFileSync(histFile(key, curSeq(key)), "utf8")); } catch { return []; }
+const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {
+  try { return readHistFile(histFile(key, seq)).msgs; } catch { return []; }
 };
+function writeHist(key: string, seq: number, hf: HistFile) {
+  mkdirSync(HIST_DIR, { recursive: true });
+  writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
+}
 function appendHist(key: string, who: string, text: string) {
   if (!text.trim()) return;
-  const msgs = loadHist(key);
-  msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000) });
-  mkdirSync(HIST_DIR, { recursive: true });
-  writeFileSync(histFile(key, curSeq(key)), JSON.stringify(msgs, null, 2));
+  const seq = curSeq(key);
+  const file = histFile(key, seq);
+  let hf: HistFile = { msgs: [] };
+  try { hf = readHistFile(file); } catch {}
+  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000) });
+  writeHist(key, seq, hf);
+}
+
+// 旧瘦历史一次性迁入 pi SessionManager：丢掉无 user 对应的启动回复，合并同角色连续消息
+export function normalizeHistory(msgs: HistMsg[]): HistMsg[] {
+  const out: HistMsg[] = [];
+  for (const m of msgs.filter((x) => x.text.trim())) {
+    const who = m.who === "user" || m.who === "你" ? "user" : "assistant";
+    if (who === "assistant" && !out.length) continue;
+    const last = out[out.length - 1];
+    if (last?.who === who) last.text += `\n\n${m.text}`;
+    else out.push({ ...m, who });
+  }
+  if (out.at(-1)?.who === "user") out.pop(); // 只迁完整轮次，避免恢复后连续两个 user
+  return out;
 }
 
 
@@ -130,9 +158,20 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
     if (!t.worktree) throw new Error(`工单 ${t.id} 未钉 worktree，写角色拒绝召唤（POST /pin 先钉）`);
     return t.worktree;
   }
-  // $repo = worktree 所在 repo 根；没钉的用 pi-workflows hlk repo 兜底
-  return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? "hlk-be-parent", "repo");
+  // $repo = worktree 所在 repo 根；没钉的用当前项目 repo 兜底
+  return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? currentWorkspace, "repo");
 }
+
+// ---------- 全局并发闸 ----------
+// ponytail: 全局单信号量顶到天；按 provider 拆池/优先级等真撞了再说（env 可调）
+const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
+let agentInFlight = 0;
+const agentWaiters: (() => void)[] = [];
+const withAgentSlot = <T,>(fn: () => Promise<T>): Promise<T> => new Promise((res) => {
+  const run = () => { agentInFlight++; fn().then(res, res).finally(() => { agentInFlight--; agentWaiters.shift()?.(); }); };
+  if (agentInFlight < MAX_CONCURRENT) run(); else agentWaiters.push(run);
+});
+const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
 
 async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
@@ -158,8 +197,7 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
   const desiredThinking = opts?.thinking ?? roleThinking ?? "high";
   if (!levels.includes(desiredThinking)) throw new Error(`模型 ${desiredRef} 不支持思考档位 ${desiredThinking}，可选: ${levels.join("/")}`);
 
-  if (session) {
-    if (session.agent.state.isStreaming) throw new Error(`本轮生成中，等完成后再切模型或思考级别（${ticketId}）`);
+  if (session && !session.agent.state.isStreaming) {
     const m = session.modelRuntime.getModel(mProvider, mId);
     if (!m) throw new Error(`模型 ${desiredRef} 不存在（models-store.json）`);
     if (session.agent.state.model.id !== m.id || session.agent.state.model.provider !== m.provider) await session.setModel(m);
@@ -182,6 +220,25 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     const constrainedBash = role.tools.includes("bash");
     const activeTools = role.tools.map((x) => x === "bash" ? "safe_bash" : x);
     const modelRuntime = await ModelRuntime.create({ authPath: AUTH_FILE, modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
+
+    // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
+    const hFile = histFile(key, curSeq(key));
+    let hf: HistFile = { msgs: [] };
+    try { hf = readHistFile(hFile); } catch {}
+    let sessionManager: SessionManager | undefined;
+    if (hf.sessionFile && existsSync(hf.sessionFile)) {
+      try { sessionManager = SessionManager.open(hf.sessionFile, PI_SESSION_DIR, cwd); } catch {}
+    }
+    if (!sessionManager) {
+      sessionManager = SessionManager.create(cwd, PI_SESSION_DIR);
+      const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      for (const m of normalizeHistory(hf.msgs)) sessionManager.appendMessage((m.who === "user"
+        ? { role: "user", content: m.text, timestamp: Date.parse(m.at) || Date.now() }
+        : { role: "assistant", content: [{ type: "text", text: m.text }], api: "openai-completions", provider: mProvider, model: mId, usage: zero, stopReason: "stop", timestamp: Date.parse(m.at) || Date.now() }) as any);
+      hf.sessionFile = sessionManager.getSessionFile();
+      writeHist(key, curSeq(key), hf);
+    }
+    const hadContext = sessionManager.buildSessionContext().messages.length > 0;
     const { session: s } = await createAgentSession({
       cwd,
       tools: activeTools,
@@ -189,6 +246,7 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       thinkingLevel: desiredThinking as any,
       resourceLoader,
       modelRuntime,
+      sessionManager,
     });
     const desiredModel = s.modelRuntime.getModel(mProvider, mId);
     if (!desiredModel) throw new Error(`模型 ${desiredRef} 不存在（models-store.json）`);
@@ -216,8 +274,9 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       }
       else if (e?.type === "agent_end" || e?.type === "agent_settled") emit({ key, type: "done" });
     });
-    // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）
-    await session.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`);
+    // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
+    // 原生 SessionManager 已恢复上下文时不重复发系统提示
+    if (!hadContext) await withAgentSlot(() => session!.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
   }
   return { reply: lastReplyOf.get(key) ?? "" };
 }
@@ -239,7 +298,9 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
     await runRole(id, cfg.role!); // 复用会话建立逻辑
     return { session: sessions.get(key)! };
   })();
-  await session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`);
+  // 上一次阶段任务可能仍在流（HTTP 断开不中断内核侧 agent）——排队等它跑完再发，不再抛 already processing
+  if (session.agent.state.isStreaming) await session.waitForIdle();
+  await withAgentSlot(() => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }));
   await session.waitForIdle();
   const reply = lastReplyOf.get(key) ?? "";
   const verdict = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
@@ -257,7 +318,12 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
 }
 
 // ---------- advance：唯一状态变更入口（门控+钩子）----------
+// 防重入：工单级互斥——同工单并发 advance（双击/两人同时推）会双跑 execStage，第二次直接 409 语义拒绝
+const busyTickets = new Set<string>();
 export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact }> {
+  if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
+  busyTickets.add(id);
+  try {
   const s = loadState();
   const t = s.tickets[id] ?? upsert(id);
   if (!NEXT[t.stage]?.includes(to)) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
@@ -273,6 +339,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   const st = loadState();
   st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
   return { ...st.tickets[id]!, ...(cfg?.auto ? { artifact: st.tickets[id]!.artifacts?.[to] } : {}) };
+  } finally { busyTickets.delete(id); }
 }
 
 // ---------- 自检（内嵌，跑 kernel 前先过）----------
@@ -458,7 +525,14 @@ function listWorkspaces(): { name: string; kind: "project" | "agent" }[] {
   return out;
 }
 
-let currentWorkspace = "hlk-be-parent";
+// 上次工作区持久化；首次无记录时选第一个项目，而不是写死某个项目名
+const WS_CURRENT_FILE = join(WF_ROOT, "current-workspace");
+function initialWorkspace(): string {
+  const names = listWorkspaces();
+  try { const last = readFileSync(WS_CURRENT_FILE, "utf8").trim(); if (last && names.some((w) => w.name === last)) return last; } catch {}
+  return names.find((w) => w.kind === "project")?.name ?? "default";
+}
+let currentWorkspace = "";
 const workspaceFile = () => workspaceConfigFile(currentWorkspace);
 
 // ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
@@ -490,10 +564,11 @@ async function runTask(name: string): Promise<SchedTask & { skipped?: boolean }>
   if (!task) throw new Error(`未知任务 ${name}`);
   // 定时任务走 ops/explorer 等只读角色，无工单 → 门控跳过（runRole 的门控只拦写角色）
   const fakeTicket = `sched:${name}`;
-  pinWorktree(fakeTicket, join(WF_ROOT, "projects", "hlk-be-parent", "repo"));
+  pinWorktree(fakeTicket, join(WF_ROOT, "projects", currentWorkspace, "repo"));
   await runRole(fakeTicket, task.role);
   const key = `${fakeTicket}:${task.role}`;
   const session = sessions.get(key)!;
+  if (session.agent.state.isStreaming) await session.waitForIdle(); // 复用会话时上轮可能仍在流
   await session.prompt(task.prompt);
   await session.waitForIdle();
   const reply = lastReplyOf.get(key) ?? "";
@@ -528,8 +603,7 @@ if (import.meta.main) {
       const seq = Number(url.searchParams.get("seq") ?? "0") || undefined;
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
-      if (seq) activeSeqOf.set(key, seq);
-      return Response.json(loadHist(key));
+      return Response.json(loadHist(key, seq));
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);
@@ -541,11 +615,12 @@ if (import.meta.main) {
         const base = seqMatch ? stem.slice(0, seqMatch.index) : stem;
         const [id, roleName] = base.split("__");
         if (!roleName) continue;
-        let msgs: HistMsg[] = [];
-        try { msgs = JSON.parse(readFileSync(join(HIST_DIR, f), "utf8")); } catch { continue; }
+        let hf: HistFile;
+        try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
+        const msgs = hf.msgs;
         const last = msgs[msgs.length - 1];
         const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-        out.push({ id, role: roleName, seq, count: msgs.length, updatedAt, preview: last?.text.slice(0, 60) ?? "新对话" });
+        out.push({ id, role: roleName, seq, title: hf.title, count: msgs.length, updatedAt, preview: last?.text.slice(0, 60) ?? "新对话" });
       }
       out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(out);
@@ -556,7 +631,7 @@ if (import.meta.main) {
       const key = `${id}:${role}`;
       const next = maxSeqInDir(key) + 1;
       activeSeqOf.set(key, next);
-      writeFileSync(histFile(key, next), "[]");
+      writeHist(key, next, { msgs: [] });
       sessions.get(key)?.dispose(); sessions.delete(key);
       lastReplyOf.delete(key); lastErrorOf.delete(key);
       return Response.json({ ok: true, seq: next });
@@ -567,12 +642,14 @@ if (import.meta.main) {
       const key = `${id}:${role}`;
       const file = histFile(key, Number(seq));
       if (!existsSync(file)) return Response.json({ error: "会话不存在" }, { status: 404 });
-      unlinkSync(file);
+      const nativeFile = readHistFile(file).sessionFile;
       if (curSeq(key) === Number(seq)) {
         activeSeqOf.delete(key);
         sessions.get(key)?.dispose(); sessions.delete(key);
         lastReplyOf.delete(key); lastErrorOf.delete(key);
       }
+      unlinkSync(file);
+      if (nativeFile && pathResolve(nativeFile).startsWith(`${pathResolve(PI_SESSION_DIR)}/`) && existsSync(nativeFile)) unlinkSync(nativeFile);
       return Response.json({ ok: true });
     },
     "POST /conversations/select": async (req) => {
@@ -585,7 +662,18 @@ if (import.meta.main) {
       lastReplyOf.delete(key); lastErrorOf.delete(key);
       return Response.json({ ok: true, seq });
     },
-    "GET /state": () => new Response(readFileSync(STATE_FILE, "utf8"), { headers: { "content-type": "application/json" } }),
+    "POST /conversations/rename": async (req) => {
+      const { id, role, seq, title } = await req.json();
+      if (!id || !role || !seq || !String(title ?? "").trim()) return Response.json({ error: "id、role、seq、title 必填" }, { status: 400 });
+      const key = `${id}:${role}`;
+      const file = histFile(key, Number(seq));
+      if (!existsSync(file)) return Response.json({ error: "会话不存在" }, { status: 404 });
+      const hf = readHistFile(file);
+      hf.title = String(title).trim().slice(0, 60);
+      writeFileSync(file, JSON.stringify(hf, null, 2));
+      return Response.json({ ok: true, title: hf.title });
+    },
+    "GET /state": () => Response.json({ ...JSON.parse(readFileSync(STATE_FILE, "utf8")), busy: busyList() }),
     "GET /events": () => {
       const enc = new TextEncoder();
       const stream = new ReadableStream({
@@ -603,7 +691,38 @@ if (import.meta.main) {
     "GET /roles": () => Response.json(ROLES),
     "POST /pin": async (req) => {
       const { id, worktree, project } = await req.json();
-      return Response.json(pinWorktree(id, worktree, project));
+      // 不传 worktree 时：项目配置的 path（本机已有目录）→ 项目 repo，逐级兜底——建单只需填工单号
+      const pname = project ?? currentWorkspace;
+      let cfgPath: string | undefined;
+      try { cfgPath = JSON.parse(readFileSync(projectConfigFile(pname), "utf8"))?.path; } catch {}
+      const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
+      if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
+      return Response.json(pinWorktree(id, wt, project));
+    },
+    "GET /projects/scan": (req) => {
+      const root = pathResolve(new URL(req.url).searchParams.get("root") || join(homedir(), "workspace"));
+      if (!existsSync(root)) return Response.json({ error: `目录不存在：${root}` }, { status: 400 });
+      const parent = pathResolve(root, "..");
+      let dirs: { name: string; git: boolean }[] = [];
+      try { for (const d of readdirSync(root, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith(".")) dirs.push({ name: d.name, git: existsSync(join(root, d.name, ".git")) }); } catch {}
+      // ponytail: 截断 300 条；真要浏览巨型目录再说
+      dirs.sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
+      return Response.json({ root, parent, dirs: dirs.slice(0, 300) });
+    },
+    "POST /projects/create": async (req) => {
+      const { name, repo, path } = await req.json();
+      if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
+      if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
+      const dir = join(WF_ROOT, "projects", name);
+      mkdirSync(dir, { recursive: true });
+      if (!path) mkdirSync(join(dir, "repo"), { recursive: true });
+      const cfgFile = join(dir, "workspace.json");
+      if (existsSync(cfgFile)) return Response.json({ error: `项目 ${name} 已存在` }, { status: 409 });
+      writeFileSync(cfgFile, JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo } } : {}) }, null, 2) + "\n");
+      currentWorkspace = name;
+      writeFileSync(WS_CURRENT_FILE, name + "\n");
+      reloadSessions();
+      return Response.json({ ok: true, current: currentWorkspace });
     },
     "POST /advance": async (req) => {
       const { id, to, confirm } = await req.json();
@@ -629,6 +748,15 @@ if (import.meta.main) {
         if (err) return Response.json({ error: err }, { status: 502 });
         return Response.json({ reply: lastReplyOf.get(key) ?? "" });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /stop": async (req) => {
+      const { id, role } = await req.json();
+      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
+      const session = sessions.get(`${id}:${role}`);
+      if (!session) return Response.json({ error: "无活跃会话" }, { status: 404 });
+      if (!session.agent.state.isStreaming) return Response.json({ ok: true, stopped: false });
+      await session.abort(); // pi SDK：中断当前生成并等 idle
+      return Response.json({ ok: true, stopped: true });
     },
     "GET /schedule": () => Response.json(loadSched()),
     "POST /schedule": async (req) => {
@@ -761,6 +889,7 @@ if (import.meta.main) {
       const { name } = await req.json();
       if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
       currentWorkspace = name;
+      writeFileSync(WS_CURRENT_FILE, name + "\n");
       reloadSessions();
       return Response.json({ current: currentWorkspace });
     },
@@ -783,5 +912,6 @@ if (import.meta.main) {
     },
   });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
+  currentWorkspace = initialWorkspace();
   startScheduler();
 }
