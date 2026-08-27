@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -51,19 +51,41 @@ const NEXT: Record<Stage, Stage[]> = {
 interface HistMsg { at: string; role: string; who: string; text: string }
 const HIST_DIR = join(WF_ROOT, "history");
 
-function histFile(key: string) {
+function histFile(key: string, seq = 1) {
   const [ticket, roleName] = key.split(":");
-  return join(HIST_DIR, `${ticket.replace(/[^a-zA-Z0-9_-]/g, "_")}__${roleName}.json`);
+  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
+  // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
+  if (seq === 1) {
+    const legacy = join(HIST_DIR, `${safe}__${roleName}.json`);
+    if (existsSync(legacy)) return legacy;
+  }
+  return join(HIST_DIR, `${safe}__${roleName}__${seq}.json`);
 }
+// 当前活跃会话序号（每 工单:角色 一条时间线，可开多条）
+const activeSeqOf = new Map<string, number>();
+function maxSeqInDir(key: string): number {
+  if (!existsSync(HIST_DIR)) return 1;
+  const [ticket, roleName] = key.split(":");
+  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const prefix = `${safe}__${roleName}__`;
+  let max = 0;
+  for (const f of readdirSync(HIST_DIR)) {
+    if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
+    const seq = Number(f.slice(prefix.length, -5));
+    if (Number.isInteger(seq)) max = Math.max(max, seq);
+  }
+  return max || 1;
+}
+const curSeq = (key: string) => activeSeqOf.get(key) ?? maxSeqInDir(key);
 const loadHist = (key: string): HistMsg[] => {
-  try { return JSON.parse(readFileSync(histFile(key), "utf8")); } catch { return []; }
+  try { return JSON.parse(readFileSync(histFile(key, curSeq(key)), "utf8")); } catch { return []; }
 };
 function appendHist(key: string, who: string, text: string) {
   if (!text.trim()) return;
   const msgs = loadHist(key);
   msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000) });
   mkdirSync(HIST_DIR, { recursive: true });
-  writeFileSync(histFile(key), JSON.stringify(msgs, null, 2));
+  writeFileSync(histFile(key, curSeq(key)), JSON.stringify(msgs, null, 2));
 }
 
 
@@ -503,27 +525,51 @@ if (import.meta.main) {
       const url = new URL(req.url);
       const id = url.searchParams.get("id") ?? "";
       const role = url.searchParams.get("role") ?? "";
+      const seq = Number(url.searchParams.get("seq") ?? "0") || undefined;
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
-      return Response.json(loadHist(`${id}:${role}`));
+      const key = `${id}:${role}`;
+      if (seq) activeSeqOf.set(key, seq);
+      return Response.json(loadHist(key));
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);
-      const out = readdirSync(HIST_DIR).filter((f) => f.endsWith(".json")).map((f) => {
-        const key = f.slice(0, -5).split("__").join(":");
-        const msgs = loadHist(key);
+      const out: any[] = [];
+      for (const f of readdirSync(HIST_DIR).filter((f) => f.endsWith(".json"))) {
+        const stem = f.slice(0, -5);
+        const seqMatch = /__(\d+)$/.exec(stem);
+        const seq = seqMatch ? Number(seqMatch[1]) : 1;
+        const base = seqMatch ? stem.slice(0, seqMatch.index) : stem;
+        const [id, roleName] = base.split("__");
+        if (!roleName) continue;
+        let msgs: HistMsg[] = [];
+        try { msgs = JSON.parse(readFileSync(join(HIST_DIR, f), "utf8")); } catch { continue; }
         const last = msgs[msgs.length - 1];
-        return { id: key.split(":")[0], role: key.split(":")[1], count: msgs.length, updatedAt: last?.at ?? "", preview: (last?.text ?? "").slice(0, 60) };
-      }).filter((x) => x.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
+        out.push({ id, role: roleName, seq, count: msgs.length, updatedAt, preview: last?.text.slice(0, 60) ?? "新对话" });
+      }
+      out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(out);
     },
     "POST /conversations/new": async (req) => {
       const { id, role } = await req.json();
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
-      writeFileSync(histFile(key), "[]");
+      const next = maxSeqInDir(key) + 1;
+      activeSeqOf.set(key, next);
+      writeFileSync(histFile(key, next), "[]");
       sessions.get(key)?.dispose(); sessions.delete(key);
       lastReplyOf.delete(key); lastErrorOf.delete(key);
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, seq: next });
+    },
+    "POST /conversations/select": async (req) => {
+      const { id, role, seq } = await req.json();
+      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
+      const key = `${id}:${role}`;
+      if (!existsSync(histFile(key, seq))) return Response.json({ error: "会话不存在" }, { status: 404 });
+      activeSeqOf.set(key, seq);
+      sessions.get(key)?.dispose(); sessions.delete(key);
+      lastReplyOf.delete(key); lastErrorOf.delete(key);
+      return Response.json({ ok: true, seq });
     },
     "GET /state": () => new Response(readFileSync(STATE_FILE, "utf8"), { headers: { "content-type": "application/json" } }),
     "GET /events": () => {

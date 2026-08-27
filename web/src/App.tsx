@@ -12,7 +12,7 @@ type Mcp = { name: string; path: string; enabled: boolean; env?: string; envRead
 type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; models: { id: string; name: string; reasoning: boolean }[] };
 type ModelGroup = { provider: string; models: { id: string; name: string; reasoning: boolean; levels: string[] }[] };
 type Workspace = { current: string; list: { name: string; kind: "project" | "agent" }[] };
-type Conv = { id: string; role: string; count: number; updatedAt: string; preview: string };
+type Conv = { id: string; role: string; seq: number; count: number; updatedAt: string; preview: string };
 
 const STAGE_NAME: Record<Stage, string> = { picked: "需求分析", confirmed: "已确认", developing: "开发中", done: "审查通过", cased: "已生成 Case", deployed: "已部署" };
 const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
@@ -56,7 +56,7 @@ export default function App() {
         </div>
       </header>
       {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id) => { setSelected(id); setTab("chat"); }} onError={setError}/>}
-      {tab === "chat" && <Chat ticket={ticket} roles={roles} onError={setError}/>}
+      {tab === "chat" && <Chat ticket={ticket} roles={roles} onSelectTicket={setSelected} onError={setError}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={setError}/>}
       {tab === "mcp" && <McpPanel onError={setError}/>}
       {tab === "providers" && <Providers onError={setError}/>}
@@ -85,7 +85,7 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
   </section>;
 }
 
-function Chat({ ticket, roles, onError }: { ticket?: Ticket; roles: Record<string, Role>; onError: (e: string) => void }) {
+function Chat({ ticket, roles, onSelectTicket, onError }: { ticket?: Ticket; roles: Record<string, Role>; onSelectTicket: (id: string) => void; onError: (e: string) => void }) {
   const [role, setRole] = useState("analyst"); const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState("high");
   const [thinkBuf, setThinkBuf] = useState("");
@@ -94,10 +94,12 @@ function Chat({ ticket, roles, onError }: { ticket?: Ticket; roles: Record<strin
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [history, setHistory] = useState<{ who: string; text: string }[]>([]);
   const [convs, setConvs] = useState<Conv[]>([]);
+  const [curSeq, setCurSeq] = useState(0);
   const refreshConvs = () => api<Conv[]>("/conversations").then(setConvs).catch(() => {});
   useEffect(() => { refreshConvs(); }, []);
-  useEffect(() => { setHistory([]); if (ticket?.id) api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setHistory).catch(() => {}); }, [ticket?.id, role]);
-  const newConversation = async () => { if (!ticket) return; try { await api("/conversations/new", { id: ticket.id, role }); setHistory([]); refreshConvs(); } catch (e: any) { onError(e.message); } };
+  useEffect(() => { setHistory([]); setCurSeq(0); if (ticket?.id) api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setHistory).catch(() => {}); }, [ticket?.id, role]);
+  const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h); setCurSeq(c.seq); } catch (e: any) { onError(e.message); } };
+  const newConversation = async () => { if (!ticket) return; try { const r = await api<{ seq: number }>("/conversations/new", { id: ticket.id, role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const [liveTool, setLiveTool] = useState("");
   useEffect(() => {
     const es = new EventSource(base + "/events");
@@ -117,7 +119,7 @@ function Chat({ ticket, roles, onError }: { ticket?: Ticket; roles: Record<strin
   const send = async () => { if (!ticket || !message.trim()) return; const q = message; setMessage(""); setHistory((h) => [...h, { who: "你", text: q }]); setBusy(true); try { const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined }); if (r.queued) { setHistory((h) => [...h, { who: "系统", text: "已排队：上一条完成后自动送达" }]); } else setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]); } catch (e: any) { onError(e.message); } finally { setBusy(false); refreshConvs(); } };
   if (!ticket) return <section className="page blank">请先在工作流看板选择工单</section>;
   const cfg = roles[role];
-  return <section className="page chat-layout"><aside className="conv-panel"><div className="conv-head"><button className="primary" onClick={newConversation} disabled={!ticket}>+ 新对话</button></div><div className="conv-list">{convs.map((c) => <button key={`${c.id}:${c.role}`} className={ticket?.id === c.id && role === c.role ? "conv-item active" : "conv-item"} onClick={() => { /* 选中即切工单+角色：工单切换由父级管，这里只提示 */ }}><strong>{c.id}</strong><em>{c.role} · {c.count} 条</em><small>{c.preview || "…"}</small></button>)}</div></aside><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span>{activeModel && <span>{activeModel}</span>}<small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="live-block">{(thinkBuf || liveTool) && <details open className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && <div className="typing"><i/><i/><i/></div>}</div>}</div><div className="composer"><select aria-label="模型" value={modelRef} onChange={(e) => { setModelRef(e.target.value); const g2 = groups.flatMap((x) => x.models.map((m) => ({ ...m, provider: x.provider }))).find((m) => `${m.provider}/${m.id}` === e.target.value); const lv = g2?.levels ?? ["high"]; setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]); }} className="think-select">{groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((m) => <option key={m.id} value={`${g.provider}/${m.id}`}>{m.name}</option>)}</optgroup>)}</select><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{(curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}</select><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={!message.trim()} onClick={send}>{busy ? "排队 ⇥" : "发送"}</button></div></div>
+  return <section className="page chat-layout"><aside className="conv-panel"><div className="conv-head"><button className="primary" onClick={newConversation} disabled={!ticket}>+ 新对话</button></div><div className="conv-list">{convs.map((c) => <button key={`${c.id}:${c.role}:${c.seq}`} className={ticket?.id === c.id && role === c.role && curSeq === c.seq ? "conv-item active" : "conv-item"} onClick={() => openConv(c)}><strong>{c.id}{c.seq > 1 ? ` #${c.seq}` : ""}</strong><em>{c.role} · {c.count} 条</em><small>{c.preview || "…"}</small></button>)}</div></aside><div className="chat-main"><div className="chat-meta"><code>{ticket.id}</code><span>{STAGE_NAME[ticket.stage]}</span>{activeModel && <span>{activeModel}</span>}<small>{ticket.worktree}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" ? "message mine" : "message"} key={i}><strong>{m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="live-block">{(thinkBuf || liveTool) && <details open className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && <div className="typing"><i/><i/><i/></div>}</div>}</div><div className="composer"><select aria-label="模型" value={modelRef} onChange={(e) => { setModelRef(e.target.value); const g2 = groups.flatMap((x) => x.models.map((m) => ({ ...m, provider: x.provider }))).find((m) => `${m.provider}/${m.id}` === e.target.value); const lv = g2?.levels ?? ["high"]; setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]); }} className="think-select">{groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((m) => <option key={m.id} value={`${g.provider}/${m.id}`}>{m.name}</option>)}</optgroup>)}</select><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{(curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}</select><textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/><button className="primary" disabled={!message.trim()} onClick={send}>{busy ? "排队 ⇥" : "发送"}</button></div></div>
     <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => <code key={t}>{t}</code>)}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }
