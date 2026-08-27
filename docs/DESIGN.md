@@ -35,23 +35,26 @@
 ## 3. 架构
 
 ```
-┌─ WebUI（薄壳，4 页面）─────────────────┐
-│ 看板(工单×阶段) │ 对话 │ 定时任务 │ MCP  │
-└──────────── HTTP + SSE ────────────────┘
-┌─ kernel（Bun + pi SDK，~500 行核心）───┐
-│ 状态机+钩子 │ 角色注册表 │ 会话管理     │
-│ scheduler   │ MCP 透传   │ 通知(企微)   │
-└────────────────────────────────────────┘
-┌─ pi SDK（不动）────────────────────────┐
-│ createAgentSession │ extensions │ tools │
-└────────────────────────────────────────┘
-┌─ pi-workflows（git 仓库，团队规范）────┐
-│ workflow.json │ roles.json │ prompts/  │
-│ skills/ │ extensions/ │ projects/*/    │
-└────────────────────────────────────────┘
+┌─ WebUI（薄壳，6 页面）──────────────────────────────┐
+│ 看板(工单×阶段) │ 对话 │ 定时任务 │ MCP │ 供应商 │ 技能 │
+└──────────────── HTTP + SSE ────────────────────────┘
+┌─ kernel（Bun + pi SDK，~1000 行）───────────────────┐
+│ 状态机+门控钩子 │ 角色注册表 │ 会话管理(多时间线)   │
+│ scheduler   │ MCP 透传   │ 通知(企微)               │
+│ 韧性层：工单锁 │ per-provider 并发池 │ busy 透出    │
+└────────────────────────────────────────────────────┘
+┌─ pi SDK（不动）────────────────────────────────────┐
+│ createAgentSession │ SessionManager │ auto-retry   │
+└────────────────────────────────────────────────────┘
+┌─ pi-workflows（git 仓库 = 纯团队规范，MR 评审）────┐
+│ workflow.json │ roles.json │ prompts/ │ skills/    │
+│ extensions/ │ projects/*/workspace.json            │
+└────────────────────────────────────────────────────┘
+  运行态（gitignore/仓库外）：state.json schedule.json
+  history/ artifacts/ .env(~/.pi/workspaces/.env)
 ```
 
-已验证地基（2026-08-25）：`createAgentSession` + GLM 跑通；状态机自检通过；HTTP 端到端（pin/advance/prompt）+ 真实 LLM 回复 `{"reply":"OK"}`。现有代码 `src/kernel.ts` ~110 行。
+已验证地基（2026-08-25）：`createAgentSession` + GLM 跑通；状态机自检通过；HTTP 端到端（pin/advance/prompt）+ 真实 LLM 回复 `{"reply":"OK"}`。
 
 ## 4. 状态机与工作流绑定
 
@@ -91,6 +94,8 @@ POST /advance {id, to}
 - 只读角色（explorer/ops）不受阶段门控，任何阶段可召唤
 - 裸 API：琐碎任务 `POST /prompt` 直接跑，不上流程
 - Bug 快车道（v2）：缺陷类允许 picked→developing 跳过分析。第一版不做
+
+**防重入（2026-08-27 已实现）**：`busyTickets` 工单级互斥锁——同工单并发 advance（双击/两人同时推）第二次直接拒绝"阶段执行中"，防止 execStage 双跑。锁在 finally 释放，`GET /state` 附 `busy` 列表（锁内 + 流式中的工单），看板按钮置灰 + ⟳ 标记。
 
 ## 5. 角色 = 配置记录
 
@@ -168,21 +173,35 @@ cwd 变量：`$repo` = 工单所属项目 repo，`$worktree` = 工单钉的 work
 - 产物落 `pi-workflows/artifacts/<ticket>/`（gitignore，本机事实）
 - 断点续跑：重启 kernel 读 state.json，`/prompt` 复用内存会话或从产物重建
 
+### 7.1 会话控制层（v2 已实现，详见 [DESIGN-v2.md](DESIGN-v2.md)）
+
+- **双轨分工**：pi 原生 SessionManager 是上下文真源（恢复即续聊）；瘦 JSON（`history/<ticket>__<role>__<seq>.json`）只做列表预览/标题——不是债，是分层
+- **多时间线**：每 `工单:角色` 可开多条会话（seq 递增），UI 可切换/重命名/删除/新开
+- **模型/思考档位**：`POST /prompt` 带 `model: "zai/glm-5.2"` + `thinking`（按模型 levels 过滤，非法 400）；roles.json 的 `model: "glm-5.2:high"` 默认值生效，UI 选择只做会话级覆盖
+- **SSE 事件流**：model/tool/thinking/delta/error/done/retry（pi 引擎 auto-retry 透传，重试不再黑盒）；运行中可 steer 插话排队
+
 ## 8. HTTP API（kernel 全部能力）
 
 | 路由 | 语义 |
 |---|---|
-| GET /state | state.json 全量（看板数据源） |
+| GET /state | state.json 全量 + busy 列表（看板数据源） |
 | POST /pin | {id, worktree} 钉 worktree |
-| POST /advance | {id, to, confirm?} 状态机推进（含门控/钩子） |
-| POST /prompt | {id, message} 或 {id, role, message} 召唤角色对话 |
-| GET /schedule | 定时任务列表+上次结果 |
+| POST /advance | {id, to, confirm?} 状态机推进（含门控/钩子/防重入） |
+| POST /prompt | {id, message, role?, model?, thinking?} 召唤角色对话 |
+| POST /stop | {id, role} 中断当前生成 |
+| GET /conversations | 会话列表（跨工单，预览+标题） |
+| POST /conversations/new·select·rename / DELETE /conversations | 多时间线管理 |
+| GET /models | 按供应商分组 + 每模型 thinking levels |
+| GET /schedule | 定时任务列表+lastRun+history |
 | POST /schedule | {name, cron, role, prompt} 创建 |
-| POST /schedule/:name/run | 手动触发 |
+| POST /schedule/:name/run | 手动触发（防重入，skipped:true） |
 | GET /roles | 角色注册表（UI 徽章数据） |
+| GET /providers · POST /providers | 供应商管理（auth.json/models-store.json 真源，key 永不回传） |
+| GET /skills · POST /skills/toggle | 技能启停（写 workspace.json + 重建会话） |
+| GET /projects/scan · POST /projects/create | 本机目录浏览器/建项目 |
 | POST /mcp/reload | 改 workspace.json 后重载会话 |
 
-SSE（v1.1）：`/events` 推 agent_start/end、review verdict、schedule 完成——v1 轮询够用。
+SSE `/events`（已实现）：model（选中/响应双源）、tool、thinking、delta、error、done、retry（pi auto-retry 透传）。
 
 ## 9. Scheduler
 
@@ -195,14 +214,16 @@ SSE（v1.1）：`/events` 推 agent_start/end、review verdict、schedule 完成
 - launchd plist 退役，kernel 内 cron（Bun 生态现成库，几十行）
 - 与工单流水线共享 runRole() 原语，配置模型不合并（抽象蔓延防线）
 
-## 10. WebUI（4 页面，薄壳）
+## 10. WebUI（6 页面，薄壳）
 
-1. **看板**（首页）：工单卡按 stage 分列；点卡 → 对话页。断点续跑入口（"停在 developing，继续"）
-2. **对话**：会话流 + 工具调用折叠 + 角色徽章（显示白名单/cwd，边界可见）
-3. **定时**：列表/开关/手动触发/历史输出（替代 tail ticket_watch.log）
+1. **看板**（首页）：工单卡按 stage 分列；点卡 → 对话页。busy 工单 ⟳ 标记 + 推进按钮置灰；断点续跑入口（"停在 developing，继续"）
+2. **对话**：左侧会话列表（多时间线切换/重命名/删除/新开）+ 会话流 + 工具调用折叠 + 思考过程流 + 重试提示 + 角色徽章（显示白名单/cwd，边界可见）；模型/思考档位选择（按供应商分组、levels 过滤）；运行中插话 steer 排队
+3. **定时**：新建/编辑/删除/启停/立即运行（防重入）；执行历史（保最近 10 次）
 4. **MCP**：extension 列表/连接测试/启停（读写 workspace.json + /mcp/reload）
+5. **供应商**：新增（3 种 API 格式，/v1/models 自动发现）/密钥/连接测试/模型刷新；读写 pi 的 auth.json、models.json 真源，key 永不回传
+6. **技能**：当前工作区技能列表与启停；共享技能和工作区专属技能合并显示
 
-技术栈：**vite + react + tailwind，单 SPA 不上 Next**（4 页面无需 SSR/路由嵌套；Next 的 284KB 复杂度是 Wa-PiAgent 的选择不是我们的）。Bun 生态一家亲。
+技术栈：**vite + react + tailwind，单 SPA 不上 Next**（6 页面无需 SSR/路由嵌套）。Bun 生态一家亲。构建产物挂 kernel `/ui` 直接 serve，零部署依赖。
 
 跳过：多 tab 并行、插件市场、主题、语音、i18n。
 
@@ -216,7 +237,28 @@ SSE（v1.1）：`/events` 推 agent_start/end、review verdict、schedule 完成
 | 4 | WebUI 4 页面 | 看板可推进工单 | ~600 行 |
 | 5 | MCP 面板 | tencent_docs 启停生效 | ~50 行 |
 
-已落仓库：`~/workspace/team-pi-agent`（bun + @earendil-works/pi-coding-agent + @types/bun；smoke/kernel 自检全绿）。
+**v1 五步全部完成（2026-08-26）**。v2 增量（详见 [DESIGN-v2.md](DESIGN-v2.md)）也已落地：
+
+| v2 增量 | 状态 |
+|---|---|
+| 会话历史落盘 + 多时间线 + 会话列表 | ✅ kernel 重启不丢 |
+| 模型/供应商会话级切换 + thinking 动态档位 | ✅ 非法档位 400 |
+| 技能启停（workspace.json 目录级，作用于新会话） | ✅ 工作区隔离 |
+| SSE 事件流（tool/thinking/delta/retry）+ steer 插话 | ✅ 思考流 308 帧实证 |
+| 供应商页（新增/测试/自动发现模型/key 脱敏） | ✅ |
+| launchd 常驻 plist | ✅ com.team-pi-agent.kernel |
+| 韧性层：工单锁 + per-provider 并发池 + busy 透出 | ✅ 2026-08-27 |
+
+已落仓库：`~/workspace/team-pi-agent`（bun + @earendil-works/pi-coding-agent + @types/bun；22 测试 + selftest 全绿）。
+
+### 11.1 韧性与并发（2026-08-27）
+
+| 机制 | 设计 | 验证 |
+|---|---|---|
+| 工单级防重入 | advance 入口 busyTickets 互斥；同工单并发推第二次拒绝 | 并发双发实测拦截 |
+| per-provider 并发池 | `withAgentSlot(provider, fn)`，每供应商上限 `AGENT_MAX_CONCURRENT`（默认 2），超限排队；zai 满载不挡其他供应商 | 池互不挤占测试 |
+| 429/5xx 重试 | **不自建**——pi SDK settings.retry 默认开（maxRetries=3 指数退避，认 429/rate-limit/5xx）；kernel 只透传 auto_retry 事件到 SSE/UI | isRetryableAssistantError 实测 |
+| busy 透出 | GET /state 附 busy（锁内 + 流式中的工单）；看板 ⟳ + 按钮置灰 | 流式期间实测 busy=['E2E-2'] |
 
 ## 12. 延后组件设计（v2，本文为占位蓝图，实施前需再评审）
 
@@ -249,7 +291,9 @@ SSE（v1.1）：`/events` 推 agent_start/end、review verdict、schedule 完成
 
 ## 13. 风险与开放问题
 
-- pi SDK `createAgentSession` 的 tools 白名单语义需实测 excludeTools 优先级（步骤 2 第一件事）
-- GLM coding plan 并发多角色会话的限流窗口未测——developing+review 同时跑时观察
+- ~~pi SDK `createAgentSession` 的 tools 白名单语义需实测 excludeTools 优先级~~ ✅ 已实测（步骤 2，tools 白名单生效）
+- GLM coding plan 并发多角色会话的限流窗口——**已建 per-provider 并发池（§11.1）默认 2 并发**，真撞 429 调 AGENT_MAX_CONCURRENT 即可；engine auto-retry 兜底
 - 产物文件 schema 无版本号——第一版直接 md，痛了再加 version 字段
-- WebUI 鉴权：本机 localhost 起步，团队部署时加 token（不建用户系统）→ 已详设于 12.3
+- ~~WebUI 鉴权：本机 localhost 起步，团队部署时加 token~~ → 已详设于 12.3
+- schedule/history/state 运行态已出 git（2026-08-27），仓库=纯规范，换机部署仓库即规范
+- 多人共用一个 key = 一个限流池——团队 2+ 人真用起来时按 12.3 分 token 或接受共享池
