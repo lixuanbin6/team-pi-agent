@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -74,9 +74,9 @@ function maxSeqInDir(key: string): number {
     const seq = Number(f.slice(prefix.length, -5));
     if (Number.isInteger(seq)) max = Math.max(max, seq);
   }
-  return max || 1;
+  return max;
 }
-const curSeq = (key: string) => activeSeqOf.get(key) ?? maxSeqInDir(key);
+const curSeq = (key: string) => activeSeqOf.get(key) ?? Math.max(1, maxSeqInDir(key));
 const loadHist = (key: string): HistMsg[] => {
   try { return JSON.parse(readFileSync(histFile(key, curSeq(key)), "utf8")); } catch { return []; }
 };
@@ -560,6 +560,20 @@ if (import.meta.main) {
       sessions.get(key)?.dispose(); sessions.delete(key);
       lastReplyOf.delete(key); lastErrorOf.delete(key);
       return Response.json({ ok: true, seq: next });
+    },
+    "DELETE /conversations": async (req) => {
+      const { id, role, seq } = await req.json();
+      if (!id || !role || !seq) return Response.json({ error: "id、role、seq 必填" }, { status: 400 });
+      const key = `${id}:${role}`;
+      const file = histFile(key, Number(seq));
+      if (!existsSync(file)) return Response.json({ error: "会话不存在" }, { status: 404 });
+      unlinkSync(file);
+      if (curSeq(key) === Number(seq)) {
+        activeSeqOf.delete(key);
+        sessions.get(key)?.dispose(); sessions.delete(key);
+        lastReplyOf.delete(key); lastErrorOf.delete(key);
+      }
+      return Response.json({ ok: true });
     },
     "POST /conversations/select": async (req) => {
       const { id, role, seq } = await req.json();
