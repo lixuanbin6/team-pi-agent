@@ -1014,11 +1014,16 @@ if (import.meta.main) {
         const session = sessions.get(key)!;
         // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
         const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
-        if (!session.agent.state.isStreaming && priorArts.length && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`)) {
+        if (!session.agent.state.isStreaming && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`)) {
           sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
+          // 工单身份必带（agent 由此知道去云效看哪个需求）；有产物再附产物全文
+          const ident = `当前工单：${id}。本会话历史中出现的其他工单号与本任务无关，一切以 ${id} 为准（云效 workItemId 用 yunxiao_call/search_workitems 按编号查询）。`;
           const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 3000)}`).join("\n\n");
-          appendHist(key, "system", `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")}（作为本会话上下文）`);
-          await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n收到即可，等待用户指令。`));
+          const body = priorArts.length
+            ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${ident}\n\n收到即可，等待用户指令。`
+            : `${ident} 这是新工单，暂无前序产物——用户指令会指向具体任务，涉及需求内容时先查云效。\n\n收到即可，等待用户指令。`;
+          appendHist(key, "system", priorArts.length ? `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")} + 工单身份（作为本会话上下文）` : `📎 已注入工单身份：${id}（作为本会话上下文）`);
+          await withAgentSlot(session.agent.state.model.provider, () => session.prompt(body));
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
         if (session.agent.state.isStreaming) {
