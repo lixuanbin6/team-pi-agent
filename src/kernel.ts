@@ -379,7 +379,17 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
   await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }));
   await session.waitForIdle();
   const reply = lastReplyOf.get(key) ?? "";
-  const verdict = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
+  const verdict0 = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
+  // v4 §2 机器闸：reviewer 声称 PASS 但测试证据缺失/失败 → 强制 FAIL（生产与验收分离，不信口供信证据）
+  let verdict = verdict0;
+  if (stage === "done" && verdict0 === "PASS") {
+    const testsOk = /Tests run: \d+[^\n]*Failures: 0, Errors: 0/.test(reply);
+    const compiled = /BUILD SUCCESS/.test(reply);
+    if (!testsOk || !compiled) {
+      verdict = "FAIL";
+      lastReplyOf.set(key, reply + "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少有效测试/编译证据（需含 BUILD SUCCESS 与 Tests run: N, Failures: 0, Errors: 0）——自动判 FAIL，请补全验证证据。");
+    }
+  }
 
   mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
   const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
