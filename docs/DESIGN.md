@@ -2,6 +2,7 @@
 
 > 团队智能体平台：工单状态机驱动的 pi-agent 编排层 + WebUI。
 > 事实源三件套：pi SDK（引擎）、pi-workflows 仓库（规范，MR 评审）、本 kernel（编排）。
+> 系列文档：[DESIGN-v2.md](DESIGN-v2.md)（会话控制层）· [DESIGN-v3.md](DESIGN-v3.md)（迭代中心化/云效统一视图）· [DESIGN-v4.md](DESIGN-v4.md)（Harness 补强）
 
 ## 1. 问题与定位
 

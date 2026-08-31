@@ -1,3 +1,32 @@
 
 /* 添加供应商：完整 API + 初始模型流程 */
 .provider-form-shell{max-width:720px;margin:0 0 24px;background:#121315;border:1px solid var(--border);border-radius:12px;overflow:hidden}.provider-form-head{display:flex;justify-content:space-between;gap:18px;padding:22px 24px 18px;border-bottom:1px solid rgba(255,255,255,.06)}.provider-form-head h2{font-size:18px;margin:0 0 5px;font-weight:600;letter-spacing:-.25px}.provider-form-head p{font-size:12px;color:var(--muted);margin:0}.provider-form-head>button{width:32px;height:32px;padding:0;font-size:18px}.provider-form-body{display:grid;gap:15px;padding:20px 24px 24px}.provider-form-body>label{display:grid;gap:7px}.provider-form-body>label>span,.model-builder-head strong{font-size:12px;color:#d0d6e0;font-weight:500}.provider-form-body input,.provider-form-body select{width:100%}.model-builder{border:1px dashed rgba(255,255,255,.14);border-radius:10px;padding:14px;background:rgba(255,255,255,.012)}.model-builder-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.model-builder-head>div{display:flex;align-items:center;gap:8px}.model-builder-head small{font-size:11px;color:var(--faint)}.model-builder-head button{font-size:11px}.model-input{display:grid;grid-template-columns:1fr auto;gap:7px}.model-list{display:grid;gap:6px;margin-top:10px;max-height:230px;overflow:auto}.model-list>p{margin:9px 2px;color:var(--faint);font-size:11px}.model-row{display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06);border-radius:6px;padding:7px 9px}.model-row code{font-size:11px;color:#d0d6e0}.model-row button{width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--faint)}.provider-form-foot{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 24px;border-top:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.012)}.provider-form-foot>p{display:flex;align-items:center;gap:7px;margin:0;color:var(--muted);font-size:11px}.provider-form-foot>p>span{display:grid;place-items:center;width:18px;height:18px;border:1px solid var(--border);border-radius:50%;font-family:'IBM Plex Mono';color:var(--faint)}.provider-form-foot>div{display:flex;gap:7px}.provider-head>div{display:flex;gap:6px;align-items:center}.provider-actions button{flex:1}@media(max-width:680px){.provider-form-head,.provider-form-body,.provider-form-foot{padding-left:14px;padding-right:14px}.provider-form-foot{align-items:flex-start;flex-direction:column}.provider-form-foot>div{width:100%}.provider-form-foot button{flex:1}.model-input{grid-template-columns:1fr}}
+
+/* 模型行内 ctx 输入 + 卡片 chip ctx 徽标 */
+.ctx-input{width:120px;padding:4px 8px;font-size:11px}
+.chips code.ctx-chip{cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.chips code.ctx-chip em{font-style:normal;font-size:9px;color:var(--info,#6ba3d6);background:rgba(107,163,214,.12);border-radius:3px;padding:0 3px}
+.chips code.ctx-chip:hover{border-color:#2f6fdb;color:#fff}
+
+/* 默认模型标记与★按钮 */
+.provider-head .pill.ok { margin-left: 6px; }
+.ctx-chip.is-default { border-color: rgba(102,187,106,.5); }
+.ctx-chip.is-default i { font-style: normal; color: #66bb6a; font-size: 9px; margin-left: 2px; }
+.chip-star { border: 0; background: transparent; color: var(--faint, #888); font-size: 10px; padding: 0 2px; cursor: pointer; }
+.chip-star:hover { color: #ffb74d; }
+
+/* Hermes Studio 同款供应商卡片：信息行/默认下拉/链接区/默认高亮 */
+.provider-card.is-default { border-color: #d99d35; }
+.pill.default-pill { background: rgba(232,167,53,.15); color: #e8a735; }
+.prov-rows { display: grid; gap: 8px; margin: 10px 0; }
+.prov-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.prov-row > span:first-child { font-size: 11px; color: var(--muted, #a0a0a0); flex-shrink: 0; }
+.prov-row code { font-size: 11px; text-align: right; word-break: break-all; }
+.prov-count { font-size: 11px; color: var(--muted, #a0a0a0); }
+.default-model-select { flex: 1; max-width: 200px; padding: 5px 8px; font-size: 12px; border-radius: 6px; margin-left: auto; }
+.provider-links { border-top: 1px solid var(--border-light, #2e2e2e); padding-top: 8px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 2px; align-items: center; }
+.plink { border: 0; background: transparent; color: var(--muted, #a0a0a0); font-size: 11px; padding: 3px 6px; cursor: pointer; }
+.plink:hover { color: #e0e0e0; }
+.plink.disabled { cursor: default; color: var(--faint, #777); }
+.chips code.is-default { border-color: rgba(232,167,53,.5); color: #e8a735; }
+.chips code .default-tag { font-style: normal; font-size: 9px; color: #e8a735; margin-left: 3px; }

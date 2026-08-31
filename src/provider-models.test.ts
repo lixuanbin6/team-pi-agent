@@ -27,3 +27,13 @@ test("respects selected provider API format", () => {
   expect(toStoredModels("claude-proxy", "https://api.example.com", ["claude-sonnet-4"], "anthropic-messages")[0].api).toBe("anthropic-messages");
   expect(toStoredModels("responses-proxy", "https://api.example.com/v1", ["gpt-5.6"], "openai-responses")[0].api).toBe("openai-responses");
 });
+
+test("normalizeContext fills safe defaults; toStoredModels carries context overrides", async () => {
+  const { normalizeContext, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } = await import("./provider-models");
+  expect(normalizeContext({})).toEqual({ contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS });
+  expect(normalizeContext({ contextWindow: 0, maxTokens: -5 })).toEqual({ contextWindow: DEFAULT_CONTEXT_WINDOW, maxTokens: DEFAULT_MAX_TOKENS });
+  expect(normalizeContext({ contextWindow: 200000, maxTokens: 32768 })).toEqual({ contextWindow: 200000, maxTokens: 32768 });
+  const { toStoredModels } = await import("./provider-models");
+  const m = toStoredModels("gpt", "https://x/v1", ["gpt-5"], "openai-completions", { "gpt-5": { contextWindow: 400000 } })[0] as any;
+  expect(m.contextWindow).toBe(400000);
+});

@@ -1,6 +1,6 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; artifacts?: Record<string, unknown> };
+export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; sprint?: string; artifacts?: Record<string, unknown> };
 
 export function groupTickets(tickets: Record<string, Ticket>): Record<Stage, Ticket[]> {
   const out = {} as Record<Stage, Ticket[]>;
@@ -9,6 +9,9 @@ export function groupTickets(tickets: Record<string, Ticket>): Record<Stage, Tic
   STAGES.forEach((s) => out[s].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
   return out;
 }
+
+export const sprintsOf = (tickets: Record<string, Ticket>): string[] =>
+  [...new Set(Object.values(tickets).map((t) => t.sprint ?? ""))].sort();
 
 const ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolean }>> = {
   picked: { to: "confirmed", label: "确认需求", confirm: true },

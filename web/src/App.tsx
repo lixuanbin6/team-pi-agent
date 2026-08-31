@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base } from "./api";
-import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "./model";
+import { groupTickets, sprintsOf, stageAction, STAGES, type Stage, type Ticket } from "./model";
 import "./style.css";
 import "./provider-form.css";
 
@@ -13,10 +13,45 @@ type State = { tickets: Record<string, Ticket>; busy?: string[] };
 type Role = { displayName: string; tools: string[]; cwd: string; readOnly: boolean; model: string };
 type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean } };
 type Mcp = { name: string; path: string; enabled: boolean; env?: string; envReady: boolean };
-type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; models: { id: string; name: string; reasoning: boolean }[] };
-type ModelGroup = { provider: string; models: { id: string; name: string; reasoning: boolean; levels: string[] }[] };
+type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; models: { id: string; name: string; reasoning: boolean; contextWindow?: number; maxTokens?: number }[] };
+type ModelGroup = { provider: string; models: { id: string; name: string; reasoning: boolean; levels: string[]; contextWindow?: number; maxTokens?: number }[] };
 type Workspace = { current: string; list: { name: string; kind: "project" | "agent" }[] };
 type Conv = { id: string; role: string; seq: number; title?: string; count: number; updatedAt: string; preview: string };
+
+// 深色确认弹层（替代浏览器原生 confirm——白底蓝钮和整站风格不在一个次元）
+function uiConfirm(message: string, opts?: { danger?: boolean }): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.innerHTML = `<div class="modal confirm-modal"><div class="confirm-msg">${message}</div>
+      <div class="confirm-btns"><button class="confirm-cancel">取消</button><button class="confirm-ok ${opts?.danger ? "danger" : ""}">${opts?.danger ? "移除" : "确定"}</button></div></div>`;
+    const done = (v: boolean) => { overlay.remove(); resolve(v); };
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
+    overlay.querySelector(".confirm-cancel")!.addEventListener("click", () => done(false));
+    overlay.querySelector(".confirm-ok")!.addEventListener("click", () => done(true));
+    document.body.appendChild(overlay);
+    (overlay.querySelector(".confirm-ok") as HTMLButtonElement).focus();
+  });
+}
+
+// 深色输入弹层（替代浏览器原生 prompt）
+function uiPrompt(message: string, defaultValue = ""): Promise<string | null> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.innerHTML = `<div class="modal confirm-modal"><div class="confirm-msg">${message}</div>
+      <input class="confirm-input" value="${defaultValue.replace(/"/g, "&quot;")}"/>
+      <div class="confirm-btns"><button class="confirm-cancel">取消</button><button class="confirm-ok">确定</button></div></div>`;
+    const done = (v: string | null) => { overlay.remove(); resolve(v); };
+    const input = overlay.querySelector(".confirm-input") as HTMLInputElement;
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) done(null); });
+    overlay.querySelector(".confirm-cancel")!.addEventListener("click", () => done(null));
+    overlay.querySelector(".confirm-ok")!.addEventListener("click", () => done(input.value));
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(input.value); if (e.key === "Escape") done(null); });
+    document.body.appendChild(overlay);
+    input.focus(); input.select();
+  });
+}
 
 // 本机目录选择弹层：像 Hermes 的 folder picker——面包屑 + 目录列表，不靠手敲路径
 function openProjModal(onError: (e: string) => void, refresh: (reset?: boolean) => Promise<unknown>) {
@@ -60,8 +95,21 @@ const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
   { id: "skills", icon: "✦", label: "技能", desc: "pi-workflows 团队技能库" },
 ];
 
+// tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
+const TAB_IDS = NAV.map((n) => n.id);
+const tabFromHash = (): Tab => {
+  const h = location.hash.replace(/^#\/?/, "") as Tab;
+  return TAB_IDS.includes(h) ? h : "board";
+};
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>("board");
+  const [tab, setTabState] = useState<Tab>(tabFromHash);
+  const setTab = (t: Tab) => { if (t !== tabFromHash()) location.hash = `/${t}`; setTabState(t); };
+  useEffect(() => {
+    const onHash = () => setTabState(tabFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [state, setState] = useState<State>({ tickets: {} });
   const [roles, setRoles] = useState<Record<string, Role>>({});
   const [ws, setWs] = useState<Workspace>({ current: "", list: [] });
@@ -103,8 +151,10 @@ export default function App() {
 }
 
 function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string) => void; onError: (e: string) => void }) {
-  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project)), [state, project]);
+  const [sprintFilter, setSprintFilter] = useState("");
+  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
   const groups = useMemo(() => groupTickets(visible), [visible]);
+  const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
   const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
   const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project }); setId(""); setWorktree(""); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
   // 新建工单：项目下拉 + worktree 目录浏览器（复用新建项目的 modal，选中即回填路径，不手敲）
@@ -130,18 +180,47 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
   };
   const picker = () => wtModal(setWorktree);
   const pickerFor = (t: Ticket) => wtModal((p) => api("/pin", { id: t.id, worktree: p, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)));
-  const advance = async (t: Ticket) => { const a = stageAction(t.stage); if (!a) return; try { await api("/advance", { id: t.id, to: a.to, confirm: a.confirm }); await onRefresh(); } catch (e: any) { onError(e.message); } };
+  const advance = async (t: Ticket) => {
+    const a = stageAction(t.stage); if (!a) return;
+    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
+    if (a.confirm && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？`))) return;
+    try { await api("/advance", { id: t.id, to: a.to, confirm: a.confirm }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  // busy 轮询：阶段执行（reviewer 编译等）持续数分钟，按钮灰 + ⟳ 是唯一"还活着"信号
+  useEffect(() => { const iv = setInterval(() => { api<State>("/state").then((s) => setStateHack({ busy: s.busy ?? [] })).catch(() => {}); }, 5000); return () => clearInterval(iv); }, []);
+  const [stateHack, setStateHack] = useState<{ busy: string[] }>({ busy: [] });
+  const busy = stateHack.busy;
+  const [artifacts, setArtifacts] = useState<{ stage: string; verdict?: string; at: string; ref: string; reply?: string }[] | null>(null);
+  const showArtifacts = (t: Ticket) => api<Record<string, { at: string; verdict?: string; ref: string; reply?: string }>>(`/artifacts?id=${encodeURIComponent(t.id)}`)
+    .then((d) => setArtifacts(Object.entries(d).map(([stage, v]) => ({ stage, ...v }))))
+    .catch((e: any) => onError(e.message));
+  const removeTicket = async (t: Ticket) => {
+    if (!(await uiConfirm(`移除工单 ${t.id}？历史与产物保留在磁盘。`, { danger: true }))) return;
+    try { await fetch(base + "/tickets", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: t.id }) }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "移除失败"); }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  const setSprint = async (t: Ticket) => {
+    const v = await uiPrompt(`归入迭代（现有：${sprints.filter(Boolean).join("、") || "无"}；留空 = 未分组）`, t.sprint ?? "");
+    if (v === null) return;
+    try { await api("/meta", { id: t.id, sprint: v.trim() }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
   return <section className="page board-page">
-    <div className="create-bar"><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}>⌗</button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button></div>
+    <div className="create-bar"><select aria-label="迭代筛选" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} className="think-select"><option value="">全部迭代</option>{sprints.map((s) => <option key={s} value={s}>{s || "未分组"}</option>)}</select><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}>⌗</button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button></div>
     <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
-      {groups[stage].map((t) => { const action = stageAction(t.stage); const busy = state.busy?.includes(t.id); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); const w = prompt("设置工作区（worktree 路径）", t.worktree ?? ""); if (w !== null && w.trim()) api("/pin", { id: t.id, worktree: w.trim(), project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)); }}>
-        <div className="ticket-top"><code>{t.id}</code><span>{busy ? "⟳ 执行中" : t.project ?? "hlk"}</span></div>
-        <p>{t.worktree?.split("/").pop() ?? "未钉 worktree"}</p><small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
-        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={busy} title={busy ? "阶段执行中" : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{action.label}{action.confirm ? " ⏎" : ""}</button>}<button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button></div>
+      {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={async (e) => { e.preventDefault(); const w = await uiPrompt("设置工作区（worktree 路径）", t.worktree ?? ""); if (w?.trim()) api("/pin", { id: t.id, worktree: w.trim(), project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)); }}>
+        <div className="ticket-top"><code>{t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `🏃 ${t.sprint}` : t.project ?? "hlk"}</span></div>
+        <p>{t.worktree?.split("/").pop() ?? "未钉 worktree"}</p>
+        <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
+        {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"} {STAGE_NAME[st as Stage] ?? st}</button>)}</div>}
+        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}<button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button><button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
       </article>; })}
       {!groups[stage].length && <div className="empty">暂无工单</div>}
     </div>)}</div>
+    {artifacts && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setArtifacts(null); }}>
+      <div className="modal artifacts-modal"><div className="modal-head"><strong>阶段产物</strong><button className="modal-x" onClick={() => setArtifacts(null)}>×</button></div>
+        {artifacts.map((a) => <details key={a.stage} open><summary>{a.verdict ? <span className={`verdict-badge ${a.verdict === "PASS" ? "pass" : "fail"}`}>{a.verdict}</span> : "📄"} {STAGE_NAME[a.stage as Stage] ?? a.stage} <em>{new Date(a.at).toLocaleString()}</em></summary><pre>{a.reply || "（全文见 " + a.ref + "）"}</pre></details>)}
+      </div>
+    </div>}
   </section>;
 }
 
@@ -162,12 +241,28 @@ function Chat({ ticket, roles, onSelectTicket, onRefresh, onError }: { ticket?: 
   useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}` : ""; }, [ticket?.id, role]);
   useEffect(() => { setHistory([]); setCurSeq(0); if (ticket?.id) api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setHistory).catch(() => {}); }, [ticket?.id, role]);
   const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h); setCurSeq(c.seq); } catch (e: any) { onError(e.message); } };
-  const deleteConv = async (c: Conv) => { if (!confirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？`)) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { setHistory([]); setCurSeq(0); } await refreshConvs(); } catch (e: any) { onError(e.message); } };
+  const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { setHistory([]); setCurSeq(0); } await refreshConvs(); } catch (e: any) { onError(e.message); } };
   const newConversation = async () => { if (!ticket) return; try { const r = await api<{ seq: number }>("/conversations/new", { id: ticket.id, role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); } catch (e: any) { onError(e.message); } };
-  const renameConversation = async (c: Conv) => { const title = prompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
+  const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const stop = async () => { if (!ticket) return; try { await api("/stop", { id: ticket.id, role }); setBusy(false); } catch (e: any) { onError(e.message); } };
   const shownConvs = convs.filter((c) => `${c.title ?? ""} ${c.id} ${c.role} ${c.preview}`.toLowerCase().includes(query.trim().toLowerCase()));
   const [liveTool, setLiveTool] = useState("");
+  const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
+  useEffect(() => {
+    if (!ticket || !busy) { setQueue([]); return; }
+    const pull = () => api<{ id: string; text: string }[]>(`/queue?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setQueue).catch(() => {});
+    pull();
+    const iv = setInterval(pull, 3000);
+    return () => clearInterval(iv);
+  }, [ticket?.id, role, busy]);
+  const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
+  useEffect(() => {
+    if (!ticket) return;
+    const pull = () => api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setCtxUsage).catch(() => {});
+    pull();
+    const iv = setInterval(pull, 4000);
+    return () => clearInterval(iv);
+  }, [ticket?.id, role]);
   useEffect(() => {
     const es = new EventSource(base + "/events");
     es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key && d.key !== activeKey.current) return; if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") setThinkBuf((b) => (b + d.text).slice(-600)); if (d.type === "delta") setThinkBuf(""); if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); } } catch {} };
@@ -176,11 +271,18 @@ function Chat({ ticket, roles, onSelectTicket, onRefresh, onError }: { ticket?: 
   useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
   useEffect(() => {
     if (!groups.length) return;
-    const [wantedId, wantedLevel = "high"] = (roles[role]?.model ?? "glm-5.2:high").split(":");
-    const hit = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => m.id === wantedId) ?? { ...groups[0].models[0], provider: groups[0].provider };
-    const ref = `${hit.provider}/${hit.id}`;
-    setModelRef(ref);
-    setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
+    // 角色模型优先；无角色默认（历史会话）时用全局默认模型（settings.json 真源）
+    api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
+      const roleSpec = roles[role]?.model;
+      const [wantedId, wantedLevel = "high"] = roleSpec ? roleSpec.split(":") : [s.defaultModel || "glm-5.2", s.defaultThinkingLevel || "high"];
+      const provHint = roleSpec ? undefined : s.defaultProvider;
+      const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
+      const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint))
+        ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`)
+        ?? { ...all[0], provider: groups[0].provider };
+      setModelRef(`${hit.provider}/${hit.id}`);
+      setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
+    }).catch(() => {});
   }, [groups, role, roles]);
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
   const send = async () => {
@@ -196,8 +298,39 @@ function Chat({ ticket, roles, onSelectTicket, onRefresh, onError }: { ticket?: 
     finally { if (!queued) setBusy(false); refreshConvs(); }
   };
   const cfg = roles[role];
-  const renameWorktree = async () => { if (!ticket) return; const w = prompt("设置工作区（worktree 路径）", ticket.worktree ?? ""); if (w === null || !w.trim()) return; try { await api("/pin", { id: ticket.id, worktree: w.trim(), project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); } };
-  return <section className="page chat-layout"><aside className="conv-panel"><div className="conv-head"><button className="primary" onClick={newConversation} disabled={!ticket}>+ 新对话</button><input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…"/></div><div className="conv-list">{shownConvs.map((c) => <div className="conv-row" key={`${c.id}:${c.role}:${c.seq}`}><button className={ticket?.id === c.id && role === c.role && curSeq === c.seq ? "conv-item active" : "conv-item"} onClick={() => openConv(c)} onDoubleClick={(e) => { e.stopPropagation(); renameConversation(c); }} title="双击重命名"><strong>{c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}</strong><em>{c.role} · {c.count} 条</em><small>{c.preview || "…"}</small></button><button className="conv-delete" aria-label={`删除 ${c.id} #${c.seq}`} onClick={() => deleteConv(c)}>×</button></div>)}</div></aside><div className="chat-main"><div className="chat-meta"><code>{ticket?.id ?? "未选择工单"}</code><span>{ticket ? STAGE_NAME[ticket.stage] : "历史会话"}</span>{activeModel && <span>{activeModel}</span>}<small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" || m.who === "user" ? "message mine" : "message"} key={i}><strong>{m.who === "user" ? "你" : m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="live-block">{(thinkBuf || liveTool) && <details open className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && <div className="typing"><i/><i/><i/></div>}</div>}</div><div className="composer"><select aria-label="模型" value={modelRef} onChange={(e) => { setModelRef(e.target.value); const g2 = groups.flatMap((x) => x.models.map((m) => ({ ...m, provider: x.provider }))).find((m) => `${m.provider}/${m.id}` === e.target.value); const lv = g2?.levels ?? ["high"]; setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]); }} className="think-select">{groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((m) => <option key={m.id} value={`${g.provider}/${m.id}`}>{m.name}</option>)}</optgroup>)}</select><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{(curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}</select><textarea disabled={!ticket} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息，Enter 发送…"/>{busy && <button className="stop-btn" onClick={stop}>停止</button>}<button className="primary" disabled={!ticket || !message.trim()} onClick={send}>{busy ? "插话 ⇥" : "发送"}</button></div></div>
+  const renameWorktree = async () => { if (!ticket) return; const w = await uiPrompt("设置工作区（worktree 路径）", ticket.worktree ?? ""); if (w === null || !w.trim()) return; try { await api("/pin", { id: ticket.id, worktree: w.trim(), project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); } };
+  return <section className="page chat-layout"><aside className="conv-panel"><div className="conv-head"><button className="primary" onClick={newConversation} disabled={!ticket}>+ 新对话</button><input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…"/></div><div className="conv-list">{shownConvs.map((c) => <div className="conv-row" key={`${c.id}:${c.role}:${c.seq}`}><button className={ticket?.id === c.id && role === c.role && curSeq === c.seq ? "conv-item active" : "conv-item"} onClick={() => openConv(c)} onDoubleClick={(e) => { e.stopPropagation(); renameConversation(c); }} title="双击重命名"><strong>{c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}</strong><em>{c.role} · {c.count} 条</em><small>{c.preview || "…"}</small></button><button className="conv-delete" aria-label={`删除 ${c.id} #${c.seq}`} onClick={() => deleteConv(c)}>×</button></div>)}</div></aside><div className="chat-main"><div className="chat-meta"><code>{ticket?.id ?? "未选择工单"}</code><span>{ticket ? STAGE_NAME[ticket.stage] : "历史会话"}</span>{activeModel && <span role="button" title="点击修改当前模型的上下文长度（写入供应商配置）" style={{cursor:"pointer"}} onClick={async () => { if (!curModel) return; const prov = activeModel.split("/")[0]; const v = await uiPrompt(`修改 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? "")); if (v === null) return; try { const pv = await api<Provider[]>("/providers"); const p = pv.find((x) => x.name === prov); if (!p) throw new Error(`内置供应商 ${prov} 的上下文由 pi 注册表定义，请在供应商页自定义`); await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) }); } catch (e: any) { onError(e.message); } }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow/1000)}k ctx` : ""}</span>}<small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small></div><div className="messages">{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{history.map((m, i) => <div className={m.who === "你" || m.who === "user" ? "message mine" : "message"} key={i}><strong>{m.who === "user" ? "你" : m.who}</strong><pre>{m.text}</pre></div>)}{busy && <div className="live-block">{(thinkBuf || liveTool) && <details open className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && <div className="typing"><i/><i/><i/></div>}</div>}</div>{queue.length > 0 && <div className="queue-card">
+  <div className="queue-head"><span>⏳ 消息队列</span><em>{queue.length}</em></div>
+  {queue.map((qm, i) => <div className="queue-row" key={qm.id}>
+    <i>{i + 1}</i>
+    <span>{qm.text.slice(0, 40)}</span>
+    <div className="queue-ops">
+      <button title="移到最前" disabled={i === 0} onClick={() => api("/queue/move", { id: ticket!.id, role, msgId: qm.id }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch(() => {})}>↑</button>
+      <button title="移除" onClick={() => fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket!.id, role, msgId: qm.id }) }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch(() => {})}>×</button>
+    </div>
+  </div>)}
+</div>}
+<div className="composer"><div className="composer-card"><div className="input-top-bar">{(() => {
+              const cw = ctxUsage?.contextWindow || curModel?.contextWindow || 0;
+              const used = ctxUsage?.tokens ?? 0;
+              const edit = async () => {
+                if (!curModel) return;
+                const prov0 = activeModel?.split("/")[0] || curModel.provider;
+                if (!prov0) return;
+                const v = await uiPrompt(`编辑 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? ""));
+                if (v === null) return;
+                try {
+                  const pv = await api<Provider[]>("/providers");
+                  const pr = pv.find((x) => x.name === prov0);
+                  if (!pr) throw new Error("内置供应商由 pi 注册表定义");
+                  await api("/providers", { name: prov0, baseUrl: pr.baseUrl, api: pr.api, models: pr.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
+                } catch (e: any) { onError(e.message); }
+              };
+              if (!cw) return <span className="ctx-usage" title="发送首条消息后显示用量；点击预设模型上下文长度" style={{ cursor: "pointer" }} onClick={edit}>ctx 待统计</span>;
+              const pct = Math.min(100, (used / cw) * 100);
+              const tier = pct > 80 ? " danger" : pct > 60 ? " warn" : "";
+              return <span className={`ctx-usage${tier}`} title="点击编辑上下文长度" style={{ cursor: "pointer" }} onClick={edit}>{(used/1000).toFixed(1)}k / {Math.round(cw/1000)}k · 剩余 {((cw-used)/1000).toFixed(1)}k</span>;
+            })()}<span className="context-bar"><i className={(() => { const pct = ctxUsage?.percent ?? 0; return pct > 80 ? "danger" : pct > 60 ? "warn" : ""; })()} style={{ width: `${Math.min(100, ctxUsage?.percent ?? 0)}%` }}/></span></div><textarea disabled={!ticket} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows={1}/><div className="composer-tools"><select aria-label="模型" value={modelRef} onChange={(e) => { setModelRef(e.target.value); const g2 = groups.flatMap((x) => x.models.map((m) => ({ ...m, provider: x.provider }))).find((m) => `${m.provider}/${m.id}` === e.target.value); const lv = g2?.levels ?? ["high"]; setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]); }} className="think-select">{groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((m) => <option key={m.id} value={`${g.provider}/${m.id}`}>{m.name}</option>)}</optgroup>)}</select><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{(curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}</select>{busy && <button className="stop-btn" onClick={stop}>停止</button>}<button className="send-btn" disabled={!ticket || !message.trim()} onClick={send} aria-label={busy ? "插话排队" : "发送"} title={busy ? "插话：本轮完成后自动送达" : "发送（Enter）"}>{busy ? "⇥" : "↑"}</button></div></div></div></div>
     <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => <code key={t}>{t}</code>)}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }
@@ -209,7 +342,7 @@ function Schedule({ roles, onError }: { roles: Record<string, Role>; onError: (e
   useEffect(() => { refresh(); }, []);
   const toggle = (t: Task) => api("/schedule/toggle", { name: t.name, enabled: !t.enabled }).then(refresh).catch((e) => onError(e.message));
   const run = async (t: Task) => { setRunning(t.name); try { await api("/schedule/run", { name: t.name }); await refresh(); } catch (e: any) { onError(e.message); } finally { setRunning(""); } };
-  const del = (t: Task) => { if (confirm(`删除任务 ${t.name}？`)) fetch(base + "/schedule", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
+  const del = async (t: Task) => { if (await uiConfirm(`删除任务 ${t.name}？`, { danger: true })) fetch(base + "/schedule", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
   const save = async () => { if (!form) return; try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { onError(e.message); } };
   return <section className="page">
     {form ? <div className="sched-form"><input placeholder="任务名" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/><input placeholder="cron（*/30 * * * *）" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })}/><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select><textarea placeholder="prompt" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/><button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt}>保存</button><button onClick={() => setForm(null)}>取消</button></div>
@@ -228,16 +361,20 @@ function McpPanel({ onError }: { onError: (e: string) => void }) {
 
 function Providers({ onError }: { onError: (e: string) => void }) {
   const [items, setItems] = useState<Provider[]>([]); const [editing, setEditing] = useState<string>(""); const [key, setKey] = useState("");
+  const [def, setDef] = useState<{ defaultProvider: string; defaultModel: string }>({ defaultProvider: "", defaultModel: "" });
+  const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((s) => setDef({ defaultProvider: s.defaultProvider, defaultModel: s.defaultModel })).catch(() => {});
   const [status, setStatus] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false); const [nName, setNName] = useState(""); const [nKey, setNKey] = useState(""); const [nUrl, setNUrl] = useState("");
-  const [nApi, setNApi] = useState<Provider["api"]>("openai-completions"); const [nModels, setNModels] = useState<string[]>([]); const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
-  const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); }, []);
+  const [nApi, setNApi] = useState<Provider["api"]>("openai-completions"); const [nModels, setNModels] = useState<{ id: string; contextWindow?: number; maxTokens?: number }[]>([]); const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
+  const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
   const save = async (name: string) => { try { await api("/providers", { name, apiKey: key }); setEditing(""); setKey(""); await refresh(); } catch (e: any) { onError(e.message); } };
   const test = async (name: string) => { setStatus((s) => ({ ...s, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((s) => ({ ...s, [name]: `${r.ok ? "✓" : "!"} ${r.message}` })); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
   const fetchModels = async (name: string) => { setStatus((s) => ({ ...s, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((s) => ({ ...s, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
-  const addManualModel = () => { const id = modelDraft.trim(); if (id && !nModels.includes(id)) setNModels((m) => [...m, id]); setModelDraft(""); };
-  const discover = async () => { setDiscovering(true); try { const r = await api<{ baseUrl: string; models: string[] }>("/providers/discover", { baseUrl: nUrl, apiKey: nKey, api: nApi }); setNUrl(r.baseUrl); setNModels(r.models); } catch (e: any) { onError(e.message); } finally { setDiscovering(false); } };
+  const addManualModel = () => { const id = modelDraft.trim(); if (id && !nModels.some((m) => m.id === id)) setNModels((m) => [...m, { id }]); setModelDraft(""); };
+  const discover = async () => { setDiscovering(true); try { const r = await api<{ baseUrl: string; models: string[] }>("/providers/discover", { baseUrl: nUrl, apiKey: nKey, api: nApi }); setNUrl(r.baseUrl); setNModels(r.models.map((id) => ({ id }))); } catch (e: any) { onError(e.message); } finally { setDiscovering(false); } };
   const resetAdd = () => { setAdding(false); setNName(""); setNKey(""); setNUrl(""); setNApi("openai-completions"); setNModels([]); setModelDraft(""); };
+  const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
+  const setDefaultProvider = async (provider: string) => { const first = items.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const add = async () => { try { await api("/providers", { name: nName, apiKey: nKey, baseUrl: nUrl, api: nApi, models: nModels }); resetAdd(); refresh(); } catch (e: any) { onError(e.message); } };
   return <section className="page">
     <div className="notice"><span>⚡</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。</p></div></div>
@@ -251,20 +388,34 @@ function Providers({ onError }: { onError: (e: string) => void }) {
         <div className="model-builder">
           <div className="model-builder-head"><div><strong>初始模型</strong><small>{nModels.length} 个</small></div>{nApi !== "anthropic-messages" && <button onClick={discover} disabled={!nUrl || !nKey || discovering}>{discovering ? "获取中…" : "自动获取模型"}</button>}</div>
           <div className="model-input"><input placeholder="输入模型 ID，如 gpt-5.6" value={modelDraft} onChange={(e) => setModelDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManualModel(); } }}/><button onClick={addManualModel} disabled={!modelDraft.trim()}>+ 添加模型</button></div>
-          <div className="model-list">{nModels.map((id) => <div className="model-row" key={id}><code>{id}</code><button aria-label={`删除 ${id}`} onClick={() => setNModels((m) => m.filter((x) => x !== id))}>×</button></div>)}{!nModels.length && <p>还没有模型。可手动添加，或从 OpenAI 兼容端点自动获取。</p>}</div>
+          <div className="model-list">{nModels.map((m) => <div className="model-row" key={m.id}><code>{m.id}</code><input className="ctx-input" type="number" placeholder="上下文 128000" value={m.contextWindow ?? ""} onChange={(e) => setNModels((ms) => ms.map((x) => x.id === m.id ? { ...x, contextWindow: Number(e.target.value) || undefined } : x))}/><input className="ctx-input" type="number" placeholder="输出 16384" value={m.maxTokens ?? ""} onChange={(e) => setNModels((ms) => ms.map((x) => x.id === m.id ? { ...x, maxTokens: Number(e.target.value) || undefined } : x))}/><button aria-label={`删除 ${m.id}`} onClick={() => setNModels((ms) => ms.filter((x) => x.id !== m.id))}>×</button></div>)}{!nModels.length && <p>还没有模型。可手动添加，或从 OpenAI 兼容端点自动获取。</p>}</div>
         </div>
       </div>
       <div className="provider-form-foot"><p><span>i</span> 添加供应商前，请至少添加一个模型。</p><div><button onClick={resetAdd}>取消</button><button className="primary" onClick={add} disabled={!nName || !nUrl || !nKey || !nModels.length}>添加供应商</button></div></div>
     </div>
     : <div className="create-bar"><button className="primary" onClick={() => setAdding(true)}>+ 新增供应商</button></div>}
-    <div className="provider-grid">{items.map((p) => <article className="provider-card" key={p.name}>
-      <div className="provider-head"><strong>{p.name}</strong><div><span className="pill">{p.api}</span><span className={p.hasKey ? "pill ok" : "pill warn"}>{p.hasKey ? "已配置密钥" : "未配置"}</span></div></div>
-      {p.baseUrl && <code>{p.baseUrl}</code>}
-      <div className="chips">{p.models.map((m) => <code key={m.id} title={m.id}>{m.name}{m.reasoning ? " ✦" : ""}</code>)}</div>
+    <div className="provider-grid">{items.map((p) => <article className={`provider-card ${def.defaultProvider === p.name ? "is-default" : ""}`} key={p.name}>
+      <div className="provider-head"><strong>{p.name}</strong><div>{def.defaultProvider === p.name && <span className="pill default-pill">当前默认</span>}<span className="pill">{p.api}</span><span className={p.hasKey ? "pill ok" : "pill warn"}>{p.hasKey ? "已配置密钥" : "未配置"}</span></div></div>
+      <div className="prov-rows">
+        <div className="prov-row"><span>Provider</span><code>{p.name}</code></div>
+        {p.baseUrl && <div className="prov-row"><span>Base URL</span><code>{p.baseUrl}</code></div>}
+        <div className="prov-row"><span>模型列表</span><span className="prov-count">{p.models.length} 个模型</span></div>
+        <div className="prov-row"><span>默认模型</span><select className="default-model-select" value={def.defaultProvider === p.name ? def.defaultModel : ""} onChange={(e) => { if (e.target.value) setDefaultModel(p.name, e.target.value); }} disabled={def.defaultProvider === p.name && !!def.defaultModel ? false : false}>
+          <option value="">{def.defaultProvider === p.name && def.defaultModel ? def.defaultModel : "选择模型..."}</option>
+          {p.models.filter((m) => !(def.defaultProvider === p.name && def.defaultModel === m.id)).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+        </select></div>
+      </div>
+      <div className="chips">{p.models.map((m) => <code key={m.id} title={`${m.id} · 上下文 ${m.contextWindow ?? "?"}${m.maxTokens ? ` · 输出 ${m.maxTokens}` : ""}（点击改上下文）`} className={`ctx-chip ${def.defaultProvider === p.name && def.defaultModel === m.id ? "is-default" : ""}`} onClick={async () => { const v = await uiPrompt(`修改 ${p.name}/${m.id} 上下文长度（tokens）`, String(m.contextWindow ?? "")); if (v === null) return; try { await api("/providers", { name: p.name, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === m.id ? { ...x, contextWindow: Number(v) || undefined } : x) }); await refresh(); } catch (e: any) { onError(e.message); } }}>{m.name}{m.reasoning ? " ✦" : ""}{m.contextWindow ? <em>{Math.round(m.contextWindow / 1000)}k</em> : ""}{def.defaultProvider === p.name && def.defaultModel === m.id && <i className="default-tag">默认</i>}</code>)}</div>
       <p className="test-line">{status[p.name] ?? ""}</p>
-      <div className="provider-actions"><button onClick={() => test(p.name)}>连接测试</button><button onClick={() => fetchModels(p.name)}>获取模型</button></div>
-      {editing === p.name ? <div className="key-edit"><input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="API Key"/><button className="primary" onClick={() => save(p.name)}>保存</button><button onClick={() => { setEditing(""); setKey(""); }}>取消</button></div>
-        : <button onClick={() => { setEditing(p.name); setKey(""); }}>{p.hasKey ? "更换密钥" : "配置密钥"}</button>}
+      <div className="provider-links">
+        {def.defaultProvider === p.name
+          ? <span className="plink disabled">当前默认</span>
+          : <button className="plink" onClick={() => setDefaultProvider(p.name)}>设为默认 Provider</button>}
+        <button className="plink" onClick={() => test(p.name)}>连接测试</button>
+        <button className="plink" onClick={() => fetchModels(p.name)}>获取模型</button>
+        {editing === p.name ? <div className="key-edit"><input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="API Key"/><button className="primary" onClick={() => save(p.name)}>保存</button><button onClick={() => { setEditing(""); setKey(""); }}>取消</button></div>
+          : <button className="plink" onClick={() => { setEditing(p.name); setKey(""); }}>{p.hasKey ? "更换密钥" : "配置密钥"}</button>}
+      </div>
     </article>)}</div>
   </section>;
 }

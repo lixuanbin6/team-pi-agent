@@ -9,7 +9,7 @@ import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config
 import { contentType, uiFile } from "./static-ui";
 import { commandAllowed, createSafeBash } from "./security";
 import { levelsFor, splitModelRef, loadStore } from "./models";
-import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "./provider-models";
+import { modelEndpoints, parseModelList, toStoredModels, normalizeContext, type ProviderApi } from "./provider-models";
 
 const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces/pi-workflows");
 const STATE_FILE = join(WF_ROOT, "state.json");
@@ -118,7 +118,7 @@ export function normalizeHistory(msgs: HistMsg[]): HistMsg[] {
 
 
 interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string }
-interface Ticket { id: string; stage: Stage; worktree?: string; project?: string; updatedAt: string; artifacts?: Partial<Record<Stage, Artifact>> }
+interface Ticket { id: string; stage: Stage; worktree?: string; project?: string; sprint?: string; updatedAt: string; artifacts?: Partial<Record<Stage, Artifact>> }
 interface State { tickets: Record<string, Ticket> }
 
 const loadState = (): State =>
@@ -134,6 +134,16 @@ export function pinWorktree(id: string, worktree: string, project?: string): Tic
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
   t.worktree = pathResolve(worktree); if (project) t.project = project;
+  t.updatedAt = new Date().toISOString();
+  s.tickets[id] = t; saveState(s);
+  return t;
+}
+
+// 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
+export function setTicketMeta(id: string, patch: { sprint?: string }): Ticket {
+  const s = loadState();
+  const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
+  if (patch.sprint !== undefined) t.sprint = patch.sprint || undefined;
   t.updatedAt = new Date().toISOString();
   s.tickets[id] = t; saveState(s);
   return t;
@@ -165,6 +175,27 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
 // ---------- 全局并发闸 ----------
 // ponytail: per-provider 池（默认 2，AGENT_MAX_CONCURRENT 统一设）；撞 429 把 env 调小即可，按模型再拆等真痛了再说
 const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
+
+// ---------- 会话内 pending 消息队列（Hermes 消息队列卡片的内核侧）----------
+// busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
+interface QueuedMsg { id: string; text: string }
+const queues = new Map<string, QueuedMsg[]>();
+const draining = new Set<string>();
+function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
+function drainQueue(key: string, session: AgentSession) {
+  if (draining.has(key)) return;
+  draining.add(key);
+  (async () => {
+    try { await session.waitForIdle(); } catch { draining.delete(key); return; }
+    for (;;) {
+      const next = pendingQueue(key).shift();
+      if (!next) break;
+      try { await session.prompt(next.text); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
+    }
+    draining.delete(key);
+  })();
+}
+
 const providerInFlight = new Map<string, number>();
 const agentWaiters: { provider: string; run: () => void }[] = [];
 const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>): Promise<T> => new Promise((res) => {
@@ -212,6 +243,11 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     const workspaceName = t.project ?? currentWorkspace;
     const wFile = workspaceConfigFile(workspaceName);
     const enabledExtensions = listMcp(wFile).filter((x) => x.enabled).map((x) => resolvePath(WF_ROOT, x.path));
+    // 云效写扩展：空间配置经环境注入（yunxiao-write.ts 读取；写令牌走闸门，见 /yunxiao/confirm）
+    const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
+    if (wsCfg.mcp?.some((x: McpConnector) => x.name === "yunxiao-write" && x.enabled) && wsCfg.yunxiao) {
+      process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(wsCfg.yunxiao);
+    }
     const enabledSkills = loadSkillsList(workspaceName).filter((x) => x.enabled).map((x) => x.path);
     const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
     const resourceLoader = new DefaultResourceLoader({
@@ -243,6 +279,23 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       writeHist(key, curSeq(key), hf);
     }
     const hadContext = sessionManager.buildSessionContext().messages.length > 0;
+    // 进程重启会吞掉 in-flight 工具的结果（toolCall 无 toolResult）。不补结果的话，pi 每次请求
+    // 都对缺口注入合成错误 "No result provided"，模型会误判工具通道永久不可用而放弃重试。
+    // 扫描全历史找未闭合的 toolCall（中断后可能已追加多条 user 消息，不能只看最后一条）。
+    if (hadContext) {
+      const ctx = sessionManager.buildSessionContext();
+      const answered = new Set<string>();
+      for (const m of ctx.messages as any[]) if (m.role === "toolResult") answered.add(m.toolCallId);
+      for (const m of ctx.messages as any[]) {
+        if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+        for (const b of m.content) {
+          if (b.type === "toolCall" && !answered.has(b.id)) {
+            sessionManager.appendMessage({ role: "toolResult", toolCallId: b.id, toolName: b.name,
+              content: [{ type: "text", text: "[中断] kernel 进程重启，该工具调用的结果已丢失。此错误不代表工具不可用——请重新调用同一工具重试。" }], isError: true, timestamp: Date.now() } as any);
+          }
+        }
+      }
+    }
     const { session: s } = await createAgentSession({
       cwd,
       tools: activeTools,
@@ -293,12 +346,19 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const cfg = WORKFLOW[stage];
   if (!cfg.role) throw new Error(`阶段 ${stage} 无绑定角色`);
   const t = upsert(id);
+  // 前序产物全文内联（每份截 6k）——给路径不如给内容，read 还得猜路径
+  const prior = Object.entries(t.artifacts ?? {}).flatMap(([st, a]) => {
+    if (!a) return [];
+    let body = "";
+    try { body = readFileSync(a.ref, "utf8").slice(0, 6000); } catch {}
+    return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || "（内容不可读，见 " + a.ref + "）"}`];
+  });
   const ctx = [
     `工单 ${id}，阶段 ${stage}。`,
     t.worktree ? `worktree: ${t.worktree}` : "",
-    ...Object.entries(t.artifacts ?? {}).flatMap(([st, a]) =>
-      a ? [`前序产物(${st}): ${a.ref}${a.verdict ? ` verdict=${a.verdict}` : ""}`] : []),
-  ].filter(Boolean).join("\n");
+    ...prior,
+    prior.length ? "" : "（无前序产物——本工单跳过了分析，直接按工单号与代码现状推进）",
+  ].filter(Boolean).join("\n\n");
   // 阶段 prompt 直接用 role.systemPrompt + 上下文；正式 prompt 模板进 pi-workflows/prompts/ 后从这里读
   const key = `${id}:${cfg.role}`;
   const { session } = await (async () => {
@@ -327,6 +387,8 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
 // ---------- advance：唯一状态变更入口（门控+钩子）----------
 // 防重入：工单级互斥——同工单并发 advance（双击/两人同时推）会双跑 execStage，第二次直接 409 语义拒绝
 const busyTickets = new Set<string>();
+// 已注入过产物摘要的会话（进程内一次性）
+const sessionPromptedInjected = new Set<string>();
 export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact }> {
   if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
   busyTickets.add(id);
@@ -336,6 +398,20 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (!NEXT[t.stage]?.includes(to)) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
   const cfg = WORKFLOW[to];
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
+
+  // 闭环补齐：picked 阶段的分析发生在对话里（不走 execStage），过人工闸门前把 analyst 会话成果落成 artifact
+  // ponytail: 只补 picked（developing 的入口产物），不泛化成"每阶段都回捞"
+  if (cfg?.gate === "human" && to === "confirmed" && !loadState().tickets[id]?.artifacts?.picked) {
+    const reply = lastReplyOf.get(`${id}:analyst`);
+    if (reply) {
+      mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
+      const ref = join(ARTIFACT_DIR, id, "picked.md");
+      writeFileSync(ref, reply);
+      const s2 = loadState();
+      s2.tickets[id]!.artifacts = { ...s2.tickets[id]!.artifacts, picked: { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) } };
+      saveState(s2);
+    }
+  }
 
   if (cfg?.auto && cfg.role) {
     const artifact = await execStage(id, to);
@@ -419,7 +495,7 @@ export function listProviders(): ProviderInfo[] {
     hasKey: Boolean(auth[name]?.key),
     baseUrl: config.providers?.[name]?.baseUrl ?? store[name]?.models?.[0]?.baseUrl,
     api: (config.providers?.[name]?.api ?? store[name]?.models?.[0]?.api ?? "openai-completions") as ProviderApi,
-    models: (store[name]?.models ?? config.providers?.[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning) })),
+    models: (store[name]?.models ?? config.providers?.[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
   }));
 }
 
@@ -442,7 +518,7 @@ function writeCustomProviderConfig(name: string, baseUrl: string, models: Return
     baseUrl: baseUrl.replace(/\/+$/, ""),
     api,
     ...(openAICompat ? { compat: { ...(config.providers[name]?.compat ?? {}), ...openAICompat } } : {}),
-    models: models.map(({ id, name: modelName, reasoning, input }) => ({ id, name: modelName, reasoning, input })),
+    models: models.map(({ id, name: modelName, reasoning, input, ...rest }) => ({ id, name: modelName, reasoning, input, ...rest })),
   };
   writeFileSync(MODELS_CONFIG_FILE, JSON.stringify(config, null, 2));
 }
@@ -681,6 +757,28 @@ if (import.meta.main) {
       return Response.json({ ok: true, title: hf.title });
     },
     "GET /state": () => Response.json({ ...JSON.parse(readFileSync(STATE_FILE, "utf8")), busy: busyList() }),
+    // 会话上下文用量：{tokens, contextWindow, percent}（pi getContextUsage 现成）
+    // 未跑过 prompt 的会话（sessions 无键）用模型默认 ctx + tokens 0，而不是隐藏——UI 始终可见剩余预算
+    "GET /context": (req) => {
+      const id = new URL(req.url).searchParams.get("id");
+      const role = new URL(req.url).searchParams.get("role");
+      const session = id && role ? sessions.get(`${id}:${role}`) : undefined;
+      const u = session?.getContextUsage();
+      if (u) return Response.json({ tokens: u.tokens, contextWindow: u.contextWindow, percent: u.percent });
+      const modelName = (session?.agent.state.model?.id ?? ROLES[role!]?.model.split(":")[0]) || "";
+      const store = loadStore(MODELS_FILE);
+      const provider = session?.agent.state.model?.provider ?? Object.keys(store).find((n) => (store[n]?.models ?? []).some((m: any) => m.id === modelName)) ?? "";
+      const mw = (store[provider]?.models ?? []).find((m: any) => m.id === modelName);
+      // 内置注册表模型（如 zai/glm-5.2）models-store 无记录但 pi 自带 contextWindow；会话存在时优先取
+      const fallbackWindow = session?.agent.state.model?.contextWindow ?? mw?.contextWindow ?? 0;
+      return Response.json({ tokens: 0, contextWindow: fallbackWindow, percent: fallbackWindow ? 0 : null });
+    },
+    // 产物只读：state.json 已有全部字段（ref/reply/verdict），差一个端点
+    "GET /artifacts": (req) => {
+      const id = new URL(req.url).searchParams.get("id");
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      return Response.json(loadState().tickets[id]?.artifacts ?? {});
+    },
     "GET /events": () => {
       const enc = new TextEncoder();
       const stream = new ReadableStream({
@@ -696,6 +794,27 @@ if (import.meta.main) {
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     },
     "GET /roles": () => Response.json(ROLES),
+    // 消息队列卡片：查看/上移/删除 busy 会话的 pending 插话
+    "GET /queue": (req) => {
+      const id = new URL(req.url).searchParams.get("id");
+      const role = new URL(req.url).searchParams.get("role");
+      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
+      return Response.json(pendingQueue(`${id}:${role}`).map((x) => ({ id: x.id, text: x.text.slice(0, 120) })));
+    },
+    "POST /queue/move": async (req) => {
+      const { id, role, msgId } = await req.json();
+      const q = pendingQueue(`${id}:${role}`);
+      const i = q.findIndex((x) => x.id === msgId);
+      if (i > 0) { const [m] = q.splice(i, 1); q.unshift(m); }
+      return Response.json({ ok: true });
+    },
+    "DELETE /queue": async (req) => {
+      const { id, role, msgId } = await req.json();
+      const q = pendingQueue(`${id}:${role}`);
+      const i = q.findIndex((x) => x.id === msgId);
+      if (i >= 0) q.splice(i, 1);
+      return Response.json({ ok: true });
+    },
     "POST /pin": async (req) => {
       const { id, worktree, project } = await req.json();
       // 不传 worktree 时：项目配置的 path（本机已有目录）→ 项目 repo，逐级兜底——建单只需填工单号
@@ -705,6 +824,33 @@ if (import.meta.main) {
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
       return Response.json(pinWorktree(id, wt, project));
+    },
+    "POST /meta": async (req) => {
+      const { id, sprint } = await req.json();
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      return Response.json(setTicketMeta(id, { sprint }));
+    },
+    // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
+    "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
+    "POST /yunxiao/confirm": async (req) => {
+      const { ok } = await req.json().catch(() => ({ ok: false }));
+      const draft = process.env.YUNXIAO_WRITE_DRAFT;
+      delete process.env.YUNXIAO_WRITE_DRAFT;
+      if (!ok || !draft) return Response.json({ issued: false });
+      process.env.YUNXIAO_WRITE_TOKEN = `w-${Date.now()}`;
+      setTimeout(() => { delete process.env.YUNXIAO_WRITE_TOKEN; }, 5 * 60_000);
+      return Response.json({ issued: true, expiresInSec: 300 });
+    },
+    // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
+    "DELETE /tickets": async (req) => {
+      const { id } = await req.json();
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      if (busyTickets.has(id)) return Response.json({ error: `工单 ${id} 阶段执行中，禁止移除` }, { status: 409 });
+      const s = loadState();
+      if (!s.tickets[id]) return Response.json({ error: `未知工单 ${id}` }, { status: 404 });
+      delete s.tickets[id]; saveState(s);
+      for (const [key, sess] of sessions) if (key.split(":")[0] === id) { sess.dispose(); sessions.delete(key); }
+      return Response.json({ ok: true });
     },
     "GET /projects/scan": (req) => {
       const root = pathResolve(new URL(req.url).searchParams.get("root") || join(homedir(), "workspace"));
@@ -746,8 +892,21 @@ if (import.meta.main) {
         await runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
         const key = `${id}:${roleName}`;
         const session = sessions.get(key)!;
-        // Hermes 同款：运行中插话 → steer 排队，不再报错
-        if (session.agent.state.isStreaming) { await session.steer(message); appendHist(key, "user", message); return Response.json({ reply: "", queued: true }); }
+        // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
+        const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
+        if (!session.agent.state.isStreaming && priorArts.length && !sessionPromptedInjected.has(key)) {
+          sessionPromptedInjected.add(key);
+          const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 3000)}`).join("\n\n");
+          await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n收到即可，等待用户指令。`));
+        }
+        // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
+        if (session.agent.state.isStreaming) {
+          const q = pendingQueue(key);
+          q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message });
+          appendHist(key, "user", message);
+          drainQueue(key, session); // 挂后台：idle 后自动按序发
+          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+        }
         appendHist(key, "user", message);
         await session.prompt(message);
         await session.waitForIdle();
@@ -825,10 +984,28 @@ if (import.meta.main) {
       const store = loadStore(MODELS_FILE);
       return Response.json(Object.entries(store).filter(([n]) => n !== "schemaVersion").map(([provider, v]: any) => ({
         provider,
-        models: (v.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), levels: levelsFor(store, provider, m.id) })),
+        models: (v.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), levels: levelsFor(store, provider, m.id), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
       })));
     },
     "GET /providers": () => Response.json(listProviders()),
+    // pi 默认模型真源 = ~/.pi/agent/settings.json（Hermes config.yaml model.default 同形态）
+    "GET /settings": () => {
+      const s = existsSync(join(AGENT_DIR, "settings.json")) ? JSON.parse(readFileSync(join(AGENT_DIR, "settings.json"), "utf8")) : {};
+      return Response.json({ defaultProvider: s.defaultProvider ?? "", defaultModel: s.defaultModel ?? "", defaultThinkingLevel: s.defaultThinkingLevel ?? "high" });
+    },
+    "POST /settings": async (req) => {
+      try {
+        const { defaultProvider, defaultModel, defaultThinkingLevel } = await req.json();
+        const file = join(AGENT_DIR, "settings.json");
+        const s = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+        if (defaultProvider) s.defaultProvider = defaultProvider;
+        if (defaultModel) s.defaultModel = defaultModel;
+        if (defaultThinkingLevel) s.defaultThinkingLevel = defaultThinkingLevel;
+        writeFileSync(file, JSON.stringify(s, null, 2));
+        reloadSessions();
+        return Response.json({ ok: true, defaultProvider: s.defaultProvider, defaultModel: s.defaultModel });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
     "POST /providers/discover": async (req) => {
       try {
         const { baseUrl, apiKey, api = "openai-completions" } = await req.json();
@@ -848,7 +1025,10 @@ if (import.meta.main) {
         if (apiKey) saveProviderKey(name, apiKey);
         if (baseUrl && models.length) {
           const ids = models.map((m: any) => typeof m === "string" ? m : m.id).filter(Boolean);
-          const stored = toStoredModels(name, baseUrl, ids, api);
+          // contextWindow/maxTokens 按模型携带（{id, contextWindow, maxTokens} 或旧式纯 id）
+          const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
+          for (const m of models) if (typeof m === "object" && m.id) overrides[m.id] = { contextWindow: m.contextWindow, maxTokens: m.maxTokens };
+          const stored = toStoredModels(name, baseUrl, ids, api, overrides).map((m) => ({ ...m, ...normalizeContext(m) }));
           if (!stored.length) return Response.json({ error: "没有可用的文本对话模型" }, { status: 400 });
           const store = loadStore(MODELS_FILE);
           store[name] = { ...(store[name] ?? {}), models: stored, checkedAt: Date.now() };
