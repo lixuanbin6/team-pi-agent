@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base } from "./api";
-import { groupTickets, sprintsOf, stageAction, STAGES, type Stage, type Ticket } from "./model";
+import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, type Ticket } from "./model";
 import "./style.css";
 import "./provider-form.css";
 
@@ -180,6 +180,10 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
   };
   const picker = () => wtModal(setWorktree);
   const pickerFor = (t: Ticket) => wtModal((p) => api("/pin", { id: t.id, worktree: p, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)));
+  const goBack = async (t: Ticket) => {
+    const to = prevStage(t.stage); if (!to) return;
+    try { await api("/advance", { id: t.id, to }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
   const advance = async (t: Ticket) => {
     const a = stageAction(t.stage); if (!a) return;
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
@@ -212,7 +216,7 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
         <p>{t.worktree?.split("/").pop() ?? "未钉 worktree"}</p>
         <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
         {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"} {STAGE_NAME[st as Stage] ?? st}</button>)}</div>}
-        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}<button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button><button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
+        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}>←</button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button><button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
       </article>; })}
       {!groups[stage].length && <div className="empty">暂无工单</div>}
     </div>)}</div>

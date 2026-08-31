@@ -22,3 +22,7 @@ const ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolea
 };
 
 export const stageAction = (stage: Stage) => ACTIONS[stage] ?? null;
+
+// 回退：每个阶段的上一阶段（deployed 不可回退）
+const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", deployed: "cased" };
+export const prevStage = (stage: Stage) => PREV_STAGE[stage];

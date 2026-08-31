@@ -43,9 +43,14 @@ interface RoleCfg {
 const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
 const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));
 
+// ponytail: NEXT 正向流转；PREV 反向回退（部署后不可退，review-pass 弹回除外）
 const NEXT: Record<Stage, Stage[]> = {
   picked: ["confirmed"], confirmed: ["developing"], developing: ["done"],
   done: ["cased", "developing"], cased: ["deployed"], deployed: [],
+};
+const PREV: Record<Stage, Stage[]> = {
+  confirmed: ["picked"], developing: ["confirmed"], done: ["developing"],
+  cased: ["done"], deployed: ["cased"], picked: [],
 };
 
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
@@ -395,8 +400,15 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   try {
   const s = loadState();
   const t = s.tickets[id] ?? upsert(id);
-  if (!NEXT[t.stage]?.includes(to)) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
+  const backward = PREV[t.stage]?.includes(to);
+  if (!NEXT[t.stage]?.includes(to) && !backward) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
   const cfg = WORKFLOW[to];
+  // 回退：退回的人工闸门阶段不需要 confirm（它本来就是往安全方向走）；回退不跑 execStage
+  if (backward) {
+    const st = loadState();
+    st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
+    return st.tickets[id]!;
+  }
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
 
   // 闭环补齐：picked 阶段的分析发生在对话里（不走 execStage），过人工闸门前把 analyst 会话成果落成 artifact
