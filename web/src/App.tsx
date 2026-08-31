@@ -243,8 +243,17 @@ function Chat({ ticket, roles, onSelectTicket, onRefresh, onError }: { ticket?: 
   const refreshConvs = () => api<Conv[]>("/conversations").then(setConvs).catch(() => {});
   useEffect(() => { refreshConvs(); }, []);
   useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}` : ""; }, [ticket?.id, role]);
-  useEffect(() => { setHistory([]); setCurSeq(0); if (ticket?.id) api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then(setHistory).catch(() => {}); }, [ticket?.id, role]);
-  const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ who: string; text: string }[]>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h); setCurSeq(c.seq); } catch (e: any) { onError(e.message); } };
+  useEffect(() => {
+    setHistory([]); setCurSeq(0); if (!ticket?.id) return;
+    // 刷新后不丢生成中的内容：/history 附带 streaming 状态与已生成文本
+    api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
+      setHistory(d.msgs ?? []);
+      if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); }
+      else setBusy(false);
+    }).catch(() => {});
+  }, [ticket?.id, role]);
+  const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h.msgs ?? []); setCurSeq(c.seq);
+          if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };
   const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { setHistory([]); setCurSeq(0); } await refreshConvs(); } catch (e: any) { onError(e.message); } };
   const newConversation = async () => { if (!ticket) return; try { const r = await api<{ seq: number }>("/conversations/new", { id: ticket.id, role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };

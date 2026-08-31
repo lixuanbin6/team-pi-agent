@@ -698,7 +698,18 @@ if (import.meta.main) {
       const seq = Number(url.searchParams.get("seq") ?? "0") || undefined;
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
-      return Response.json(loadHist(key, seq));
+      const session = sessions.get(key);
+      // 刷新后不丢生成中的内容：会话 streaming 时，取 SessionManager 里未闭合的 assistant 消息
+      let streaming: { busy: boolean; text: string } | undefined;
+      if (session?.agent.state.isStreaming) {
+        const msgs = session.sessionManager.buildSessionContext().messages as any[];
+        const last = msgs[msgs.length - 1];
+        const text = Array.isArray(last?.content)
+          ? last.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("")
+          : "";
+        streaming = { busy: true, text };
+      }
+      return Response.json({ msgs: loadHist(key, seq), ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);
