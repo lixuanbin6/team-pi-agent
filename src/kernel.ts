@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, renameSync, realpathSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -171,6 +171,10 @@ const emit = (event: object) => {
 function resolveCwd(role: RoleCfg, t: Ticket): string {
   if (role.cwd === "$worktree") {
     if (!t.worktree) throw new Error(`工单 ${t.id} 未钉 worktree，写角色拒绝召唤（POST /pin 先钉）`);
+    // 并行保护：写角色不允许钉在共享 repo 根（多工单互踩）——必须先 POST /worktree 建独立工作区
+    if (!role.readOnly && pathResolve(t.worktree) === pathResolve(join(WF_ROOT, "projects", t.project ?? currentWorkspace, "repo"))) {
+      throw new Error(`并行保护：工单 ${t.id} 的 worktree 是共享 repo 根。请先 POST /worktree {"id":"${t.id}"} 创建独立工作区`);
+    }
     return t.worktree;
   }
   // $repo = worktree 所在 repo 根；没钉的用当前项目 repo 兜底
@@ -885,6 +889,51 @@ if (import.meta.main) {
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
       return Response.json(pinWorktree(id, wt, project));
+    },
+    // 一键建独立 worktree + feature 分支（并行开发隔离；幂等）
+    "POST /worktree": async (req) => {
+      const { id } = await req.json();
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      const t = upsert(id);
+      if (t.stage === "deployed") return Response.json({ error: "已部署工单不再创建工作区" }, { status: 409 });
+      const pname = t.project ?? currentWorkspace;
+      const repoDir = join(WF_ROOT, "projects", pname, "repo");
+      if (!existsSync(join(repoDir, ".git"))) return Response.json({ error: `项目 ${pname} 无 repo（${repoDir}）` }, { status: 400 });
+      const wtDir = join(WF_ROOT, "projects", pname, "worktrees", id);
+      const branch = `feature/wip_${id}`;
+      const { execFileSync } = await import("node:child_process");
+      const git = (args: string[], check = true): string => {
+        try { return execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }); }
+        catch (e: any) { if (check) throw new Error(`git ${args[0]} 失败: ${(e.stderr ?? e.message ?? "").slice(0, 200)}`); return ""; }
+      };
+      // 幂等：已有该工单的 worktree 直接返回（git 会把路径规范化为 /private/...，用 pathResolve 对齐）
+      const list = git(["worktree", "list", "--porcelain"], false);
+      let wanted = wtDir; try { wanted = realpathSync(wtDir); } catch {}
+      if (list.split("\n").some((l) => l.startsWith("worktree ") && (() => { try { return realpathSync(l.slice(9)) === wanted; } catch { return false; } })())) return Response.json(pinWorktree(id, wtDir, pname));
+      // 幂等：分支已存在（上次删了目录没删分支）→ 复用，否则新建
+      const hasBranch = git(["branch", "--list", branch], false).trim();
+      const r = hasBranch ? git(["worktree", "add", wtDir, branch]) : git(["worktree", "add", "-b", branch, wtDir]);
+      if (!existsSync(wtDir)) return Response.json({ error: `worktree 创建失败: ${r.slice(0, 200)}` }, { status: 500 });
+      return Response.json({ ...pinWorktree(id, wtDir, pname), branch });
+    },
+    // 清理 worktree（MR 合并后）：remove 目录 + 删分支，confirm 防误触
+    "POST /worktree/cleanup": async (req) => {
+      const { id, confirm } = await req.json();
+      if (!confirm) return Response.json({ error: "清理 worktree 需 confirm:true" }, { status: 400 });
+      const t = loadState().tickets[id];
+      if (!t?.worktree) return Response.json({ error: `工单 ${id} 未钉 worktree` }, { status: 404 });
+      const pname = t.project ?? currentWorkspace;
+      const repoDir = join(WF_ROOT, "projects", pname, "repo");
+      if (busyTickets.has(id)) return Response.json({ error: `工单 ${id} 阶段执行中` }, { status: 409 });
+      const { execFileSync } = await import("node:child_process");
+      try {
+        execFileSync("git", ["worktree", "remove", t.worktree, "--force"], { cwd: repoDir, encoding: "utf8" });
+        const branch = execFileSync("git", ["branch", "--show-current"], { cwd: t.worktree, encoding: "utf8" }).trim();
+        if (branch) { try { execFileSync("git", ["branch", "-D", branch], { cwd: repoDir, encoding: "utf8" }); } catch {} }
+      } catch (e: any) { return Response.json({ error: `清理失败: ${(e.stderr ?? e.message ?? "").slice(0, 200)}` }, { status: 500 }); }
+      const s = loadState(); s.tickets[id]!.worktree = undefined; saveState(s);
+      sessions.get(`${id}:developer`)?.dispose(); sessions.delete(`${id}:developer`);
+      return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
       const { id, sprint } = await req.json();

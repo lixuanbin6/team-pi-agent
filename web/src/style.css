@@ -266,3 +266,8 @@ header{padding-left:14px;padding-right:14px}
 
 /* 系统事件行（如产物注入提示） */
 .sys-note{font-size:11px;color:var(--muted);text-align:center;margin:0 0 12px;opacity:.8}
+
+/* 并行开发：共享 repo 警示 + 分支徽标 */
+.shared-warn{width:100%;text-align:left;font-size:11px;color:var(--warning);background:rgba(255,183,77,.08);border:1px dashed rgba(255,183,77,.45);border-radius:6px;padding:5px 8px;margin-top:8px;cursor:pointer}
+.shared-warn:hover{background:rgba(255,183,77,.16)}
+.branch-tag{font-style:normal;font-size:10px;color:var(--info);margin-left:5px}
