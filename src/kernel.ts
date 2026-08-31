@@ -958,6 +958,7 @@ if (import.meta.main) {
         if (!session.agent.state.isStreaming && priorArts.length && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`)) {
           sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
           const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 3000)}`).join("\n\n");
+          appendHist(key, "system", `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")}（作为本会话上下文）`);
           await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n收到即可，等待用户指令。`));
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
