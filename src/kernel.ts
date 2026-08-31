@@ -1205,6 +1205,8 @@ if (import.meta.main) {
 
   Bun.serve({
     port: PORT,
+    // prompt/advance 是长请求（agent 生成数分钟），Bun 默认 idleTimeout 10s 会掐断连接（"自动断卡"根因）
+    idleTimeout: 255, // Bun 上限 255s；SSE 有 15s keepAlive 不受影响
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/") return Response.redirect(`${url.origin}/ui/`, 302);
