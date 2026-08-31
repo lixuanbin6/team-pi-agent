@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, renameSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -754,8 +754,15 @@ if (import.meta.main) {
         sessions.get(key)?.dispose(); sessions.delete(key);
         lastReplyOf.delete(key); lastErrorOf.delete(key);
       }
-      unlinkSync(file);
-      if (nativeFile && pathResolve(nativeFile).startsWith(`${pathResolve(PI_SESSION_DIR)}/`) && existsSync(nativeFile)) unlinkSync(nativeFile);
+      // ponytail: rename 进回收站（同盘原子），误删可从 /trash 恢复；不自动清理，真满了再说
+      const trashDir = join(HIST_DIR, "trash");
+      mkdirSync(trashDir, { recursive: true });
+      const stamp = Date.now();
+      const base = `${id}__${role}__${seq}`;
+      renameSync(file, join(trashDir, `${base}.${stamp}.json`));
+      if (nativeFile && pathResolve(nativeFile).startsWith(`${pathResolve(PI_SESSION_DIR)}/`) && existsSync(nativeFile)) {
+        renameSync(nativeFile, join(trashDir, `${base}.${stamp}.jsonl`));
+      }
       return Response.json({ ok: true });
     },
     "POST /conversations/select": async (req) => {
@@ -817,6 +824,37 @@ if (import.meta.main) {
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     },
     "GET /roles": () => Response.json(ROLES),
+    // 回收站：删除的会话可列出/恢复
+    "GET /trash": () => {
+      const dir = join(HIST_DIR, "trash");
+      if (!existsSync(dir)) return Response.json([]);
+      return Response.json(readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => {
+        // 文件名 HLKCRM-3809__analyst__2.178799....json（role 段不含 __）
+        const m = /^(.*)__([a-z]+)__(\d+)\.(\d+)\.json$/i.exec(f);
+        let title = "";
+        try { title = readHistFile(join(dir, f)).title ?? ""; } catch {}
+        return { file: f, id: m?.[1] ?? f, role: m?.[2] ?? "", seq: Number(m?.[3] ?? 0), at: Number(m?.[4] ?? 0), title };
+      }));
+    },
+    "POST /trash/restore": async (req) => {
+      const { file } = await req.json();
+      const dir = join(HIST_DIR, "trash");
+      const src = join(dir, file);
+      if (!file || !existsSync(src)) return Response.json({ error: "回收站无此文件" }, { status: 404 });
+      const base = file.replace(/\.\d+\.json$/, "");
+      const jsonlSrc = src.replace(/\.json$/, ".jsonl");
+      // 会话已存在同名 → seq 递增避让
+      const m = /^(.*)__([a-z]+)__(\d+)$/i.exec(base);
+      const id = m?.[1] ?? base, role = m?.[2] ?? "";
+      let seq = maxSeqInDir(`${id}:${role}`) + 1;
+      const destHist = histFile(`${id}:${role}`, seq);
+      renameSync(src, destHist);
+      if (existsSync(jsonlSrc)) renameSync(jsonlSrc, join(PI_SESSION_DIR, `${base}__s${seq}.jsonl`));
+      // 更新恢复后的 sessionFile 指向
+      const hf = readHistFile(destHist);
+      if (hf.sessionFile) { hf.sessionFile = join(PI_SESSION_DIR, `${base}__s${seq}.jsonl`); writeHist(`${id}:${role}`, seq, hf); }
+      return Response.json({ ok: true, id, role, seq });
+    },
     // 消息队列卡片：查看/上移/删除 busy 会话的 pending 插话
     "GET /queue": (req) => {
       const id = new URL(req.url).searchParams.get("id");
@@ -917,8 +955,8 @@ if (import.meta.main) {
         const session = sessions.get(key)!;
         // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
         const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
-        if (!session.agent.state.isStreaming && priorArts.length && !sessionPromptedInjected.has(key)) {
-          sessionPromptedInjected.add(key);
+        if (!session.agent.state.isStreaming && priorArts.length && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`)) {
+          sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
           const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 3000)}`).join("\n\n");
           await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n收到即可，等待用户指令。`));
         }
