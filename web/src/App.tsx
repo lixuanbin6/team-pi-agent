@@ -119,7 +119,15 @@ export default function App() {
   const [selected, setSelected] = useState<string>("");
   const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
   const [error, setError] = useState("");
-  const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => { setState(s); setRoles(r); setWs(w); if (reset || !selected) setSelected(Object.keys(s.tickets).find((k) => !k.startsWith("sched:") && (s.tickets[k].project ?? "hlk-be-parent") === w.current) ?? ""); }).catch((e) => setError(e.message));
+  const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => {
+    setState(s); setRoles(r); setWs(w);
+    // 记住用户上次操作的工单（localStorage），刷新后恢复；仅在无记录/reset 时取第一个
+    const last = localStorage.getItem("pi:lastTicket") ?? "";
+    const candidates = Object.keys(s.tickets).filter((k) => !k.startsWith("sched:") && (s.tickets[k].project ?? "hlk-be-parent") === w.current);
+    if (reset || (!selected && !(last && s.tickets[last]))) setSelected(candidates[0] ?? "");
+    else if (last && s.tickets[last] && candidates.includes(last)) setSelected(last);
+  }).catch((e) => setError(e.message));
+  useEffect(() => { if (selected) localStorage.setItem("pi:lastTicket", selected); }, [selected]);
   useEffect(() => { refresh(); }, []);
   const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(true); } catch (e: any) { setError(e.message); } };
   const ticket = state.tickets[selected];
