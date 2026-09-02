@@ -739,10 +739,10 @@ if (import.meta.main) {
         if (!roleName) continue;
         let hf: HistFile;
         try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
-        const msgs = hf.msgs;
+        const msgs = hf.msgs ?? [];
         const last = msgs[msgs.length - 1];
         const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-        out.push({ id, role: roleName, seq, title: hf.title, count: msgs.length, updatedAt, preview: last?.text.slice(0, 60) ?? "新对话" });
+        out.push({ id, role: roleName, seq, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
       }
       out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(out);
