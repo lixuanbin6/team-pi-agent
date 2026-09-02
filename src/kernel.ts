@@ -123,7 +123,7 @@ export function normalizeHistory(msgs: HistMsg[]): HistMsg[] {
 
 
 interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string }
-interface Ticket { id: string; stage: Stage; worktree?: string; project?: string; sprint?: string; updatedAt: string; artifacts?: Partial<Record<Stage, Artifact>> }
+interface Ticket { id: string; stage: Stage; worktree?: string; project?: string; sprint?: string; alias?: string; updatedAt: string; artifacts?: Partial<Record<Stage, Artifact>> }
 interface State { tickets: Record<string, Ticket> }
 
 const loadState = (): State =>
@@ -145,10 +145,11 @@ export function pinWorktree(id: string, worktree: string, project?: string): Tic
 }
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string }): Ticket {
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
   if (patch.sprint !== undefined) t.sprint = patch.sprint || undefined;
+  if (patch.alias !== undefined) t.alias = patch.alias || undefined;
   t.updatedAt = new Date().toISOString();
   s.tickets[id] = t; saveState(s);
   return t;
@@ -946,9 +947,9 @@ if (import.meta.main) {
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint } = await req.json();
+      const { id, sprint, alias } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      return Response.json(setTicketMeta(id, { sprint }));
+      return Response.json(setTicketMeta(id, { sprint, alias }));
     },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
     "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),

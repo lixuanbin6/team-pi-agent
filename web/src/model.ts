@@ -1,6 +1,6 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; sprint?: string; artifacts?: Record<string, unknown> };
+export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; artifacts?: Record<string, unknown> };
 
 export function groupTickets(tickets: Record<string, Ticket>): Record<Stage, Ticket[]> {
   const out = {} as Record<Stage, Ticket[]>;
