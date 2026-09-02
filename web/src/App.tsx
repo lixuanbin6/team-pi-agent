@@ -153,7 +153,7 @@ export default function App() {
         </div>
       </header>
       {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id) => { setSelected(id); setTab("chat"); }} onError={setError}/>}
-      {tab === "chat" && <Chat ticket={ticket} roles={roles} aliasMap={aliasMap} onSelectTicket={setSelected} onRefresh={refresh} onError={setError}/>}
+      {tab === "chat" && <Chat ticket={ticket} roles={roles} aliasMap={aliasMap} busyList={state.busy ?? []} onSelectTicket={setSelected} onRefresh={refresh} onError={setError}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={setError}/>}
       {tab === "mcp" && <McpPanel onError={setError}/>}
       {tab === "providers" && <Providers onError={setError}/>}
@@ -254,7 +254,7 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
   </section>;
 }
 
-function Chat({ ticket, roles, aliasMap, onSelectTicket, onRefresh, onError }: { ticket?: Ticket; roles: Record<string, Role>; aliasMap: Record<string, string>; onSelectTicket: (id: string) => void; onRefresh: () => Promise<void>; onError: (e: string) => void }) {
+function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefresh, onError }: { ticket?: Ticket; roles: Record<string, Role>; aliasMap: Record<string, string>; busyList: string[]; onSelectTicket: (id: string) => void; onRefresh: () => Promise<void>; onError: (e: string) => void }) {
   const [role, setRole] = useState("analyst"); const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState("high");
   const [thinkBuf, setThinkBuf] = useState("");
