@@ -798,8 +798,10 @@ if (import.meta.main) {
       const key = `${id}:${role}`;
       if (!existsSync(histFile(key, seq))) return Response.json({ error: "会话不存在" }, { status: 404 });
       activeSeqOf.set(key, seq);
-      sessions.get(key)?.dispose(); sessions.delete(key);
-      lastReplyOf.delete(key); lastErrorOf.delete(key);
+      // 运行中的会话切走不打断（并行多对话核心语义）：内核侧 agent 继续跑，切回时 /history streaming 恢复
+      // 仅同 key 且未在跑的旧会话才销毁
+      const sess = sessions.get(key);
+      if (sess && !sess.agent.state.isStreaming) { sess.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); }
       return Response.json({ ok: true, seq });
     },
     "POST /conversations/rename": async (req) => {
@@ -1044,7 +1046,7 @@ if (import.meta.main) {
         const session = sessions.get(key)!;
         // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
         const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
-        if (!session.agent.state.isStreaming && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`)) {
+        if (!session.agent.state.isStreaming && !sessionPromptedInjected.has(`${key}#${curSeq(key)}`) && !loadHist(key, curSeq(key)).some((m) => m.who === "system" && m.text.includes("已注入"))) {
           sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
           // 工单身份必带（agent 由此知道去云效看哪个需求）；有产物再附产物全文
           const ident = `当前工单：${id}。本会话历史中出现的其他工单号与本任务无关，一切以 ${id} 为准（云效 workItemId 用 yunxiao_call/search_workitems 按编号查询）。`;
