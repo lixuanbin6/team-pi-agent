@@ -275,15 +275,20 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
   useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}` : ""; }, [ticket?.id, role]);
   useEffect(() => {
     setHistory([]); setCurSeq(0); if (!ticket?.id) return;
+    // 防串台：快速切换会话时，过期响应（旧会话的 /history）不得覆盖新会话的消息
+    const reqKey = `${ticket.id}:${role}`;
+    let cancelled = false;
     // 刷新后不丢生成中的内容：/history 附带 streaming 状态与已生成文本
     api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
+      if (cancelled) return;
       setHistory(d.msgs ?? []);
       if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
       else setBusy(false);
     }).catch(() => {});
+    return () => { cancelled = true; };
   }, [ticket?.id, role]);
-  const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h.msgs ?? []); setCurSeq(c.seq);
-          if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };
+  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
+          if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };}) ();
   // 刷新后若当前会话 0 条且存在有内容的线 → 自动切到有数据的最新线（防"内容丢失"错觉）
   useEffect(() => {
     if (!ticket || busy) return;
