@@ -269,6 +269,17 @@ function Chat({ ticket, roles, aliasMap, onSelectTicket, onRefresh, onError }: {
   }, [ticket?.id, role]);
   const openConv = async (c: Conv) => { try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); setHistory(h.msgs ?? []); setCurSeq(c.seq);
           if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };
+  // 刷新后若当前会话 0 条且存在有内容的线 → 自动切到有数据的最新线（防"内容丢失"错觉）
+  useEffect(() => {
+    if (!ticket || busy) return;
+    const mine = convs.filter((c) => c.id === ticket.id && c.role === role);
+    if (!mine.length) return;
+    const cur = mine.find((c) => c.seq === curSeq);
+    if (cur && cur.count === 0 && mine.some((c) => c.count > 0)) {
+      const best = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      openConv(best);
+    }
+  }, [convs, ticket?.id, role]);
   const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { setHistory([]); setCurSeq(0); } await refreshConvs(); } catch (e: any) { onError(e.message); } };
   const newConversation = async () => { if (!ticket) return; try { const r = await api<{ seq: number }>("/conversations/new", { id: ticket.id, role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
