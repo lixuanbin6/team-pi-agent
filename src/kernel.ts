@@ -1037,7 +1037,7 @@ if (import.meta.main) {
     "POST /prompt": async (req): Promise<Response> => {
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
       try {
-        const { id, message, role, thinking, model } = await req.json();
+        const { id, message, role, thinking, model, image } = await req.json();
         const t = upsert(id);
         const roleName = role ?? WORKFLOW[t.stage]?.role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
@@ -1065,8 +1065,9 @@ if (import.meta.main) {
           drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
-        appendHist(key, "user", message);
-        await session.prompt(message);
+        appendHist(key, "user", message + (image ? "（含图片）" : ""));
+        const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
+        await session.prompt(message, images ? { images } : undefined);
         await session.waitForIdle();
         const err = lastErrorOf.get(key);
         if (err) return Response.json({ error: err }, { status: 502 });

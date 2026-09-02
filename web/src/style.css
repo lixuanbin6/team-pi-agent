@@ -285,3 +285,8 @@ header{padding-left:14px;padding-right:14px}
 .conv-group-head strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conv-group-head em{font-style:normal;color:var(--faint);margin-left:auto;font-size:10px;background:var(--bg-card);padding:0 6px;border-radius:8px}
 .conv-group-items{display:grid;gap:2px;padding:2px 0 4px}
+
+/* 图片附件预览 */
+.img-preview{display:flex;align-items:center;gap:6px;padding:2px 4px}
+.img-preview img{max-height:72px;border-radius:8px;border:1px solid var(--border)}
+.img-preview button{padding:2px 7px;font-size:12px}
