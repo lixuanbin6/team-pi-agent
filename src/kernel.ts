@@ -715,14 +715,15 @@ if (import.meta.main) {
       const key = `${id}:${role}`;
       const session = sessions.get(key);
       // 刷新后不丢生成中的内容：会话 streaming 时，取 SessionManager 里未闭合的 assistant 消息
-      let streaming: { busy: boolean; text: string } | undefined;
+      let streaming: { busy: boolean; text: string; model?: string } | undefined;
       if (session?.agent.state.isStreaming) {
         const msgs = session.sessionManager.buildSessionContext().messages as any[];
         const last = msgs[msgs.length - 1];
         const text = Array.isArray(last?.content)
           ? last.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("")
           : "";
-        streaming = { busy: true, text };
+        const m = session.agent.state.model;
+        streaming = { busy: true, text, model: m ? `${m.provider}/${m.id}` : undefined };
       }
       return Response.json({ msgs: loadHist(key, seq), ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
     },

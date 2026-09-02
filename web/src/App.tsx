@@ -261,9 +261,9 @@ function Chat({ ticket, roles, aliasMap, onSelectTicket, onRefresh, onError }: {
   useEffect(() => {
     setHistory([]); setCurSeq(0); if (!ticket?.id) return;
     // 刷新后不丢生成中的内容：/history 附带 streaming 状态与已生成文本
-    api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
+    api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
       setHistory(d.msgs ?? []);
-      if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); }
+      if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
       else setBusy(false);
     }).catch(() => {});
   }, [ticket?.id, role]);
@@ -299,11 +299,10 @@ function Chat({ ticket, roles, aliasMap, onSelectTicket, onRefresh, onError }: {
   useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
   useEffect(() => {
     if (!groups.length) return;
-    // 角色模型优先；无角色默认（历史会话）时用全局默认模型（settings.json 真源）
+    // 全局默认（settings.json）优先——供应商页设的默认模型直接生效；角色模型只在该角色无全局覆盖时兜底
     api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
-      const roleSpec = roles[role]?.model;
-      const [wantedId, wantedLevel = "high"] = roleSpec ? roleSpec.split(":") : [s.defaultModel || "glm-5.2", s.defaultThinkingLevel || "high"];
-      const provHint = roleSpec ? undefined : s.defaultProvider;
+      const [wantedId, wantedLevel = "high"] = s.defaultModel ? [s.defaultModel, s.defaultThinkingLevel || "high"] : (roles[role]?.model ?? "glm-5.2:high").split(":");
+      const provHint = s.defaultProvider;
       const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
       const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint))
         ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`)
