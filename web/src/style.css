@@ -271,3 +271,10 @@ header{padding-left:14px;padding-right:14px}
 .shared-warn{width:100%;text-align:left;font-size:11px;color:var(--warning);background:rgba(255,183,77,.08);border:1px dashed rgba(255,183,77,.45);border-radius:6px;padding:5px 8px;margin-top:8px;cursor:pointer}
 .shared-warn:hover{background:rgba(255,183,77,.16)}
 .branch-tag{font-style:normal;font-size:10px;color:var(--info);margin-left:5px}
+
+/* 会话回收站 */
+.trash-panel{margin-top:auto;padding:8px 6px;border-top:1px solid var(--border-light);font-size:11px}
+.trash-panel summary{cursor:pointer;color:var(--muted)}
+.trash-row{display:flex;align-items:center;gap:6px;padding:4px 2px;color:var(--muted)}
+.trash-row span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trash-row button{padding:2px 8px;font-size:11px}
