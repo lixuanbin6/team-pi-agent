@@ -2,7 +2,7 @@
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件) ← pi-workflows(workflow/roles.json, MR 评审) ← pi SDK(引擎)
 // HTTP+SSE 起步；无 GUI/无 DAG/无鉴权(本机)。
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, renameSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { homedir } from "node:os";
 import { listMcp, toggleMcp, resolvePath, type McpConnector } from "./mcp-config";
@@ -925,6 +925,9 @@ if (import.meta.main) {
       const hasBranch = git(["branch", "--list", branch], false).trim();
       const r = hasBranch ? git(["worktree", "add", wtDir, branch]) : git(["worktree", "add", "-b", branch, wtDir]);
       if (!existsSync(wtDir)) return Response.json({ error: `worktree 创建失败: ${r.slice(0, 200)}` }, { status: 500 });
+      // codegraph 共享主索引：symlink 主 repo 的 .codegraph（只读查询够用，agent 不重建索引）
+      const mainGraph = join(repoDir, ".codegraph");
+      if (existsSync(mainGraph)) { try { symlinkSync(mainGraph, join(wtDir, ".codegraph"), "dir"); } catch {} }
       return Response.json({ ...pinWorktree(id, wtDir, pname), branch });
     },
     // 清理 worktree（MR 合并后）：remove 目录 + 删分支，confirm 防误触
