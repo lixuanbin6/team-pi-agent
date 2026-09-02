@@ -448,6 +448,14 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   }
   const st = loadState();
   st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
+  // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）
+  if (to === "developing") {
+    const tk = st.tickets[id]!;
+    const sharedRepo = join(WF_ROOT, "projects", tk.project ?? currentWorkspace, "repo");
+    if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
+      try { await fetch(`http://localhost:${PORT}/worktree`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }); } catch {}
+    }
+  }
   return { ...st.tickets[id]!, ...(cfg?.auto ? { artifact: st.tickets[id]!.artifacts?.[to] } : {}) };
   } finally { busyTickets.delete(id); }
 }
@@ -905,7 +913,19 @@ if (import.meta.main) {
       try { cfgPath = JSON.parse(readFileSync(projectConfigFile(pname), "utf8"))?.path; } catch {}
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
-      return Response.json(pinWorktree(id, wt, project));
+      const pinned = pinWorktree(id, wt, project);
+      // F1：建单即自动触发 picked 分析（异步跑，不阻塞建单响应；已有产物或 busy 则跳过）
+      if (!busyTickets.has(id) && !loadState().tickets[id]?.artifacts?.picked) {
+        // picked 配置在 workflow.json 有 role=analyst，但 /pin 阶段 stage 尚是 picked，直接以 analyst 召唤
+        (async () => {
+          try {
+            await runRole(id, "analyst");
+            const session = sessions.get(`${id}:analyst`);
+            if (session) await session.prompt(`分析云效需求 ${id}：用 yunxiao_call 查询工单内容与 PRD，结合代码现状产出后端设计要点（写入回复）。`);
+          } catch (e: any) { emit({ key: `${id}:analyst`, type: "error", message: `自动分析失败: ${e.message}` }); }
+        })();
+      }
+      return Response.json(pinned);
     },
     // 一键建独立 worktree + feature 分支（并行开发隔离；幂等）
     "POST /worktree": async (req) => {
