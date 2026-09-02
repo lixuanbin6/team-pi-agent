@@ -860,6 +860,8 @@ if (import.meta.main) {
       const dir = join(HIST_DIR, "trash");
       const src = join(dir, file);
       if (!file || !existsSync(src)) return Response.json({ error: "回收站无此文件" }, { status: 404 });
+      // 0 条空线不恢复（恢复只会制造幽灵条目）
+      try { if ((readHistFile(src).msgs ?? []).length === 0) return Response.json({ error: "空会话无需恢复" }, { status: 400 }); } catch {}
       const base = file.replace(/\.\d+\.json$/, "");
       const jsonlSrc = src.replace(/\.json$/, ".jsonl");
       // 会话已存在同名 → seq 递增避让
