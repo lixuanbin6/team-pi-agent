@@ -714,6 +714,9 @@ if (import.meta.main) {
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
       const session = sessions.get(key);
+      // 存量消息剥离 <memory-context> 块（模型曾复述系统注入内容，界面不展示）
+      const clean = (msgs: { who: string; text: string }[]) => msgs.map((m) => ({ ...m, text: m.text.replace(/<memory-context>[\s\S]*?<\/memory-context>/g, "").trim() }));
+      const hist = clean(loadHist(key, seq));
       // 刷新后不丢生成中的内容：会话 streaming 时，取 SessionManager 里未闭合的 assistant 消息
       let streaming: { busy: boolean; text: string; model?: string } | undefined;
       if (session?.agent.state.isStreaming) {
@@ -725,7 +728,7 @@ if (import.meta.main) {
         const m = session.agent.state.model;
         streaming = { busy: true, text, model: m ? `${m.provider}/${m.id}` : undefined };
       }
-      return Response.json({ msgs: loadHist(key, seq), ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
+      return Response.json({ msgs: hist, ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);
