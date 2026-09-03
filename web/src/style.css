@@ -69,8 +69,7 @@ header p{font-size:12px;color:#b5b5b5;margin:0}
 .ticket-actions .ws-add:hover{color:#ef9a9a;background:rgba(239,83,80,.12);border-color:#5c1a1a}
 .empty{padding:32px 8px;color:var(--muted);font-size:11px;text-align:center;border:1px dashed rgba(255,255,255,.16);border-radius:9px}
 /* 对话：三栏 = 会话列表 / 主区 / 角色面板 */
-.chat-layout{display:grid;grid-template-columns:280px 1fr 0px;gap:0 14px;height:calc(100vh - 82px);padding-bottom:16px}
-.chat-layout > .role-panel{display:none}
+.chat-layout{display:grid;grid-template-columns:280px 1fr 240px;gap:14px;height:calc(100vh - 82px);padding-bottom:16px}
 .chat-main{border:1px solid var(--border-light);border-radius:10px;display:grid;grid-template-rows:auto 1fr auto;min-height:0;background:var(--bg)}
 .chat-meta{padding:11px 15px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:10px}
 .chat-meta code{font-size:12px;font-weight:500}
@@ -245,10 +244,9 @@ header{padding-left:14px;padding-right:14px}
 .ws-picker select{min-width:110px}
 .page{padding:16px 14px}
 .board{grid-template-columns:repeat(6,210px)}
-.chat-layout{grid-template-columns:1fr;height:auto}
+@media(max-width:900px){.chat-layout{grid-template-columns:1fr;height:auto}.conv-panel,.role-panel{display:none}}
 .chat-main{min-height:60vh}
 .conv-panel{max-height:220px}
-.role-panel{display:none}
 }
 /* 减少动效：状态变化仍即时可见，只去掉过渡与动画 */
 @media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
