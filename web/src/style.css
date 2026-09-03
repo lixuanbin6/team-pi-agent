@@ -69,7 +69,8 @@ header p{font-size:12px;color:#b5b5b5;margin:0}
 .ticket-actions .ws-add:hover{color:#ef9a9a;background:rgba(239,83,80,.12);border-color:#5c1a1a}
 .empty{padding:32px 8px;color:var(--muted);font-size:11px;text-align:center;border:1px dashed rgba(255,255,255,.16);border-radius:9px}
 /* 对话：三栏 = 会话列表 / 主区 / 角色面板 */
-.chat-layout{display:grid;grid-template-columns:280px 1fr 240px;gap:14px;height:calc(100vh - 82px);padding-bottom:16px}
+.chat-layout{display:grid;grid-template-columns:280px 1fr 0px;gap:0 14px;height:calc(100vh - 82px);padding-bottom:16px}
+.chat-layout > .role-panel{display:none}
 .chat-main{border:1px solid var(--border-light);border-radius:10px;display:grid;grid-template-rows:auto 1fr auto;min-height:0;background:var(--bg)}
 .chat-meta{padding:11px 15px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:10px}
 .chat-meta code{font-size:12px;font-weight:500}
@@ -80,10 +81,12 @@ header p{font-size:12px;color:#b5b5b5;margin:0}
 .messages{overflow:auto;padding:16px 18px}
 .hero-empty{height:100%;display:grid;place-content:center;text-align:center;color:var(--muted);gap:8px}
 .hero-empty b{color:#bdbdbd}
-.message{max-width:85%;margin:0 0 15px}
-.message.mine{margin-left:auto}
-.message strong{display:block;font-size:10.5px;color:var(--faint);margin-bottom:5px;text-transform:uppercase;letter-spacing:.4px}
-.message pre{white-space:pre-wrap;margin:0;background:var(--msg-bg);padding:11px 13px;border-radius:10px;font-size:12px;line-height:1.6}
+.message{max-width:100%;margin:0 0 18px}
+.message.mine{margin-left:0}
+.message strong{display:block;font-size:11px;color:var(--muted);margin-bottom:6px}
+.message pre{white-space:pre-wrap;margin:0;background:transparent;padding:0;font-size:13px;line-height:1.7;color:#dcdcdc}
+.message.mine pre{background:var(--msg-bg);padding:10px 14px;border-radius:12px;display:inline-block;max-width:80%}
+.message.mine strong{display:none}
 /* 用户消息带一点品牌琥珀底色，扫读时可区分"我说的话" */
 .message.mine pre{background:var(--msg-mine)}
 .live-block{padding:6px 2px}
@@ -300,3 +303,8 @@ nav button span{filter:grayscale(1) opacity(.9)}
 .stage-art summary{cursor:pointer;display:flex;align-items:center;gap:8px;font-size:12px;color:#d0d0d0}
 .stage-art summary em{color:var(--faint);font-style:normal;font-size:10px;margin-left:auto}
 .stage-art pre{font-size:12px;color:var(--muted);max-height:240px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
+
+/* zcode 式阅读宽度：消息与输入同宽居中 */
+.messages{max-width:52rem;margin:0 auto;width:100%}
+.composer{max-width:52rem;margin:0 auto;width:100%;padding-left:16px;padding-right:16px;box-sizing:border-box}
+.queue-card{margin-left:0;margin-right:0}
