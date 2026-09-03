@@ -304,7 +304,8 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
     const mine = convs.filter((c) => c.id === ticket.id && c.role === role);
     if (!mine.length) return;
     const cur = mine.find((c) => c.seq === curSeq);
-    if (cur && cur.count === 0 && mine.some((c) => c.count > 0)) {
+    // curSeq=0（刷新后未选线）或当前线 0 条且有内容的线存在 → 自动落到有数据的最新线
+    if ((curSeq === 0 || (cur && cur.count === 0)) && mine.some((c) => c.count > 0)) {
       const best = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
       openConv(best);
     }
