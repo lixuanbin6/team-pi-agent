@@ -104,7 +104,7 @@ function appendHist(key: string, who: string, text: string, image?: string) {
   let hf: HistFile = { msgs: [] };
   try { hf = readHistFile(file); } catch {}
   // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
-  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000), ...(image ? { image } : {}) } as any);
+  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
   writeHist(key, seq, hf);
 }
 
@@ -1042,6 +1042,8 @@ if (import.meta.main) {
         const t = upsert(id);
         const roleName = role ?? WORKFLOW[t.stage]?.role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
+        if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
         await runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
         const key = `${id}:${roleName}`;
         const session = sessions.get(key)!;
