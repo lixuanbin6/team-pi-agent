@@ -207,11 +207,20 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
     const a = stageAction(t.stage); if (!a) return;
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
     const effects: Partial<Record<Stage, string>> = {
-      confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物",
+      confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
     if (a.confirm && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
-    try { await api("/advance", { id: t.id, to: a.to, confirm: a.confirm }); await onRefresh(); } catch (e: any) { onError(e.message); }
+    try {
+      await api("/advance", { id: t.id, to: a.to, confirm: a.confirm });
+      // 确认需求后：自动新建 developer 对话并注入任务（云效父/子任务 + 按设计开发），用户只需在该对话里下指令
+      if (a.to === "confirmed") {
+        onChat(t.id); // 切到对话页
+        await api("/conversations/new", { id: t.id, role: "developer" });
+        await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` });
+      }
+      await onRefresh();
+    } catch (e: any) { onError(e.message); }
   };
   // busy 轮询：阶段执行（reviewer 编译等）持续数分钟，按钮灰 + ⟳ 是唯一"还活着"信号
   useEffect(() => { const iv = setInterval(() => { api<State>("/state").then((s) => setStateHack({ busy: s.busy ?? [] })).catch(() => {}); }, 5000); return () => clearInterval(iv); }, []);
