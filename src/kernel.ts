@@ -1096,9 +1096,11 @@ if (import.meta.main) {
           sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
           // 工单身份必带（agent 由此知道去云效看哪个需求）；有产物再附产物全文
           const ident = `当前工单：${id}。本会话历史中出现的其他工单号与本任务无关，一切以 ${id} 为准（云效 workItemId 用 yunxiao_call/search_workitems 按编号查询）。`;
-          const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 3000)}`).join("\n\n");
+          const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 8000)}`).join("\n\n");
+          // 设计文档物理路径（worktree docs/）——摘要之外给 read 入口，超长设计自己读全文
+          const designHint = t.worktree ? `设计文档（如需全文）：在当前工作目录 find docs/ 找文件名含 ${id} 的设计文档并 read。` : "";
           const body = priorArts.length
-            ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${ident}\n\n收到即可，等待用户指令。`
+            ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${designHint}\n${ident}\n\n收到即可，等待用户指令。`
             : `${ident} 这是新工单，暂无前序产物——用户指令会指向具体任务，涉及需求内容时先查云效。\n\n收到即可，等待用户指令。`;
           appendHist(key, "system", priorArts.length ? `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")} + 工单身份（作为本会话上下文）` : `📎 已注入工单身份：${id}（作为本会话上下文）`);
           await withAgentSlot(session.agent.state.model.provider, () => session.prompt(body));
