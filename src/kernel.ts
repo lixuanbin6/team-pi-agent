@@ -396,7 +396,15 @@ async function execStage(id: string, stage: Stage): Promise<Artifact> {
   mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
   const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
   writeFileSync(ref, reply);
-  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) };
+  // N5: worktree 改动文件清单追加（developer 改了什么一目了然）
+  let changes = "";
+  if (t.worktree && existsSync(t.worktree)) {
+    try {
+      const { execSync } = await import("node:child_process");
+      changes = execSync(`git status --short && git diff --stat | tail -1`, { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
+    } catch {}
+  }
+  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) + (changes ? `\n\n📁 改动文件：\n${changes.slice(0, 1500)}` : "") };
   if (verdict) artifact.verdict = verdict;
 
   const s = loadState();
@@ -491,6 +499,12 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   }
   const st = loadState();
   st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
+  // N6: 企微通知（WECOM_WEBHOOK 存在时推送阶段完成消息）
+  if (process.env.WECOM_WEBHOOK) {
+    const hook = process.env.WECOM_WEBHOOK;
+    const v = st.tickets[id]!.artifacts?.[to]?.verdict;
+    fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] ${id} → ${to}${v ? ` (${v})` : ""}` } }) }).catch(() => {});
+  }
   // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）
   if (to === "developing") {
     const tk = st.tickets[id]!;

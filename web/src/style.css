@@ -303,3 +303,6 @@ nav button span{filter:grayscale(1) opacity(.9)}
 
 /* zcode 式阅读宽度：消息与输入同宽居中 */
 .queue-card{margin-left:0;margin-right:0}
+
+/* 新回复圆点 */
+.new-dot{width:7px;height:7px;border-radius:50%;background:var(--info);display:inline-block;margin-left:4px}
