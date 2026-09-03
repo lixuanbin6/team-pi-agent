@@ -766,8 +766,9 @@ if (import.meta.main) {
       const next = maxSeqInDir(key) + 1;
       activeSeqOf.set(key, next);
       writeHist(key, next, { msgs: [] });
-      sessions.get(key)?.dispose(); sessions.delete(key);
-      lastReplyOf.delete(key); lastErrorOf.delete(key);
+      // 运行中的会话切到新线不打断：内核侧 agent 继续跑，只是 UI 视图换线
+      const sess = sessions.get(key);
+      if (sess && !sess.agent.state.isStreaming) { sess.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); }
       return Response.json({ ok: true, seq: next });
     },
     "DELETE /conversations": async (req) => {
@@ -1073,7 +1074,10 @@ if (import.meta.main) {
         await session.prompt(message, images ? { images } : undefined);
         await session.waitForIdle();
         const err = lastErrorOf.get(key);
-        if (err) return Response.json({ error: err }, { status: 502 });
+        if (err) {
+          const friendly = err.includes("1210") ? `${err}\n\n提示：当前模型不支持图片输入。可用 zai_vision_call 工具分析图片，或在供应商页切换视觉模型。` : err;
+          return Response.json({ error: friendly }, { status: 502 });
+        }
         return Response.json({ reply: lastReplyOf.get(key) ?? "" });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },

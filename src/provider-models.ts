@@ -31,7 +31,7 @@ export function toStoredModels(provider: string, baseUrl: string, ids: string[],
 
 // 未知模型给保守默认（pi 对 contextWindow=0/undefined 不做压缩/溢出判断，长对话会硬撞 400）
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
-export const DEFAULT_MAX_TOKENS = 16_384;
+export const DEFAULT_MAX_TOKENS = 32_768;
 
 export function normalizeContext(m: { contextWindow?: number; maxTokens?: number }) {
   return {
