@@ -428,9 +428,24 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
 
   // 闭环补齐：picked 阶段的分析发生在对话里（不走 execStage），过人工闸门前把 analyst 会话成果落成 artifact
-  // ponytail: 只补 picked（developing 的入口产物），不泛化成"每阶段都回捞"
+  // ponytail: 只补 picked（developing 的入口产物）；优先 lastReplyOf（本轮），无则回捞 analyst 历史里最后一条长回复
   if (cfg?.gate === "human" && to === "confirmed" && !loadState().tickets[id]?.artifacts?.picked) {
-    const reply = lastReplyOf.get(`${id}:analyst`);
+    const akey = `${id}:analyst`;
+    let reply = lastReplyOf.get(akey);
+    if (!reply) {
+      // 进程重启/切换线后 lastReplyOf 丢失 → 从会话历史回捞最长的 assistant 回复（分析产出一般最长）
+      try {
+        const sess = sessions.get(akey);
+        if (sess) {
+          const msgs = sess.sessionManager.buildSessionContext().messages as any[];
+          for (const m of [...msgs].reverse()) {
+            if (m.role !== "assistant") continue;
+            const t = Array.isArray(m.content) ? m.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") : "";
+            if (t.length > 500) { reply = t; break; }
+          }
+        }
+      } catch {}
+    }
     if (reply) {
       mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
       const ref = join(ARTIFACT_DIR, id, "picked.md");
