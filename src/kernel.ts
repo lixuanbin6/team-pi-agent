@@ -432,6 +432,23 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (cfg?.gate === "human" && to === "confirmed" && !loadState().tickets[id]?.artifacts?.picked) {
     const akey = `${id}:analyst`;
     let reply = lastReplyOf.get(akey);
+    // analyst 现在可写：优先从 worktree docs/ 找 analyst 已写入的设计文档（比会话回复更结构化）
+    const wtDir = s.tickets[id]?.worktree;
+    if (!reply && wtDir) {
+      try {
+        const docsDir = join(wtDir, "docs");
+        for (const vdir of readdirSync(docsDir).sort().reverse()) {
+          const vpath = join(docsDir, vdir);
+          const cands = readdirSync(vpath).filter((f) => f.includes("设计") || f.includes("设计要点")).sort().reverse();
+          for (const c of cands) {
+            const p = join(vpath, c);
+            const t = readFileSync(p, "utf8");
+            if (t.length > 500) { reply = t; break; }
+          }
+          if (reply) break;
+        }
+      } catch {}
+    }
     if (!reply) {
       // 进程重启/切换线后 lastReplyOf 丢失 → 从会话历史回捞最长的 assistant 回复（分析产出一般最长）
       try {
