@@ -55,7 +55,7 @@ const PREV: Record<Stage, Stage[]> = {
 
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
 // ponytail: 文件结构 {title?, msgs}；旧文件是纯数组，读取时兼容
-interface HistMsg { at: string; role: string; who: string; text: string }
+interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
 interface HistFile { title?: string; sessionFile?: string; msgs: HistMsg[] }
 const HIST_DIR = join(WF_ROOT, "history");
 const PI_SESSION_DIR = join(HIST_DIR, "sessions");
@@ -97,13 +97,14 @@ function writeHist(key: string, seq: number, hf: HistFile) {
   mkdirSync(HIST_DIR, { recursive: true });
   writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
 }
-function appendHist(key: string, who: string, text: string) {
-  if (!text.trim()) return;
+function appendHist(key: string, who: string, text: string, image?: string) {
+  if (!text.trim() && !image) return;
   const seq = curSeq(key);
   const file = histFile(key, seq);
   let hf: HistFile = { msgs: [] };
   try { hf = readHistFile(file); } catch {}
-  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000) });
+  // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
+  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 8000), ...(image ? { image } : {}) } as any);
   writeHist(key, seq, hf);
 }
 
@@ -1061,11 +1062,11 @@ if (import.meta.main) {
         if (session.agent.state.isStreaming) {
           const q = pendingQueue(key);
           q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message });
-          appendHist(key, "user", message);
+          appendHist(key, "user", message, image);
           drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
-        appendHist(key, "user", message + (image ? "（含图片）" : ""));
+        appendHist(key, "user", message, image);
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         await session.prompt(message, images ? { images } : undefined);
         await session.waitForIdle();

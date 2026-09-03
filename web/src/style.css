@@ -292,3 +292,5 @@ header{padding-left:14px;padding-right:14px}
 .img-preview button{padding:2px 7px;font-size:12px}
 
 nav button span{filter:grayscale(1) opacity(.9)}
+
+.msg-img{max-width:280px;max-height:200px;border-radius:10px;border:1px solid var(--border);margin:6px 0;display:block}
