@@ -478,10 +478,10 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
       const s2 = loadState();
       s2.tickets[id]!.artifacts = { ...s2.tickets[id]!.artifacts, picked: { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) } };
       saveState(s2);
-      // 设计文档落 worktree docs/（MR 一起提交；3809 先例）。目录名沿用仓库惯例 docs/v38/，已存在则不覆盖
+      // 设计文档落 worktree docs/<工单号>/（按工单号寻址，通用；MR 一起提交）
       const wt = s2.tickets[id]!.worktree;
       if (wt && existsSync(wt)) {
-        const docDir = join(wt, "docs", `v38`); // ponytail: 迭代版本号暂固定 v38（当前迭代），接入云效迭代号后动态化
+        const docDir = join(wt, "docs", id);
         const docFile = join(docDir, `${id}-设计要点.md`);
         if (!existsSync(docFile)) {
           mkdirSync(docDir, { recursive: true });
