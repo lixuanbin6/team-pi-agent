@@ -386,7 +386,12 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
     es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key && d.key !== activeKey.current) return; if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") setThinkBuf((b) => (b + d.text).slice(-600)); if (d.type === "delta") setThinkBuf(""); if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); } } catch {} };
     return () => es.close();
   }, []);
-  useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
+  useEffect(() => {
+    const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch(() => {});
+    pull();
+    window.addEventListener("pi:refresh", pull);
+    return () => window.removeEventListener("pi:refresh", pull);
+  }, []);
   useEffect(() => {
     if (!groups.length) return;
     // 优先级：用户手选（localStorage）> 全局默认（settings.json）> 角色模型——刷新/切会话不丢手动选择
@@ -492,7 +497,7 @@ function Providers({ onError }: { onError: (e: string) => void }) {
   const [adding, setAdding] = useState(false); const [nName, setNName] = useState(""); const [nKey, setNKey] = useState(""); const [nUrl, setNUrl] = useState("");
   const [nApi, setNApi] = useState<Provider["api"]>("openai-completions"); const [nModels, setNModels] = useState<{ id: string; contextWindow?: number; maxTokens?: number }[]>([]); const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
   const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
-  const save = async (name: string) => { try { await api("/providers", { name, apiKey: key }); setEditing(""); setKey(""); await refresh(); } catch (e: any) { onError(e.message); } };
+  const save = async (name: string) => { try { await api("/providers", { name, apiKey: key }); setEditing(""); setKey(""); window.dispatchEvent(new Event("pi:refresh")); await refresh(); } catch (e: any) { onError(e.message); } };
   const test = async (name: string) => { setStatus((s) => ({ ...s, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((s) => ({ ...s, [name]: `${r.ok ? "✓" : "!"} ${r.message}` })); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
   const fetchModels = async (name: string) => { setStatus((s) => ({ ...s, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((s) => ({ ...s, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
   const addManualModel = () => { const id = modelDraft.trim(); if (id && !nModels.some((m) => m.id === id)) setNModels((m) => [...m, { id }]); setModelDraft(""); };
@@ -500,7 +505,7 @@ function Providers({ onError }: { onError: (e: string) => void }) {
   const resetAdd = () => { setAdding(false); setNName(""); setNKey(""); setNUrl(""); setNApi("openai-completions"); setNModels([]); setModelDraft(""); };
   const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const setDefaultProvider = async (provider: string) => { const first = items.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
-  const add = async () => { try { await api("/providers", { name: nName, apiKey: nKey, baseUrl: nUrl, api: nApi, models: nModels }); resetAdd(); refresh(); } catch (e: any) { onError(e.message); } };
+  const add = async () => { try { await api("/providers", { name: nName, apiKey: nKey, baseUrl: nUrl, api: nApi, models: nModels }); resetAdd(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); } };
   return <section className="page">
     <div className="notice"><span>⚡</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。</p></div></div>
     {adding ? <div className="provider-form-shell">
