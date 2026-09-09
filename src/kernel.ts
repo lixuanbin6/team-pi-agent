@@ -1145,14 +1145,14 @@ if (import.meta.main) {
         }
         appendHist(key, "user", message, image);
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
-        await session.prompt(message, images ? { images } : undefined);
-        await session.waitForIdle();
-        const err = lastErrorOf.get(key);
-        if (err) {
-          const friendly = err.includes("1210") ? `${err}\n\n提示：当前模型不支持图片输入。可用 zai_vision_call 工具分析图片，或在供应商页切换视觉模型。` : err;
-          return Response.json({ error: friendly }, { status: 502 });
-        }
-        return Response.json({ reply: lastReplyOf.get(key) ?? "" });
+        // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果
+        // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
+        withAgentSlot(session.agent.state.model.provider, () =>
+          session.prompt(message, images ? { images } : undefined).catch((e: any) => {
+            lastErrorOf.set(key, e.message ?? "prompt failed");
+          })
+        ).then(async () => { try { await session.waitForIdle(); } catch {} });
+        return Response.json({ reply: "", async: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /stop": async (req) => {
