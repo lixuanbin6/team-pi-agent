@@ -1120,12 +1120,28 @@ if (import.meta.main) {
           await withAgentSlot(session.agent.state.model.provider, () => session.prompt(body));
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
+        // /clear 特殊处理：立即清上下文+瘦 JSON（不排队）
+        if (message.trim() === "/clear") {
+          const next = curSeq(key) + 1;
+          activeSeqOf.set(key, next);
+          writeHist(key, next, { msgs: [] });
+          session.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+          return Response.json({ reply: "", cleared: true, seq: next });
+        }
         if (session.agent.state.isStreaming) {
           const q = pendingQueue(key);
           q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message });
           appendHist(key, "user", message, image);
           drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+        }
+        // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）
+        if (message.trim() === "/clear") {
+          const next = curSeq(key) + 1;
+          activeSeqOf.set(key, next);
+          writeHist(key, next, { msgs: [] });
+          session.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+          return Response.json({ reply: "", cleared: true, seq: next });
         }
         appendHist(key, "user", message, image);
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
