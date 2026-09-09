@@ -413,12 +413,12 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
   const send = async () => {
     if (!ticket || (!message.trim() && !imgPreview)) return;
     const q = message; let queued = false;
-    setMessage(""); setImgPreview(""); if (draftKey.current) localStorage.removeItem(`pi:draft:${draftKey.current}`); setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]); setBusy(true);
+    setMessage(""); setImgPreview(""); if (draftKey.current) localStorage.removeItem(`pi:draft:${draftKey.current}`); setBusy(true);
+    // 乐观显示用户消息；queued 时 kernel 不写 history → 等 drain 发送后 5s 轮询 /history 自动出现
+    setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
     try {
       const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
       queued = Boolean(r.queued);
-      if (queued) setHistory((h) => [...h, { who: "系统", text: "已插话：当前工具完成后送达" }]);
-      else setHistory((h) => [...h, { who: roles[role]?.displayName ?? role, text: r.reply }]);
     } catch (e: any) { onError(e.message); }
     finally { if (!queued) setBusy(false); refreshConvs(); }
   };
