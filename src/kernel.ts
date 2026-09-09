@@ -189,7 +189,7 @@ const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
 
 // ---------- 会话内 pending 消息队列（Hermes 消息队列卡片的内核侧）----------
 // busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
-interface QueuedMsg { id: string; text: string }
+interface QueuedMsg { id: string; text: string; image?: string }
 const queues = new Map<string, QueuedMsg[]>();
 const draining = new Set<string>();
 function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
@@ -201,7 +201,8 @@ function drainQueue(key: string, session: AgentSession) {
     for (;;) {
       const next = pendingQueue(key).shift();
       if (!next) break;
-      try { await session.prompt(next.text); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
+      appendHist(key, "user", next.text, next.image);
+      try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
     }
     draining.delete(key);
   })();
@@ -1130,8 +1131,7 @@ if (import.meta.main) {
         }
         if (session.agent.state.isStreaming) {
           const q = pendingQueue(key);
-          q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message });
-          appendHist(key, "user", message, image);
+          q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message, image });
           drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
