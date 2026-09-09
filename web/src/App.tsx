@@ -291,9 +291,11 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
   // busy 时轮询 /history：内核后台生成，客户端通过轮询获取 streaming 文本和已完成回复
   useEffect(() => {
     if (!ticket?.id) return;
-    const pull = () => api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
+    const pull = () => api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string } }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
       setHistory(d.msgs ?? []);
-      if (d.streaming) setThinkBuf(d.streaming.text);
+      // 同步 busy：别处（看板 ▶/闸门）触发的生成，聊天页轮询也能亮起"正在思考"
+      if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
+      else setBusy(false);
     }).catch(() => {});
     const iv = setInterval(pull, 5000);
     return () => clearInterval(iv);
