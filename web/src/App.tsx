@@ -435,7 +435,7 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
     <i>{i + 1}</i>
     <span>{qm.text.slice(0, 40)}</span>
     <div className="queue-ops">
-      <button title="移到最前" disabled={i === 0} onClick={() => api("/queue/move", { id: ticket!.id, role, msgId: qm.id }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch(() => {})}>↑</button>
+      <button className="steer-btn" title="立即插话（打断当前）" onClick={() => api("/prompt", { id: ticket!.id, role, message: qm.text }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch(() => {})}>⚡</button><button title="移到最前" disabled={i === 0} onClick={() => api("/queue/move", { id: ticket!.id, role, msgId: qm.id }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch(() => {})}>↑</button>
       <button title="移除" onClick={() => fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket!.id, role, msgId: qm.id }) }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch(() => {})}>×</button>
     </div>
   </div>)}
