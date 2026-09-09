@@ -288,6 +288,16 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
   const refreshConvs = () => api<Conv[]>("/conversations").then(setConvs).catch(() => {});
   useEffect(() => { refreshConvs(); }, []);
   useEffect(() => { if (atBottom && history.length) scrollToBottom(false); }, [history.length]);
+  // busy 时轮询 /history：内核后台生成，客户端通过轮询获取 streaming 文本和已完成回复
+  useEffect(() => {
+    if (!ticket?.id) return;
+    const pull = () => api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
+      setHistory(d.msgs ?? []);
+      if (d.streaming) setThinkBuf(d.streaming.text);
+    }).catch(() => {});
+    const iv = setInterval(pull, 5000);
+    return () => clearInterval(iv);
+  }, [ticket?.id, role]);
   useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}` : ""; }, [ticket?.id, role]);
   useEffect(() => { if (ticket?.id) loadDraft(`${ticket.id}:${role}:auto`); }, [ticket?.id, role]);
   useEffect(() => {
@@ -420,7 +430,11 @@ function Chat({ ticket, roles, aliasMap, busyList = [], onSelectTicket, onRefres
       const r = await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
       queued = Boolean(r.queued);
     } catch (e: any) { onError(e.message); }
-    finally { if (!queued) setBusy(false); refreshConvs(); }
+    finally {
+      if (!queued) setBusy(false);
+      // async 模式：内核后台生成，客户端通过 busy 轮询和 SSE 实时获取过程与结果
+      refreshConvs();
+    }
   };
   const cfg = roles[role];
   const renameWorktree = async () => { if (!ticket) return; const w = await uiPrompt("设置工作区（worktree 路径）", ticket.worktree ?? ""); if (w === null || !w.trim()) return; try { await api("/pin", { id: ticket.id, worktree: w.trim(), project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); } };
