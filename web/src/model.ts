@@ -1,6 +1,6 @@
-export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "deployed"] as const;
+export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; artifacts?: Record<string, unknown> };
+export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
 
 export function groupTickets(tickets: Record<string, Ticket>): Record<Stage, Ticket[]> {
   const out = {} as Record<Stage, Ticket[]>;
@@ -18,11 +18,12 @@ const ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolea
   confirmed: { to: "developing", label: "开始开发", confirm: false },
   developing: { to: "done", label: "提交审查", confirm: false },
   done: { to: "cased", label: "生成 Case", confirm: false },
-  cased: { to: "deployed", label: "确认部署", confirm: true },
+  cased: { to: "testing", label: "执行测试", confirm: false },
+  testing: { to: "deployed", label: "确认部署", confirm: true },
 };
 
 export const stageAction = (stage: Stage) => ACTIONS[stage] ?? null;
 
 // 回退：每个阶段的上一阶段（deployed 不可回退）
-const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", deployed: "cased" };
+const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", testing: "cased", deployed: "testing" };
 export const prevStage = (stage: Stage) => PREV_STAGE[stage];

@@ -10,6 +10,7 @@ import { contentType, uiFile } from "./static-ui";
 import { commandAllowed, createSafeBash } from "./security";
 import { levelsFor, splitModelRef, loadStore } from "./models";
 import { modelEndpoints, parseModelList, toStoredModels, normalizeContext, type ProviderApi } from "./provider-models";
+import { memCfgOf, memSearch, memList, memAdd, memDelete, readMemoryGlobal, writeMemoryGlobal, readMemoryProject, writeMemoryProject, shouldRemember, type MemCfg } from "./memory";
 
 const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces/pi-workflows");
 const STATE_FILE = join(WF_ROOT, "state.json");
@@ -27,14 +28,19 @@ if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(
 }
 
 const projectConfigFile = (project: string) => join(WF_ROOT, "projects", project, "workspace.json");
+
+// ---------- 项目记忆（mem0）----------
+const MEMORY_GLOBAL_FILE = join(WF_ROOT, "memory.json");
+const memCfgFor = (wFile: string): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, wFile);
+const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 const workspaceConfigFile = (name: string) => {
   const project = join(WF_ROOT, "projects", name, "workspace.json");
   return existsSync(project) ? project : join(WF_ROOT, "agents", name, "workspace.json");
 };
 
 // ---------- 配置（pi-workflows 仓库，MR 评审后生效）----------
-type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "deployed";
-interface StageCfg { role?: string; auto?: boolean; gate?: "human" | "review-pass" }
+type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "testing" | "deployed";
+interface StageCfg { role?: string; auto?: boolean; gate?: "human" | "review-pass" | "test-pass" }
 interface RoleCfg {
   displayName: string; tools: string[]; cwd: "$repo" | "$worktree";
   readOnly: boolean; model: string; systemPrompt: string;
@@ -46,11 +52,11 @@ const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "ro
 // ponytail: NEXT 正向流转；PREV 反向回退（部署后不可退，review-pass 弹回除外）
 const NEXT: Record<Stage, Stage[]> = {
   picked: ["confirmed"], confirmed: ["developing"], developing: ["done"],
-  done: ["cased", "developing"], cased: ["deployed"], deployed: [],
+  done: ["cased", "developing"], cased: ["testing"], testing: ["deployed"], deployed: [],
 };
 const PREV: Record<Stage, Stage[]> = {
   confirmed: ["picked"], developing: ["confirmed"], done: ["developing"],
-  cased: ["done"], deployed: ["cased"], picked: [],
+  cased: ["done"], testing: ["cased"], deployed: ["testing"], picked: [],
 };
 
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
@@ -170,6 +176,78 @@ const emit = (event: object) => {
   for (const l of listeners) l(frame);
 };
 
+// agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
+type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
+const pendingAsks = new Map<string, AskReq>();
+let askSeq = 0;
+// 云效子项查询缓存（工单号 → {items, at}），5 分钟
+const yxChildCache = new Map<string, { at: number; items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>();
+const createAskUserTool = (sessionKey: string) => ({
+  name: "ask_user",
+  label: "询问用户",
+  description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回；无人应答 90 秒则返回超时提示，此时停止等待，把问题写成文字让用户回复。",
+  parameters: {
+    type: "object" as const,
+    properties: {
+      question: { type: "string", description: "要问的问题（具体、可直接回答）" },
+      options: { type: "array", items: { type: "string" }, description: "候选项（1-4 个，可省略=自由输入）" },
+    },
+    required: ["question"],
+  },
+  async execute(_id: string, params: { question: string; options?: string[] }) {
+    const askId = `ask-${Date.now()}-${++askSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pendingAsks.delete(askId)) emit({ key: sessionKey, type: "ask", id: askId, event: "expired" });
+        resolve({ content: [{ type: "text", text: "[无人应答，已超时] 不要继续假设——把这个问题作为普通文字发给用户，等下一轮用户回复。" }], details: {}, isError: false });
+      }, 90_000);
+      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }), timer });
+      emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [] });
+    });
+  },
+});
+
+
+const yxPairLock = new Set<string>();
+async function autoPairRelated(serial: string): Promise<string[]> {
+  if (yxPairLock.has(serial)) return [];
+  yxPairLock.add(serial);
+  try {
+    const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
+    if (!tok) return [];
+    const cfg = (() => { try { return JSON.parse(process.env.YUNXIAO_SPACE_CONFIG ?? "{}"); } catch { return {}; } })();
+    const org: string = cfg.orgId ?? "68b533edefefeec54ed622b6";
+    const space: string = cfg.spaceId ?? "f9464a01e909d4da2a63b54e5d";
+    const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
+    const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
+    const cond = JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [serial] }]] });
+    const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: "Req", conditions: cond }) })).json();
+    const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
+    const selfId = found.find((x: any) => x.serialNumber === serial)?.id ?? "";
+    if (!selfId) return [];
+    const sibs: string[] = [];
+    for (const rel of await (await fetch(`${base}/workitems/${selfId}/relationRecords?relationType=SUB`, { headers: H })).json() ?? []) {
+      const w: any = await (await fetch(`${base}/workitems/${rel.resourceId}`, { headers: H })).json().then((d: any) => d?.workitem ?? d).catch(() => null);
+      if (w?.serialNumber) sibs.push(w.serialNumber);
+    }
+    const s = loadState();
+    const me = s.tickets[serial];
+    if (!me) return [];
+    const paired: string[] = [];
+    for (const sib of sibs) {
+      if (s.tickets[sib]) {
+        paired.push(sib);
+        const a = new Set(me.related ?? []); a.add(sib); me.related = [...a];
+        const o = s.tickets[sib];
+        const b = new Set(o.related ?? []); b.add(serial); o.related = [...b];
+      }
+    }
+    if (paired.length) { me.updatedAt = new Date().toISOString(); saveState(s); }
+    return paired;
+  } catch { return []; }
+  finally { yxPairLock.delete(serial); }
+}
+
 function resolveCwd(role: RoleCfg, t: Ticket): string {
   if (role.cwd === "$worktree") {
     if (!t.worktree) throw new Error(`工单 ${t.id} 未钉 worktree，写角色拒绝召唤（POST /pin 先钉）`);
@@ -179,6 +257,8 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
     }
     return t.worktree;
   }
+  // ponytail: 自定义绝对路径（如 pi 角色钉 team-pi-agent 仓库）
+  if (role.cwd && role.cwd.startsWith("/")) return role.cwd;
   // $repo = worktree 所在 repo 根；没钉的用当前项目 repo 兜底
   return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? currentWorkspace, "repo");
 }
@@ -226,12 +306,16 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
   const t = upsert(ticketId);
 
   // 阶段门控：写角色只在 workflow 绑定阶段可召唤；只读角色全阶段可用
+  // ponytail: __global__（不关联工单的对话）无阶段语义 → 跳过阶段门控；cwd 固定当前项目目录
+  const isGlobal = ticketId === "__global__";
   const boundStage = (Object.keys(WORKFLOW) as Stage[]).find((st) => WORKFLOW[st].role === roleName);
-  if (!role.readOnly && boundStage && t.stage !== boundStage) {
+  if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
   }
 
-  const cwd = resolveCwd(role, t);
+  const cwd = isGlobal
+    ? ((): string => { if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(currentWorkspace), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", currentWorkspace, "repo"); })()
+    : resolveCwd(role, t);
   const key = `${ticketId}:${roleName}`;
   let session = sessions.get(key);
   // 角色默认模型也必须生效；UI model/thinking 只做会话级覆盖，不写回团队规范
@@ -311,7 +395,7 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     const { session: s } = await createAgentSession({
       cwd,
       tools: activeTools,
-      customTools: constrainedBash ? [createSafeBash(cwd, role)] : undefined,
+      customTools: [...(constrainedBash ? [createSafeBash(cwd, role)] : []), createAskUserTool(key)],
       thinkingLevel: desiredThinking as any,
       resourceLoader,
       modelRuntime,
@@ -327,7 +411,16 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       if (e?.type === "message_end" && e.message?.role === "assistant") {
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
-        if (text) { lastReplyOf.set(key, text); appendHist(key, "assistant", text); }
+        if (text) {
+          lastReplyOf.set(key, text); appendHist(key, "assistant", text);
+          // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
+          const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? currentWorkspace)); } catch { return null; } })();
+          if (mc) {
+            const userMsgs = loadHist(key).filter((m) => m.who === "user");
+            const lastUser = userMsgs[userMsgs.length - 1]?.text ?? "";
+            if (lastUser && shouldRemember(lastUser)) memAdd(mc, lastUser, text, key.split(":")[0]).catch(() => {});
+          }
+        }
         if (e.message.errorMessage) {
           lastErrorOf.set(key, e.message.errorMessage);
           emit({ key, type: "error", message: e.message.errorMessage });
@@ -348,7 +441,21 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
     // 原生 SessionManager 已恢复上下文时不重复发系统提示
-    if (!hadContext) await withAgentSlot(mProvider, () => session!.prompt(`${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
+    if (!hadContext) {
+      // 项目记忆：冷启动检索一次注入（每会话一次）；mem0 不可达静默跳过
+      const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? currentWorkspace)); } catch { return null; } })();
+      let memBlock = "";
+      if (mc) {
+        const mhits = await memSearch(mc, `${roleName} ${role.displayName} 项目约定 纠偏 工作流`, 6).catch(() => []);
+        if (mhits.length) memBlock = `<memory-context>\n${mhits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
+      }
+      // 功能知识索引：knowledge/_index.md 指向 repo 文档，agent 按条 read（渐进披露）
+      const kIdx = join(WF_ROOT, "projects", t.project ?? currentWorkspace, "knowledge", "_index.md");
+      const kBlock = existsSync(kIdx) ? `<knowledge-index>\n${readFileSync(kIdx, "utf8")}\n</knowledge-index>\n\n` : "";
+      await withAgentSlot(mProvider, () => session!.prompt(isGlobal
+        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${role.tools.join("、")}。` : ""}`
+        : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
+    }
   }
   return { reply: lastReplyOf.get(key) ?? "" };
 }
@@ -494,8 +601,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
 
   if (cfg?.auto && cfg.role) {
     const artifact = await execStage(id, to);
-    if (cfg.gate === "review-pass" && artifact.verdict === "FAIL") {
-      return { ...t, artifact }; // 弹回 developing：调用方看 verdict 自行 advance(developing)
+    if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {
+      return { ...t, artifact }; // 判 FAIL 不前移（stage 保持原阶段）：调用方看 verdict 自行回退/修复后重推
     }
   }
   const st = loadState();
@@ -801,17 +908,18 @@ if (import.meta.main) {
       const out: any[] = [];
       for (const f of readdirSync(HIST_DIR).filter((f) => f.endsWith(".json"))) {
         const stem = f.slice(0, -5);
-        const seqMatch = /__(\d+)$/.exec(stem);
-        const seq = seqMatch ? Number(seqMatch[1]) : 1;
-        const base = seqMatch ? stem.slice(0, seqMatch.index) : stem;
-        const [id, roleName] = base.split("__");
-        if (!roleName) continue;
+        // ponytail: id 可含 "__"（如 __global__）→ 正则一次性剥 role+seq（锚定末尾），id 剩余部分原样保留
+        const m = /__([a-z]+(?:#\d+)?)(?:__(\d+))?$/.exec(stem);
+        if (!m || !ROLES[m[1].replace(/#\d+$/, "")]) continue;
+        const roleName = m[1].replace(/#\d+$/, "");
+        const seq = m[2] ? Number(m[2]) : 1;
+        const id = stem.slice(0, m.index);
         let hf: HistFile;
         try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
         const msgs = hf.msgs ?? [];
         const last = msgs[msgs.length - 1];
         const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-        out.push({ id, role: roleName, seq, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
+        out.push({ id, role: roleName, seq, project: loadState().tickets[id]?.project ?? currentWorkspace, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
       }
       out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(out);
@@ -968,6 +1076,10 @@ if (import.meta.main) {
     },
     "POST /pin": async (req) => {
       const { id, worktree, project } = await req.json();
+      const exist = loadState().tickets[id];
+      if (exist && (exist.project ?? currentWorkspace) !== (project ?? currentWorkspace)) {
+        return Response.json({ error: `工单 ${id} 已属于项目 ${exist.project ?? currentWorkspace}。同一需求在另一项目请用该端自己的云效子任务号建票（如前端 4088），再用「关联工单」互相绑定` }, { status: 409 });
+      }
       // 不传 worktree 时：项目配置的 path（本机已有目录）→ 项目 repo，逐级兜底——建单只需填工单号
       const pname = project ?? currentWorkspace;
       let cfgPath: string | undefined;
@@ -975,6 +1087,7 @@ if (import.meta.main) {
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
       const pinned = pinWorktree(id, wt, project);
+      if (/^HLKCRM-\d+$/.test(id)) autoPairRelated(id).then((paired) => { if (paired.length) emit({ type: "yunxiao-draft", pending: false }); }).catch(() => {});
       // F1：建单即自动触发 picked 分析（异步跑，不阻塞建单响应；已有产物或 busy 则跳过）
       if (!busyTickets.has(id) && !loadState().tickets[id]?.artifacts?.picked) {
         // picked 配置在 workflow.json 有 role=analyst，但 /pin 阶段 stage 尚是 picked，直接以 analyst 召唤
@@ -1010,8 +1123,17 @@ if (import.meta.main) {
       if (list.split("\n").some((l) => l.startsWith("worktree ") && (() => { try { return realpathSync(l.slice(9)) === wanted; } catch { return false; } })())) return Response.json(pinWorktree(id, wtDir, pname));
       // 幂等：分支已存在（上次删了目录没删分支）→ 复用，否则新建
       const hasBranch = git(["branch", "--list", branch], false).trim();
-      const r = hasBranch ? git(["worktree", "add", wtDir, branch]) : git(["worktree", "add", "-b", branch, wtDir]);
-      if (!existsSync(wtDir)) return Response.json({ error: `worktree 创建失败: ${r.slice(0, 200)}` }, { status: 500 });
+      if (!hasBranch) {
+        const wsCfg = (() => { try { return JSON.parse(readFileSync(workspaceFile(), "utf8")); } catch { return {}; } })();
+        const base = wsCfg.worktreeBaseBranch ?? "main";
+        git(["fetch", "origin", base], false);
+        const hasRemote = git(["branch", "--list", "-r", `origin/${base}`], false).trim();
+        git(hasRemote ? ["worktree", "add", "-b", branch, wtDir, `origin/${base}`] : ["worktree", "add", "-b", branch, wtDir]);
+      } else {
+        let r = git(["worktree", "add", wtDir, branch], false);
+        if (!existsSync(wtDir)) { git(["worktree", "prune"]); r = git(["worktree", "add", wtDir, branch]); }
+      }
+      if (!existsSync(wtDir)) return Response.json({ error: "worktree 创建失败（见 kernel 日志）" }, { status: 500 });
       // codegraph 共享主索引：symlink 主 repo 的 .codegraph（只读查询够用，agent 不重建索引）
       const mainGraph = join(repoDir, ".codegraph");
       if (existsSync(mainGraph)) { try { symlinkSync(mainGraph, join(wtDir, ".codegraph"), "dir"); } catch {} }
@@ -1042,15 +1164,177 @@ if (import.meta.main) {
       return Response.json(setTicketMeta(id, { sprint, alias }));
     },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
-    "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
+"GET /yunxiao/children": async (req) => {
+  const serial = new URL(req.url).searchParams.get("id") ?? "";
+  if (!/^HLKCRM-\d+$/.test(serial)) return Response.json({ items: [] });
+  const cached = yxChildCache.get(serial);
+  if (cached && Date.now() - cached.at < 5 * 60_000) return Response.json({ items: cached.items });
+  const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
+  const cfg = (() => { try { return JSON.parse(process.env.YUNXIAO_SPACE_CONFIG ?? "{}"); } catch { return {}; } })();
+  const org: string = cfg.orgId ?? "68b533edefefeec54ed622b6";
+  const space: string = cfg.spaceId ?? "f9464a01e909d4da2a63b54e5d";
+  const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
+  const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
+  const cond = (sn: string) => JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [sn] }]] });
+  try {
+    // 全局搜索一次定位父工单（category=Req；分类型循环会 400）
+    const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: "Req", conditions: cond(serial) }) })).json();
+    const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
+    const parentId = found.find((x: any) => x.serialNumber === serial)?.id ?? "";
+    if (!parentId) return Response.json({ items: [] });
+    const kids: Record<string, unknown>[] = [];
+    for (const rt of ["SUB", "PARENT", "ASSOCIATED"]) {
+      const rels: any[] = await (await fetch(`${base}/workitems/${parentId}/relationRecords?relationType=${rt}`, { headers: H })).json();
+      for (const rel of rels ?? []) {
+        if (rel.resourceId === parentId || kids.some((k: any) => k._id === rel.resourceId)) continue;
+        const w: any = await (await fetch(`${base}/workitems/${rel.resourceId}`, { headers: H })).json().then((d) => d?.workitem ?? d).catch(() => null);
+        if (!w?.serialNumber) continue;
+        kids.push({ _id: w.id, serial: w.serialNumber, subject: w.subject, status: w.status?.displayName ?? "", assignee: w.assignedTo?.name ?? "", url: `https://devops.aliyun.com/projex/project/${space}/workitem/${w.id}` });
+      }
+      if (kids.length) break; // SUB 命中即子项，不再兜底
+    }
+    const items = kids.map(({ _id, ...rest }) => rest);
+    yxChildCache.set(serial, { at: Date.now(), items });
+    return Response.json({ items });
+  } catch (e: any) { return Response.json({ items: [], error: e.message }); }
+},
+// ask_user 回答：落定对应工具调用的 Promise，agent 拿到答案继续
+"POST /ask": async (req) => {
+  const { id, answer } = await req.json().catch(() => ({ id: "", answer: "" }));
+  const ask = pendingAsks.get(String(id));
+  if (!ask) return Response.json({ ok: false, error: "问题不存在或已超时" }, { status: 404 });
+  pendingAsks.delete(String(id));
+  clearTimeout(ask.timer);
+  emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
+  ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
+  return Response.json({ ok: true });
+},
+// 闸门状态：pending=有待审草稿；until=写窗口截止（ms epoch），UI 确认条据此显示
+"GET /yunxiao/state": () => {
+  const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
+  const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
+  return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0 });
+},
+"POST /yunxiao/discard": () => { delete process.env.YUNXIAO_WRITE_DRAFT; emit({ type: "yunxiao-draft", pending: false }); return Response.json({ ok: true }); },
+"POST /yunxiao/confirm": async (req) => {
+  const { ok } = await req.json().catch(() => ({ ok: false }));
+  if (!ok || !process.env.YUNXIAO_WRITE_DRAFT) return Response.json({ issued: false });
+  // ponytail: 窗口令牌——确认一次 10 分钟内可连续写 N 单（建父任务+子任务只确认一次），期间新草稿照常生成可审
+  delete process.env.YUNXIAO_WRITE_DRAFT;
+  process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
+  emit({ type: "yunxiao-draft", pending: false });
+  return Response.json({ issued: true, expiresInSec: 600 });
+},
+    // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
+    "DELETE /tickets": async (req) => {
+      const { id } = await req.json();
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      if (busyTickets.has(id)) return Response.json({ error: `工单 ${id} 阶段执行中，禁止移除` }, { status: 409 });
+      const s = loadState();
+      if (!s.tickets[id]) return Response.json({ error: `未知工单 ${id}` }, { status: 404 });
+      // ponytail: 不记 remove 事件——事件挂在 ticket 上，工单删除即随之消失，写了也读不到
+      delete s.tickets[id]; saveState(s);
+      for (const [key, sess] of sessions) if (key.split(":")[0] === id) { sess.dispose(); sessions.delete(key); }
+      return Response.json({ ok: true });
+    },
+    "GET /apitest": () => {
+      const cfg0 = (() => { try { return JSON.parse(readFileSync(workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;
+      const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
+      return Response.json({ cfg: cfg0, credReady: ready });
+    },
+"POST /apitest": async (req) => {
+      try {
+        const { cfg: cfg0 } = await req.json();
+        if (!cfg0 || !cfg0.baseUrl || !cfg0.loginPath) return Response.json({ error: "baseUrl 和 loginPath 必填" }, { status: 400 });
+        const wFile = workspaceFile();
+        const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
+        wsCfg.apiTest = { ...wsCfg.apiTest, ...cfg0 };
+        // 启用 api-test 连接器（没配过就补一条）
+        if (!wsCfg.mcp?.some((x: McpConnector) => x.name === "api-test")) {
+          wsCfg.mcp = [...(wsCfg.mcp ?? []), { name: "api-test", path: "_shared/extensions/api-test-mcp.ts", enabled: true }];
+        } else {
+          wsCfg.mcp = wsCfg.mcp.map((x: McpConnector) => x.name === "api-test" ? { ...x, enabled: true } : x);
+        }
+        writeFileSync(wFile, JSON.stringify(wsCfg, null, 2) + "\n");
+        return Response.json({ ok: true, cfg: wsCfg.apiTest });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+"POST /apitest/test": async () => {
+      const steps: { step: string; ok: boolean; message: string }[] = [];
+      const wsCfg = (() => { try { return JSON.parse(readFileSync(workspaceFile(), "utf8")); } catch { return {}; } })();
+      const c = wsCfg.apiTest;
+      steps.push({ step: "配置", ok: Boolean(c?.baseUrl && c?.loginPath), message: c ? `${c.baseUrl}${c.loginPath}` : "workspace.json 无 apiTest 节" });
+      if (!c) return Response.json({ ok: false, steps });
+      const user = process.env[c.userEnv ?? ""], pass = process.env[c.passEnv ?? ""];
+      steps.push({ step: "凭据", ok: Boolean(user && pass), message: user && pass ? `${c.userEnv}/${c.passEnv} 就绪` : `.env 缺 ${c.userEnv ?? "?"}/${c.passEnv ?? "?"}` });
+      if (!user || !pass) return Response.json({ ok: false, steps });
+      try {
+        const r = await fetch(c.baseUrl + c.loginPath, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [c.userKey ?? "username"]: user, [c.passKey ?? "password"]: pass, ...(c.extraBody ? JSON.parse(c.extraBody) : {}) }), signal: AbortSignal.timeout(20000) });
+        const body = await r.json().catch(() => ({}));
+        const dig = (o: unknown, path: string) => path.split(".").reduce<unknown>((x, k) => (x && typeof x === "object" ? (x as any)[k] : undefined), o);
+        const tok = dig(body, c.tokenField ?? "data.token");
+        steps.push({ step: "登录", ok: r.ok && Boolean(tok), message: r.ok ? (tok ? `HTTP ${r.status}，token 已取到` : `HTTP ${r.status}，但 ${c.tokenField ?? "data.token"} 没取到`) : `HTTP ${r.status}` });
+        if (r.ok && tok && c.probePath) {
+          const dig = (o: unknown, path: string) => path.split(".").reduce<unknown>((x, k) => (x && typeof x === "object" ? (x as any)[k] : undefined), o);
+          const uid = String(dig(body, "content.userId") ?? dig(body, "data.userId") ?? "");
+          const mid = String(dig(body, "content.merchantId") ?? dig(body, "data.merchantId") ?? "");
+          const h2: Record<string, string> = { [c.tokenHeader ?? "Authorization"]: `${c.tokenPrefix ?? "Bearer "}${tok}` };
+          if (uid) h2.userId = uid;
+          if (mid) h2.merchantId = mid;
+          const r2 = await fetch(c.baseUrl + c.probePath, { headers: h2, signal: AbortSignal.timeout(20000) });
+          steps.push({ step: "探活", ok: r2.ok, message: `GET ${c.probePath} → HTTP ${r2.status}` });
+        }
+      } catch (e: any) { steps.push({ step: "登录", ok: false, message: e.message }); }
+      return Response.json({ ok: steps.every((s) => s.ok), steps });
+    },
+"GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
+    "POST /projects/delete": async (req) => {
+      const { name, confirm } = await req.json();
+      if (!name || !confirm) return Response.json({ error: "name 与 confirm:true 必填" }, { status: 400 });
+      const dir = join(WF_ROOT, "projects", String(name));
+      if (!existsSync(dir)) return Response.json({ error: `项目 ${name} 不存在` }, { status: 400 });
+      const isCurrent = name === currentWorkspace;
+      const cfg = (() => { try { return JSON.parse(readFileSync(join(dir, "workspace.json"), "utf8")); } catch { return {}; } })();
+      const isPathMode = Boolean(cfg.path);
+      if (!isPathMode) {
+        const { rmSync } = await import("node:fs");
+        rmSync(dir, { recursive: true, force: true });
+      } else {
+        for (const f of ["workspace.json", ".DS_Store"]) { try { (await import("node:fs")).unlinkSync(join(dir, f)); } catch {} }
+        for (const sub of ["worktrees", "knowledge"]) { try { (await import("node:fs")).rmSync(join(dir, sub), { recursive: true, force: true }); } catch {} }
+      }
+      reloadSessions();
+      if (isCurrent) {
+        const rest = listWorkspaces().filter((w: any) => w.name !== name);
+        currentWorkspace = rest[0]?.name ?? "";
+        writeFileSync(WS_CURRENT_FILE, currentWorkspace + "\n");
+        reloadSessions();
+      }
+      return Response.json({ ok: true, removedDir: !isPathMode });
+    },
+    "GET /yunxiao/state": () => {
+      const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
+      const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
+      return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0 });
+    },
+    "POST /yunxiao/discard": () => { delete process.env.YUNXIAO_WRITE_DRAFT; emit({ type: "yunxiao-draft", pending: false }); return Response.json({ ok: true }); },
     "POST /yunxiao/confirm": async (req) => {
       const { ok } = await req.json().catch(() => ({ ok: false }));
-      const draft = process.env.YUNXIAO_WRITE_DRAFT;
+      if (!ok || !process.env.YUNXIAO_WRITE_DRAFT) return Response.json({ issued: false });
       delete process.env.YUNXIAO_WRITE_DRAFT;
-      if (!ok || !draft) return Response.json({ issued: false });
-      process.env.YUNXIAO_WRITE_TOKEN = `w-${Date.now()}`;
-      setTimeout(() => { delete process.env.YUNXIAO_WRITE_TOKEN; }, 5 * 60_000);
-      return Response.json({ issued: true, expiresInSec: 300 });
+      process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
+      emit({ type: "yunxiao-draft", pending: false });
+      return Response.json({ issued: true, expiresInSec: 600 });
+    },
+    "POST /ask": async (req) => {
+      const { id, answer } = await req.json().catch(() => ({ id: "", answer: "" }));
+      const ask = pendingAsks.get(String(id));
+      if (!ask) return Response.json({ ok: false, error: "问题不存在或已超时" }, { status: 404 });
+      pendingAsks.delete(String(id));
+      clearTimeout(ask.timer);
+      emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
+      ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
+      return Response.json({ ok: true });
     },
     // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
     "DELETE /tickets": async (req) => {
@@ -1074,15 +1358,21 @@ if (import.meta.main) {
       return Response.json({ root, parent, dirs: dirs.slice(0, 300) });
     },
     "POST /projects/create": async (req) => {
-      const { name, repo, path } = await req.json();
+      const { name, repo, path, baseBranch } = await req.json();
       if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
       if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
       const dir = join(WF_ROOT, "projects", name);
       mkdirSync(dir, { recursive: true });
-      if (!path) mkdirSync(join(dir, "repo"), { recursive: true });
       const cfgFile = join(dir, "workspace.json");
       if (existsSync(cfgFile)) return Response.json({ error: `项目 ${name} 已存在` }, { status: 409 });
-      writeFileSync(cfgFile, JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo } } : {}) }, null, 2) + "\n");
+      if (repo && !path) {
+        const { execFileSync } = await import("node:child_process");
+        try { execFileSync("git", ["clone", String(repo), join(dir, "repo")], { encoding: "utf8", timeout: 600_000 }); }
+        catch (e: any) { (await import("node:fs")).rmSync(dir, { recursive: true, force: true }); return Response.json({ error: `clone 失败: ${(e.stderr ?? e.message ?? "").slice(0, 200)}` }, { status: 500 }); }
+      } else if (!path) {
+        mkdirSync(join(dir, "repo"), { recursive: true });
+      }
+      writeFileSync(cfgFile, JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo, mainBranch: baseBranch ?? "main" } } : {}), ...(!path && baseBranch ? { worktreeBaseBranch: baseBranch } : {}) }, null, 2) + "\n");
       currentWorkspace = name;
       writeFileSync(WS_CURRENT_FILE, name + "\n");
       reloadSessions();
@@ -1310,6 +1600,72 @@ if (import.meta.main) {
         const validJson = contentType.includes("json");
         return Response.json({ ok: r.ok && validJson, message: validJson ? `HTTP ${r.status} (${Date.now() - t0}ms)` : `HTTP ${r.status} 但返回 ${contentType || "非 JSON"}，请检查 baseUrl` });
       } catch (e: any) { return Response.json({ ok: false, message: e.message }); }
+    },
+"GET /memory/config": () => {
+      const p = readMemoryProject(workspaceFile());
+      const url = readMemoryGlobal(MEMORY_GLOBAL_FILE).url;
+      const mc = memCfgCurrent();
+      return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc) });
+    },
+"PUT /memory/global": async (req) => {
+      const { url } = await req.json();
+      if (typeof url !== "string") return Response.json({ error: "url 必填（空串=清除）" }, { status: 400 });
+      writeMemoryGlobal(MEMORY_GLOBAL_FILE, url.trim());
+      return Response.json({ ok: true, active: Boolean(memCfgCurrent()) });
+    },
+"PUT /memory/project": async (req) => {
+      try {
+        const { enabled, scope } = await req.json();
+        if (typeof enabled !== "boolean") return Response.json({ error: "enabled 必须为布尔" }, { status: 400 });
+        writeMemoryProject(workspaceFile(), { enabled, scope: typeof scope === "string" ? scope.trim() : "" });
+        return Response.json({ ok: true, active: Boolean(memCfgCurrent()), reloadedSessions: reloadSessions() });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+"GET /memory/list": async () => {
+      const mc = memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用（检查 mem0 地址与项目开关）" }, { status: 400 });
+      try { return Response.json({ scope: mc.scope, items: await memList(mc) }); }
+      catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
+    },
+"POST /memory/add": async (req) => {
+      const mc = memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      try {
+        const { text } = await req.json();
+        if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
+        await memAdd(mc, text.trim(), "");
+        return Response.json({ ok: true });
+      } catch (e: any) { return Response.json({ error: `写入失败：${e.message}` }, { status: 502 }); }
+    },
+"DELETE /memory/item": async (req) => {
+      const mc = memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      const id = new URL(req.url).searchParams.get("id");
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      try { await memDelete(mc, id); return Response.json({ ok: true }); }
+      catch (e: any) { return Response.json({ error: `删除失败：${e.message}` }, { status: 502 }); }
+    },
+"GET /knowledge/index": () => {
+      const file = join(WF_ROOT, "projects", currentWorkspace, "knowledge", "_index.md");
+      if (!existsSync(file)) return Response.json({ scope: currentWorkspace, raw: "" });
+      // ponytail: 直接返回原文 + 前端按 ### / - 行渲染，不建结构化模型
+      return Response.json({ scope: currentWorkspace, raw: readFileSync(file, "utf8") });
+    },
+"GET /knowledge/files": (req) => {
+      const dir = new URL(req.url).searchParams.get("dir") ?? "";
+      const full = pathResolve(knowledgeRepoBase(), dir);
+      // ponytail: 路径必须落在 repo 内，防目录穿越
+      if (!full.startsWith(pathResolve(knowledgeRepoBase()))) return Response.json({ error: "路径越界" }, { status: 400 });
+      if (!existsSync(full)) return Response.json({ files: [] });
+      const files = readdirSync(full, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".md")).map((d) => d.name);
+      return Response.json({ dir, files });
+    },
+"GET /knowledge/file": (req) => {
+      const p = new URL(req.url).searchParams.get("path") ?? "";
+      const full = pathResolve(knowledgeRepoBase(), p);
+      if (!full.startsWith(pathResolve(knowledgeRepoBase())) || !full.endsWith(".md")) return Response.json({ error: "路径越界" }, { status: 400 });
+      try { return Response.json({ path: p, content: readFileSync(full, "utf8").slice(0, 50_000) }); }
+      catch { return Response.json({ error: "文件不可读" }, { status: 404 }); }
     },
     "GET /workspaces": () => Response.json({ current: currentWorkspace, list: listWorkspaces() }),
     "POST /workspaces/select": async (req) => {

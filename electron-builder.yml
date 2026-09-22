@@ -1,0 +1,21 @@
+appId: com.nous.team-pi-agent
+productName: Team Pi
+directories:
+  output: dist/app
+files:
+  - electron/**/*
+  - package.json
+extraResources:
+  - from: dist/app-resources/kernel
+    to: kernel
+  - from: dist/ui
+    to: ui
+  - from: pi-workflows-bootstrap
+    to: bootstrap
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  category: public.app-category.developer-tools

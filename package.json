@@ -7,7 +7,10 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "test": "bun test",
-    "smoke": "bun run src/smoke.ts"
+    "smoke": "bun run src/smoke.ts",
+    "app:dev": "electron electron/main.cjs",
+    "app:build": "bun run build:web && bun build src/kernel.ts --compile --outfile dist/app-resources/kernel && bun run app:build:only",
+    "app:build:only": "electron-builder"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^0.84.3",
@@ -19,7 +22,13 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^6.1.0",
+    "electron": "^44.4.1",
+    "electron-builder": "^26.15.3",
     "typescript": "^7.0.2",
     "vite": "^8.2.2"
-  }
+  },
+  "version": "1.0.0",
+  "description": "\u56e2\u961f pi-agent \u5de5\u5355\u5de5\u4f5c\u6d41",
+  "author": "lixb",
+  "main": "electron/main.cjs"
 }
