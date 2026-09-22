@@ -1159,8 +1159,18 @@ if (import.meta.main) {
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint, alias } = await req.json();
+      const { id, sprint, alias, related, archived } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      // ponytail: related 传数组=全量替换（[] 即解除关联）；undefined=不改
+      if (Array.isArray(related)) {
+        const s = loadState();
+        const t = s.tickets[id];
+        if (!t) return Response.json({ error: `未知工单 ${id}` }, { status: 404 });
+        t.related = related.map(String).filter((x: string) => s.tickets[x] && x !== id);
+        t.updatedAt = new Date().toISOString();
+        saveState(s);
+        return Response.json(t);
+      }
       return Response.json(setTicketMeta(id, { sprint, alias }));
     },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
