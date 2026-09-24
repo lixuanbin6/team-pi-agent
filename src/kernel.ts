@@ -176,6 +176,41 @@ const emit = (event: object) => {
   for (const l of listeners) l(frame);
 };
 
+// ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
+// 每会话记录最后进展时间与是否在工具执行中；setInterval 探活，无进展超档 → abort + error/done 终态帧
+// 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
+const WATCH_TOOL_MS = 20 * 60_000;
+const WATCH_IDLE_MS = 2 * 60_000;
+const watchMap = new Map<string, { last: number; inTool: boolean; timer: ReturnType<typeof setInterval>; accum: number }>();
+function watchStart(key: string): void {
+  watchStop(key);
+  watchMap.set(key, { last: Date.now(), inTool: false, accum: 0, timer: setInterval(() => {
+    const w = watchMap.get(key);
+    if (!w) return;
+    const budget = w.inTool ? WATCH_TOOL_MS : WATCH_IDLE_MS;
+    if (Date.now() - w.last < budget) return;
+    const sess = sessions.get(key);
+    watchStop(key);
+    const msg = `看门狗：${Math.round(budget / 60_000)} 分钟无任何进展事件，判定僵死，已中断本会话`;
+    lastErrorOf.set(key, msg);
+    emit({ key, type: "error", message: msg });
+    emit({ key, type: "done" });
+    try { sess?.abort(); } catch {}
+    try { sess?.dispose(); } catch {}
+    sessions.delete(key);
+  }, 30_000) });
+}
+function watchTouch(key: string, inTool?: boolean): void {
+  const w = watchMap.get(key);
+  if (!w) return;
+  w.last = Date.now();
+  if (inTool !== undefined) w.inTool = inTool;
+}
+function watchStop(key: string): void {
+  const w = watchMap.get(key);
+  if (w) { clearInterval(w.timer); watchMap.delete(key); }
+}
+
 // agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
 type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
 const pendingAsks = new Map<string, AskReq>();
@@ -270,6 +305,7 @@ const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
 // ---------- 会话内 pending 消息队列（Hermes 消息队列卡片的内核侧）----------
 // busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
 interface QueuedMsg { id: string; text: string; image?: string }
+const toImages = (image?: string) => image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
 const queues = new Map<string, QueuedMsg[]>();
 const draining = new Set<string>();
 function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
@@ -407,7 +443,11 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     emit({ key, type: "model", source: "selected", provider: desiredModel.provider, model: desiredModel.id, thinking: desiredThinking });
     session = s;
     sessions.set(key, s);
+    // ponytail: 子代理看门狗（借鉴 Wa-PiAgent）——所有事件都算进展；无进展超档强杀并报 error
+    // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
+    watchStart(key);
     s.subscribe((e: any) => {
+      watchTouch(key, !!(e?.type === "tool_execution_start") || undefined);
       if (e?.type === "message_end" && e.message?.role === "assistant") {
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
@@ -437,7 +477,12 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
         if (ev?.type === "thinking_delta" && ev.delta) emit({ key, type: "thinking", text: String(ev.delta).slice(0, 300) });
         else if (ev?.type === "text_delta" && ev.delta) emit({ key, type: "delta", text: String(ev.delta).slice(0, 200) });
       }
-      else if (e?.type === "agent_end" || e?.type === "agent_settled") emit({ key, type: "done" });
+      else if (e?.type === "agent_end" || e?.type === "agent_settled") {
+      const w = watchMap.get(key);
+      if (w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
+      emit({ key, type: "turn", elapsedMs: w?.accum ?? 0 });
+      watchStop(key); emit({ key, type: "done" });
+    }
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
     // 原生 SessionManager 已恢复上下文时不重复发系统提示
@@ -1396,7 +1441,7 @@ if (import.meta.main) {
     "POST /prompt": async (req): Promise<Response> => {
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
       try {
-        const { id, message, role, thinking, model, image } = await req.json();
+        const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
         const t = upsert(id);
         const roleName = role ?? WORKFLOW[t.stage]?.role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
@@ -1429,12 +1474,25 @@ if (import.meta.main) {
           session.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
           return Response.json({ reply: "", cleared: true, seq: next });
         }
+        // ⚡立即插入：先按 msgId 从等待队列摘除原条目（无论后续走 steer 还是竞态兑底，都避免 drain 双发）
+        if (steer && msgId) {
+          const q = pendingQueue(key);
+          const qi = q.findIndex((x) => x.id === msgId);
+          if (qi >= 0) q.splice(qi, 1);
+        }
         if (session.agent.state.isStreaming) {
+          // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
+          if (steer) {
+            appendHist(key, "user", message, image);
+            session.steer(message, toImages(image)).catch((e: any) => { lastErrorOf.set(key, e.message ?? "steer failed"); });
+            return Response.json({ reply: "", steered: true });
+          }
           const q = pendingQueue(key);
           q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message, image });
           drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
+        // steer 竞态兑底：点击瞬间任务恰好跑完 → 落到下方普通发送路径（原队列条目已摘除，不会双发）
         // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）
         if (message.trim() === "/clear") {
           const next = curSeq(key) + 1;
@@ -1447,9 +1505,13 @@ if (import.meta.main) {
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果
         // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
+        // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
         withAgentSlot(session.agent.state.model.provider, () =>
           session.prompt(message, images ? { images } : undefined).catch((e: any) => {
-            lastErrorOf.set(key, e.message ?? "prompt failed");
+            const msg = e.message ?? "prompt failed";
+            lastErrorOf.set(key, msg);
+            emit({ key, type: "error", message: msg });
+            emit({ key, type: "done" });
           })
         ).then(async () => { try { await session.waitForIdle(); } catch {} });
         return Response.json({ reply: "", async: true });
@@ -1460,6 +1522,7 @@ if (import.meta.main) {
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const session = sessions.get(`${id}:${role}`);
       if (!session) return Response.json({ error: "无活跃会话" }, { status: 404 });
+      watchStop(`${id}:${role}`);
       if (!session.agent.state.isStreaming) return Response.json({ ok: true, stopped: false });
       await session.abort(); // pi SDK：中断当前生成并等 idle
       return Response.json({ ok: true, stopped: true });

@@ -85,6 +85,7 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .ws-del:hover{color:var(--error);border-color:var(--error)}
 .proj-remote{display:flex;gap:8px;margin-bottom:10px}.proj-remote input:first-child{flex:1}
 .conv-head{gap:6px}.conv-head .ws-add{padding:6px 9px}
+.turn-elapsed{color:var(--faint);font-size:11px;margin-left:8px;font-variant-numeric:tabular-nums}
 /* 页面通用 */
 .page{padding:22px 28px}
 .create-bar{display:flex;gap:8px;margin-bottom:18px;align-items:center}
