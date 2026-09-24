@@ -49,10 +49,13 @@ export function WecomChannelPanel({ onError }: { onError: (e: string) => void })
 					<input value={cfg.wsUrl} onChange={(e) => set("wsUrl", e.target.value)} placeholder="wss://openws.work.weixin.qq.com" />
 				</div>
 				<div className="channel-row">
-					<div className="channel-label"><b>处理角色</b><p>收到的消息由该角色处理（角色可在「角色」菜单自定义）</p></div>
-					<select value={cfg.defaultRole} onChange={(e) => set("defaultRole", e.target.value)}>
-						{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{k} · {v.displayName}</option>)}
-					</select>
+					<div className="channel-label"><b>处理角色</b><p>收到的消息由该角色处理</p></div>
+					<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+						<select value={cfg.defaultRole} onChange={(e) => set("defaultRole", e.target.value)}>
+							{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{k} · {v.displayName}</option>)}
+						</select>
+						<button onClick={() => { location.hash = "#/roles"; }}>＋ 自定义</button>
+					</div>
 				</div>
 				<div className="channel-foot">
 					{configured && <button className="link-danger" onClick={clear}>清除凭证</button>}
