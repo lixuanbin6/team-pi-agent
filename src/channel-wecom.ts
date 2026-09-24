@@ -61,3 +61,15 @@ export function loadWecomChannel(wfRoot: string, project: string): { channel: We
 	const cfg = readWecomChannel(wfRoot, f);
 	return cfg ? { channel: new WecomChannel(cfg), cfg } : null;
 }
+
+// 单例管理：/wecom-channel/save 热重连用（disconnect 旧实例 → 新配置重建）
+let activeChannel: WecomChannel | null = null;
+export function connectWecom(wfRoot: string, project: string, onMessage: (chatId: string, text: string, isGroup: boolean, reply: (md: string) => Promise<void>) => void): boolean {
+  activeChannel?.disconnect();
+  const loaded = loadWecomChannel(wfRoot, project);
+  if (!loaded) return false;
+  activeChannel = loaded.channel;
+  loaded.channel.connect(onMessage);
+  return true;
+}
+export function disconnectWecom(): void { activeChannel?.disconnect(); activeChannel = null; }

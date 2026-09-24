@@ -1367,6 +1367,33 @@ if (import.meta.main) {
       } catch (e: any) { steps.push({ step: "登录", ok: false, message: e.message }); }
       return Response.json({ ok: steps.every((s) => s.ok), steps });
     },
+    "GET /wecom-channel": () => {
+      const f = workspaceConfigFile(currentWorkspace);
+      try { const cfg = JSON.parse(readFileSync(f, "utf8")).wecomChannel ?? null; return Response.json({ cfg }); }
+      catch { return Response.json({ cfg: null }); }
+    },
+    "POST /wecom-channel/save": async (req) => {
+      const { enabled, botId, secret, wsUrl, defaultRole } = await req.json();
+      if (enabled && (!botId || !secret)) return Response.json({ error: "botId 与 secret 必填" }, { status: 400 });
+      const f = workspaceConfigFile(currentWorkspace);
+      const ws = (() => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } })();
+      ws.wecomChannel = { enabled: Boolean(enabled), botId: String(botId ?? ""), secret: String(secret ?? ""), wsUrl: String(wsUrl ?? "wss://openws.work.weixin.qq.com"), defaultRole: String(defaultRole ?? "analyst") };
+      writeFileSync(f, JSON.stringify(ws, null, 2) + "\n");
+      // 热重连：停旧实例，enabled 时按新配置重连
+      const { disconnectWecom, connectWecom } = await import("./channel-wecom");
+      disconnectWecom();
+      if (ws.wecomChannel.enabled) connectWecom(WF_ROOT, currentWorkspace, async (chatId, text, _isGroup, reply) => {
+        try {
+          const roleName = ws.wecomChannel.defaultRole ?? "analyst";
+          await runRole("__global__", roleName);
+          const session = sessions.get(`__global__:${roleName}`)!;
+          await reply(`已收到，正在处理：${text.slice(0, 100)}`);
+          const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(text), `__global__:${roleName}`);
+          await reply((r?.reply ?? "（无回复）").slice(0, 4000));
+        } catch (e: any) { await reply(`处理失败：${e.message}`); }
+      });
+      return Response.json({ ok: true, enabled: ws.wecomChannel.enabled });
+    },
 "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
     "POST /projects/delete": async (req) => {
       const { name, confirm } = await req.json();
@@ -1798,9 +1825,8 @@ if (import.meta.main) {
   currentWorkspace = initialWorkspace();
   // ponytail: 企微 WS 双向渠道（配置驱动：workspace.json wecomChannel.enabled）
   try {
-    const { loadWecomChannel } = await import("./channel-wecom");
-    const ch = loadWecomChannel(WF_ROOT, currentWorkspace);
-    if (ch) ch.channel.connect(async (chatId, text, _isGroup, reply) => {
+    const { connectWecom } = await import("./channel-wecom");
+    connectWecom(WF_ROOT, currentWorkspace, async (chatId, text, _isGroup, reply) => {
       try {
         const roleName = ch.cfg.defaultRole ?? "analyst";
         await runRole("__global__", roleName);
