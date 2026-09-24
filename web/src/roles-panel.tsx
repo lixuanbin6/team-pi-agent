@@ -13,6 +13,8 @@ const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 	"zai_vision_call", "zai_vision_list", "mem0_search"];
 
 export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string, RoleCfg>; onError: (e: string) => void; onRefresh: () => void }) {
+	const [groups, setGroups] = useState<ModelGroup[]>([]);
+	useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
 	const [name, setName] = useState<string>("");
 	const [draft, setDraft] = useState<RoleCfg | null>(null);
 	const thinking = draft?.model.split(":")[1] ?? "high";
