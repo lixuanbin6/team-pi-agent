@@ -5,6 +5,7 @@ import type { State, Role, Workspace, Conv, Provider, ModelGroup } from "./ui";
 import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, type Ticket } from "./model";
 import "./style.css";
 import { Schedule, MemoryPanel, KnowledgePanel, McpPanel, Providers, SkillsPanel } from "./panels";
+import { RolesPanel } from "./roles-panel";
 import "./provider-form.css";
 
 // 模型偶尔把系统注入的记忆块原样复述——渲染前剥离
@@ -91,6 +92,7 @@ const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
   { id: "knowledge", icon: "▣", label: "知识库", desc: "功能知识索引与文档（按项目区分）" },
   { id: "providers", icon: "⚡", label: "供应商", desc: "AI 模型供应商与密钥" },
   { id: "skills", icon: "✦", label: "技能", desc: "pi-workflows 团队技能库" },
+  { id: "roles", icon: "◉", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
 ];
 
 // tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
@@ -191,6 +193,7 @@ export default function App() {
       {tab === "knowledge" && <KnowledgePanel onError={onError}/>}
       {tab === "providers" && <Providers onError={onError}/>}
       {tab === "skills" && <SkillsPanel onError={onError}/>}
+      {tab === "roles" && <RolesPanel roles={roles} onError={onError} onRefresh={() => refresh()} />}
       <Toasts toasts={toasts} dismiss={dismiss} toggle={toggle}/>
     </main>
   </div>;

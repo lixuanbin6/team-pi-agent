@@ -1065,6 +1065,31 @@ if (import.meta.main) {
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     },
     "GET /roles": () => Response.json(ROLES),
+    // ponytail: 角色可配置（参照 Wa-PiAgent）——保存即热生效（ROLES 对象原位替换），roles.json 落盘
+    "POST /roles/save": async (req) => {
+      const { name, role } = await req.json();
+      if (!name || !role?.displayName || !Array.isArray(role.tools) || !role.systemPrompt || !role.model) {
+        return Response.json({ error: "name、displayName、tools、systemPrompt、model 必填" }, { status: 400 });
+      }
+      const p = join(WF_ROOT, "roles.json");
+      const all = JSON.parse(readFileSync(p, "utf8"));
+      const store = all.roles ?? all;
+      store[name] = { displayName: role.displayName, tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}) };
+      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
+      Object.assign(ROLES, store);
+      return Response.json({ ok: true, roles: Object.keys(ROLES) });
+    },
+    "POST /roles/delete": async (req) => {
+      const { name } = await req.json();
+      const p = join(WF_ROOT, "roles.json");
+      const all = JSON.parse(readFileSync(p, "utf8"));
+      const store = all.roles ?? all;
+      if (!store[name]) return Response.json({ error: `角色 ${name} 不存在` }, { status: 404 });
+      delete store[name]; delete ROLES[name];
+      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      return Response.json({ ok: true });
+    },
     // 回收站：删除的会话可列出/恢复
     "GET /trash": () => {
       const dir = join(HIST_DIR, "trash");
