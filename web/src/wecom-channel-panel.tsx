@@ -45,10 +45,6 @@ export function WecomChannelPanel({ onError }: { onError: (e: string) => void })
 					<input type="password" value={cfg.secret} onChange={(e) => set("secret", e.target.value)} placeholder="Secret" />
 				</div>
 				<div className="channel-row">
-					<div className="channel-label"><b>WS 地址</b><p>企微智能机器人长连接网关（一般不改）</p></div>
-					<input value={cfg.wsUrl} onChange={(e) => set("wsUrl", e.target.value)} placeholder="wss://openws.work.weixin.qq.com" />
-				</div>
-				<div className="channel-row">
 					<div className="channel-label"><b>处理角色</b><p>收到的消息由该角色处理</p></div>
 					<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 						<select value={cfg.defaultRole} onChange={(e) => set("defaultRole", e.target.value)}>
