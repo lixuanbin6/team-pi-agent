@@ -1770,6 +1770,7 @@ if (import.meta.main) {
     },
   });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
+  currentWorkspace = initialWorkspace();
   // ponytail: 企微 WS 双向渠道（配置驱动：workspace.json wecomChannel.enabled）
   try {
     const { loadWecomChannel } = await import("./channel-wecom");
@@ -1786,6 +1787,5 @@ if (import.meta.main) {
     });
     console.log(`wecom channel: ${ch ? "enabled" : "disabled"}`);
   } catch (e) { console.error("[wecom]", e); }
-  currentWorkspace = initialWorkspace();
   startScheduler();
 }
