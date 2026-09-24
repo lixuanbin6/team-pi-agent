@@ -1,6 +1,6 @@
 // RolesPanel — 角色可视化配置（参照 Wa-PiAgent：指定角色 + 指定边界，做成可配置）。
 // 编辑 displayName/tools/cwd/model/systemPrompt/bashDenylist，保存即热生效（kernel ROLES 原位替换）。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./api";
 import { uiConfirm } from "./ui";
 
@@ -15,6 +15,7 @@ const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string, RoleCfg>; onError: (e: string) => void; onRefresh: () => void }) {
 	const [name, setName] = useState<string>("");
 	const [draft, setDraft] = useState<RoleCfg | null>(null);
+	const thinking = draft?.model.split(":")[1] ?? "high";
 	const pick = (k: string) => { setName(k); setDraft({ ...roles[k] }); };
 	const save = async () => {
 		if (!name || !draft) return;
@@ -45,7 +46,17 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 		{draft && <div className="role-form">
 			<label>角色 key（英文）<input value={name} onChange={(e) => setName(e.target.value.trim())} disabled={roles[name] && !draft} /></label>
 			<label>显示名<input value={draft.displayName} onChange={(e) => setDraft({ ...draft, displayName: e.target.value })} /></label>
-			<label>模型（provider/model:thinking）<input value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} placeholder="glm-5.2:high" /></label>
+			<label>模型与思考级别
+				<div style={{ display: "flex", gap: 8 }}>
+					<select value={(draft.model.split(":")[0] ?? "")} onChange={(e) => setDraft({ ...draft, model: `${e.target.value}:${thinking}` })}>
+						{groups.flatMap((g) => g.models.map((m) => <option key={`${g.provider}/${m.id}`} value={`${g.provider}/${m.id}`}>{g.provider} · {m.name}</option>))}
+						{!groups.flatMap((g) => g.models).some((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0]) && <option value={draft.model.split(":")[0]}>{draft.model.split(":")[0] || "（当前）"}</option>}
+					</select>
+					<select value={thinking} onChange={(e) => setDraft({ ...draft, model: `${draft.model.split(":")[0]}:${e.target.value}` })} style={{ maxWidth: 120 }}>
+						{(groups.flatMap((g) => g.models).find((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0])?.levels ?? ["high"]).map((lv) => <option key={lv} value={lv}>{lv}</option>)}
+					</select>
+				</div>
+			</label>
 			<label>工作目录<input value={draft.cwd} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} placeholder="$repo 或 $worktree 或绝对路径" /></label>
 			<label className="chk"><input type="checkbox" checked={draft.readOnly} onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })} />只读角色（不参与阶段门控）</label>
 			<label>工具边界（点选启停）</label>
