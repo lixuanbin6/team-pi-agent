@@ -501,7 +501,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   const convGroups = useMemo(() => {
     const g = new Map<string, { label: string; items: Conv[] }>();
     for (const c of shownConvs) {
-      const label = aliasMap[c.id] ?? c.id;
+      const label = c.id === "__global__" ? (aliasMap[c.id] ?? "全局对话") : (aliasMap[c.id] ?? c.id);
       if (!g.has(c.id)) g.set(c.id, { label, items: [] });
       g.get(c.id)!.items.push(c);
     }
