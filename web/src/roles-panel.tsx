@@ -52,10 +52,10 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 				<div style={{ display: "flex", gap: 8 }}>
 					<select value={(draft.model.split(":")[0] ?? "")} onChange={(e) => setDraft({ ...draft, model: `${e.target.value}:${thinking}` })}>
 						{groups.flatMap((g) => g.models.map((m) => <option key={`${g.provider}/${m.id}`} value={`${g.provider}/${m.id}`}>{g.provider} · {m.name}</option>))}
-						{!groups.flatMap((g) => g.models).some((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0]) && <option value={draft.model.split(":")[0]}>{draft.model.split(":")[0] || "（当前）"}</option>}
+						{!groups.some((g) => g.models.some((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0])) && <option value={draft.model.split(":")[0]}>{draft.model.split(":")[0] || "（当前）"}</option>}
 					</select>
 					<select value={thinking} onChange={(e) => setDraft({ ...draft, model: `${draft.model.split(":")[0]}:${e.target.value}` })} style={{ maxWidth: 120 }}>
-						{(groups.flatMap((g) => g.models).find((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0])?.levels ?? ["high"]).map((lv) => <option key={lv} value={lv}>{lv}</option>)}
+						{["off", "low", "medium", "high"].map((lv) => <option key={lv} value={lv}>{lv}</option>)}
 					</select>
 				</div>
 			</label>
