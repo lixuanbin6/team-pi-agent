@@ -33,12 +33,14 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 	return <section className="page">
 		<div className="notice"><span>◉</span><div><b>角色配置</b><p>指定角色与边界（工具白名单/工作目录/模型/人设）。保存即热生效，正在运行的会话不受影响，新会话使用新配置。</p></div></div>
 		<div className="create-bar">
-			<select aria-label="选择角色" className="think-select" value={name} onChange={(e) => pick(e.target.value)}>
+			<select aria-label="选择角色" className="think-select" value={roles[name] ? name : ""} onChange={(e) => pick(e.target.value)}>
 				<option value="">选择角色…</option>
 				{Object.keys(roles).map((k) => <option key={k} value={k}>{k} · {roles[k].displayName}</option>)}
 			</select>
-			{name && <button className="ws-add" title="新建角色（复制当前配置）" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
-			{name && draft && <button className="ws-add" title="删除角色" onClick={del}>×</button>}
+			{!roles[name] && name && <em style={{ alignSelf: "center", fontSize: 12, color: "var(--info)" }}>新建：{name}</em>}
+			<button className="ws-add" title="新建自定义角色" onClick={() => { setName("my-role"); setDraft({ displayName: "自定义角色", tools: ["read", "grep", "find", "ls"], cwd: "$repo", readOnly: false, model: "glm-5.2:high", systemPrompt: "" }); }}>＋ 新建角色</button>
+			{name && roles[name] && <button className="ws-add" title="复制当前角色配置" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
+			{name && roles[name] && draft && <button className="ws-add" title="删除角色" onClick={del}>×</button>}
 		</div>
 		{draft && <div className="role-form">
 			<label>角色 key（英文）<input value={name} onChange={(e) => setName(e.target.value.trim())} disabled={roles[name] && !draft} /></label>
