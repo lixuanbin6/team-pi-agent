@@ -1770,6 +1770,22 @@ if (import.meta.main) {
     },
   });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
+  // ponytail: 企微 WS 双向渠道（配置驱动：workspace.json wecomChannel.enabled）
+  try {
+    const { loadWecomChannel } = await import("./channel-wecom");
+    const ch = loadWecomChannel(WF_ROOT, currentWorkspace);
+    if (ch) ch.channel.connect(async (chatId, text, _isGroup, reply) => {
+      try {
+        const roleName = ch.cfg.defaultRole ?? "analyst";
+        await runRole("__global__", roleName);
+        const session = sessions.get(`__global__:${roleName}`)!;
+        await reply(`已收到，正在处理：${text.slice(0, 100)}`);
+        const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(text), `__global__:${roleName}`);
+        await reply((r?.reply ?? "（无回复）").slice(0, 4000));
+      } catch (e: any) { await reply(`处理失败：${e.message}`); }
+    });
+    console.log(`wecom channel: ${ch ? "enabled" : "disabled"}`);
+  } catch (e) { console.error("[wecom]", e); }
   currentWorkspace = initialWorkspace();
   startScheduler();
 }
