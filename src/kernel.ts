@@ -1857,10 +1857,10 @@ if (import.meta.main) {
           await reply("⏳ 上一条还在处理，本条已并入当前任务");
           return;
         }
-        const r = await withAgentSlot(session.agent.state.model.provider, () =>
-          session.prompt(query).catch((e: any) => { lastErrorOf.set(`${tid}:${roleName}`, e.message ?? "prompt failed"); return { reply: `处理出错：${e.message}` }; })
+        await withAgentSlot(session.agent.state.model.provider, () =>
+          session.prompt(query).catch((e: any) => { lastErrorOf.set(`${tid}:${roleName}`, e.message ?? "prompt failed"); })
         , `${tid}:${roleName}`);
-        await reply((r?.reply ?? "（无回复）").slice(0, 4000));
+        await reply((lastReplyOf.get(`${tid}:${roleName}`) ?? "（无回复）").slice(0, 4000));
       } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
     });
     console.log(`wecom channels connected: ${n}`);
