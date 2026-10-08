@@ -491,7 +491,9 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
       const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? currentWorkspace)); } catch { return null; } })();
       let memBlock = "";
       if (mc) {
-        const mhits = await memSearch(mc, `${roleName} ${role.displayName} 项目约定 纠偏 工作流`, 6).catch(() => []);
+        // ponytail: 全局对话用通用 query（避免召回工单调试记忆导致开场接旧话茬）；工单保持原 query
+        const q = ticketId === "__global__" ? "长期约定 偏好 项目配置" : `${roleName} ${role.displayName} 项目约定 纠偏 工作流`;
+        const mhits = await memSearch(mc, q, ticketId === "__global__" ? 4 : 6).catch(() => []);
         if (mhits.length) memBlock = `<memory-context>\n${mhits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
       }
       // 功能知识索引：knowledge/_index.md 指向 repo 文档，agent 按条 read（渐进披露）
