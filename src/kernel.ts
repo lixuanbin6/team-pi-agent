@@ -1367,32 +1367,33 @@ if (import.meta.main) {
       } catch (e: any) { steps.push({ step: "登录", ok: false, message: e.message }); }
       return Response.json({ ok: steps.every((s) => s.ok), steps });
     },
-    "GET /wecom-channel": () => {
-      const f = workspaceConfigFile(currentWorkspace);
-      try { const cfg = JSON.parse(readFileSync(f, "utf8")).wecomChannel ?? null; return Response.json({ cfg }); }
-      catch { return Response.json({ cfg: null }); }
+        "GET /wecom-channels": () => {
+      try { const ws = JSON.parse(readFileSync(workspaceConfigFile(currentWorkspace), "utf8")); return Response.json({ channels: ws.wecomChannels ?? [] }); }
+      catch { return Response.json({ channels: [] }); }
     },
-    "POST /wecom-channel/save": async (req) => {
-      const { enabled, botId, secret, wsUrl, defaultRole } = await req.json();
-      if (enabled && (!botId || !secret)) return Response.json({ error: "botId 与 secret 必填" }, { status: 400 });
+    "POST /wecom-channels/save": async (req) => {
+      const { channels } = await req.json();
+      if (!Array.isArray(channels)) return Response.json({ error: "channels 数组必填" }, { status: 400 });
+      for (const c of channels) if (!c.name || !c.botId || !c.secret || !c.role) return Response.json({ error: "每条频道需 name/botId/secret/role" }, { status: 400 });
       const f = workspaceConfigFile(currentWorkspace);
       const ws = (() => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } })();
-      ws.wecomChannel = { enabled: Boolean(enabled), botId: String(botId ?? ""), secret: String(secret ?? ""), wsUrl: String(wsUrl ?? "wss://openws.work.weixin.qq.com"), defaultRole: String(defaultRole ?? "analyst") };
+      ws.wecomChannels = channels.map((c: any) => ({ name: String(c.name), botId: String(c.botId), secret: String(c.secret), role: String(c.role), enabled: c.enabled !== false }));
       writeFileSync(f, JSON.stringify(ws, null, 2) + "\n");
-      // 热重连：停旧实例，enabled 时按新配置重连
-      const { disconnectWecom, connectWecom } = await import("./channel-wecom");
-      disconnectWecom();
-      if (ws.wecomChannel.enabled) connectWecom(WF_ROOT, currentWorkspace, async (chatId, text, _isGroup, reply) => {
+      const { connectAll } = await import("./channel-wecom");
+      const connected = connectAll(WF_ROOT, f, async (cfg, _chatId, text, reply) => {
         try {
-          const roleName = ws.wecomChannel.defaultRole ?? "analyst";
+          const isLog = text.startsWith("日志");
+          const roleName = isLog ? "logbot" : cfg.role;
+          const query = isLog ? text.slice(2).trim() : text;
+          if (!query) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
           await runRole("__global__", roleName);
           const session = sessions.get(`__global__:${roleName}`)!;
-          await reply(`已收到，正在处理：${text.slice(0, 100)}`);
-          const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(text), `__global__:${roleName}`);
+          await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
+          const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(query), `__global__:${roleName}`);
           await reply((r?.reply ?? "（无回复）").slice(0, 4000));
-        } catch (e: any) { await reply(`处理失败：${e.message}`); }
+        } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
       });
-      return Response.json({ ok: true, enabled: ws.wecomChannel.enabled });
+      return Response.json({ ok: true, connected });
     },
 "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
     "POST /projects/delete": async (req) => {
@@ -1823,24 +1824,24 @@ if (import.meta.main) {
   });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
   currentWorkspace = initialWorkspace();
-  // ponytail: 企微 WS 双向渠道（配置驱动：workspace.json wecomChannel.enabled）
+  // ponytail: 企微多频道——每个 bot 固定角色（workspace.json wecomChannels 数组），消息按频道角色路由
   try {
-    const { connectWecom } = await import("./channel-wecom");
-    connectWecom(WF_ROOT, currentWorkspace, async (chatId, text, _isGroup, reply) => {
+    const { connectAll } = await import("./channel-wecom");
+    const n = connectAll(WF_ROOT, workspaceConfigFile(currentWorkspace), async (cfg, _chatId, text, reply) => {
       try {
-        // ponytail: "日志 " 前缀 → 日志机器人（logbot 角色）；其余走默认角色
+        // "日志 " 前缀强制走 logbot（覆盖频道默认角色，任何机器人都能查日志）
         const isLog = text.startsWith("日志");
-        const roleName = isLog ? "logbot" : (ch.cfg.defaultRole ?? "analyst");
+        const roleName = isLog ? "logbot" : cfg.role;
         const query = isLog ? text.slice(2).trim() : text;
-        if (!query) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
+        if (!query) { await reply(`用法：日志 <报错关键字 | traceId>`); return; }
         await runRole("__global__", roleName);
         const session = sessions.get(`__global__:${roleName}`)!;
-        await reply(`已收到，正在处理：${text.slice(0, 100)}`);
+        await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
         const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(query), `__global__:${roleName}`);
         await reply((r?.reply ?? "（无回复）").slice(0, 4000));
-      } catch (e: any) { await reply(`处理失败：${e.message}`); }
+      } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
     });
-    console.log(`wecom channel: ${ch ? "enabled" : "disabled"}`);
+    console.log(`wecom channels connected: ${n}`);
   } catch (e) { console.error("[wecom]", e); }
   startScheduler();
 }

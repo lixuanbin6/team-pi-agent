@@ -1,64 +1,60 @@
-// WecomChannelPanel — 企微渠道配置（参照 Hermes 渠道页：卡片式、已配置/未配置徽章、清除凭证）。
-// 渠道下拉只保留企微；处理角色从 /roles 动态拉取（角色自定义后此处自动同步）。
+// WecomChannelPanel — 频道配置：多频道列表（每个 bot 固定角色），增删改+保存热重连。
+// 渠道目前只做企微；处理角色从 /roles 动态拉取（角色菜单自定义后自动同步）。
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
-type Cfg = { enabled: boolean; botId: string; secret: string; wsUrl: string; defaultRole: string };
+type Ch = { name: string; botId: string; secret: string; role: string; enabled?: boolean };
 
 export function WecomChannelPanel({ onError }: { onError: (e: string) => void }) {
-	const [cfg, setCfg] = useState<Cfg | null>(null);
+	const [channels, setChannels] = useState<Ch[]>([]);
 	const [roles, setRoles] = useState<Record<string, { displayName: string }>>({});
 	const [status, setStatus] = useState("");
-	useEffect(() => {
-		api<{ cfg: Cfg | null }>("/wecom-channel").then((d) => setCfg(d.cfg ?? { enabled: false, botId: "", secret: "", wsUrl: "wss://openws.work.weixin.qq.com", defaultRole: "analyst" })).catch((e) => onError(e.message));
+	const refresh = () => {
+		api<{ channels: Ch[] }>("/wecom-channels").then((d) => setChannels(d.channels ?? [])).catch((e) => onError(e.message));
 		api<Record<string, { displayName: string }>>("/roles").then(setRoles).catch(() => {});
-	}, []);
-	if (!cfg) return <section className="page"><div className="empty">加载中…</div></section>;
-	const configured = Boolean(cfg.botId && cfg.secret);
-	const set = (k: keyof Cfg, v: any) => setCfg({ ...cfg, [k]: v });
-	const clear = async () => { setCfg({ ...cfg, enabled: false, botId: "", secret: "" }); setStatus("凭证已清除，点保存生效"); };
-	const save = async () => {
+	};
+	useEffect(refresh, []);
+	const update = (i: number, k: keyof Ch, v: any) => setChannels((cs) => cs.map((c, x) => (x === i ? { ...c, [k]: v } : c)));
+	const add = () => setChannels((cs) => [...cs, { name: `频道${cs.length + 1}`, botId: "", secret: "", role: "analyst", enabled: true }]);
+	const remove = (i: number) => setChannels((cs) => cs.filter((_, x) => x !== i));
+	const saveAll = async () => {
 		setStatus("保存并重连中…");
 		try {
-			const r = await api<{ enabled: boolean }>("/wecom-channel/save", { ...cfg });
-			setStatus(r.enabled ? "✓ 已启用，企微消息将路由到全局对话" : "已停用");
+			const r = await api<{ connected: number }>("/wecom-channels/save", { channels });
+			setStatus(`✓ 已保存并重连 ${r.connected} 个频道`);
 		} catch (e: any) { setStatus(""); onError(e.message); }
 	};
 	return <section className="page">
-		<h2 style={{ marginTop: 0 }}>频道</h2>
-		<article className="channel-card">
-			<header className="channel-head">
-				<strong>💬 企微（WeCom 智能机器人）</strong>
-				<span className={configured ? "pill ok" : "pill warn"}>{configured ? "已配置" : "未配置"}</span>
-			</header>
-			<div className="channel-body">
-				<div className="channel-row">
-					<div className="channel-label"><b>启用渠道</b><p>企微单聊 / 群聊 @机器人 消息路由到全局对话（流式回复）</p></div>
-					<button className={cfg.enabled ? "switch on" : "switch"} onClick={() => set("enabled", !cfg.enabled)} aria-label="启用开关"><i /></button>
-				</div>
-				<div className="channel-row">
-					<div className="channel-label"><b>Bot ID</b><p>企业微信智能机器人 bot_id</p></div>
-					<input value={cfg.botId} onChange={(e) => set("botId", e.target.value)} placeholder="Bot ID" />
-				</div>
-				<div className="channel-row">
-					<div className="channel-label"><b>Bot Secret</b><p>企业微信智能机器人 secret</p></div>
-					<input type="password" value={cfg.secret} onChange={(e) => set("secret", e.target.value)} placeholder="Secret" />
-				</div>
-				<div className="channel-row">
-					<div className="channel-label"><b>处理角色</b><p>收到的消息由该角色处理</p></div>
-					<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-						<select value={cfg.defaultRole} onChange={(e) => set("defaultRole", e.target.value)}>
+		<div className="notice"><span>💬</span><div><b>频道</b><p>每个机器人固定干固定的活（频道绑定角色）。收到的消息按频道角色路由到全局对话，流式回复回企微。任意机器人发「日志 &lt;关键字&gt;」都可查测试环境日志。保存即热重连。</p></div></div>
+		<div className="channel-list">
+			{channels.map((c, i) => <article className="channel-card" key={i}>
+				<header className="channel-head">
+					<input className="channel-name" value={c.name} onChange={(e) => update(i, "name", e.target.value)} placeholder="频道名（如：日志机器人）" />
+					<label className="chk"><input type="checkbox" checked={c.enabled !== false} onChange={(e) => update(i, "enabled", e.target.checked)} />启用</label>
+					<button className="ws-add" title="删除频道" onClick={() => remove(i)}>×</button>
+				</header>
+				<div className="channel-body">
+					<div className="channel-row">
+						<div className="channel-label"><b>Bot ID</b><p>企微智能机器人 bot_id</p></div>
+						<input value={c.botId} onChange={(e) => update(i, "botId", e.target.value)} placeholder="Bot ID" />
+					</div>
+					<div className="channel-row">
+						<div className="channel-label"><b>Bot Secret</b><p>企微智能机器人 secret</p></div>
+						<input type="password" value={c.secret} onChange={(e) => update(i, "secret", e.target.value)} placeholder="Secret" />
+					</div>
+					<div className="channel-row">
+						<div className="channel-label"><b>绑定角色</b><p>该机器人收到的消息由这个角色处理</p></div>
+						<select value={c.role} onChange={(e) => update(i, "role", e.target.value)}>
 							{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{k} · {v.displayName}</option>)}
 						</select>
-						<button onClick={() => { location.hash = "#/roles"; }}>＋ 自定义</button>
 					</div>
 				</div>
-				<div className="channel-foot">
-					{configured && <button className="link-danger" onClick={clear}>清除凭证</button>}
-					<button className="primary" onClick={save}>保存</button>
-				</div>
-			</div>
-		</article>
+			</article>)}
+		</div>
+		<div className="channel-foot-bar">
+			<button className="ws-add" onClick={add}>＋ 新增频道</button>
+			<button className="primary" onClick={saveAll}>保存并重连（{channels.length}）</button>
+		</div>
 		{status && <p className="channel-status">{status}</p>}
 	</section>;
 }
