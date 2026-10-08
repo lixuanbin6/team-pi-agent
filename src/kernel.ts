@@ -1850,6 +1850,7 @@ if (import.meta.main) {
         await runRole(tid, roleName);
         { const s = loadState(); const t = s.tickets[tid]; t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name}`; t.project = currentWorkspace; saveState(s); }
         const session = sessions.get(`${tid}:${roleName}`)!;
+        appendHist(`${tid}:${roleName}`, "user", text); // ponytail: 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）
         await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
         // ponytail: 生成中插话走 steer（同任务内生效），避免 "already processing" 报错
         if (session.agent.state.isStreaming) {
