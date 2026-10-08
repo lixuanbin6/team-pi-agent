@@ -71,8 +71,7 @@ const readHistFile = (file: string): HistFile => {
 };
 
 function histFile(key: string, seq = 1) {
-  const [ticket, roleName] = key.split(":");
-  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
   // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
   if (seq === 1) {
     const legacy = join(HIST_DIR, `${safe}__${roleName}.json`);
@@ -952,24 +951,32 @@ if (import.meta.main) {
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);
+      const s = loadState();
       const out: any[] = [];
-      for (const f of readdirSync(HIST_DIR).filter((f) => f.endsWith(".json"))) {
-        const stem = f.slice(0, -5);
-        // ponytail: id 可含 "__"（如 __global__）→ 正则一次性剥 role+seq（锚定末尾），id 剩余部分原样保留
-        const m = /__([a-z]+(?:#\d+)?)(?:__(\d+))?$/.exec(stem);
-        if (!m || !ROLES[m[1].replace(/#\d+$/, "")]) continue;
-        const roleName = m[1].replace(/#\d+$/, "");
-        const seq = m[2] ? Number(m[2]) : 1;
-        const id = stem.slice(0, m.index);
-        let hf: HistFile;
-        try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
-        const msgs = hf.msgs ?? [];
-        const last = msgs[msgs.length - 1];
-        const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-        out.push({ id, role: roleName, seq, project: loadState().tickets[id]?.project ?? currentWorkspace, channel: loadState().tickets[id]?.channel, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
+      // ponytail: state 锚定解析——每票 × 角色 组合出候选文件名（与 histFile 同规则），中文 id 兼容
+      for (const t of Object.values(s.tickets)) {
+        const safe = t.id.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
+        // ponytail: wecom 频道票的历史文件名含中文频道名（旧规则未折叠），按「频道名 + __role」前缀匹配
+        const chanName = t.channel ?? (t.alias ?? "").replace(/^频道 · /, "");
+        for (const roleName of Object.keys(ROLES)) {
+          const files = readdirSync(HIST_DIR).filter((x) => x.endsWith(".json") && (x.startsWith(`${safe}__${roleName}`) || (chanName && x.startsWith(`wecom__${chanName}`))));
+          for (const f of files) {
+            const legacy = f.startsWith("wecom__"); // 旧命名无 role 段
+            const seq = Number((/__([\d+]+)\.json$/.exec(f) || [])[1] ?? 1);
+            let hf: HistFile;
+            try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
+            const msgs = hf.msgs ?? [];
+            const last = msgs[msgs.length - 1];
+            const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
+            out.push({ id: t.id, role: legacy ? "developer" : roleName, seq, project: t.project ?? currentWorkspace, channel: t.channel, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
+          }
+        }
       }
-      out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return Response.json(out);
+      // ponytail: 去重（同 id+role+seq 只留一条）
+      const seen = new Set<string>();
+      const dedup = out.filter((c) => { const k = `${c.id}:${c.role}:${c.seq}`; if (seen.has(k)) return false; seen.add(k); return true; });
+      dedup.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return Response.json(dedup);
     },
     "POST /conversations/new": async (req) => {
       const { id, role } = await req.json();
