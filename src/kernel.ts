@@ -343,7 +343,7 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
 
   // 阶段门控：写角色只在 workflow 绑定阶段可召唤；只读角色全阶段可用
   // ponytail: __global__（不关联工单的对话）无阶段语义 → 跳过阶段门控；cwd 固定当前项目目录
-  const isGlobal = ticketId === "__global__";
+  const isGlobal = ticketId === "__global__" || ticketId.startsWith("wecom:");
   const boundStage = (Object.keys(WORKFLOW) as Stage[]).find((st) => WORKFLOW[st].role === roleName);
   if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
@@ -1836,10 +1836,11 @@ if (import.meta.main) {
         const roleName = isLog ? "logbot" : cfg.role;
         const query = isLog ? text.slice(2).trim() : text;
         if (!query) { await reply(`用法：日志 <报错关键字 | traceId>`); return; }
-        await runRole("__global__", roleName);
-        // 标记来源频道（WebUI 会话列表按频道分组展示）
-        { const s = loadState(); const gt = s.tickets["__global__"]; gt.channel = cfg.name; saveState(s); }
-        const session = sessions.get(`__global__:${roleName}`)!;
+        // ponytail: 频道独立会话 ticket（不混全局对话）；channel 标记供 UI 分组
+        const tid = `wecom:${cfg.name}`;
+        await runRole(tid, roleName);
+        { const s = loadState(); const t = s.tickets[tid]; t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name}`; t.project = currentWorkspace; saveState(s); }
+        const session = sessions.get(`${tid}:${roleName}`)!;
         await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
         // ponytail: 生成中插话走 steer（同任务内生效），避免 "already processing" 报错
         if (session.agent.state.isStreaming) {
@@ -1848,8 +1849,8 @@ if (import.meta.main) {
           return;
         }
         const r = await withAgentSlot(session.agent.state.model.provider, () =>
-          session.prompt(query).catch((e: any) => { lastErrorOf.set(`__global__:${roleName}`, e.message ?? "prompt failed"); return { reply: `处理出错：${e.message}` }; })
-        , `__global__:${roleName}`);
+          session.prompt(query).catch((e: any) => { lastErrorOf.set(`${tid}:${roleName}`, e.message ?? "prompt failed"); return { reply: `处理出错：${e.message}` }; })
+        , `${tid}:${roleName}`);
         await reply((r?.reply ?? "（无回复）").slice(0, 4000));
       } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
     });

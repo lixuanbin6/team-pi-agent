@@ -205,7 +205,7 @@ export default function App() {
 function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string, chatRole?: string) => void; onError: (e: string, level?: ToastLevel) => void }) {
   const [sprintFilter, setSprintFilter] = useState("");
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
-  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => t.id !== "__global__" && (t.project ?? project) === project && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
+  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (t.project ?? project) === project && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
   const archived = useMemo(() => Object.values(state.tickets).filter((t) => t.archived && (t.project ?? project) === project), [state, project]);
   const doArchive = async (t: Ticket, on: boolean) => { try { await api("/meta", { id: t.id, archived: on }); await onRefresh(); } catch (e: any) { onError(e.message); } };
   const groups = useMemo(() => groupTickets(visible), [visible]);
