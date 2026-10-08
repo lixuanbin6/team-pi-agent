@@ -1837,6 +1837,12 @@ if (import.meta.main) {
         await runRole("__global__", roleName);
         const session = sessions.get(`__global__:${roleName}`)!;
         await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
+        // ponytail: 生成中插话走 steer（同任务内生效），避免 "already processing" 报错
+        if (session.agent.state.isStreaming) {
+          session.steer(query).catch((e: any) => reply(`插话失败：${e.message}`));
+          await reply("⏳ 上一条还在处理，本条已并入当前任务");
+          return;
+        }
         const r = await withAgentSlot(session.agent.state.model.provider, () =>
           session.prompt(query).catch((e: any) => { lastErrorOf.set(`__global__:${roleName}`, e.message ?? "prompt failed"); return { reply: `处理出错：${e.message}` }; })
         , `__global__:${roleName}`);
