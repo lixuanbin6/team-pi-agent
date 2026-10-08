@@ -71,6 +71,7 @@ const readHistFile = (file: string): HistFile => {
 };
 
 function histFile(key: string, seq = 1) {
+  const [ticket, roleName] = key.split(":");
   const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
   // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
   if (seq === 1) {
@@ -79,7 +80,6 @@ function histFile(key: string, seq = 1) {
   }
   return join(HIST_DIR, `${safe}__${roleName}__${seq}.json`);
 }
-// 当前活跃会话序号（每 工单:角色 一条时间线，可开多条）
 const activeSeqOf = new Map<string, number>();
 function maxSeqInDir(key: string): number {
   if (!existsSync(HIST_DIR)) return 0;
