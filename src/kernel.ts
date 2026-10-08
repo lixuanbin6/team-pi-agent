@@ -1828,11 +1828,15 @@ if (import.meta.main) {
     const { connectWecom } = await import("./channel-wecom");
     connectWecom(WF_ROOT, currentWorkspace, async (chatId, text, _isGroup, reply) => {
       try {
-        const roleName = ch.cfg.defaultRole ?? "analyst";
+        // ponytail: "日志 " 前缀 → 日志机器人（logbot 角色）；其余走默认角色
+        const isLog = text.startsWith("日志");
+        const roleName = isLog ? "logbot" : (ch.cfg.defaultRole ?? "analyst");
+        const query = isLog ? text.slice(2).trim() : text;
+        if (!query) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
         await runRole("__global__", roleName);
         const session = sessions.get(`__global__:${roleName}`)!;
         await reply(`已收到，正在处理：${text.slice(0, 100)}`);
-        const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(text), `__global__:${roleName}`);
+        const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(query), `__global__:${roleName}`);
         await reply((r?.reply ?? "（无回复）").slice(0, 4000));
       } catch (e: any) { await reply(`处理失败：${e.message}`); }
     });
