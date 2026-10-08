@@ -1837,7 +1837,9 @@ if (import.meta.main) {
         await runRole("__global__", roleName);
         const session = sessions.get(`__global__:${roleName}`)!;
         await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
-        const r = await withAgentSlot(session.agent.state.model.provider, () => session.prompt(query), `__global__:${roleName}`);
+        const r = await withAgentSlot(session.agent.state.model.provider, () =>
+          session.prompt(query).catch((e: any) => { lastErrorOf.set(`__global__:${roleName}`, e.message ?? "prompt failed"); return { reply: `处理出错：${e.message}` }; })
+        , `__global__:${roleName}`);
         await reply((r?.reply ?? "（无回复）").slice(0, 4000));
       } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
     });
