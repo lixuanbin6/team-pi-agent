@@ -462,7 +462,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [ticket?.id, role]);
-  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); loadDraft(`${c.id}:${c.role}:${c.seq}`); try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }); localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
+  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); loadDraft(`${c.id}:${c.role}:${c.seq}`); try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }).catch((e: any) => { if (String(e.message).includes("会话不存在")) { refreshConvs(); throw new Error("该会话已删除，列表已刷新"); } throw e; }); localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
           if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };}) ();
   // 刷新后若当前会话 0 条且存在有内容的线 → 自动切到有数据的最新线（防"内容丢失"错觉）
   useEffect(() => {
