@@ -15,7 +15,7 @@ export type Workspace = { current: string; list: { name: string; kind: "project"
 
 export type State = { tickets: Record<string, Ticket>; busy?: string[] };
 
-export type Conv = { id: string; role: string; seq: number; project?: string; title?: string; count: number; updatedAt: string; preview: string };
+export type Conv = { id: string; role: string; seq: number; project?: string; channel?: string; title?: string; count: number; updatedAt: string; preview: string };
 
 
 export function uiConfirm(message: string, opts?: { danger?: boolean }): Promise<boolean> {

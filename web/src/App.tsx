@@ -506,7 +506,13 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   // 项目由页面右上角工作区选择器切换；列表内只按工单归并会话
   const convGroups = useMemo(() => {
     const g = new Map<string, { label: string; items: Conv[] }>();
-    for (const c of shownConvs) {
+    // ponytail: 频道会话（channel 有值）独立分组（「💬 频道名」），与工单/全局对话隔离降噪
+    for (const c of shownConvs.filter((x) => x.channel)) {
+      const label = `💬 ${c.channel}`;
+      if (!g.has(label)) g.set(label, { label, items: [] });
+      g.get(label)!.items.push(c);
+    }
+    for (const c of shownConvs.filter((x) => !x.channel)) {
       const label = c.id === "__global__" ? (aliasMap[c.id] ?? "全局对话") : (aliasMap[c.id] ?? c.id);
       if (!g.has(c.id)) g.set(c.id, { label, items: [] });
       g.get(c.id)!.items.push(c);

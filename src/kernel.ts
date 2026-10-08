@@ -964,7 +964,7 @@ if (import.meta.main) {
         const msgs = hf.msgs ?? [];
         const last = msgs[msgs.length - 1];
         const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-        out.push({ id, role: roleName, seq, project: loadState().tickets[id]?.project ?? currentWorkspace, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
+        out.push({ id, role: roleName, seq, project: loadState().tickets[id]?.project ?? currentWorkspace, channel: loadState().tickets[id]?.channel, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
       }
       out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(out);
@@ -1835,6 +1835,8 @@ if (import.meta.main) {
         const query = isLog ? text.slice(2).trim() : text;
         if (!query) { await reply(`用法：日志 <报错关键字 | traceId>`); return; }
         await runRole("__global__", roleName);
+        // 标记来源频道（WebUI 会话列表按频道分组展示）
+        { const s = loadState(); const gt = s.tickets["__global__"]; gt.channel = cfg.name; saveState(s); }
         const session = sessions.get(`__global__:${roleName}`)!;
         await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
         // ponytail: 生成中插话走 steer（同任务内生效），避免 "already processing" 报错
