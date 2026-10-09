@@ -80,6 +80,14 @@ function histFile(key: string, seq = 1) {
   }
   return join(HIST_DIR, `${safe}__${roleName}__${seq}.json`);
 }
+const knowledgeRepoBase = (): string => {
+  try {
+    const cfg = JSON.parse(readFileSync(workspaceConfigFile(currentWorkspace), "utf8"));
+    if (cfg.path && existsSync(cfg.path)) return cfg.path;
+  } catch {}
+  return join(WF_ROOT, "projects", currentWorkspace, "repo");
+};
+
 const activeSeqOf = new Map<string, number>();
 function maxSeqInDir(key: string): number {
   if (!existsSync(HIST_DIR)) return 0;
@@ -1793,6 +1801,7 @@ if (import.meta.main) {
       // ponytail: 直接返回原文 + 前端按 ### / - 行渲染，不建结构化模型
       return Response.json({ scope: currentWorkspace, raw: readFileSync(file, "utf8") });
     },
+
 "GET /knowledge/files": (req) => {
       const dir = new URL(req.url).searchParams.get("dir") ?? "";
       const full = pathResolve(knowledgeRepoBase(), dir);
