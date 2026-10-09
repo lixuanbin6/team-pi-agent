@@ -137,9 +137,14 @@ const loadState = (): State =>
 const saveState = (s: State) => writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
 const upsert = (id: string): Ticket => {
   const s = loadState();
-  if (!s.tickets[id]) { s.tickets[id] = { id, stage: "picked", updatedAt: new Date().toISOString() }; saveState(s); }
+  if (!s.tickets[id]) {
+    // ponytail: __global__ 是对话容器不是工单——不进看板（picked 语义仅内部占位）
+    s.tickets[id] = { id, stage: "picked", updatedAt: new Date().toISOString(), ...(id === "__global__" ? { alias: "全局对话" } : {}) };
+    saveState(s);
+  }
   return s.tickets[id];
 };
+export const isGlobalTicket = (id: string): boolean => id === "__global__" || id.startsWith("wecom:");
 
 export function pinWorktree(id: string, worktree: string, project?: string): Ticket {
   const s = loadState();
