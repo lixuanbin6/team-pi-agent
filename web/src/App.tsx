@@ -498,7 +498,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
       if (tid !== "__global__") { try { await api("/pin", { id: tid }); await onRefresh(); } catch (e: any) { return onError(e.message); } }
     }
     if (tid === "__global__") { try { await api("/pin", { id: tid }); await api("/meta", { id: tid, alias: "全局对话" }); } catch (e: any) { return onError(e.message); } }
-    try { const r = await api<{ seq: number }>("/conversations/new", { id: tid, role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); onSelectTicket(tid); } catch (e: any) { onError(e.message); }
+    try { const r = await api<{ seq: number }>("/conversations/new", { id: tid, role: tid === "__global__" ? "analyst" : role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); onSelectTicket(tid); } catch (e: any) { onError(e.message); }
   };
   const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const stop = async () => { if (!ticket) return; try { await api("/stop", { id: ticket.id, role, seq: curSeq || undefined }); setBusy(false); } catch (e: any) { onError(e.message); } };
