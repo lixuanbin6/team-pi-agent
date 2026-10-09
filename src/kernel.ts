@@ -1203,7 +1203,8 @@ if (import.meta.main) {
       const repoDir = join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(join(repoDir, ".git"))) return Response.json({ error: `项目 ${pname} 无 repo（${repoDir}）` }, { status: 400 });
       const wtDir = join(WF_ROOT, "projects", pname, "worktrees", id);
-      const branch = `feature/wip_${id}`;
+      // ponytail: 分支名对齐团队规范（参照远程 feature/v39_*_lixb）：sprint 存在时 {sprint}_{工单号}_lixb，否则 feature/wip_<工单号>
+      const branch = t.sprint ? `feature/${t.sprint}_${id}_lixb` : `feature/wip_${id}`;
       const { execFileSync } = await import("node:child_process");
       const git = (args: string[], check = true): string => {
         try { return execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }); }
