@@ -283,7 +283,13 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
     .then((d) => { const { events: evs, ...arts } = d; setEvents(evs ?? []); setArtifacts(Object.entries(arts).map(([stage, v]) => ({ stage, ...v }))); })
     .catch((e: any) => onError(e.message));
   const isSharedRepo = (t: Ticket) => !!t.worktree && !t.worktree.includes("/worktrees/") && /\/projects\/[^/]+\/repo$/.test(t.worktree.replace(/\/+$/, ""));
+  // ponytail: 已上线的单点 × = 归档（不是移除）——上线的只该归档；未上线的才真移除
   const removeTicket = async (t: Ticket) => {
+    if (t.stage === "deployed") {
+      if (!(await uiConfirm(`归档工单 ${t.id}？（已上线，归档后可在「📦 归档」恢复）`))) return;
+      await doArchive(t, true);
+      return;
+    }
     if (!(await uiConfirm(`移除工单 ${t.id}？（仅从看板移除，会话历史与产物保留）`, { danger: true }))) return;
     try { await fetch(base + "/tickets", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: t.id }) }).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "移除失败"); }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
