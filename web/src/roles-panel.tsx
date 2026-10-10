@@ -10,7 +10,9 @@ const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 	"yunxiao_call", "yunxiao_list_tools", "yunxiao_create_task", "yunxiao_update_task",
 	"prd_fetch", "tencent_docs_read", "tencent_docs_create",
 	"codegraph_search", "codegraph_context", "codegraph_callers", "codegraph_impact",
-	"zai_vision_call", "zai_vision_list", "mem0_search"];
+	"zai_vision_call", "zai_vision_list", "mem0_search",
+	"testlog_search", "testlog_search_trace", "testlog_aggregate", "testlog_list_indices",
+	"dbx_call", "dbx_tools"];
 
 export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string, RoleCfg>; onError: (e: string) => void; onRefresh: () => void }) {
 	const [groups, setGroups] = useState<ModelGroup[]>([]);
@@ -62,7 +64,7 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 			<label>工作目录<input value={draft.cwd} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} placeholder="$repo 或 $worktree 或绝对路径" /></label>
 			<label className="chk"><input type="checkbox" checked={draft.readOnly} onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })} />只读角色（不参与阶段门控）</label>
 			<label>工具边界（点选启停）</label>
-			<div className="tool-chips">{TOOL_PRESETS.map((t) => <button key={t} className={draft.tools.includes(t) ? "tool-chip on" : "tool-chip"} onClick={() => toggleTool(t)}>{t}</button>)}</div>
+			<div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools])].map((t) => <button key={t} className={draft.tools.includes(t) ? "tool-chip on" : "tool-chip"} onClick={() => toggleTool(t)}>{t}</button>)}</div>
 			<label>systemPrompt<textarea rows={8} value={draft.systemPrompt ?? ""} onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })} /></label>
 			<button className="primary" onClick={save}>保存（热生效）</button>
 		</div>}
