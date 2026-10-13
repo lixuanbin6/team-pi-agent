@@ -460,7 +460,13 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     // 刷新后不丢生成中的内容：/history 附带 streaming 状态与已生成文本
     api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
       if (cancelled) return;
-      setHistory(d.msgs ?? []);
+      setHistory((() => {
+              const msgs = d.msgs ?? [];
+              const pu = pendingUserRef.current;
+              if (!pu) return msgs;
+              if (msgs.some((m) => m.who === "你" && m.text === pu.text)) { pendingUserRef.current = null; return msgs; }
+              return [...msgs, { who: "你", text: pu.text } as any];
+            })());
       if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
       else setBusy(false);
     }).catch(() => {});
@@ -550,6 +556,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   }, [shownConvs, aliasMap]);
   const [liveTool, setLiveTool] = useState("");
   // ask_user：agent 弹给用户的问题（右下角卡片，选项/自定义输入，答案 POST /ask）
+  const pendingUserRef = useRef<{ text: string } | null>(null); // ponytail: 乐观用户消息（queued 期间 kernel 历史未写，轮询时保留）
   const [turnElapsed, setTurnElapsed] = useState(0);
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({}); // ponytail: per-key 生成状态，切会话不丢
   const turnStartRef = useRef(Date.now());
@@ -581,7 +588,13 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     const tick = async () => {
       const base0 = `id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`;
       api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string } }>(`/history?${base0}`).then((d) => {
-        setHistory(d.msgs ?? []);
+        setHistory((() => {
+                const msgs = d.msgs ?? [];
+                const pu = pendingUserRef.current;
+                if (!pu) return msgs;
+                if (msgs.some((m) => m.who === "你" && m.text === pu.text)) { pendingUserRef.current = null; return msgs; }
+                return [...msgs, { who: "你", text: pu.text } as any];
+              })());
         if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
         else setBusy(false);
       }).catch(() => {});
