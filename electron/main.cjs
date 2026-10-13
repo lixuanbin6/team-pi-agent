@@ -39,8 +39,9 @@ const showSplash = () => {
 };
 
 // ---- kernel sidecar：spawn + stdout 落日志 + 崩溃自动 respawn（最多 5 次）----
+const isWin = process.platform === "win32";
 function spawnKernel(port) {
-  const bin = join(RES_DIR, "kernel");
+  const bin = join(RES_DIR, isWin ? "kernel.exe" : "kernel");
   const child = spawn(bin, [], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TEAM_PI_PORT: String(port), TEAM_PI_UI_ROOT: join(RES_DIR, "ui") } });
   log(`[kernel] spawn pid=${child.pid} port=${port}`);
   child.stdout.on("data", (d) => String(d).trim().split("\n").forEach((l) => l && log(`[kernel] ${l}`)));
@@ -65,12 +66,18 @@ if (!gotLock) {
 } else {
   app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
-  // 首次安装：铺 workflow.json/roles.json（已存在不覆盖——配置是用户的）
+  // 首次安装：铺 workflow.json/roles.json/extensions（已存在不覆盖——配置是用户的）
   const bootstrap = () => {
     const src = join(RES_DIR, "bootstrap");
     if (!existsSync(src)) return;
-    mkdirSync(WF_ROOT, { recursive: true });
-    for (const f of readdirSync(src)) { const dst = join(WF_ROOT, f); if (!existsSync(dst)) copyFileSync(join(src, f), dst); }
+    const copy = (from, to) => {
+      mkdirSync(to, { recursive: true });
+      for (const f of readdirSync(from, { withFileTypes: true })) {
+        if (f.isDirectory()) copy(join(from, f.name), join(to, f.name));
+        else if (!existsSync(join(to, f.name))) copyFileSync(join(from, f.name), join(to, f.name));
+      }
+    };
+    copy(src, WF_ROOT);
     log("[bootstrap] config dir ready");
   };
 

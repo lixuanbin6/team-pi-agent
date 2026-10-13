@@ -131,6 +131,9 @@ export default function App() {
   }).catch((e) => onError(e.message));
   useEffect(() => { if (selected) localStorage.setItem("pi:lastTicket", selected); }, [selected]);
     useEffect(() => { refresh(); }, []);
+  // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
+  const [needSetup, setNeedSetup] = useState(false);
+  useEffect(() => { api<Provider[]?>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch(() => {}); }, []);
   // 云效写闸门：轮询状态 + SSE 触发即时拉取（pi:yunxiao 事件由 Chat 的 SSE onmessage 派发）
   const [gate, setGate] = useState<{ pending: boolean; tool: string | null; subject: string | null; until: number }>({ pending: false, tool: null, subject: null, until: 0 });
   useEffect(() => {
@@ -189,6 +192,7 @@ export default function App() {
         <div className="gate-float-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></div>
       </div>}
       {gate.until > Date.now() && !gate.pending && <div className="gate-float live"><div className="gate-float-head"><span className="gate-dot ok" aria-hidden="true"/>云效写窗口开放中（{Math.ceil((gate.until - Date.now()) / 60000)} 分钟）</div></div>}
+      {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTab("providers")}>⚠️ 首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
       {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
         const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }} onError={onError}/>}
       {tab === "chat" && <Chat project={ws.current} tickets={state.tickets} ticket={ticket} roles={roles} aliasMap={aliasMap} busyList={state.busy ?? []} initialRole={roleHack} onSelectTicket={setSelected} onRefresh={refresh} onError={onError}/>}

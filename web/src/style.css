@@ -13,6 +13,7 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 /* 云效写闸门确认卡：右下角浮层（同 toast-stack 定位），待确认琥珀呼吸点 / 窗口开放绿点 */
 .gate-float{position:fixed;right:16px;bottom:16px;z-index:1100;width:min(340px,80vw);display:grid;gap:10px;padding:14px 16px;background:var(--bg-card);border:1px solid var(--border-light);border-left:3px solid var(--amber);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.45);font-size:13px}
 .gate-float.live{border-left-color:var(--success)}
+.setup-banner{position:sticky;top:0;z-index:900;display:block;padding:8px 16px;background:var(--amber,#c98a2b);color:#fff;font-size:13px;text-align:center;cursor:pointer}
 .gate-float-head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#fff}
 .gate-float-head .toast-x{margin-left:auto}
 .gate-float-body{font-size:12px;line-height:1.55;color:var(--muted);word-break:break-all}

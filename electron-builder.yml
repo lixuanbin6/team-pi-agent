@@ -6,8 +6,11 @@ files:
   - electron/**/*
   - package.json
 extraResources:
-  - from: dist/app-resources/kernel
-    to: kernel
+  - from: dist/app-resources
+    to: .
+    filter:
+      - kernel
+      - kernel.exe
   - from: dist/ui
     to: ui
   - from: pi-workflows-bootstrap
@@ -19,3 +22,8 @@ mac:
     - target: zip
       arch: [arm64]
   category: public.app-category.developer-tools
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: ${productName}-Setup-${version}.${ext}

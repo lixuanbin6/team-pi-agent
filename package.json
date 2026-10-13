@@ -1,7 +1,5 @@
 {
   "name": "team-pi-agent",
-  "private": true,
-  "type": "module",
   "scripts": {
     "dev": "bun run src/kernel.ts",
     "dev:web": "vite --config web/vite.config.ts",
@@ -9,8 +7,11 @@
     "test": "bun test",
     "smoke": "bun run src/smoke.ts",
     "app:dev": "electron electron/main.cjs",
-    "app:build": "bun run build:web && bun build src/kernel.ts --compile --outfile dist/app-resources/kernel && bun run app:build:only",
-    "app:build:only": "electron-builder"
+    "app:build": "bun run build:web && bun run build:kernel && bun run app:build:only",
+    "build:kernel": "bun build src/kernel.ts --compile --outfile dist/app-resources/kernel",
+    "build:kernel:win": "bun build src/kernel.ts --compile --target=bun-windows-x64 --outfile dist/app-resources/kernel.exe",
+    "app:build:only": "electron-builder",
+    "app:build:win": "bun run build:web && bun run build:kernel:win && electron-builder --win --x64"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^0.84.3",

@@ -1,15 +1,14 @@
-// dbx-mcp.ts — DBX 数据库客户端 MCP 桥（stdio npx @dbx-app/mcp-server）。
-// 前置：DBX 桌面应用在跑（Web 端口 4224，桥通过它查询数据库）。
-// 配置全在 workspace.json mcp 节：{ name:"dbx", path:"_shared/extensions/dbx-mcp.ts", enabled:true }
-// 凭据 env：DBX_WEB_PASSWORD（.env 里配 DBX Web 登录密码）
+// 测试环境日志 MCP 桥：stdio 起 elastic_mcp/server_test.py，暴露只读查询工具。
+// 工具面与生产 prod-log-triage 一致：search / search_trace / aggregate / list_indices。
+// server 自动登录 elastic 并处理 sid 过期重登，桥不感知。
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn, type ChildProcess } from "node:child_process";
 
-const INIT_TIMEOUT_MS = 90_000; // npx 冷启动
+const SERVER_CMD = process.env.ELASTIC_TEST_MCP_CMD ?? "/Users/lixb/Downloads/elastic_mcp/.venv/bin/python";
+const SERVER_ARGS = [process.env.ELASTIC_TEST_MCP_SCRIPT ?? "/Users/lixb/Downloads/elastic_mcp/server_test.py"];
+const INIT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 60_000;
-// 只读白名单：查询/列表/结构。写操作（execute 写语句等）按需再放——数据库写操作走人工评审
-const READ_ONLY = /^(list_|describe_|show_|get_|search_|select)/i;
 
 type JsonRpcResp = { id?: number | string | null; result?: unknown; error?: { message?: string } };
 
@@ -22,7 +21,7 @@ class StdioMcp {
 
 	private ensureChild(): ChildProcess {
 		if (this.child && this.child.exitCode === null) return this.child;
-		const child = spawn("npx", ["-y", "@dbx-app/mcp-server"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+		const child = spawn(SERVER_CMD, SERVER_ARGS, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
 		child.stdout!.on("data", (chunk: Buffer) => {
 			this.buffer += chunk.toString();
 			let idx: number;
@@ -55,19 +54,9 @@ class StdioMcp {
 					child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n");
 				} catch (e: any) {
 					this.pending.delete(id); clearTimeout(timer);
-					// ponytail: 子进程秒退 → 重建后内联重试一次（不用 this.attempt，避免方法引用）
-					if (retry) {
-						const child2 = this.ensureChild();
-						const id2 = this.nextId++;
-						const timer2 = setTimeout(() => { this.pending.delete(id2); reject(new Error(`MCP ${method} 重试超时`)); }, timeoutMs);
-						this.pending.set(id2, (r) => { clearTimeout(timer2); resolve(r); });
-						try {
-							child2.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: id2, method, ...(params ? { params } : {}) }) + "\n");
-						} catch (e2: any) {
-							this.pending.delete(id2); clearTimeout(timer2);
-							reject(new Error(`MCP ${method} 重试写入失败: ${e2.message}`));
-						}
-					} else reject(new Error(`MCP ${method} 写入失败: ${e.message}`));
+					// ponytail: 子进程秒退（冷启动失败/被杀）→ 清掉退出回调置空的 child，prune 重试一次
+					if (retry) { this.child = null; this.inited = null; resolve(this.attempt(false)); }
+					else reject(new Error(`MCP ${method} 写入失败: ${e.message}`));
 				}
 			});
 		};
@@ -83,13 +72,6 @@ class StdioMcp {
 		return this.inited;
 	}
 
-	async listTools(): Promise<{ name: string; description?: string }[]> {
-		await this.ready();
-		const r = await this.rpc("tools/list", undefined, CALL_TIMEOUT_MS);
-		if (r.error) throw new Error(r.error.message ?? "tools/list 失败");
-		return ((r.result as any)?.tools ?? []) as { name: string; description?: string }[];
-	}
-
 	async callTool(name: string, args: Record<string, unknown>): Promise<string> {
 		await this.ready();
 		const r = await this.rpc("tools/call", { name, arguments: args }, CALL_TIMEOUT_MS);
@@ -101,40 +83,55 @@ class StdioMcp {
 
 const mcp = new StdioMcp();
 
-export default function dbxMcp(pi: ExtensionAPI) {
+export default function elasticTestMcp(pi: ExtensionAPI) {
+	// 白名单：只读查询四件套
 	const call = (name: string) => async (_id: string, params: Record<string, unknown>) => {
 		try {
 			const text = await mcp.callTool(name, params);
 			return { content: [{ type: "text" as const, text: text.slice(0, 60_000) }], details: {} };
 		} catch (e: any) {
-			return { content: [{ type: "text" as const, text: `DBX_ERROR: ${e.message}` }], details: {}, isError: true as const };
+			return { content: [{ type: "text" as const, text: `ELASTIC_TEST_ERROR: ${e.message}` }], details: {}, isError: true as const };
 		}
 	};
 
 	pi.registerTool({
-		name: "dbx_tools",
-		label: "DBX 工具清单",
-		description: "列出 DBX MCP 提供的全部数据库工具（连接/查询/结构），首次调用会冷启动 npx。",
-		parameters: Type.Object({}),
-		execute: async () => {
-			const tools = await mcp.listTools();
-			return { content: [{ type: "text" as const, text: tools.map((t) => `${t.name} — ${t.description ?? ""}`).join("\n").slice(0, 20_000) }], details: {} };
-		},
+		name: "testlog_search",
+		label: "测试环境日志搜索",
+		description: "测试环境 ES 原始查询（经 Kibana bsearch）。index 一般用 .ds-logs-spring-apps-*（业务日志唯一数据流，60 个服务用 message.service 过滤）。query_body 是 ES DSL JSON 字符串。",
+		parameters: Type.Object({
+			index: Type.String({ description: "索引，如 .ds-logs-spring-apps-*" }),
+			query_body: Type.String({ description: "ES DSL JSON 字符串" }),
+		}),
+		execute: call("search"),
 	});
 
 	pi.registerTool({
-		name: "dbx_call",
-		label: "DBX 调用",
-		description: "调用 DBX 数据库工具（透传）。只读操作（list_/describe_/show_/select_ 前缀）直接放行；其余需用户明确要求。",
+		name: "testlog_search_trace",
+		label: "测试环境链路日志",
+		description: "测试环境按 traceId 查全链路应用日志（返回按时间排序的结构化 JSON）。测试环境无 nginx 网关日志。",
 		parameters: Type.Object({
-			tool: Type.String({ description: "DBX 工具名（先 dbx_tools 查看）" }),
-			args: Type.Record(Type.String(), Type.Unknown(), { description: "工具参数" }),
+			trace_id: Type.String({ description: "链路 traceId" }),
+			size: Type.Optional(Type.Number({ description: "返回条数，默认 100" })),
 		}),
-		execute: async (_id, params) => {
-			if (!READ_ONLY.test(params.tool) && !String(params.tool).match(/query|select/i)) {
-				return { content: [{ type: "text" as const, text: `拒绝调用 ${params.tool}：非只读工具需用户明确指令（工具名需含 query/select 或 list_/describe_ 前缀）` }], details: {}, isError: true };
-			}
-			return call(params.tool)("_id", params.args);
-		},
+		execute: call("search_trace"),
+	});
+
+	pi.registerTool({
+		name: "testlog_aggregate",
+		label: "测试环境日志聚合",
+		description: "测试环境 ES 聚合（不返回 hits），index 同 testlog_search。",
+		parameters: Type.Object({
+			index: Type.String({ description: "索引" }),
+			agg_body: Type.String({ description: "聚合 DSL JSON 字符串" }),
+		}),
+		execute: call("aggregate"),
+	});
+
+	pi.registerTool({
+		name: "testlog_list_indices",
+		label: "测试环境索引列表",
+		description: "列出测试环境索引（按 _index 聚合）。",
+		parameters: Type.Object({ pattern: Type.Optional(Type.String({ description: "索引 pattern，默认 logs-*" })) }),
+		execute: call("list_indices"),
 	});
 }
