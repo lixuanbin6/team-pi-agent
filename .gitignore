@@ -2,3 +2,6 @@ node_modules/
 state.json
 .DS_Store
 .venv-mem0/
+
+# Electron 打包产物（783M，不入库）
+dist/app/
