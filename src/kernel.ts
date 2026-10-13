@@ -995,6 +995,13 @@ if (import.meta.main) {
       const { id, role } = await req.json();
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
+      // ponytail: 空线复用——最新历史线没有消息时直接返回它，防看板点「对话」/连点新对话堆一排空会话
+      const latest = maxSeqInDir(key);
+      if (latest >= 1) {
+        try {
+          if (!(readHistFile(histFile(key, latest)).msgs ?? []).length) { activeSeqOf.set(key, latest); return Response.json({ ok: true, seq: latest, reused: true }); }
+        } catch { /* 文件坏了走正常新建 */ }
+      }
       const next = maxSeqInDir(key) + 1;
       activeSeqOf.set(key, next);
       writeHist(key, next, { msgs: [] });
@@ -1466,6 +1473,14 @@ if (import.meta.main) {
       pendingAsks.delete(String(id));
       clearTimeout(ask.timer);
       emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
+      // ponytail: 答复=确认创建 且有云效草稿 → 代签发写窗口，再回给 agent 确认结果（无需用户再点确认条）
+      if (String(answer ?? "").includes("确认创建") && process.env.YUNXIAO_WRITE_DRAFT) {
+        delete process.env.YUNXIAO_WRITE_DRAFT;
+        process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
+        emit({ type: "yunxiao-draft", pending: false });
+        ask.resolve("用户已确认创建（写窗口已放行 10 分钟），请继续执行云效创建，完成后回报工单号。");
+        return Response.json({ ok: true });
+      }
       ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
       return Response.json({ ok: true });
     },
