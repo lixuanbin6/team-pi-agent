@@ -187,7 +187,8 @@ export default function App() {
         <div className="gate-float-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></div>
       </div>}
       {gate.until > Date.now() && !gate.pending && <div className="gate-float live"><div className="gate-float-head"><span className="gate-dot ok" aria-hidden="true"/>云效写窗口开放中（{Math.ceil((gate.until - Date.now()) / 60000)} 分钟）</div></div>}
-      {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); setTab("chat"); }} onError={onError}/>}
+      {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
+        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }} onError={onError}/>}
       {tab === "chat" && <Chat project={ws.current} tickets={state.tickets} ticket={ticket} roles={roles} aliasMap={aliasMap} busyList={state.busy ?? []} initialRole={roleHack} onSelectTicket={setSelected} onRefresh={refresh} onError={onError}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={onError}/>}
       {tab === "mcp" && <McpPanel onError={onError}/>}
@@ -442,10 +443,11 @@ function Chat({ project, tickets: stateTickets, ticket, roles, aliasMap, busyLis
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [history, setHistory] = useState<{ who: string; text: string }[]>([]);
   const [convs, setConvs] = useState<Conv[]>([]);
+  const [convsReady, setConvsReady] = useState(false);
   const [curSeq, setCurSeq] = useState(0);
   const [query, setQuery] = useState("");
   const activeKey = useRef("");
-  const refreshConvs = () => api<Conv[]>("/conversations").then(setConvs).catch(() => {});
+  const refreshConvs = () => api<Conv[]>("/conversations").then((d) => { setConvs(d); setConvsReady(true); }).catch(() => {});
   useEffect(() => { refreshConvs(); }, []);
   useEffect(() => { if (atBottom && history.length) scrollToBottom(false); }, [history.length]);
 useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1 ? `#${curSeq}` : ""}` : ""; }, [ticket?.id, role, curSeq]);
@@ -464,9 +466,23 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [ticket?.id, role]);
-  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); loadDraft(`${c.id}:${c.role}:${c.seq}`); try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }).catch((e: any) => { if (String(e.message).includes("会话不存在")) { refreshConvs(); throw new Error("该会话已删除，列表已刷新"); } throw e; }); localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
+  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); // 切线先清上一条的流式残留，防串显示
+    setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = ""; loadDraft(`${c.id}:${c.role}:${c.seq}`); try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }).catch((e: any) => { if (String(e.message).includes("会话不存在")) { refreshConvs(); throw new Error("该会话已删除，列表已刷新"); } throw e; }); localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
           if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text); } } catch (e: any) { onError(e.message); } };}) ();
-  // 刷新后若当前会话 0 条且存在有内容的线 → 自动切到有数据的最新线（防"内容丢失"错觉）
+  // ponytail: 会话选中态持久化（id+role+seq），刷新后精确恢复到原对话线，不再乱跳
+  const restoreKey = `pi:lastConv:${project}`;
+  const jumpTarget = ticket?.id ? `${ticket.id}:${role}` : ""; // ponytail: 刚从看板跳转来的目标（id:role），挂载后列表里选中它
+  useEffect(() => {
+    if (!convsReady) return;
+    const jump = jumpTarget ? convs.find((c) => `${c.id}:${c.role}` === jumpTarget) : undefined;
+    const saved = localStorage.getItem(restoreKey);
+    const mine = saved ? convs.find((c) => `${c.id}:${c.role}:${c.seq}` === saved) : undefined;
+    const fallback = convs.filter((c) => !c.channel)[0];
+    const target = jump ?? mine ?? fallback;
+    if (target) openConv(target);
+    else if (saved) localStorage.removeItem(restoreKey);
+  }, [convsReady]); // ponytail: 只在会话列表首次加载完时恢复一次，后续切换由 openConv 自己写 localStorage
+  useEffect(() => { if (ticket?.id && convsReady) localStorage.setItem(restoreKey, `${ticket.id}:${role}:${curSeq || 1}`); }, [ticket?.id, role, curSeq, convsReady]);
   useEffect(() => {
     if (!ticket && convs.length) { openConv(convs[0]); return; } // ponytail: 进对话页默认选中最新会话
     if (!ticket || busy) return;
@@ -485,22 +501,18 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   useEffect(() => { refreshTrash(); }, []);
   const purgeConv = async (f: string) => { if (!(await uiConfirm("从回收站彻底删除？（不可恢复）", { danger: true }))) return; try { await fetch(base + "/trash", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: f }) }); await refreshTrash(); } catch (e: any) { onError(e.message); } };
   const restoreConv = async (f: string) => { try { const r = await api<{ id: string; role: string; seq: number }>("/trash/restore", { file: f }); await refreshConvs(); await refreshTrash(); await openConv({ id: r.id, role: r.role, seq: r.seq, count: 0, updatedAt: "", preview: "" }); } catch (e: any) { onError(e.message); } };
-  // ponytail: 新对话默认不关联工单（全局），要绑工单时再从下拉里选——不再强制先选
-  // ponytail: + 新对话 = 永远全局（不吸当前工单）；⌘ = 绑工单（已选中直接绑，没选中弹选择器）
-  const newConversation = async (pickTicket = false) => {
-    let tid = "__global__";
-    if (pickTicket) {
-      tid = ticket?.id ?? "";
-      if (!tid) {
-        const opts = Object.values(stateTickets).filter((t) => !t.id.startsWith("sched:") && (t.project ?? project) === project).map((t) => ({ value: t.id, label: t.alias ?? t.id }));
-        const v = await uiPick("关联到哪个工单？", opts);
-        if (v === null) return;
-        tid = v;
-      }
-      if (tid !== "__global__") { try { await api("/pin", { id: tid }); await onRefresh(); } catch (e: any) { return onError(e.message); } }
-    }
-    if (tid === "__global__") { try { await api("/pin", { id: tid }); await api("/meta", { id: tid, alias: "全局对话" }); } catch (e: any) { return onError(e.message); } }
-    try { const r = await api<{ seq: number }>("/conversations/new", { id: tid, role: tid === "__global__" ? "analyst" : role }); setHistory([]); setCurSeq(r.seq); refreshConvs(); onSelectTicket(tid); } catch (e: any) { onError(e.message); }
+  // ponytail: 新对话弹分组选择（全局 / 本项目工单），一组一次点击；绑工单顺手 /pin
+  const newConversation = async () => {
+    const opts = [
+      { value: "__global__", label: "🌐 全局对话（不关联工单）" },
+      ...Object.values(stateTickets).filter((t) => !t.id.startsWith("sched:") && !t.archived && t.id !== "__global__" && (t.project ?? project) === project).map((t) => ({ value: t.id, label: `${t.alias ?? t.id} · ${STAGE_NAME[t.stage]}` })),
+    ];
+    const v = await uiPick("新对话关联到哪个分组？", opts);
+    if (v === null) return;
+    const roleId = await uiPick("用哪个角色？", Object.entries(roles).map(([k, r]) => ({ value: k, label: r.displayName })));
+    if (roleId === null) return;
+    if (v !== "__global__") { try { await api("/pin", { id: v, project }); await onRefresh(); } catch (e: any) { return onError(e.message); } }
+    try { const r = await api<{ seq: number }>("/conversations/new", { id: v, role: roleId }); setHistory([]); setThinkBuf(""); setLiveText(""); setLiveTool(""); setCurSeq(r.seq); refreshConvs(); onSelectTicket(v); setRole(roleId); } catch (e: any) { onError(e.message); }
   };
   const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const stop = async () => { if (!ticket) return; try { await api("/stop", { id: ticket.id, role, seq: curSeq || undefined }); setBusy(false); } catch (e: any) { onError(e.message); } };
@@ -584,7 +596,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   }, [ticket?.id, role, busy, curSeq]);
   useEffect(() => {
     const es = new EventSource(base + "/events");
-    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key) { if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusyMap((m) => ({ ...m, [d.key]: true })); if (d.type === "done" || d.type === "error") setBusyMap((m) => ({ ...m, [d.key]: false })); } if (d.key && !d.key.startsWith(activeKey.current.split("#")[0])) return; if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusy(true); if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") { setThinkBuf((b) => (b + d.text).slice(-600)); setLiveText(""); } if (d.type === "delta") { deltaBuf.current += d.text; setLiveText(deltaBuf.current.slice(-2000)); } if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "queue") { setBusy(true); setLiveTool(`⏳ 模型并发已满，排队中（第 ${d.position} 位）——前序任务完成后自动开始`); } if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao")); if (d.type === "ask") { if (d.event === "new") setAsk({ id: d.id, question: d.question, options: d.options ?? [] }); else setAsk((a) => (a && a.id === d.id ? null : a)); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); setLiveText(""); deltaBuf.current = ""; const [hid, hrole] = activeKey.current.split(":"); api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}`).then((r) => setHistory(r.msgs ?? [])).catch(() => {}); } } catch {} };
+    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key) { if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusyMap((m) => ({ ...m, [d.key]: true })); if (d.type === "done" || d.type === "error") setBusyMap((m) => ({ ...m, [d.key]: false })); } if (d.key && !d.key.startsWith(activeKey.current.split("#")[0])) return; if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusy(true); if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") { setThinkBuf((b) => (b + d.text).slice(-600)); setLiveText(""); } if (d.type === "delta") { deltaBuf.current += d.text; setLiveText(deltaBuf.current.slice(-2000)); } if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "queue") { setBusy(true); setLiveTool(`⏳ 模型并发已满，排队中（第 ${d.position} 位）——前序任务完成后自动开始`); } if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao")); if (d.type === "ask") { if (d.event === "new") setAsk({ id: d.id, question: d.question, options: d.options ?? [] }); else setAsk((a) => (a && a.id === d.id ? null : a)); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); setLiveText(""); deltaBuf.current = ""; const [hid, hrest] = activeKey.current.split(":"); const [hrole, hseq] = hrest.split("#"); api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}${hseq ? `&seq=${hseq}` : ""}`).then((r) => setHistory(r.msgs ?? [])).catch(() => {}); } } catch {} };
     es.onerror = () => { es.close(); setTimeout(() => setEsEpoch((n) => n + 1), 3000); }; // ponytail: 3s 定时重连，够了
     return () => es.close();
   }, [esEpoch]);
@@ -638,7 +650,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     if (custom === "__custom__") { const v = await uiPrompt("worktree 路径", ticket.worktree ?? ""); if (!v?.trim()) return; w = v.trim(); }
     try { await api("/pin", { id: ticket.id, worktree: w, project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
-  return <section className="page chat-layout"><aside className="conv-panel" style={{width:"var(--conv-w,300px)"}}><div className="conv-head"><button className="primary" onClick={() => newConversation(false)} disabled={false}>+ 新对话</button><button className="ws-add" title={ticket ? `新建对话并关联 ${ticket.id}` : "新建对话并关联工单"} onClick={() => newConversation(true)}>⌘</button><input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…"/></div><div className="conv-list">{convGroups.map((grp, gi) => <details className="conv-group" key={grp.id} open={gi === 0}>
+  return <section className="page chat-layout"><aside className="conv-panel" style={{width:"var(--conv-w,300px)"}}><div className="conv-head"><button className="primary" onClick={() => newConversation()}>+ 新对话</button><input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…"/></div><div className="conv-list">{!convsReady && !convGroups.length ? <p className="empty" style={{padding:12}}>加载中…</p> : !convGroups.length ? <p className="empty" style={{padding:12}}>暂无会话，点上方「+ 新对话」</p> : convGroups.map((grp, gi) => <details className="conv-group" key={grp.id} open={gi === 0}>
       <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>{grp.label}</strong><em>{(() => { const u = grp.items.filter((c) => { const k = `pi:seen:${c.id}:${c.role}:${c.seq}`; const seen = localStorage.getItem(k); return (!seen || c.updatedAt > seen) && c.count > 0; }).length; return u > 0 ? `${u} 未读` : relativeAge(grp.items[0]?.updatedAt); })()}</em></summary>
       <div className="conv-group-items">{grp.items.map((c) => { const active = ticket?.id === c.id && role === c.role && curSeq === c.seq; const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${c.seq}`]; const isNew = (() => { const k = `pi:seen:${c.id}:${c.role}:${c.seq}`; const seen = localStorage.getItem(k); return (!seen || c.updatedAt > seen) && c.count > 0; })(); return <div className="conv-row" key={`${c.id}:${c.role}:${c.seq}`}>{isNew && <u className="new-dot" title="有新回复"/>}{busyNow && <u className="busy-dot" title="生成中"/>}<button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c)} onDoubleClick={(e) => { e.stopPropagation(); renameConversation(c); }} title={`${c.title ?? `${aliasMap[c.id] ?? c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}（双击重命名）`}><span className="conv-copy"><strong>{c.title ?? `${aliasMap[c.id] ?? c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}</strong></span><em className="conv-age">{relativeAge(c.updatedAt)}</em></button><button className="conv-pin" aria-label={`置顶 ${c.id} #${c.seq}`} onClick={() => togglePin(c)}>{isPinned(c) ? "★" : "☆"}</button><button className="conv-delete" aria-label={`删除 ${c.id} #${c.seq}`} onClick={() => deleteConv(c)}>×</button></div>; })}</div></details>)}</div>
       {trash.length > 0 && <details className="trash-panel"><summary>🗑 回收站 ({trash.length})</summary>
