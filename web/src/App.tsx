@@ -146,7 +146,9 @@ export default function App() {
       setGate((g) => ({ ...g, pending: false, until: ok ? Date.now() + 600_000 : 0 }));
       notify(ok ? "云效写窗口已放行 10 分钟，已通知 agent 继续执行" : "云效草稿已丢弃", "info");
       // ponytail: 确认后自动续跑 developer（建云效任务的角色），agent 停轮等人点击→点击即继续，不用回「好」
-      if (ok && selected) api("/prompt", { id: selected, role: "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch(() => {});
+      // ponytail: 确认后自动续跑 developer——但若该会话仍在生成（ask 答复已唤醒 agent），跳过补发防重复排队
+      const devBusy = (state.busy ?? []).includes(selected);
+      if (ok && selected && !devBusy) api("/prompt", { id: selected, role: "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch(() => {});
     } catch (e: any) { onError(e.message); }
   };
   const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(true); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
