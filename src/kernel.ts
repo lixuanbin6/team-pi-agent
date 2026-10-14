@@ -16,7 +16,8 @@ const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces
 const STATE_FILE = join(WF_ROOT, "state.json");
 const ARTIFACT_DIR = join(WF_ROOT, "artifacts");
 const PORT = Number(process.env.TEAM_PI_PORT ?? 9800);
-const UI_ROOT = join(import.meta.dir, "../dist/ui");
+// ponytail: 桌面版由 main.cjs 注入 TEAM_PI_UI_ROOT（resources/ui）；源码跑时回落仓库 dist/ui
+const UI_ROOT = process.env.TEAM_PI_UI_ROOT ?? join(import.meta.dir, "../dist/ui");
 const AGENT_DIR = join(homedir(), ".pi/agent");
 
 // .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
