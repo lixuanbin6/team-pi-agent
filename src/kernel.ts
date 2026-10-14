@@ -1497,7 +1497,10 @@ if (import.meta.main) {
       return Response.json({ ok: true });
     },
     "GET /projects/scan": (req) => {
-      const root = pathResolve(new URL(req.url).searchParams.get("root") || join(homedir(), "workspace"));
+      // ponytail: 浏览起点默认 <home>/workspace（无则 home），平台自适应（Windows 不存在该目录时回落 home）
+      const home = homedir();
+      const fallback = [join(home, "workspace"), home].find((d) => existsSync(d))!;
+      const root = pathResolve(new URL(req.url).searchParams.get("root") || fallback);
       if (!existsSync(root)) return Response.json({ error: `目录不存在：${root}` }, { status: 400 });
       const parent = pathResolve(root, "..");
       let dirs: { name: string; git: boolean }[] = [];
