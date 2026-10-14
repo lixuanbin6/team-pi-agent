@@ -24,7 +24,7 @@ const log = (msg) => { try { appendFileSync(LOG_FILE, `${new Date().toISOString(
 
 // ---- 端口守卫：区分「我们的 kernel 在跑」vs「别人占着」。fetch 必须带超时——占位进程 listen 不响应会无限挂起（实测挂 51s）----
 const isOurKernel = async (port) => {
-  try { const r = await fetch(`http://localhost:${port}/state`, { signal: AbortSignal.timeout(1500) }); if (!r.ok) return false; const j = await r.json(); return j && typeof j === "object" && "gates" in j && "tickets" in j; } catch { return false; }
+  try { const r = await fetch(`http://127.0.0.1:${port}/state`, { signal: AbortSignal.timeout(1500) }); if (!r.ok) return false; const j = await r.json(); return j && typeof j === "object" && "gates" in j && "tickets" in j; } catch { return false; }
 };
 const portFree = (port) => new Promise((res) => { const s = net.createServer(); s.once("error", () => res(false)); s.once("listening", () => s.close(() => res(true))); s.listen(port); });
 
@@ -56,7 +56,7 @@ function spawnKernel(port) {
 }
 
 const waitUi = async (port, deadline = Date.now() + 60_000) => {
-  while (Date.now() < deadline) { try { const r = await fetch(`http://localhost:${port}/ui/`, { signal: AbortSignal.timeout(2000) }); if (r.ok) return true; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+  while (Date.now() < deadline) { try { const r = await fetch(`http://127.0.0.1:${port}/ui/`, { signal: AbortSignal.timeout(2000) }); if (r.ok) return true; } catch {} await new Promise((r) => setTimeout(r, 500)); }
   return false;
 };
 
@@ -84,9 +84,9 @@ if (!gotLock) {
   const createWindow = (port) => {
     splash?.close();
     win = new BrowserWindow({ width: 1280, height: 860, title: "Team Pi" });
-    win.loadURL(`http://localhost:${port}/ui/`);
+    win.loadURL(`http://127.0.0.1:${port}/ui/`);
     // kernel 重启窗口期加载失败 → 自动重试（respawn 在跑，等它起来）
-    win.webContents.on("did-fail-load", () => { if (!win || loadRetries++ > 10) return; setTimeout(() => { try { win?.loadURL(`http://localhost:${port}/ui/`); } catch {} }, 3000); });
+    win.webContents.on("did-fail-load", () => { if (!win || loadRetries++ > 10) return; setTimeout(() => { try { win?.loadURL(`http://127.0.0.1:${port}/ui/`); } catch {} }, 3000); });
     win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
     win.on("closed", () => { win = null; });
   };
