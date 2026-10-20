@@ -348,6 +348,12 @@ const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>): Promise<T> =
   if ((providerInFlight.get(provider) ?? 0) < MAX_CONCURRENT) run(); else agentWaiters.push({ provider, run });
 });
 const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
+// ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
+function disposeSession(key: string) {
+  const s = sessions.get(key);
+  if (s?.agent.state.isStreaming) void s.abort().catch(() => {});
+  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+}
 
 async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
@@ -1020,8 +1026,7 @@ if (import.meta.main) {
       const nativeFile = readHistFile(file).sessionFile;
       if (curSeq(key) === Number(seq)) {
         activeSeqOf.delete(key);
-        sessions.get(key)?.dispose(); sessions.delete(key);
-        lastReplyOf.delete(key); lastErrorOf.delete(key);
+        disposeSession(key);
       }
       // ponytail: rename 进回收站（同盘原子），误删可从 /trash 恢复；不自动清理，真满了再说
       const trashDir = join(HIST_DIR, "trash");
@@ -1568,7 +1573,7 @@ if (import.meta.main) {
           const next = curSeq(key) + 1;
           activeSeqOf.set(key, next);
           writeHist(key, next, { msgs: [] });
-          session.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+          disposeSession(key);
           return Response.json({ reply: "", cleared: true, seq: next });
         }
         // ⚡立即插入：先按 msgId 从等待队列摘除原条目（无论后续走 steer 还是竞态兑底，都避免 drain 双发）
@@ -1595,7 +1600,7 @@ if (import.meta.main) {
           const next = curSeq(key) + 1;
           activeSeqOf.set(key, next);
           writeHist(key, next, { msgs: [] });
-          session.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+          disposeSession(key);
           return Response.json({ reply: "", cleared: true, seq: next });
         }
         appendHist(key, "user", message, image);
