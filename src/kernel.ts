@@ -901,7 +901,7 @@ const workspaceFile = () => workspaceConfigFile(currentWorkspace);
 
 // ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
 // cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
-interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
+interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
 const SCHED_FILE = join(WF_ROOT, "schedule.json");
 const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
@@ -1652,11 +1652,11 @@ if (import.meta.main) {
     },
     "GET /schedule": () => Response.json(loadSched()),
     "POST /schedule": async (req) => {
-      const { name, cron, role, prompt, enabled = true } = await req.json();
+      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
       if (cron.trim().split(/\s+/).length !== 5) return Response.json({ error: "cron 需 5 字段" }, { status: 400 });
       const tasks = loadSched();
-      tasks[name] = { name, cron, role, prompt, enabled, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
+      tasks[name] = { name, cron, role, prompt, enabled, title: title?.trim() || undefined, assignee: assignee?.trim() || undefined, planStart: planStart || undefined, planEnd: planEnd || undefined, status: status || undefined, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
       saveSched(tasks);
       return Response.json(tasks[name]);
     },

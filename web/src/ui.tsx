@@ -3,7 +3,7 @@ import { api, base } from "./api";
 import type { Ticket } from "./model";
 export type Role = { displayName: string; tools: string[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
-export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; lastRun?: { at: string; reply: string; ok: boolean } };
+export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean } };
 
 export type Mcp = { name: string; path: string; enabled: boolean; env?: string; envReady: boolean };
 
