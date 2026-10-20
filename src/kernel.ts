@@ -1308,13 +1308,19 @@ if (import.meta.main) {
   const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
   const cond = (sn: string) => JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [sn] }]] });
   try {
-    // 全局搜索一次定位父工单（category=Req；分类型循环会 400）
-    const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: "Req", conditions: cond(serial) }) })).json();
-    const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
-    const parentId = found.find((x: any) => x.serialNumber === serial)?.id ?? "";
+    // 全局搜索定位工单：需求在 Req，开发/子任务在 Task——逐类试（分类型循环会 400 只对 relationRecords 成立）
+    let parentId = "";
+    for (const cat of ["Req", "Task"]) {
+      const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: cat, conditions: cond(serial) }) })).json();
+      const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
+      parentId = found.find((x: any) => x.serialNumber === serial)?.id ?? "";
+      if (parentId) break;
+    }
     if (!parentId) return Response.json({ items: [] });
+    // ponytail: drill=1（子项下钻）只认 SUB——PARENT 会把爹当儿子带回来
+    const relTypes = new URL(req.url).searchParams.has("drill") ? ["SUB"] : ["SUB", "PARENT", "ASSOCIATED"];
     const kids: Record<string, unknown>[] = [];
-    for (const rt of ["SUB", "PARENT", "ASSOCIATED"]) {
+    for (const rt of relTypes) {
       const rels: any[] = await (await fetch(`${base}/workitems/${parentId}/relationRecords?relationType=${rt}`, { headers: H })).json();
       for (const rel of rels ?? []) {
         if (rel.resourceId === parentId || kids.some((k: any) => k._id === rel.resourceId)) continue;

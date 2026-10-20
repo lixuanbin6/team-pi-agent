@@ -422,14 +422,37 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, onE
     <span className="tl-field"><em>worktree</em><code role="button" title="点击修改" onClick={() => pickerFor(t)}>{t.worktree ?? "--"}</code></span>
     <div className="tl-kids">
       <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && <button className="ws-add" onClick={() => window.open(`https://devops.aliyun.com/projex/project/f9464a01e909d4da2a63b54e5d/workitem/search?keyword=${encodeURIComponent(t.id)}`, "_blank")}>在云效中打开 ↗</button>}</div>
-      {kids?.map((k) => <div className="tl-kid" key={k.serial}>
-        <a className="tl-kid-id" href={k.url} target="_blank" rel="noreferrer" title="打开云效详情">{k.serial}</a>
-        <span className="tl-kid-subject" title={k.subject}>{k.subject}</span>
-        <span className={`tl-kid-status ${k.status.includes("完成") ? "done" : k.status.includes("进行") || k.status.includes("开发") ? "doing" : "todo"}`}>{k.status}</span>
-        <span className="tl-kid-user" title={k.assignee}>{k.assignee}</span>
-      </div>)}
+      {kids?.map((k) => <KidRow key={k.serial} k={k} depth={0}/>)}
     </div>
   </div>;
+}
+
+// ponytail: 子项递归行——有下级可展开再查（每层单独拉，5min 缓存在 kernel）；深两层足够，工单树没那么深
+function KidRow({ k, depth }: { k: { serial: string; subject: string; status: string; assignee: string; url: string }; depth: number }) {
+  const [open, setOpen] = useState(false);
+  const [grandkids, setGrandkids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const toggle = () => {
+    setOpen((o) => !o);
+    if (!open && !grandkids && !loading) {
+      setLoading(true);
+      api<{ items: typeof grandkids }>(`/yunxiao/children?id=${encodeURIComponent(k.serial)}&drill=1`)
+        .then((d) => setGrandkids(d.items ?? []))
+        .catch(() => setGrandkids([]))
+        .finally(() => setLoading(false));
+    }
+  };
+  return <>
+    <div className="tl-kid" style={{ paddingLeft: depth * 16 }}>
+      {k.serial && <button className="ws-add" title={open ? "收起" : "查询子项"} style={{ width: 18, height: 18, lineHeight: "16px", padding: 0 }} onClick={toggle}>{loading ? "⟳" : open ? "▾" : "▸"}</button>}
+      <a className="tl-kid-id" href={k.url} target="_blank" rel="noreferrer" title="打开云效详情">{k.serial}</a>
+      <span className="tl-kid-subject" title={k.subject}>{k.subject}</span>
+      <span className={`tl-kid-status ${k.status.includes("完成") ? "done" : k.status.includes("进行") || k.status.includes("开发") ? "doing" : "todo"}`}>{k.status}</span>
+      <span className="tl-kid-user" title={k.assignee}>{k.assignee}</span>
+    </div>
+    {open && grandkids?.map((g) => <KidRow key={g.serial} k={g} depth={depth + 1}/>)}
+    {open && grandkids && !grandkids.length && <div className="tl-faint" style={{ paddingLeft: (depth + 1) * 16 + 24 }}>无下级子项</div>}
+  </>;
 }
 
 function Chat({ project, tickets: stateTickets, ticket, roles, aliasMap, busyList = [], initialRole = "", onSelectTicket, onRefresh, onError }: { project: string; initialRole?: string; tickets: Record<string, Ticket>; ticket?: Ticket; roles: Record<string, Role>; aliasMap: Record<string, string>; busyList: string[]; onSelectTicket: (id: string) => void; onRefresh: () => Promise<void>; onError: (e: string) => void }) {
