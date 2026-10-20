@@ -307,6 +307,19 @@ header p{font-size:12px;color:#b5b5b5;margin:0}
 .sched-meta label{display:flex;align-items:center;gap:4px}
 .sched-meta input,.sched-meta select{background:var(--bg);border:1px solid var(--border-light);border-radius:6px;color:var(--fg);font-size:12px;padding:2px 6px}
 .sched-meta input.sched-inline{width:80px}
+/* 任务表：表头 + 卡片行共用一网格，列天然对齐 */
+.sched-table-head,.sched-meta{display:grid;grid-template-columns:minmax(180px,1.4fr) 110px 130px 130px 96px 108px;gap:10px;align-items:center}
+.sched-table-head{padding:6px 14px;font-size:12px;color:var(--muted);background:var(--bg-sidebar);border-radius:6px 6px 0 0;margin-top:10px}
+.sched-table-head span:first-child{padding-left:38px}
+.sched-meta{margin:6px 0 4px}
+.sched-meta input,.sched-meta select{width:100%;min-width:0}
+.sched-cron{color:var(--faint);font-size:11px;margin-left:8px}
+.sm-cell{min-width:0}
+.sm-ops{display:flex;gap:4px;justify-content:flex-end}
+.sm-ops button{padding:3px 8px;font-size:11px}
+.sched-meta select.st-done{color:var(--success)}
+.sched-meta select.st-doing{color:var(--warning)}
+.sched-meta select.st-block{color:var(--error)}
 .conv-group-del{margin-left:auto;border:0;background:none;color:var(--muted);cursor:pointer;font-size:12px;opacity:.5}
 .conv-group-del:hover{opacity:1;color:#ef9a9a}
 .conv-group-head{display:flex;align-items:center;gap:6px}
