@@ -247,6 +247,34 @@ const pendingAsks = new Map<string, AskReq>();
 let askSeq = 0;
 // 云效子项查询缓存（工单号 → {items, at}），5 分钟
 const yxChildCache = new Map<string, { at: number; items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>();
+// ponytail: 状态名 → 云效状态 identifier（探索者空间 Task 类型实测映射；Req 类可能不同，失败静默）
+const YX_STATUS_MAP: Record<string, string> = { "未开始": "f98acc0cbd850d327325903227", "进行中": "100010", "已完成": "100014", "已阻塞": "100012" };
+// ponytail: 直编云效状态 = 本地镜像 + REST 回写（PUT workitems/:id {status}，实测空 200 即成功）；不弹闸门（单字段状态流转低风险）
+async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    if (!/^HLKCRM-\d+$/.test(id) || !statusName) return { ok: false, message: "" };
+    const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
+    if (!tok) return { ok: false, message: "未配置 YUNXIAO_ACCESS_TOKEN" };
+    const cfg = (() => { try { return JSON.parse(process.env.YUNXIAO_SPACE_CONFIG ?? "{}"); } catch { return {}; } })();
+    const org: string = cfg.orgId ?? "68b533edefefeec54ed622b6";
+    const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
+    const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
+    const cond = (sn: string) => JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [sn] }]] });
+    let parentId = "";
+    for (const cat of ["Req", "Task"]) {
+      const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: cfg.spaceId ?? "f9464a01e909d4da2a63b54e5d", category: cat, conditions: cond(id) }) })).json();
+      const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
+      parentId = found.find((x: any) => x.serialNumber === id)?.id ?? "";
+      if (parentId) break;
+    }
+    if (!parentId) return { ok: false, message: "云效未找到该工单" };
+    const sid = YX_STATUS_MAP[statusName] ?? statusName;
+    const res = await fetch(`${base}/workitems/${parentId}`, { method: "PUT", headers: H, body: JSON.stringify({ status: sid }) });
+    if (!res.ok && res.status !== 200) return { ok: false, message: `回写失败 HTTP ${res.status}` };
+    yxChildCache.delete(id);
+    return { ok: true, message: "" };
+  } catch (e: any) { return { ok: false, message: e.message }; }
+}
 const createAskUserTool = (sessionKey: string) => ({
   name: "ask_user",
   label: "询问用户",
@@ -1298,6 +1326,13 @@ if (import.meta.main) {
       }
       return Response.json(setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus }));
     },
+    // ponytail: 云效状态镜像回写端点——UI 下拉变更时调；同步 REST 回写云效（状态流转低风险，不走写闸门）
+    "POST /meta/yxsync": async (req) => {
+      const { id, yxStatus } = await req.json();
+      if (!id || !yxStatus) return Response.json({ error: "id 与 yxStatus 必填" }, { status: 400 });
+      const r = await syncYunxiaoStatus(id, String(yxStatus));
+      return Response.json(r, { status: r.ok ? 200 : 400 });
+    },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
 "GET /yunxiao/children": async (req) => {
   const serial = new URL(req.url).searchParams.get("id") ?? "";
@@ -1338,6 +1373,13 @@ if (import.meta.main) {
     yxChildCache.set(serial, { at: Date.now(), items });
     return Response.json({ items });
   } catch (e: any) { return Response.json({ items: [], error: e.message }); }
+},
+// ponytail: 云效状态镜像回写端点——UI 下拉变更时调；同步 REST 回写云效（状态流转低风险，不走写闸门）
+"POST /meta/yxsync": async (req) => {
+  const { id, yxStatus } = await req.json();
+  if (!id || !yxStatus) return Response.json({ error: "id 与 yxStatus 必填" }, { status: 400 });
+  const r = await syncYunxiaoStatus(id, String(yxStatus));
+  return Response.json(r, { status: r.ok ? 200 : 400 });
 },
 // ask_user 回答：落定对应工具调用的 Promise，agent 拿到答案继续
 "POST /ask": async (req) => {

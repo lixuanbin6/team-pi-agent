@@ -438,6 +438,7 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
 }) {
   const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [yxSyncing, setYxSyncing] = useState(false);
   useEffect(() => {
     if (!/^HLKCRM-\d+$/.test(t.id)) return;
     let alive = true;
@@ -453,10 +454,10 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
     <span className="tl-field"><em>迭代</em><code role="button" title="点击修改" onClick={() => setSprint(t)}>{t.sprint ?? "--"}</code></span>
     <span className="tl-field tl-rel"><em>关联工单</em>{t.related?.length ? t.related.map((rid) => <code key={rid} role="button" title="点击修改关联" onClick={() => setRelated(t)}>⇄ {rid}{tickets[rid] ? ` ${STAGE_NAME[tickets[rid].stage]}` : ""}</code>) : <code role="button" title="点击添加关联" onClick={() => setRelated(t)}>--</code>}</span>
     <span className="tl-field"><em>worktree</em><code role="button" title="点击修改" onClick={() => pickerFor(t)}>{t.worktree ?? "--"}</code></span>
-    {/* ponytail: 计划起止=原生 date 选即存，云效状态=下拉选即存；与 workflow stage 无关（镜像字段） */}
+    {/* ponytail: 计划起止=原生 date 选即存，云效状态=下拉选即存并回写云效；与 workflow stage 无关（镜像字段） */}
     <span className="tl-field"><em>计划开始</em><input type="date" className="plan-input" defaultValue={t.planStart ?? ""} onChange={(e) => patchPlan(t, { planStart: e.target.value })}/></span>
     <span className="tl-field"><em>计划完成</em><input type="date" className="plan-input" defaultValue={t.planEnd ?? ""} onChange={(e) => patchPlan(t, { planEnd: e.target.value })}/></span>
-    <span className="tl-field"><em>云效状态</em><select className="plan-select" defaultValue={t.yxStatus ?? ""} onChange={(e) => patchPlan(t, { yxStatus: e.target.value })}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select></span>
+    <span className="tl-field"><em>云效状态</em><select className="plan-select" defaultValue={t.yxStatus ?? ""} onChange={(e) => { const v = e.target.value; patchPlan(t, { yxStatus: v }); if (v && /^HLKCRM-\d+$/.test(t.id)) { setYxSyncing(true); api<{ ok: boolean; message: string }>("/meta/yxsync", { id: t.id, yxStatus: v }).then((r) => { if (!r.ok && r.message) onError(`云效回写失败：${r.message}`, "warn"); }).catch((e2: any) => onError(`云效回写失败：${e2.message}`, "warn")).finally(() => setYxSyncing(false)); } }} disabled={yxSyncing}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select>{yxSyncing && <span className="tl-busy">⟳ 回写云效…</span>}</span>
     <div className="tl-kids">
       <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && <button className="ws-add" onClick={() => window.open(`https://devops.aliyun.com/projex/project/f9464a01e909d4da2a63b54e5d/workitem/search?keyword=${encodeURIComponent(t.id)}`, "_blank")}>在云效中打开 ↗</button>}</div>
       {kids?.map((k) => <KidRow key={k.serial} k={k} depth={0}/>)}
