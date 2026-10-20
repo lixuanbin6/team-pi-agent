@@ -134,6 +134,21 @@ export default function App() {
   // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
   const [needSetup, setNeedSetup] = useState(false);
   useEffect(() => { api<Provider[]?>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch(() => {}); }, []);
+  // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
+  const [kbdHelp, setKbdHelp] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el as HTMLElement).isContentEditable)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "?" || (e.shiftKey && e.key === "/")) { setKbdHelp((v) => !v); return; }
+      if (e.key === "Escape") { setKbdHelp(false); return; }
+      const n = Number(e.key);
+      if (n >= 1 && n <= Math.min(9, NAV.length)) setTab(NAV[n - 1].id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // 云效写闸门：轮询状态 + SSE 触发即时拉取（pi:yunxiao 事件由 Chat 的 SSE onmessage 派发）
   const [gate, setGate] = useState<{ pending: boolean; tool: string | null; subject: string | null; until: number }>({ pending: false, tool: null, subject: null, until: 0 });
   useEffect(() => {
@@ -169,7 +184,7 @@ export default function App() {
   return <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n) => <button key={n.id} className={tab === n.id ? "active" : ""} onClick={() => setTab(n.id)}><span>{n.icon}</span>{n.label}</button>)}</nav>
+      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span>{n.icon}</span>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:9800</code></div>
     </aside>
     <main>
@@ -205,6 +220,20 @@ export default function App() {
       {tab === "roles" && <RolesPanel roles={roles} onError={onError} onRefresh={() => refresh()} />}
       {tab === "wecom" && <WecomChannelPanel onError={onError} />}
       <Toasts toasts={toasts} dismiss={dismiss} toggle={toggle}/>
+      {kbdHelp && <div className="kbd-help" role="button" tabIndex={-1} onClick={() => setKbdHelp(false)}>
+        <div className="kbd-help-card" onClick={(e) => e.stopPropagation()}>
+          <h3>键盘快捷键</h3>
+          <table><tbody>
+            {NAV.map((n, i) => i < 9 ? <tr key={n.id}><td><kbd>{i + 1}</kbd></td><td>{n.label}</td></tr> : null)}
+            <tr><td><kbd>?</kbd></td><td>呼出/关闭本速查卡</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>关闭弹层</td></tr>
+            <tr><td><kbd>双击会话名</kbd></td><td>重命名会话</td></tr>
+            <tr><td><kbd>Enter</kbd></td><td>发送消息（对话输入框）</td></tr>
+            <tr><td><kbd>Shift+Enter</kbd></td><td>输入框换行</td></tr>
+          </tbody></table>
+          <p className="kbd-hint">输入框内不生效 · 点任意处关闭</p>
+        </div>
+      </div>}
     </main>
   </div>;
 }
