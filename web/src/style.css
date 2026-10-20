@@ -315,6 +315,8 @@ header p{font-size:12px;color:#b5b5b5;margin:0}
 .sched-meta input,.sched-meta select{width:100%;min-width:0}
 .sched-cron{color:var(--faint);font-size:11px;margin-left:8px}
 .sm-cell{min-width:0}
+.plan-input,.plan-select{background:var(--bg-input);border:1px solid var(--border);border-radius:5px;color:#e0e0e0;font-size:12px;padding:2px 6px}
+.plan-select{cursor:pointer}
 .sm-ops{display:flex;gap:4px;justify-content:flex-end}
 .sm-ops button{padding:3px 8px;font-size:11px}
 .sched-meta select.st-done{color:var(--success)}

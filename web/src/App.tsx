@@ -345,6 +345,10 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
     if (v === null) return;
     try { await api("/meta", { id: t.id, sprint: v.trim() }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
+  // ponytail: 计划起止/云效状态镜像——行内原生控件直编，选择即存（不碰 stage，stage 走工作流）
+  const patchPlan = async (t: Ticket, fields: Partial<Ticket>) => {
+    try { await api("/meta", { id: t.id, ...fields }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
   return <section className="page board-page">
     <div className="create-bar"><select aria-label="迭代筛选" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} className="think-select"><option value="">全部迭代</option>{sprints.map((s) => <option key={s} value={s}>{s || "未分组"}</option>)}</select><span className="sprint-closure" title="迭代闭环度：已部署/总数，按项目">{(() => { // v6.2: 每迭代已部署占比
       const src = sprintFilter ? Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.sprint ?? "") === sprintFilter)) : Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !sprintFilter && false));
@@ -418,7 +422,7 @@ function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack
             <button className="ws-add tl-del" title="移除工单（历史保留）" onClick={() => removeTicket(t)}>×</button>
           </span>
           </div>
-          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} onError={onError}/>}
+          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan} onError={onError}/>}
         </div>;
       })}
       {!rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
@@ -427,10 +431,10 @@ function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack
 }
 
 // ponytail: 展开明细行——本地字段点按即改 + 云效子项懒加载（编号跳云效详情）
-function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, onError }: {
+function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, patchPlan, onError }: {
   t: Ticket; tickets: Record<string, Ticket>;
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void;
-  pickerFor: (t: Ticket) => void; onError: (m: string) => void;
+  pickerFor: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void; onError: (m: string) => void;
 }) {
   const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -449,6 +453,10 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, onE
     <span className="tl-field"><em>迭代</em><code role="button" title="点击修改" onClick={() => setSprint(t)}>{t.sprint ?? "--"}</code></span>
     <span className="tl-field tl-rel"><em>关联工单</em>{t.related?.length ? t.related.map((rid) => <code key={rid} role="button" title="点击修改关联" onClick={() => setRelated(t)}>⇄ {rid}{tickets[rid] ? ` ${STAGE_NAME[tickets[rid].stage]}` : ""}</code>) : <code role="button" title="点击添加关联" onClick={() => setRelated(t)}>--</code>}</span>
     <span className="tl-field"><em>worktree</em><code role="button" title="点击修改" onClick={() => pickerFor(t)}>{t.worktree ?? "--"}</code></span>
+    {/* ponytail: 计划起止=原生 date 选即存，云效状态=下拉选即存；与 workflow stage 无关（镜像字段） */}
+    <span className="tl-field"><em>计划开始</em><input type="date" className="plan-input" defaultValue={t.planStart ?? ""} onChange={(e) => patchPlan(t, { planStart: e.target.value })}/></span>
+    <span className="tl-field"><em>计划完成</em><input type="date" className="plan-input" defaultValue={t.planEnd ?? ""} onChange={(e) => patchPlan(t, { planEnd: e.target.value })}/></span>
+    <span className="tl-field"><em>云效状态</em><select className="plan-select" defaultValue={t.yxStatus ?? ""} onChange={(e) => patchPlan(t, { yxStatus: e.target.value })}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select></span>
     <div className="tl-kids">
       <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && <button className="ws-add" onClick={() => window.open(`https://devops.aliyun.com/projex/project/f9464a01e909d4da2a63b54e5d/workitem/search?keyword=${encodeURIComponent(t.id)}`, "_blank")}>在云效中打开 ↗</button>}</div>
       {kids?.map((k) => <KidRow key={k.serial} k={k} depth={0}/>)}

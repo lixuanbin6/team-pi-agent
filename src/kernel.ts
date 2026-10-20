@@ -165,11 +165,15 @@ export function pinWorktree(id: string, worktree: string, project?: string): Tic
 }
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string }): Ticket {
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
   if (patch.sprint !== undefined) t.sprint = patch.sprint || undefined;
   if (patch.alias !== undefined) t.alias = patch.alias || undefined;
+  // ponytail: 计划起止/云效状态镜像——本地直编字段，UI 行内可改
+  if (patch.planStart !== undefined) t.planStart = patch.planStart || undefined;
+  if (patch.planEnd !== undefined) t.planEnd = patch.planEnd || undefined;
+  if (patch.yxStatus !== undefined) t.yxStatus = patch.yxStatus || undefined;
   // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
   if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {
     try {
@@ -1280,7 +1284,7 @@ if (import.meta.main) {
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint, alias, related, archived } = await req.json();
+      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
       // ponytail: related 传数组=全量替换（[] 即解除关联）；undefined=不改
       if (Array.isArray(related)) {
@@ -1292,7 +1296,7 @@ if (import.meta.main) {
         saveState(s);
         return Response.json(t);
       }
-      return Response.json(setTicketMeta(id, { sprint, alias, archived }));
+      return Response.json(setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus }));
     },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
 "GET /yunxiao/children": async (req) => {
