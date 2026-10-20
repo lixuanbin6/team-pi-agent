@@ -133,7 +133,7 @@ export default function App() {
     useEffect(() => { refresh(); }, []);
   // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
   const [needSetup, setNeedSetup] = useState(false);
-  useEffect(() => { api<Provider[]?>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch(() => {}); }, []);
+  useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch(() => {}); }, []);
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
   const [kbdHelp, setKbdHelp] = useState(false);
   useEffect(() => {
