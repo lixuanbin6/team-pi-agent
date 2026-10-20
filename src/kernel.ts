@@ -165,11 +165,24 @@ export function pinWorktree(id: string, worktree: string, project?: string): Tic
 }
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean }): Ticket {
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
   if (patch.sprint !== undefined) t.sprint = patch.sprint || undefined;
   if (patch.alias !== undefined) t.alias = patch.alias || undefined;
+  // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
+  if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {
+    try {
+      const repoDir = join(WF_ROOT, "projects", t.project ?? currentWorkspace, "repo");
+      const { execFileSync } = require("node:child_process");
+      execFileSync("git", ["worktree", "remove", t.worktree, "--force"], { cwd: repoDir, encoding: "utf8" });
+      const branch = execFileSync("git", ["branch", "--show-current"], { cwd: t.worktree, encoding: "utf8" }).trim();
+      if (branch) { try { execFileSync("git", ["branch", "-D", branch], { cwd: repoDir }); } catch {} }
+      t.worktree = undefined;
+      sessions.get(`${id}:developer`)?.dispose(); sessions.delete(`${id}:developer`);
+    } catch {} // ponytail: worktree 已被手动删过等场景——归档照常，不因清理失败卡死
+  }
+  if (patch.archived !== undefined) t.archived = patch.archived || undefined;
   t.updatedAt = new Date().toISOString();
   s.tickets[id] = t; saveState(s);
   return t;
