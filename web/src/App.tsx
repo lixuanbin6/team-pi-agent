@@ -472,15 +472,15 @@ function KidRow({ k, depth }: { k: { serial: string; subject: string; status: st
     }
   };
   return <>
-    <div className="tl-kid" style={{ paddingLeft: depth * 16 }}>
-      {k.serial && <button className="ws-add" title={open ? "收起" : "查询子项"} style={{ width: 18, height: 18, lineHeight: "16px", padding: 0 }} onClick={toggle}>{loading ? "⟳" : open ? "▾" : "▸"}</button>}
+    <div className={`tl-kid${depth > 0 ? " kid-nested" : ""}`} style={{ paddingLeft: depth * 16 }}>
+      <button className={`kid-toggle${open ? " open" : ""}`} title={open ? "收起" : "查询子项"} onClick={toggle}>{loading ? "⟳" : "▸"}</button>
       <a className="tl-kid-id" href={k.url} target="_blank" rel="noreferrer" title="打开云效详情">{k.serial}</a>
       <span className="tl-kid-subject" title={k.subject}>{k.subject}</span>
-      <span className={`tl-kid-status ${k.status.includes("完成") ? "done" : k.status.includes("进行") || k.status.includes("开发") ? "doing" : "todo"}`}>{k.status}</span>
       <span className="tl-kid-user" title={k.assignee}>{k.assignee}</span>
+      <span className={`tl-kid-status ${k.status.includes("完成") ? "done" : k.status.includes("进行") || k.status.includes("开发") ? "doing" : "todo"}`}>{k.status}</span>
     </div>
     {open && grandkids?.map((g) => <KidRow key={g.serial} k={g} depth={depth + 1}/>)}
-    {open && grandkids && !grandkids.length && <div className="tl-faint" style={{ paddingLeft: (depth + 1) * 16 + 24 }}>无下级子项</div>}
+    {open && grandkids && !grandkids.length && <div className="tl-faint kid-empty" style={{ paddingLeft: depth * 16 + 30 }}>无下级子项</div>}
   </>;
 }
 

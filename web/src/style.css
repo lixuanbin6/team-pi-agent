@@ -69,13 +69,19 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .tl-field code:hover{color:#fff}
 .tl-rel{flex:1;min-width:260px}
 .tl-rel code{margin-right:8px}
-/* 云效子项：编号蓝链跳云效、状态胶囊、负责人 */
+/* 云效子项：编号蓝链跳云效、状态胶囊、负责人——列序对齐表头（▸ 编号 标题 负责人 状态） */
 .tl-kids{flex-basis:100%;display:grid;gap:2px}
 .tl-kids-head{display:flex;align-items:center;gap:10px;font-size:12px}
 .tl-kids-head em{font-style:normal;color:var(--faint);font-weight:600}
 .tl-faint{color:var(--faint);font-size:11px}
-.tl-kid{display:grid;grid-template-columns:110px 1fr 76px 90px;align-items:center;gap:10px;padding:5px 8px;background:var(--bg-card);border-radius:4px;font-size:12px}
-.tl-kid-id{color:var(--info);text-decoration:none}
+.tl-kid{display:grid;grid-template-columns:22px 110px minmax(200px,1fr) minmax(64px,120px) 72px;align-items:center;gap:10px;padding:5px 8px;background:var(--bg-card);border-radius:4px;font-size:12px}
+.tl-kid.kid-nested{background:var(--bg-sidebar);border-left:2px solid var(--border)}
+.tl-kid.kid-nested .tl-kid-subject{color:var(--muted)}
+.kid-toggle{width:20px;height:20px;padding:0;line-height:1;display:grid;place-items:center;border:0;background:transparent;color:var(--faint);cursor:pointer;border-radius:4px;font-size:10px;transition:transform .12s}
+.kid-toggle:hover{color:#fff;background:var(--bg-hover)}
+.kid-toggle.open{transform:rotate(90deg);color:var(--amber)}
+.kid-empty{padding-top:2px}
+.tl-kid-id{color:var(--info);text-decoration:none;font-family:'IBM Plex Mono',monospace;font-size:12px}
 .tl-kid-id:hover{text-decoration:underline}
 .tl-kid-subject{color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tl-kid-status{text-align:center;border-radius:4px;padding:1px 8px;font-size:11px;justify-self:start}
