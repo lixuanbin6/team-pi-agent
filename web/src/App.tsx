@@ -392,6 +392,7 @@ function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack
 }) {
   const [stageFilter, setStageFilter] = useState<Stage | "">("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [yxSyncing, setYxSyncing] = useState(false); // ponytail: 行内云效状态回写中（TicketList 作用域——行内控件在这，不在 ExpandRow）
   const all = Object.values(tickets).filter((t) => !t.id.startsWith("sched:")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const byStage = groupTickets(Object.fromEntries(all.map((t) => [t.id, t])));
   const rows = stageFilter ? byStage[stageFilter] : all;
@@ -446,7 +447,6 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
 }) {
   const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const [yxSyncing, setYxSyncing] = useState(false);
   useEffect(() => {
     if (!/^HLKCRM-\d+$/.test(t.id)) return;
     let alive = true;
