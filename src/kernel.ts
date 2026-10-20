@@ -1292,7 +1292,7 @@ if (import.meta.main) {
         saveState(s);
         return Response.json(t);
       }
-      return Response.json(setTicketMeta(id, { sprint, alias }));
+      return Response.json(setTicketMeta(id, { sprint, alias, archived }));
     },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
 "GET /yunxiao/children": async (req) => {
