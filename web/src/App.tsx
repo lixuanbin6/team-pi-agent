@@ -402,7 +402,7 @@ function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack
       {STAGES.map((st) => byStage[st].length > 0 && <button key={st} className={stageFilter === st ? "grp on" : "grp"} onClick={() => setStageFilter(stageFilter === st ? "" : st)}>{STAGE_NAME[st]}<sup>{byStage[st].length}</sup></button>)}
     </div>
     <div className="tl-table">
-      <div className="tl-head"><span>工单</span><span>状态</span><span>worktree / 分支</span><span>更新时间</span><span className="tl-ops">操作</span></div>
+      <div className="tl-head"><span>工单</span><span>状态</span><span>负责人</span><span>计划开始</span><span>计划完成</span><span>worktree / 分支</span><span>更新时间</span><span className="tl-ops">操作</span></div>
       {rows.map((t) => {
         const action = stageAction(t.stage); const isBusy = busy.includes(t.id);
         const arts = Object.entries(t.artifacts ?? {});
@@ -412,6 +412,14 @@ function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack
           <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}`}>{t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎</span>}{t.alias ?? t.id}{(() => { const lb = Object.values(tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return lb.length ? <span className="gate-badge" title={`被关联：${lb.join("、")}`}>⛓{lb.length}</span> : ""; })()}</span>
           <span className="tl-stage"><span className={`tl-status ${t.stage}`}>{STAGE_NAME[t.stage]}</span>{isBusy && <em className="tl-busy">⟳ 执行中</em>}{t.sprint && <em className="tl-sprint" title="迭代">🏃{t.sprint}</em>}{arts.map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"}</button>)}</span>
           <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? `⎇ ${t.worktree.split("/").pop()}` : "--"}</span>
+          {/* ponytail: 三列原生控件行内直编（列序与表头一致）；云效状态选择即回写云效 */}
+          <span className="tl-plan" onClick={(e) => e.stopPropagation()}>
+            <span className="tl-assignee" title={t.yxAssignee ?? ""}>{t.yxAssignee ?? "--"}</span>
+            <input type="date" className="plan-input" defaultValue={t.planStart ?? ""} onChange={(e) => patchPlan(t, { planStart: e.target.value })}/>
+            <input type="date" className="plan-input" defaultValue={t.planEnd ?? ""} onChange={(e) => patchPlan(t, { planEnd: e.target.value })}/>
+            <select className={`plan-select${t.yxStatus === "已完成" ? " st-done" : t.yxStatus === "进行中" ? " st-doing" : t.yxStatus === "已阻塞" ? " st-block" : ""}`} defaultValue={t.yxStatus ?? ""} onChange={(e) => { const v = e.target.value; patchPlan(t, { yxStatus: v }); if (v && /^HLKCRM-\d+$/.test(t.id)) { setYxSyncing(true); api<{ ok: boolean; message: string }>("/meta/yxsync", { id: t.id, yxStatus: v }).then((r) => { if (!r.ok && r.message) onError(`云效回写失败：${r.message}`, "warn"); }).catch((e2: any) => onError(`云效回写失败：${e2.message}`, "warn")).finally(() => setYxSyncing(false)); } }} disabled={yxSyncing}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select>
+            {yxSyncing && <span className="tl-busy">⟳</span>}
+          </span>
           <span className="tl-time">{t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : "--"}</span>
           <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => onChat(t.id)}>对话</button>
