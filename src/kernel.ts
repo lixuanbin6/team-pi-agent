@@ -270,7 +270,12 @@ async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: 
     if (!parentId) return { ok: false, message: "云效未找到该工单" };
     const sid = YX_STATUS_MAP[statusName] ?? statusName;
     const res = await fetch(`${base}/workitems/${parentId}`, { method: "PUT", headers: H, body: JSON.stringify({ status: sid }) });
-    if (!res.ok && res.status !== 200) return { ok: false, message: `回写失败 HTTP ${res.status}` };
+    // 400 = 云效拒绝流转（同状态/非法迁移，云效状态机管辖）——明确报给 UI，不静默
+    if (res.status === 400) {
+      const detail = (await res.json().catch(() => ({})))?.errorMessage ?? "云效拒绝该状态流转";
+      return { ok: false, message: detail };
+    }
+    if (!res.ok && res.status !== 200 && res.status !== 204) return { ok: false, message: `回写失败 HTTP ${res.status}` };
     yxChildCache.delete(id);
     // ponytail: 顺手把云效侧负责人回填本地（看板「负责人」列的数据源——首次下拉回写后就有值）
     try {
