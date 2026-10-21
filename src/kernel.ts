@@ -272,6 +272,12 @@ async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: 
     const res = await fetch(`${base}/workitems/${parentId}`, { method: "PUT", headers: H, body: JSON.stringify({ status: sid }) });
     if (!res.ok && res.status !== 200) return { ok: false, message: `回写失败 HTTP ${res.status}` };
     yxChildCache.delete(id);
+    // ponytail: 顺手把云效侧负责人回填本地（看板「负责人」列的数据源——首次下拉回写后就有值）
+    try {
+      const w: any = await (await fetch(`${base}/workitems/${parentId}`, { headers: H })).json().then((d) => d?.workitem ?? d);
+      const name = w?.assignedTo?.name ?? "";
+      if (name) { const st = loadState(); if (st.tickets[id]) { st.tickets[id]!.yxAssignee = name; saveState(st); } }
+    } catch {}
     return { ok: true, message: "" };
   } catch (e: any) { return { ok: false, message: e.message }; }
 }

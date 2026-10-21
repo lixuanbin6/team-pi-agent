@@ -469,11 +469,21 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
   </div>;
 }
 
-// ponytail: 子项递归行——有下级可展开再查（每层单独拉，5min 缓存在 kernel）；深两层足够，工单树没那么深
+// ponytail: 子项递归行——有下级可展开再查（每层单独拉，5min 缓存在 kernel）；状态列行内下拉直改（回写云效）
 function KidRow({ k, depth }: { k: { serial: string; subject: string; status: string; assignee: string; url: string }; depth: number }) {
   const [open, setOpen] = useState(false);
   const [grandkids, setGrandkids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState(k.status);
+  const [saving, setSaving] = useState(false);
+  const changeStatus = (v: string) => {
+    if (!v || v === status) return;
+    const old = status; setStatus(v); setSaving(true);
+    api<{ ok: boolean; message: string }>("/meta/yxsync", { id: k.serial, yxStatus: v })
+      .then((r) => { if (!r.ok) { setStatus(old); if (r.message) console.warn("云效回写失败:", r.message); } })
+      .catch(() => setStatus(old))
+      .finally(() => setSaving(false));
+  };
   const toggle = () => {
     setOpen((o) => !o);
     if (!open && !grandkids && !loading) {
@@ -490,7 +500,12 @@ function KidRow({ k, depth }: { k: { serial: string; subject: string; status: st
       <a className="tl-kid-id" href={k.url} target="_blank" rel="noreferrer" title="打开云效详情">{k.serial}</a>
       <span className="tl-kid-subject" title={k.subject}>{k.subject}</span>
       <span className="tl-kid-user" title={k.assignee}>{k.assignee}</span>
-      <span className={`tl-kid-status ${k.status.includes("完成") ? "done" : k.status.includes("进行") || k.status.includes("开发") ? "doing" : "todo"}`}>{k.status}</span>
+      {/* ponytail: 状态行内下拉直改——选择即回写云效（失败回滚显示） */}
+      <select className={`tl-kid-status-edit ${status.includes("完成") ? "st-done" : status.includes("进行") || status.includes("开发") ? "st-doing" : "st-todo"}`} value={status} disabled={saving} onChange={(e) => changeStatus(e.target.value)}>
+        <option value="未开始">未开始</option>
+        <option value="处理中">处理中</option>
+        <option value="已完成">已完成</option>
+      </select>
     </div>
     {open && grandkids?.map((g) => <KidRow key={g.serial} k={g} depth={depth + 1}/>)}
     {open && grandkids && !grandkids.length && <div className="tl-faint kid-empty" style={{ paddingLeft: depth * 16 + 30 }}>无下级子项</div>}
