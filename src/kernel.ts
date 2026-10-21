@@ -885,7 +885,8 @@ async function refreshProviderModels(name: string): Promise<{ endpoint: string; 
 }
 
 function skillRoots(workspace = currentWorkspace): string[] {
-  const roots = [join(WF_ROOT, "_shared", "skills")];
+  // ponytail: 用户级 ~/.pi/agent/skills 也算（Skill 生成器落这里；与 git-worktree-flow 等并列）
+  const roots = [join(AGENT_DIR, "skills"), join(WF_ROOT, "_shared", "skills")];
   const projectSkills = join(WF_ROOT, "projects", workspace, "skills");
   const agentSkills = join(WF_ROOT, "agents", workspace, "skills");
   if (existsSync(projectSkills)) roots.push(projectSkills);
