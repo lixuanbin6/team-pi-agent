@@ -738,7 +738,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     if (q.trim() === "/clear") {
       try {
         const r = await api<{ cleared: boolean; seq: number }>("/prompt", { id: ticket.id, role, message: q, seq: curSeq || undefined });
-        if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); }
+        if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); localStorage.setItem("pi:lastConvClear", `${ticket.id}:${role}`); }
       } catch (e: any) { onError(e.message); }
       setBusy(false); refreshConvs();
       return;
