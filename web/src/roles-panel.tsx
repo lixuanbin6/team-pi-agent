@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { uiConfirm } from "./ui";
 
-type RoleCfg = { displayName: string; tools: string[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
+type RoleCfg = { displayName: string; description?: string; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
 const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
+	"api_call", "api_login",
 	"yunxiao_call", "yunxiao_list_tools", "yunxiao_create_task", "yunxiao_update_task",
 	"prd_fetch", "tencent_docs_read", "tencent_docs_create",
 	"codegraph_search", "codegraph_context", "codegraph_callers", "codegraph_impact",
-	"zai_vision_call", "zai_vision_list", "mem0_search",
+	"zai_vision_call", "zai_vision_list", "zread_call", "zread_list_tools", "mem0_search",
 	"testlog_search", "testlog_search_trace", "testlog_aggregate", "testlog_list_indices",
 	"dbx_call", "dbx_tools"];
 
@@ -33,7 +34,20 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 	};
 	const toggleTool = (t: string) => {
 		if (!draft) return;
-		setDraft({ ...draft, tools: draft.tools.includes(t) ? draft.tools.filter((x) => x !== t) : [...draft.tools, t] });
+		setDraft({ ...draft, tools: draft.tools.some((x) => (typeof x === "string" ? x : x.name) === t) ? draft.tools.filter((x) => (typeof x === "string" ? x : x.name) !== t) : [...draft.tools, t] });
+	};
+	// ponytail: 工具级 ask（Managed Agents always_ask 同款）——点已启用的工具循环 切换 启用→ask→停用
+	const cycleTool = (t: string) => {
+		if (!draft) return;
+		const cur = draft.tools.find((x) => (typeof x === "string" ? x : x.name) === t);
+		if (!cur) setDraft({ ...draft, tools: [...draft.tools, t] });
+		else if (typeof cur === "string") setDraft({ ...draft, tools: draft.tools.map((x) => (typeof x === "string" && x === t) ? { name: t, ask: true } : x) });
+		else setDraft({ ...draft, tools: draft.tools.filter((x) => (typeof x === "string" ? x : x.name) !== t) });
+	};
+	const toolState = (t: string): "on" | "ask" | "off" => {
+		const cur = draft?.tools.find((x) => (typeof x === "string" ? x : x.name) === t);
+		if (!cur) return "off";
+		return typeof cur === "object" && cur.ask ? "ask" : "on";
 	};
 	return <section className="page">
 		<div className="notice"><span>◉</span><div><b>角色配置</b><p>指定角色与边界（工具白名单/工作目录/模型/人设）。保存即热生效，正在运行的会话不受影响，新会话使用新配置。</p></div></div>
@@ -50,6 +64,7 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 		{draft && <div className="role-form">
 			<label>角色 key（英文）<input value={name} onChange={(e) => setName(e.target.value.trim())} disabled={roles[name] && !draft} /></label>
 			<label>显示名<input value={draft.displayName} onChange={(e) => setDraft({ ...draft, displayName: e.target.value })} /></label>
+			<label>职责描述（对话页提示用）<input value={draft.description ?? ""} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="一句话职责，如：负责架构设计与关键代码交付" /></label>
 			<label>模型与思考级别
 				<div style={{ display: "flex", gap: 8 }}>
 					<select value={(draft.model.split(":")[0] ?? "")} onChange={(e) => setDraft({ ...draft, model: `${e.target.value}:${thinking}` })}>
@@ -63,8 +78,8 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 			</label>
 			<label>工作目录<input value={draft.cwd} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} placeholder="$repo 或 $worktree 或绝对路径" /></label>
 			<label className="chk"><input type="checkbox" checked={draft.readOnly} onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })} />只读角色（不参与阶段门控）</label>
-			<label>工具边界（点选启停）</label>
-			<div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools])].map((t) => <button key={t} className={draft.tools.includes(t) ? "tool-chip on" : "tool-chip"} onClick={() => toggleTool(t)}>{t}</button>)}</div>
+			<label>工具边界（点选启停；再点一次 = 每次调用前需确认）</label>
+			<div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools.map((x) => typeof x === "string" ? x : x.name)])].map((t) => { const st = toolState(t); return <button key={t} className={`tool-chip${st !== "off" ? " on" : ""}${st === "ask" ? " ask" : ""}`} title={st === "ask" ? "每次调用前弹卡确认" : st === "on" ? "已启用（点击改为需确认）" : "未启用"} onClick={() => cycleTool(t)}>{t}{st === "ask" && <em>?</em>}</button>; })}</div>
 			<label>systemPrompt<textarea rows={8} value={draft.systemPrompt ?? ""} onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })} /></label>
 			<button className="primary" onClick={save}>保存（热生效）</button>
 		</div>}
