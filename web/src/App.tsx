@@ -732,6 +732,15 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
     if (!ticket || (!message.trim() && !imgPreview)) return;
     const q = message; let queued = false;
     setMessage(""); setImgPreview(""); if (draftKey.current) localStorage.removeItem(`pi:draft:${draftKey.current}`); setBusy(true);
+    // ponytail: /clear 特殊路径——kernel 换线清上下文，UI 跟着切 seq 清屏；不当普通消息乐观上屏
+    if (q.trim() === "/clear") {
+      try {
+        const r = await api<{ cleared: boolean; seq: number }>("/prompt", { id: ticket.id, role, message: q, seq: curSeq || undefined });
+        if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); setLiveText(""); setLiveTool(""); }
+      } catch (e: any) { onError(e.message); }
+      setBusy(false); refreshConvs();
+      return;
+    }
     // 乐观显示用户消息；queued 时 kernel 不写 history → 等 drain 发送后 5s 轮询 /history 自动出现
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
     try {
