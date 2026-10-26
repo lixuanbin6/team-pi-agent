@@ -43,7 +43,8 @@ const workspaceConfigFile = (name: string) => {
 type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "testing" | "deployed";
 interface StageCfg { role?: string; auto?: boolean; gate?: "human" | "review-pass" | "test-pass" }
 interface RoleCfg {
-  displayName: string; tools: string[]; cwd: "$repo" | "$worktree";
+  displayName: string; description?: string;
+  tools: (string | { name: string; ask?: boolean })[]; cwd: "$repo" | "$worktree";
   readOnly: boolean; model: string; systemPrompt: string;
   bashAllowlist?: string[]; bashDenylist?: string[];
 }
@@ -455,17 +456,39 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     if (wsCfg.mcp?.some((x: McpConnector) => x.name === "yunxiao-write" && x.enabled) && wsCfg.yunxiao) {
       process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(wsCfg.yunxiao);
     }
+    // ponytail: api-test 扩展配置经环境注入（扩展模块顶层读 API_TEST_CONFIG，加载前必须就位）
+    if (wsCfg.apiTest && wsCfg.mcp?.some((x: McpConnector) => x.name === "api-test" && x.enabled)) {
+      process.env.API_TEST_CONFIG = JSON.stringify(wsCfg.apiTest);
+    }
     const enabledSkills = loadSkillsList(workspaceName).filter((x) => x.enabled).map((x) => x.path);
+    // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
+    const askTools = new Set(role.tools.filter((x: any) => typeof x === "object" && x.ask).map((x: any) => x.name));
     const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
     const resourceLoader = new DefaultResourceLoader({
       cwd, agentDir: AGENT_DIR, settingsManager,
       noExtensions: true,
       additionalExtensionPaths: enabledExtensions,
       additionalSkillPaths: enabledSkills,
+      // ponytail: inline extension 唯一职责 = tool_call 拦截（pi SDK 原生 block 机制，不包工具）
+      extensionFactories: askTools.size ? [{ name: "ask-gate", hidden: true, factory: (pi: any) => {
+        pi.on("tool_call", async (event: any) => {
+          if (!askTools.has(event.toolName)) return;
+          const answer = await new Promise<string>((resolve) => {
+            const askId = `askgate-${Date.now()}-${++askSeq}`;
+            const timer = setTimeout(() => { if (pendingAsks.delete(askId)) emit({ key, type: "ask", id: askId, event: "expired" }); resolve("__timeout__"); }, 90_000);
+            pendingAsks.set(askId, { key, question: `放行工具调用 ${event.toolName}？`, options: ["允许", "拒绝"], resolve: (v: string) => resolve(v), timer });
+            emit({ key, type: "ask", id: askId, event: "new", question: `放行工具调用 ${event.toolName}？`, options: ["允许", "拒绝"] });
+          });
+          if (answer === "允许") return;
+          return { block: true, reason: answer === "__timeout__" ? "用户 90 秒未应答，工具被拒。停止该操作，把需要确认的内容写成文字问用户。" : "用户拒绝了本次工具调用。不要重试同一操作，改为文字向用户说明。" };
+        });
+      } }] : [],
     });
     await resourceLoader.reload();
-    const constrainedBash = role.tools.includes("bash");
-    const activeTools = role.tools.map((x) => x === "bash" ? "safe_bash" : x);
+    // ponytail: tools 兼容两形态——"bash" 字符串 | {name:"bash", ask:true}（调前弹 ask_user 卡）。activeTools 取名字
+    const toolNames = (role.tools as any[]).map((x: any) => typeof x === "string" ? x : x.name);
+    const constrainedBash = toolNames.includes("bash");
+    const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x);
     const modelRuntime = await ModelRuntime.create({ authPath: AUTH_FILE, modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
 
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
@@ -1168,7 +1191,7 @@ if (import.meta.main) {
       const p = join(WF_ROOT, "roles.json");
       const all = JSON.parse(readFileSync(p, "utf8"));
       const store = all.roles ?? all;
-      store[name] = { displayName: role.displayName, tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}) };
+      store[name] = { displayName: role.displayName, ...(role.description ? { description: role.description } : {}), tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}) };
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);
