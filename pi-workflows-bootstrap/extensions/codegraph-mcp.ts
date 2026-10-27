@@ -1,5 +1,6 @@
 // codegraph 桥接：stdio 起 codegraph serve --mcp，暴露只读查询工具
 // 前置：项目 repo 已 codegraph init && index（.codegraph/ 在 repo 根）
+// 1.6.x：MCP 只剩一个 codegraph_explore（search/callers/impact/context 全并入）
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -12,6 +13,7 @@ const CALL_TIMEOUT_MS = 120_000;
 type JsonRpcResp = { id?: number | string | null; result?: unknown; error?: { message?: string } };
 
 class StdioMcp {
+
 	private child: ChildProcess | null = null;
 	private nextId = 1;
 	private pending = new Map<number, (r: JsonRpcResp) => void>();
@@ -77,47 +79,22 @@ class StdioMcp {
 
 export default function codegraphExt(pi: ExtensionAPI) {
 	// ponytail: kernel 进程 cwd 不是 repo（launchd 起在 team-pi-agent），不能拿 cwd 判断索引存在。
-	// 直接放行——serve 起来后 status 会如实报告索引状态；没有 .codegraph 的项目调用时自然报错。
+	// 直接放行——serve 起来后 explore 会如实报告索引状态；没有 .codegraph 的项目调用时自然报错。
 	const mcp = new StdioMcp();
 	const text = (t: string) => ({ content: [{ type: "text", text: t.slice(0, 80_000) }] });
 
 	pi.registerTool({
-		name: "codegraph_search",
-		label: "图谱符号搜索",
-		description: "在项目知识图谱中按名称搜符号（类/方法），支持部分名。定位代码比 grep 快且准。",
-		parameters: Type.Object({ query: Type.String({ description: "符号名或部分名，如 CommissionStep" }) }),
-		execute: async (_i, p, _s, _u, ctx) => text(await mcp.call("codegraph_search", { query: p.query }, ctx.cwd)),
-	});
-
-	pi.registerTool({
-		name: "codegraph_context",
-		label: "任务上下文",
-		description: "按任务描述构建相关代码上下文（相关符号+调用链，markdown）。分析/开发前先调它。",
-		parameters: Type.Object({ task: Type.String({ description: "任务描述" }) }),
-		execute: async (_i, p, _s, _u, ctx) => text(await mcp.call("codegraph_context", { task: p.task }, ctx.cwd)),
-	});
-
-	pi.registerTool({
-		name: "codegraph_callers",
-		label: "调用方查询",
-		description: "查某函数/类被谁调用。评估改动影响面。",
-		parameters: Type.Object({ symbol: Type.String({ description: "符号名" }) }),
-		execute: async (_i, p, _s, _u, ctx) => text(await mcp.call("codegraph_callers", { symbol: p.symbol }, ctx.cwd)),
-	});
-
-	pi.registerTool({
-		name: "codegraph_impact",
-		label: "影响面分析",
-		description: "分析某符号改动的影响范围（依赖层级遍历）。",
-		parameters: Type.Object({ symbol: Type.String({ description: "符号名" }) }),
-		execute: async (_i, p, _s, _u, ctx) => text(await mcp.call("codegraph_impact", { symbol: p.symbol }, ctx.cwd)),
-	});
-
-	pi.registerTool({
-		name: "codegraph_status",
-		label: "图谱状态",
-		description: "查看知识图谱索引状态。",
-		parameters: Type.Object({}),
-		execute: async (_i, _p, _s, _u, ctx) => text(await mcp.call("codegraph_status", {}, ctx.cwd)),
+		name: "codegraph_explore",
+		label: "代码图谱探索",
+		description: "PRIMARY TOOL — 分析/开发/改代码前先调它。问题/符号名/文件名（自然语言或词组均可）→ 相关符号源码+调用关系+影响面（blast radius）一次返回，等价 Read 无需再开文件。查'谁调它/改它影响啥'也走这里。",
+		parameters: Type.Object({
+			query: Type.String({ description: "符号名/文件名/短代码词组，或自然语言问题。如 'CommissionStep'、'账单计提流程 BillUserManual'、'mutateElement renderScene'" }),
+			maxFiles: Type.Optional(Type.Number({ description: "最多返回源码的文件数，默认 12" })),
+		}),
+		execute: async (_i, p, _s, _u, ctx) => {
+			const args: Record<string, unknown> = { query: p.query };
+			if (p.maxFiles) args.maxFiles = p.maxFiles;
+			return text(await mcp.call("codegraph_explore", args, ctx.cwd));
+		},
 	});
 }
