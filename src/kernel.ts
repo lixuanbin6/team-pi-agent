@@ -64,7 +64,7 @@ const PREV: Record<Stage, Stage[]> = {
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
 // ponytail: 文件结构 {title?, msgs}；旧文件是纯数组，读取时兼容
 interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
-interface HistFile { title?: string; sessionFile?: string; msgs: HistMsg[] }
+interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[] }
 const HIST_DIR = join(WF_ROOT, "history");
 const PI_SESSION_DIR = join(HIST_DIR, "sessions");
 const readHistFile = (file: string): HistFile => {
@@ -120,6 +120,13 @@ function appendHist(key: string, who: string, text: string, image?: string) {
   try { hf = readHistFile(file); } catch {}
   // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
   hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
+  // ponytail: 纠偏即记录——user 纠偏消息时在瘦 JSON 头部累积「口径决议」，超长会话 /clear 后新会话首条 system 注入，防口径遗忘
+  if (who === "user" && /(口径|不对|应该是|改成|保持一致|你对比的|其实|别用|换.*分支)/.test(text) && !text.startsWith("/")) {
+    hf.decisions ??= [];
+    const line = `${new Date().toISOString().slice(5, 16)} ${text.slice(0, 200)}`;
+    if (!hf.decisions.includes(line)) hf.decisions.push(line);
+    if (hf.decisions.length > 20) hf.decisions.splice(0, hf.decisions.length - 20);
+  }
   writeHist(key, seq, hf);
 }
 
@@ -1673,8 +1680,12 @@ if (import.meta.main) {
         // /clear 特殊处理：立即清上下文+瘦 JSON（不排队）
         if (message.trim() === "/clear") {
           const next = curSeq(key) + 1;
+          // ponytail: 口径决议跨 /clear 存活——旧线 decisions 带到新线并以 system 消息落历史（新 pi 会话首条可见）
+          const old = (() => { try { return readHistFile(histFile(key, curSeq(key))); } catch { return null; } })();
+          const decisions = old?.decisions ?? [];
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          writeHist(key, next, { ...seed, decisions });
           activeSeqOf.set(key, next);
-          writeHist(key, next, { msgs: [] });
           disposeSession(key);
           return Response.json({ reply: "", cleared: true, seq: next });
         }
@@ -1697,11 +1708,14 @@ if (import.meta.main) {
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
         // steer 竞态兑底：点击瞬间任务恰好跑完 → 落到下方普通发送路径（原队列条目已摘除，不会双发）
-        // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）
+        // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）；口径决议同上跨线继承
         if (message.trim() === "/clear") {
           const next = curSeq(key) + 1;
+          const old = (() => { try { return readHistFile(histFile(key, curSeq(key))); } catch { return null; } })();
+          const decisions = old?.decisions ?? [];
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          writeHist(key, next, { ...seed, decisions });
           activeSeqOf.set(key, next);
-          writeHist(key, next, { msgs: [] });
           disposeSession(key);
           return Response.json({ reply: "", cleared: true, seq: next });
         }
