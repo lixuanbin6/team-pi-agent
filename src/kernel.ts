@@ -1677,16 +1677,26 @@ if (import.meta.main) {
           await withAgentSlot(session.agent.state.model.provider, () => session.prompt(body));
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
-        // /clear 特殊处理：立即清上下文+瘦 JSON（不排队）
-        if (message.trim() === "/clear") {
+        // /clear 特殊处理：立即清上下文+瘦 JSON（不排队）；旧行挪进 archive 子目录（对话仍在磁盘，不占会话列表）
+        if (message.trim() === "/clear" || message.trim() === "/clear --history") {
+          const keepDecisions = message.trim() === "/clear";
           const next = curSeq(key) + 1;
-          // ponytail: 口径决议跨 /clear 存活——旧线 decisions 带到新线并以 system 消息落历史（新 pi 会话首条可见）
-          const old = (() => { try { return readHistFile(histFile(key, curSeq(key))); } catch { return null; } })();
-          const decisions = old?.decisions ?? [];
+          const oldSeq = curSeq(key);
+          const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
+          const decisions = keepDecisions ? (old?.decisions ?? []) : [];
           const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
           activeSeqOf.set(key, next);
           disposeSession(key);
+          // ponytail: 旧行（>0 条消息）挪 archive 子目录——不在 /conversations 列出，磁盘可查；/clear --history 连决议都不带
+          if (old && (old.msgs ?? []).length > 0) {
+            try {
+              const arcDir = join(HIST_DIR, "archive");
+              mkdirSync(arcDir, { recursive: true });
+              const oldFile = histFile(key, oldSeq);
+              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.split(":")[0]}__${key.split(":")[1]}__${oldSeq}.${Date.now()}.json`));
+            } catch { /* 挪不动就留着，只是列表多一条 */ }
+          }
           return Response.json({ reply: "", cleared: true, seq: next });
         }
         // ⚡立即插入：先按 msgId 从等待队列摘除原条目（无论后续走 steer 还是竞态兑底，都避免 drain 双发）
@@ -1708,15 +1718,25 @@ if (import.meta.main) {
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
         // steer 竞态兑底：点击瞬间任务恰好跑完 → 落到下方普通发送路径（原队列条目已摘除，不会双发）
-        // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）；口径决议同上跨线继承
-        if (message.trim() === "/clear") {
+        // /clear：清 pi 会话上下文 + kernel 瘦 JSON（Hermes 同款语义）；旧行挪 archive，决议继承同上
+        if (message.trim() === "/clear" || message.trim() === "/clear --history") {
+          const keepDecisions = message.trim() === "/clear";
           const next = curSeq(key) + 1;
-          const old = (() => { try { return readHistFile(histFile(key, curSeq(key))); } catch { return null; } })();
-          const decisions = old?.decisions ?? [];
+          const oldSeq = curSeq(key);
+          const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
+          const decisions = keepDecisions ? (old?.decisions ?? []) : [];
           const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
           activeSeqOf.set(key, next);
           disposeSession(key);
+          if (old && (old.msgs ?? []).length > 0) {
+            try {
+              const arcDir = join(HIST_DIR, "archive");
+              mkdirSync(arcDir, { recursive: true });
+              const oldFile = histFile(key, oldSeq);
+              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.split(":")[0]}__${key.split(":")[1]}__${oldSeq}.${Date.now()}.json`));
+            } catch {}
+          }
           return Response.json({ reply: "", cleared: true, seq: next });
         }
         appendHist(key, "user", message, image);
