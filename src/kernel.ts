@@ -294,6 +294,8 @@ async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: 
     return { ok: true, message: "" };
   } catch (e: any) { return { ok: false, message: e.message }; }
 }
+// ponytail: 事件 key 带 #seq（路由用）；error/done 兜底帧在 /prompt 处构造时也需要
+const ekey = (key: string) => curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
 const createAskUserTool = (sessionKey: string) => ({
   name: "ask_user",
   label: "询问用户",
@@ -551,8 +553,8 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     // ponytail: 子代理看门狗（借鉴 Wa-PiAgent）——所有事件都算进展；无进展超档强杀并报 error
     // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
     watchStart(key);
-    // ponytail: 事件 key 带 #seq——僵尸线/旧线与新线同前缀，UI startsWith 过滤拦不住 → 精确到线
-    const ekey = curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
+    // ponytail: 事件 key 带 #seq——僵尸线/旧线与新线同前缀，UI startsWith 过滤拦不住 → 精确到线（模块级 ekey() 复用）
+    const ekeyLine = ekey(key);
     s.subscribe((e: any) => {
       watchTouch(key, !!(e?.type === "tool_execution_start") || undefined);
       if (e?.type === "message_end" && e.message?.role === "assistant") {
@@ -574,21 +576,21 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
         } else lastErrorOf.delete(key);
       }
       // SSE：工具调用/思考/增量实时推给 UI（对齐 Hermes 事件流）；key 带 #seq 精确到线
-      if (e?.type === "message_start" && e.message?.role === "assistant") emit({ key: ekey, type: "model", source: "response", provider: e.message.provider, model: e.message.model });
+      if (e?.type === "message_start" && e.message?.role === "assistant") emit({ key: ekeyLine, type: "model", source: "response", provider: e.message.provider, model: e.message.model });
       // pi 引擎 auto-retry（429/5xx 指数退避，settings.retry 控制）透传给 UI，不再静默黑盒
-      else if (e?.type === "auto_retry_start") emit({ key: ekey, type: "retry", attempt: e.attempt, maxAttempts: e.maxAttempts, delayMs: e.delayMs, message: e.errorMessage });
-      else if (e?.type === "auto_retry_end") emit({ key: ekey, type: "retry_end" });
-      else if (e?.type === "tool_execution_start") emit({ key: ekey, type: "tool", name: e.toolName, args: e.args });
+      else if (e?.type === "auto_retry_start") emit({ key: ekeyLine, type: "retry", attempt: e.attempt, maxAttempts: e.maxAttempts, delayMs: e.delayMs, message: e.errorMessage });
+      else if (e?.type === "auto_retry_end") emit({ key: ekeyLine, type: "retry_end" });
+      else if (e?.type === "tool_execution_start") emit({ key: ekeyLine, type: "tool", name: e.toolName, args: e.args });
       else if (e?.type === "message_update") {
         const ev = e.assistantMessageEvent;
-        if (ev?.type === "thinking_delta" && ev.delta) emit({ key: ekey, type: "thinking", text: String(ev.delta).slice(0, 300) });
-        else if (ev?.type === "text_delta" && ev.delta) emit({ key: ekey, type: "delta", text: String(ev.delta).slice(0, 200) });
+        if (ev?.type === "thinking_delta" && ev.delta) emit({ key: ekeyLine, type: "thinking", text: String(ev.delta).slice(0, 300) });
+        else if (ev?.type === "text_delta" && ev.delta) emit({ key: ekeyLine, type: "delta", text: String(ev.delta).slice(0, 200) });
       }
       else if (e?.type === "agent_end" || e?.type === "agent_settled") {
       const w = watchMap.get(key);
       if (w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
-      emit({ key: ekey, type: "turn", elapsedMs: w?.accum ?? 0 });
-      watchStop(key); emit({ key: ekey, type: "done" });
+      emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
+      watchStop(key); emit({ key: ekeyLine, type: "done" });
     }
     });
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
@@ -1744,14 +1746,16 @@ if (import.meta.main) {
         // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果
         // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
         // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
-        withAgentSlot(session.agent.state.model.provider, () =>
-          session.prompt(message, images ? { images } : undefined).catch((e: any) => {
+        // ponytail: watchdog 在排队期间计时会误杀未启动的会话（并发>2 时第 3 个工单等槽 >2min 即被 abort）——获槽后重置计时
+        withAgentSlot(session.agent.state.model.provider, () => {
+          watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
+          return session.prompt(message, images ? { images } : undefined).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             lastErrorOf.set(key, msg);
-            emit({ key, type: "error", message: msg });
-            emit({ key, type: "done" });
+            emit({ key: ekey(key), type: "error", message: msg });
+            emit({ key: ekey(key), type: "done" });
           })
-        ).then(async () => { try { await session.waitForIdle(); } catch {} });
+        }).then(async () => { try { await session.waitForIdle(); } catch {} });
         return Response.json({ reply: "", async: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
