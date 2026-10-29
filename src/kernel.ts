@@ -404,14 +404,15 @@ function drainQueue(key: string, session: AgentSession) {
 }
 
 const providerInFlight = new Map<string, number>();
-const agentWaiters: { provider: string; run: () => void }[] = [];
-const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>): Promise<T> => new Promise((res) => {
-  const run = () => { providerInFlight.set(provider, (providerInFlight.get(provider) ?? 0) + 1); fn().then(res, res).finally(() => {
+const agentWaiters: { provider: string; key: string; run: () => void }[] = [];
+const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> => new Promise((res) => {
+  const run = () => { providerInFlight.set(provider, (providerInFlight.get(provider) ?? 0) + 1); if (key) emit({ key: ekey(key), type: "queue-start" }); fn().then(res, res).finally(() => {
     providerInFlight.set(provider, providerInFlight.get(provider)! - 1);
     const next = agentWaiters.findIndex((w) => (providerInFlight.get(w.provider) ?? 0) < MAX_CONCURRENT);
     if (next >= 0) agentWaiters.splice(next, 1)[0].run();
   }); };
-  if ((providerInFlight.get(provider) ?? 0) < MAX_CONCURRENT) run(); else agentWaiters.push({ provider, run });
+  if ((providerInFlight.get(provider) ?? 0) < MAX_CONCURRENT) run();
+  else { agentWaiters.push({ provider, key, run }); if (key) emit({ key: ekey(key), type: "queue", position: agentWaiters.length }); }
 });
 const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
 // ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
@@ -1753,9 +1754,8 @@ if (import.meta.main) {
             const msg = e.message ?? "prompt failed";
             lastErrorOf.set(key, msg);
             emit({ key: ekey(key), type: "error", message: msg });
-            emit({ key: ekey(key), type: "done" });
           })
-        }).then(async () => { try { await session.waitForIdle(); } catch {} });
+        }, key).then(async () => { try { await session.waitForIdle(); } catch {} });
         return Response.json({ reply: "", async: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
