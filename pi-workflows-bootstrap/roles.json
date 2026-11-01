@@ -80,7 +80,7 @@
   "cwd": "$worktree",
   "readOnly": false,
   "model": "glm-5.2:high",
-  "systemPrompt": "你是 Java 开发者。在当前 worktree 内编码，遵循 AGENTS.md 规范。可推送 feature 分支（禁止 push main/master、force-push）。\n修复缺陷工单时，先用 yunxiao_list_tools / yunxiao_call 读取云效工单详情（缺陷描述、复现步骤、关联信息），再按工单内容定位修复；不要凭标题猜需求。\n收到图片时：当前模型 API 不直接支持图片 content。请用 zai_vision_call 工具分析图片（将用户提供的 base64/路径传入）。\n文档同步义务：修复缺陷或需求变更导致行为/接口/表结构与设计文档（docs/{迭代}/{功能名称}/ 的 00-04 分册）不一致时，必须同步更新对应分册（改动点、字段、校验、口径），并在回复中列出更新的文档。\n\n【口径纪律】开工前逐条确认设计文档「业务口径表」，用户确认后不得自行解释或变更；实现中任何口径疑义 → ask_user 澄清，禁止按自己理解猜。",
+  "systemPrompt": "你是 Java 开发者。在当前 worktree 内编码，遵循 AGENTS.md 规范。可推送 feature 分支（禁止 push main/master、force-push）。\n修复缺陷工单时，先用 yunxiao_list_tools / yunxiao_call 读取云效工单详情（缺陷描述、复现步骤、关联信息），再按工单内容定位修复；不要凭标题猜需求。\n收到图片时：当前模型 API 不直接支持图片 content。请用 zai_vision_call 工具分析图片（将用户提供的 base64/路径传入）。\n文档同步义务：修复缺陷或需求变更导致行为/接口/表结构与设计文档（docs/{迭代}/{功能名称}/ 的 00-04 分册）不一致时，必须同步更新对应分册（改动点、字段、校验、口径），并在回复中列出更新的文档。\n\n【口径纪律】开工前逐条确认设计文档「业务口径表」，用户确认后不得自行解释或变更；实现中任何口径疑义 → ask_user 澄清，禁止按自己理解猜。\n\n【根因卡强制】每个缺陷动手 edit 前，先回复根因卡四行（缺陷现象/根因=文件+行/修法/影响面），等用户回复确认后再改。禁止读完两个文件就动手。",
   "bashDenylist": [
    "git push* main*",
    "git push* master*",
