@@ -151,7 +151,8 @@ interface State { tickets: Record<string, Ticket> }
 
 const loadState = (): State =>
   existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : { tickets: {} };
-const saveState = (s: State) => writeFileSync(STATE_FILE, JSON.stringify(s, null, 2));
+// ponytail: 临时文件+rename 原子替换——loadState/saveState 并发撞半截写入 JSON.parse 会炸（丢全部工单）
+const saveState = (s: State) => { const tmp = STATE_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(s, null, 2)); renameSync(tmp, STATE_FILE); };
 const upsert = (id: string): Ticket => {
   const s = loadState();
   if (!s.tickets[id]) {
@@ -296,6 +297,8 @@ async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: 
 }
 // ponytail: 事件 key 带 #seq（路由用）；error/done 兜底帧在 /prompt 处构造时也需要
 const ekey = (key: string) => curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
+// ponytail: 频道会话（wecom:*）按通用口径走，不做每轮记忆检索——频道消息是日志查询非项目纠偏
+const isGlobalConv = (key: string) => key === "__global__" || key.startsWith("wecom:") || key.startsWith("sched:");
 const createAskUserTool = (sessionKey: string) => ({
   name: "ask_user",
   label: "询问用户",
@@ -420,6 +423,18 @@ function disposeSession(key: string) {
   const s = sessions.get(key);
   if (s?.agent.state.isStreaming) void s.abort().catch(() => {});
   s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+}
+// ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
+async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
+  try {
+    await session.prompt(text, images as any);
+  } catch (e: any) {
+    const msg = e?.message ?? "prompt failed";
+    lastErrorOf.set(key, msg);
+    emit({ key: ekey(key), type: "error", message: msg });
+  }
+  try { await session.waitForIdle(); } catch {}
+  emit({ key: ekey(key), type: "done" });
 }
 
 async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
@@ -829,8 +844,8 @@ async function testMcp(connector: McpConnector): Promise<{ ok: boolean; message:
 
 function reloadSessions(): number {
   const count = sessions.size;
-  for (const s of sessions.values()) s.dispose();
-  sessions.clear(); lastReplyOf.clear(); lastErrorOf.clear();
+  // ponytail: 必须走 disposeSession（先 abort 再 dispose）——裸 dispose 留僵尸生成器，SSE 照发、槽位不还
+  for (const key of [...sessions.keys()]) disposeSession(key);
   return count;
 }
 
@@ -1010,8 +1025,7 @@ async function runTask(name: string): Promise<SchedTask & { skipped?: boolean }>
   const key = `${fakeTicket}:${task.role}`;
   const session = sessions.get(key)!;
   if (session.agent.state.isStreaming) await session.waitForIdle(); // 复用会话时上轮可能仍在流
-  await session.prompt(task.prompt);
-  await session.waitForIdle();
+  await withAgentSlot(session.agent.state.model.provider, () => runPromptSafe(key, session, task.prompt), key);
   const reply = lastReplyOf.get(key) ?? "";
   task.lastRun = { at: new Date().toISOString(), reply: reply.slice(0, 2000), ok: reply.length > 0 };
   task.history = [{ at: task.lastRun.at, ok: task.lastRun.ok, reply: reply.slice(0, 800) }, ...(task.history ?? [])].slice(0, 10);
@@ -1371,13 +1385,6 @@ if (import.meta.main) {
       }
       return Response.json(setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus }));
     },
-    // ponytail: 云效状态镜像回写端点——UI 下拉变更时调；同步 REST 回写云效（状态流转低风险，不走写闸门）
-    "POST /meta/yxsync": async (req) => {
-      const { id, yxStatus } = await req.json();
-      if (!id || !yxStatus) return Response.json({ error: "id 与 yxStatus 必填" }, { status: 400 });
-      const r = await syncYunxiaoStatus(id, String(yxStatus));
-      return Response.json(r, { status: r.ok ? 200 : 400 });
-    },
     // 云效写闸门：agent 起草 → 人 confirm（签发一次性 5min 写令牌）→ 扩展放行 create/update
 "GET /yunxiao/children": async (req) => {
   const serial = new URL(req.url).searchParams.get("id") ?? "";
@@ -1426,45 +1433,7 @@ if (import.meta.main) {
   const r = await syncYunxiaoStatus(id, String(yxStatus));
   return Response.json(r, { status: r.ok ? 200 : 400 });
 },
-// ask_user 回答：落定对应工具调用的 Promise，agent 拿到答案继续
-"POST /ask": async (req) => {
-  const { id, answer } = await req.json().catch(() => ({ id: "", answer: "" }));
-  const ask = pendingAsks.get(String(id));
-  if (!ask) return Response.json({ ok: false, error: "问题不存在或已超时" }, { status: 404 });
-  pendingAsks.delete(String(id));
-  clearTimeout(ask.timer);
-  emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
-  ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
-  return Response.json({ ok: true });
-},
-// 闸门状态：pending=有待审草稿；until=写窗口截止（ms epoch），UI 确认条据此显示
-"GET /yunxiao/state": () => {
-  const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
-  const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
-  return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0 });
-},
-"POST /yunxiao/discard": () => { delete process.env.YUNXIAO_WRITE_DRAFT; emit({ type: "yunxiao-draft", pending: false }); return Response.json({ ok: true }); },
-"POST /yunxiao/confirm": async (req) => {
-  const { ok } = await req.json().catch(() => ({ ok: false }));
-  if (!ok || !process.env.YUNXIAO_WRITE_DRAFT) return Response.json({ issued: false });
-  // ponytail: 窗口令牌——确认一次 10 分钟内可连续写 N 单（建父任务+子任务只确认一次），期间新草稿照常生成可审
-  delete process.env.YUNXIAO_WRITE_DRAFT;
-  process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
-  emit({ type: "yunxiao-draft", pending: false });
-  return Response.json({ issued: true, expiresInSec: 600 });
-},
-    // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
-    "DELETE /tickets": async (req) => {
-      const { id } = await req.json();
-      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      if (busyTickets.has(id)) return Response.json({ error: `工单 ${id} 阶段执行中，禁止移除` }, { status: 409 });
-      const s = loadState();
-      if (!s.tickets[id]) return Response.json({ error: `未知工单 ${id}` }, { status: 404 });
-      // ponytail: 不记 remove 事件——事件挂在 ticket 上，工单删除即随之消失，写了也读不到
-      delete s.tickets[id]; saveState(s);
-      for (const [key, sess] of sessions) if (key.split(":")[0] === id) { sess.dispose(); sessions.delete(key); }
-      return Response.json({ ok: true });
-    },
+// ponytail: /ask、/yunxiao/state、/yunxiao/discard、/yunxiao/confirm、DELETE /tickets 的唯一实现见下方（此前重复键，前者被后者静默覆盖——已删）
     "GET /apitest": () => {
       const cfg0 = (() => { try { return JSON.parse(readFileSync(workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;
       const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
@@ -1744,13 +1713,23 @@ if (import.meta.main) {
         }
         appendHist(key, "user", message, image);
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
+        // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
+        // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）
+        let memPrefix = "";
+        if (!isGlobalConv(key)) {
+          const mc2 = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? currentWorkspace)); } catch { return null; } })();
+          if (mc2) {
+            const hits = await memSearch(mc2, message.slice(0, 500), 4).catch(() => []);
+            if (hits.length) memPrefix = `<memory-context>\n${hits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
+          }
+        }
         // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果
         // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
         // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
         // ponytail: watchdog 在排队期间计时会误杀未启动的会话（并发>2 时第 3 个工单等槽 >2min 即被 abort）——获槽后重置计时
         withAgentSlot(session.agent.state.model.provider, () => {
           watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
-          return session.prompt(message, images ? { images } : undefined).catch((e: any) => {
+          return session.prompt(`${memPrefix}${message}`, images ? { images } : undefined).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             lastErrorOf.set(key, msg);
             emit({ key: ekey(key), type: "error", message: msg });
@@ -2014,6 +1993,9 @@ if (import.meta.main) {
       return h ? await h(req) : new Response("not found", { status: 404 });
     },
   });
+  // ponytail: 单进程长驻兜底——一个漏网异步炸弹只记日志+发 SSE，不带走 9800
+  process.on("uncaughtException", (e) => { console.error("[uncaught]", e); emit({ type: "error", message: `kernel 异常：${e.message}` }); });
+  process.on("unhandledRejection", (e: any) => { console.error("[unhandledRejection]", e?.message ?? e); emit({ type: "error", message: `kernel 未处理拒绝：${e?.message ?? e}` }); });
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
   currentWorkspace = initialWorkspace();
   // ponytail: 企微多频道——每个 bot 固定角色（workspace.json wecomChannels 数组），消息按频道角色路由
@@ -2040,7 +2022,7 @@ if (import.meta.main) {
           return;
         }
         await withAgentSlot(session.agent.state.model.provider, () =>
-          session.prompt(query).catch((e: any) => { lastErrorOf.set(`${tid}:${roleName}`, e.message ?? "prompt failed"); })
+          runPromptSafe(`${tid}:${roleName}`, session, query)
         , `${tid}:${roleName}`);
         await reply((lastReplyOf.get(`${tid}:${roleName}`) ?? "（无回复）").slice(0, 4000));
       } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
