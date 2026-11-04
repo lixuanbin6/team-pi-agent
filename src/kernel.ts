@@ -47,6 +47,7 @@ interface RoleCfg {
   tools: (string | { name: string; ask?: boolean })[]; cwd: "$repo" | "$worktree";
   readOnly: boolean; model: string; systemPrompt: string;
   bashAllowlist?: string[]; bashDenylist?: string[];
+  skills?: string[]; // 可选：角色技能白名单（缺省=workspace 全量启用，兼容旧配置）
 }
 const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
 const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));
@@ -457,13 +458,25 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
   let session = sessions.get(key);
   // 角色默认模型也必须生效；UI model/thinking 只做会话级覆盖，不写回团队规范
   const store = loadStore(MODELS_FILE);
-  const [roleModelId, roleThinking] = role.model.split(":");
-  const roleProvider = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === roleModelId))?.[0] ?? "zai";
-  const desiredRef = opts?.model ?? `${roleProvider}/${roleModelId}`;
+  // ponytail: model 支持逗号 fallback 链（"glm-5.2:high,glm-5.3-flash:high"）——主模型缺失/下线自动落到下一个（DeepSeek 402 教训）；单串行为不变
+  const chain = String(opts?.model ?? role.model).split(",").map((x) => x.trim()).filter(Boolean);
+  const desiredThinking = opts?.thinking ?? (chain[0].includes(":") ? chain[0].split(":")[1] : "high");
+  const pickModel = (): { provider: string; id: string; from: string } => {
+    for (const entry of chain) {
+      const [mid, th = desiredThinking] = entry.includes(":") ? entry.split(":") : [entry, desiredThinking];
+      const prov = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === mid))?.[0] ?? "zai";
+      if (levelsFor(store, prov, mid).includes(th)) return { provider: prov, id: mid, from: entry };
+    }
+    throw new Error(`模型链全部不可用: ${chain.join(" → ")}（models-store.json）`);
+  };
+  const picked = pickModel();
+  const [roleModelId0] = chain[0].split(":");
+  const roleProvider = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === roleModelId0))?.[0] ?? "zai";
+  const desiredRef = `${picked.provider}/${picked.id}`;
   const [mProvider = roleProvider, mId] = splitModelRef(desiredRef);
   const levels = levelsFor(store, mProvider, mId);
-  const desiredThinking = opts?.thinking ?? roleThinking ?? "high";
   if (!levels.includes(desiredThinking)) throw new Error(`模型 ${desiredRef} 不支持思考档位 ${desiredThinking}，可选: ${levels.join("/")}`);
+  if (picked.from !== chain[0] && !opts?.model) emit({ key, type: "error", message: `角色默认模型 ${chain[0]} 不可用，已回退到 ${picked.from}` });
 
   if (session && !session.agent.state.isStreaming) {
     const m = session.modelRuntime.getModel(mProvider, mId);
@@ -485,7 +498,9 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
     if (wsCfg.apiTest && wsCfg.mcp?.some((x: McpConnector) => x.name === "api-test" && x.enabled)) {
       process.env.API_TEST_CONFIG = JSON.stringify(wsCfg.apiTest);
     }
-    const enabledSkills = loadSkillsList(workspaceName).filter((x) => x.enabled).map((x) => x.path);
+    const allSkills = loadSkillsList(workspaceName).filter((x) => x.enabled);
+    // ponytail: 角色 skills 白名单（缺省全量）——logbot 不该看到 yunxiao-defect-pull，技能也是上下文与边界
+    const enabledSkills = (role.skills ? allSkills.filter((x) => role.skills!.includes(x.name)) : allSkills).map((x) => x.path);
     // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
     const askTools = new Set(role.tools.filter((x: any) => typeof x === "object" && x.ask).map((x: any) => x.name));
     const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
