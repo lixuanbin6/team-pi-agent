@@ -462,10 +462,24 @@ async function runRole(ticketId: string, roleName: string, opts?: { thinking?: s
   const chain = String(opts?.model ?? role.model).split(",").map((x) => x.trim()).filter(Boolean);
   const desiredThinking = opts?.thinking ?? (chain[0].includes(":") ? chain[0].split(":")[1] : "high");
   const pickModel = (): { provider: string; id: string; from: string } => {
+    const scanProv = (id: string) => Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === id))?.[0];
     for (const entry of chain) {
-      const [mid, th = desiredThinking] = entry.includes(":") ? entry.split(":") : [entry, desiredThinking];
-      const prov = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === mid))?.[0] ?? "zai";
-      if (levelsFor(store, prov, mid).includes(th)) return { provider: prov, id: mid, from: entry };
+      const [rawMid, th = desiredThinking] = entry.includes(":") ? entry.split(":") : [entry, desiredThinking];
+      // 兼容 provider 前缀（UI/wecom 传 "zai/glm-5.3-flash"）：①完整串本身是模型 id（合法含 / 的 id）→ 原样；
+      // ②前缀是已知 provider 且其下有此模型 → 按前缀选 provider、剥前缀；③裸 id 全局扫描；都不中试链下一段（不再默认 zai 拼成 zai/zai/...）
+      let prov: string | undefined;
+      let mid = rawMid;
+      const slash = rawMid.indexOf("/");
+      if (slash > 0 && !scanProv(rawMid)) {
+        const pre = rawMid.slice(0, slash);
+        const bare = rawMid.slice(slash + 1);
+        if (scanProv(pre) && (store as any)[pre]?.models?.some((m: any) => m.id === bare)) { prov = pre; mid = bare; }
+        else if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
+      } else {
+        prov = scanProv(rawMid);
+      }
+      if (!prov || !levelsFor(store, prov, mid).includes(th)) continue;
+      return { provider: prov, id: mid, from: entry };
     }
     throw new Error(`模型链全部不可用: ${chain.join(" → ")}（models-store.json）`);
   };
