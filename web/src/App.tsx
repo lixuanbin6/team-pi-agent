@@ -14,13 +14,14 @@ const stripMemoryBlock = (s: string) => s.replace(/<memory-context>[\s\S]*?<\/me
 
 // ---- toast 通知（U1）：右下堆叠，info/warn/error 三级；info 4s 自动消失，error 常驻、点击展开全文 ----
 type ToastLevel = "info" | "warn" | "error";
-interface Toast { id: number; level: ToastLevel; text: string; expanded: boolean }
+type ToastAction = { label: string; run: () => void };
+interface Toast { id: number; level: ToastLevel; text: string; expanded: boolean; action?: ToastAction }
 let toastSeq = 0;
 function useToasts() {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const notify = (text: string, level: ToastLevel = "error") => {
+  const notify = (text: string, level: ToastLevel = "error", action?: ToastAction) => {
     const id = ++toastSeq;
-    setToasts((ts) => [...ts.slice(-4), { id, level, text, expanded: false }]); // ponytail: 最多同屏 5 条，再多覆盖最旧
+    setToasts((ts) => [...ts.slice(-4), { id, level, text, expanded: false, action }]); // ponytail: 最多同屏 5 条，再多覆盖最旧
     if (level !== "error") setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 4000);
   };
   const dismiss = (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id));
@@ -29,8 +30,13 @@ function useToasts() {
 }
 function Toasts({ toasts, dismiss, toggle }: { toasts: Toast[]; dismiss: (id: number) => void; toggle: (id: number) => void }) {
   return <div className="toast-stack">{toasts.map((t) => <div key={t.id} className={`toast ${t.level}${t.expanded ? " expanded" : ""}`} onClick={() => toggle(t.id)}>
-    <span className="toast-text">{t.text}</span><button className="toast-x" aria-label="关闭" onClick={(e) => { e.stopPropagation(); dismiss(t.id); }}>×</button>
+    <span className="toast-text">{t.text}</span>{t.action && <button className="toast-act" onClick={(e) => { e.stopPropagation(); t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}<button className="toast-x" aria-label="关闭" onClick={(e) => { e.stopPropagation(); dismiss(t.id); }}>×</button>
   </div>)}</div>;
+}
+
+// ---- C3: apiSafe——失败可见（onError）；后台轮询用 { silent: true }（断连由 C8 横幅提示，避免 toast 刷屏）----
+function apiSafe<T = unknown>(url: string, body?: unknown, opts?: { onError?: (m: string) => void; silent?: boolean }): Promise<T | null> {
+  return api<T>(url, body).catch((e: any) => { if (!opts?.silent) opts?.onError?.(String(e?.message ?? e)); return null; });
 }
 
 const home = ""; // ponytail: 浏览器拿不到 homedir，初始目录由 kernel /projects/scan 决定（不传 root 参数）
@@ -120,7 +126,7 @@ export default function App() {
   const [selected, setSelected] = useState<string>("");
   const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
   const { toasts, notify, dismiss, toggle } = useToasts();
-  const onError = (m: string, level: ToastLevel = "error") => notify(m, level); // 兼容原 onError 形参；可带级别
+  const onError = (m: string, level: ToastLevel = "error", action?: ToastAction) => notify(m, level, action); // 兼容原 onError 形参；可带级别与行动按钮（C6）
   const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => {
     setState(s); setRoles(r); setWs(w);
     // 记住用户上次操作的工单（localStorage），刷新后恢复；仅在无记录/reset 时取第一个
@@ -133,7 +139,7 @@ export default function App() {
     useEffect(() => { refresh(); }, []);
   // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
   const [needSetup, setNeedSetup] = useState(false);
-  useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch(() => {}); }, []);
+  useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, []);
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
   const [kbdHelp, setKbdHelp] = useState(false);
   useEffect(() => {
@@ -152,7 +158,7 @@ export default function App() {
   // 云效写闸门：轮询状态 + SSE 触发即时拉取（pi:yunxiao 事件由 Chat 的 SSE onmessage 派发）
   const [gate, setGate] = useState<{ pending: boolean; tool: string | null; subject: string | null; until: number }>({ pending: false, tool: null, subject: null, until: 0 });
   useEffect(() => {
-    const pull = () => api<{ pending: boolean; tool: string | null; subject: string | null; until: number }>("/yunxiao/state").then(setGate).catch(() => {});
+    const pull = () => apiSafe<{ pending: boolean; tool: string | null; subject: string | null; until: number }>("/yunxiao/state", undefined, { silent: true }).then((g) => { if (g) setGate(g); }); // C3: 10s 轮询静默——断连由 C8 横幅提示
     pull();
     const iv = setInterval(pull, 10000);
     window.addEventListener("pi:yunxiao", pull);
@@ -166,7 +172,7 @@ export default function App() {
       // ponytail: 确认后自动续跑 developer（建云效任务的角色），agent 停轮等人点击→点击即继续，不用回「好」
       // ponytail: 确认后自动续跑 developer——但若该会话仍在生成（ask 答复已唤醒 agent），跳过补发防重复排队
       const devBusy = (state.busy ?? []).includes(selected);
-      if (ok && selected && !devBusy) api("/prompt", { id: selected, role: "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch(() => {});
+      if (ok && selected && !devBusy) api("/prompt", { id: selected, role: "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch((e: any) => onError(e.message));
     } catch (e: any) { onError(e.message); }
   };
   const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(true); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
@@ -238,7 +244,7 @@ export default function App() {
   </div>;
 }
 
-function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string, chatRole?: string) => void; onError: (e: string, level?: ToastLevel) => void }) {
+function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string, chatRole?: string) => void; onError: (e: string, level?: ToastLevel, action?: ToastAction) => void }) {
   const [sprintFilter, setSprintFilter] = useState("");
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
   const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (t.project ?? project) === project && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
@@ -282,6 +288,18 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
     const to = prevStage(t.stage); if (!to) return;
     try { await api("/advance", { id: t.id, to }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
+  // C5: 右键不再是唯一入口——「…」溢出菜单收编（右键保留）
+  const openTicketMenu = async (t: Ticket) => {
+    const kind = await uiPick(`工单 ${t.id} 操作`, [{ value: "wt", label: "设置工作区（worktree）" }, { value: "rel", label: `关联工单（当前 ${t.related?.join("、") || "无"}）` }]);
+    if (kind === "rel") return setRelated(t);
+    const repoPath = `~/.pi/workspaces/projects/${t.project ?? project}/repo`;
+    const candidates = [...new Set([repoPath, ...Object.values(visible).filter((x) => x.worktree).map((x) => x.worktree!), t.worktree ?? ""].filter(Boolean))];
+    const pick = await uiPick("设置工作区（worktree）", [...candidates.map((c) => ({ value: c, label: c })), { value: "__custom__", label: "手动输入路径…" }]);
+    if (pick === null) return;
+    let w = pick;
+    if (pick === "__custom__") { const v = await uiPrompt("worktree 路径", t.worktree ?? ""); if (!v?.trim()) return; w = v.trim(); }
+    api("/pin", { id: t.id, worktree: w, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message));
+  };
   const advance = async (t: Ticket) => {
     const a = stageAction(t.stage); if (!a) return;
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
@@ -307,10 +325,16 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
         await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
       }
       await onRefresh();
-    } catch (e: any) { onError(e.message); }
+    } catch (e: any) {
+      // C6: 执行中/非法流转不再是冷冰冰的报错——人话 + 「查看状态」行动按钮
+      const msg = String(e?.message ?? e);
+      if ((e as any)?.status === 409 || /执行中|勿重复/.test(msg)) onError("阶段执行中：等卡片上 ⟳ 消失再推进（可先开对话看实时进度）", "warn", { label: "查看状态", run: () => onChat(t.id) });
+      else if (/非法|门控|绑定|不能|拒绝/.test(msg)) onError(`${msg}——请检查阶段顺序，或先把工单切回对应阶段`, "warn", { label: "查看状态", run: () => onChat(t.id) });
+      else onError(msg);
+    }
   };
   // busy 轮询：阶段执行（reviewer 编译等）持续数分钟，按钮灰 + ⟳ 是唯一"还活着"信号
-  useEffect(() => { const iv = setInterval(() => { api<State>("/state").then((s) => setStateHack({ busy: s.busy ?? [] })).catch(() => {}); }, 5000); return () => clearInterval(iv); }, []);
+  useEffect(() => { const iv = setInterval(() => { apiSafe<State>("/state", undefined, { silent: true }).then((s) => { if (s) setStateHack({ busy: s.busy ?? [] }); }); }, 5000); return () => clearInterval(iv); }, []); // C3: 5s 轮询静默——断连由 C8 横幅提示
   const [stateHack, setStateHack] = useState<{ busy: string[] }>({ busy: [] });
   const busy = stateHack.busy;
   const [artifacts, setArtifacts] = useState<{ stage: string; verdict?: string; at: string; ref: string; reply?: string }[] | null>(null);
@@ -360,13 +384,13 @@ function Board({ project, state, selected, onSelect, onRefresh, onChat, onError 
     })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}>⌗</button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "◫ 看板" : "☰ 列表"}</button></div>
     {view === "list" ? <TicketList tickets={visible} selected={selected} onSelect={onSelect} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} onError={onError}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
-      {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={async (e) => { e.preventDefault(); const kind = await uiPick(`工单 ${t.id} 操作`, [{ value: "wt", label: "设置工作区（worktree）" }, { value: "rel", label: `关联工单（当前 ${t.related?.join("、") || "无"}）` }]); if (kind === "rel") return setRelated(t); const repoPath = `~/.pi/workspaces/projects/${t.project ?? project}/repo`; const candidates = [...new Set([repoPath, ...Object.values(visible).filter((x) => x.worktree).map((x) => x.worktree!), t.worktree ?? ""].filter(Boolean))]; const pick = await uiPick("设置工作区（worktree）", [...candidates.map((c) => ({ value: c, label: c })), { value: "__custom__", label: "手动输入路径…" }]); if (pick === null) return; let w = pick; if (pick === "__custom__") { const v = await uiPrompt("worktree 路径", t.worktree ?? ""); if (!v?.trim()) return; w = v.trim(); } api("/pin", { id: t.id, worktree: w, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)); }}>
+      {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `🏃 ${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
         <p>{t.worktree ? (t.worktree.split("/").pop() === (t.alias ?? t.id) ? "✓ worktree 就绪" : t.worktree.split("/").pop()) : "未钉 worktree"}{t.worktree && !isSharedRepo(t) && t.worktree.split("/").pop() !== (t.alias ?? t.id) ? <em className="branch-tag" title={t.worktree}>⎇ {t.worktree.split("/").pop()}</em> : ""}</p>
         {isSharedRepo(t) && !isBusy && <button className="shared-warn" title="与其他工单共享 repo，点击创建独立 worktree 并行开发" onClick={(e) => { e.stopPropagation(); createWorktree(t); }}>⚠ 共享工作区 · 点击隔离</button>}
         <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
         {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"} {STAGE_NAME[st as Stage] ?? st}</button>)}</div>}
-        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{t.stage === "developing" && <button className="ws-add" title="▶ 一键开发：developer 按设计要点在 worktree 实现" onClick={(e) => { e.stopPropagation(); onChat(t.id); api("/prompt", { id: t.id, role: "developer", message: `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}>▶</button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}>←</button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}>🧹</button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}>📦</button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
+        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{t.stage === "developing" && <button className="ws-add" title="▶ 一键开发：developer 按设计要点在 worktree 实现" onClick={(e) => { e.stopPropagation(); onChat(t.id); api("/prompt", { id: t.id, role: "developer", message: `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}>▶</button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}>←</button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}>…</button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}>🧹</button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}>📦</button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
       </article>; })}
       {!groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
     </div>)}</div>}
@@ -533,7 +557,7 @@ function Chat({ project, tickets: stateTickets, ticket, roles, aliasMap, busyLis
   const [curSeq, setCurSeq] = useState(0);
   const [query, setQuery] = useState("");
   const activeKey = useRef("");
-  const refreshConvs = () => api<Conv[]>("/conversations").then((d) => { setConvs(d); setConvsReady(true); }).catch(() => {});
+  const refreshConvs = () => api<Conv[]>("/conversations").then((d) => { setConvs(d); setConvsReady(true); }).catch((e: any) => onError(e.message));
   useEffect(() => { refreshConvs(); }, []);
   useEffect(() => { if (atBottom && history.length) scrollToBottom(false); }, [history.length]);
 useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1 ? `#${curSeq}` : ""}` : ""; }, [ticket?.id, role, curSeq]);
@@ -555,7 +579,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
             })());
       if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
       else setBusy(false);
-    }).catch(() => {});
+    }).catch((e: any) => { if (!cancelled) onError(e.message); });
     return () => { cancelled = true; };
   }, [ticket?.id, role]);
   const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); // 切线先清上一条的流式残留，防串显示
@@ -593,7 +617,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   // ponytail: 按组删除——组内每条线循环走同一 DELETE（回收站可整体恢复）
   const deleteConvGroup = async (label: string, items: Conv[]) => { if (!(await uiConfirm(`删除分组「${label}」下全部 ${items.length} 个会话？（移入回收站，可恢复）`, { danger: true }))) return; let ok = 0; for (const c of items) { try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); if (r.ok || r.status === 404) ok++; } catch {} } if (ticket && items.some((c) => c.id === ticket.id && c.role === role)) { setHistory([]); setCurSeq(0); } await refreshConvs(); await refreshTrash(); onError(`已删除 ${ok}/${items.length} 条`, "info"); };
   const [trash, setTrash] = useState<{ file: string; id: string; role: string; seq: number }[]>([]);
-  const refreshTrash = () => api<{ file: string; id: string; role: string; seq: number }[]>("/trash").then(setTrash).catch(() => {});
+  const refreshTrash = () => api<{ file: string; id: string; role: string; seq: number }[]>("/trash").then(setTrash).catch((e: any) => onError(e.message));
   useEffect(() => { refreshTrash(); }, []);
   const purgeConv = async (f: string) => { if (!(await uiConfirm("从回收站彻底删除？（不可恢复）", { danger: true }))) return; try { await fetch(base + "/trash", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: f }) }); await refreshTrash(); } catch (e: any) { onError(e.message); } };
   const restoreConv = async (f: string) => { try { const r = await api<{ id: string; role: string; seq: number }>("/trash/restore", { file: f }); await refreshConvs(); await refreshTrash(); await openConv({ id: r.id, role: r.role, seq: r.seq, count: 0, updatedAt: "", preview: "" }); } catch (e: any) { onError(e.message); } };
@@ -654,8 +678,10 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({}); // ponytail: per-key 生成状态，切会话不丢
   const turnStartRef = useRef(Date.now());
   useEffect(() => { if (busy) turnStartRef.current = Date.now(); }, [busy, ticket?.id, role]);
-  const [ask, setAsk] = useState<{ id: string; question: string; options: string[] } | null>(null);
+  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean } | null>(null);
   const [askText, setAskText] = useState("");
+  const [, setAskTick] = useState(0); // C2: 倒计时每秒重绘
+  useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
   const [liveText, setLiveText] = useState("");
   const deltaBuf = useRef("");
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
@@ -667,6 +693,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   };
   const [imgPreview, setImgPreview] = useState<string>("");
   const [stageArts, setStageArts] = useState<{ stage: string; verdict?: string; reply?: string; at: string }[]>([]);
+  const [artExpanded, setArtExpanded] = useState<Record<string, boolean>>({}); // C7: 产物展开全文
   useEffect(() => {
     if (!ticket?.id) { setStageArts([]); return; }
     api<Record<string, { verdict?: string; reply?: string; at: string }>>(`/artifacts?id=${encodeURIComponent(ticket.id)}`).then((d) => {
@@ -675,6 +702,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   }, [ticket?.id, ticket?.stage]);
   const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
   const [esEpoch, setEsEpoch] = useState(0);
+  const [sseDown, setSseDown] = useState(false); // C8: 断线横幅
   // ponytail: 统一轮询——busy 3s 拉 history+queue+ctx，idle 10s 只拉 history（替代原来 3 个独立定时器）
   useEffect(() => {
     if (!ticket?.id) { setQueue([]); return; }
@@ -690,10 +718,10 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
               })());
         if (d.streaming) { setBusy(true); setThinkBuf(d.streaming.text); if (d.streaming.model) setActiveModel(d.streaming.model); }
         else setBusy(false);
-      }).catch(() => {});
+      }).catch(() => {}); // C3: 轮询静默——断连由 C8 横幅提示
       if (busy) {
-        api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {});
-        api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
+        api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {}); // C3: 轮询静默
+        api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {}); // C3: 轮询静默
       } else setQueue([]);
     };
     tick();
@@ -702,12 +730,12 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
   }, [ticket?.id, role, busy, curSeq]);
   useEffect(() => {
     const es = new EventSource(base + "/events");
-    es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.key) { if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusyMap((m) => ({ ...m, [d.key]: true })); if (d.type === "done" || d.type === "error") setBusyMap((m) => ({ ...m, [d.key]: false })); } const mine = activeKey.current; if (d.key && mine && d.key !== mine && !(d.key === mine.split("#")[0] && !mine.includes("#"))) return; if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusy(true); if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") { setThinkBuf((b) => (b + d.text).slice(-600)); setLiveText(""); } if (d.type === "delta") { deltaBuf.current += d.text; setLiveText(deltaBuf.current.slice(-2000)); } if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "queue") { setBusy(true); setLiveTool(`⏳ 模型并发已满，排队中（第 ${d.position} 位）——前序任务完成后自动开始`); } if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao")); if (d.type === "ask") { if (d.event === "new") setAsk({ id: d.id, question: d.question, options: d.options ?? [] }); else setAsk((a) => (a && a.id === d.id ? null : a)); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); setLiveText(""); deltaBuf.current = ""; const [hid, hrest] = activeKey.current.split(":"); const [hrole, hseq] = hrest.split("#"); api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}${hseq ? `&seq=${hseq}` : ""}`).then((r) => setHistory(r.msgs ?? [])).catch(() => {}); } } catch {} };
-    es.onerror = () => { es.close(); setTimeout(() => setEsEpoch((n) => n + 1), 3000); }; // ponytail: 3s 定时重连，够了
+    es.onmessage = (ev) => { setSseDown(false); try { const d = JSON.parse(ev.data); if (d.key) { if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusyMap((m) => ({ ...m, [d.key]: true })); if (d.type === "done" || d.type === "error") setBusyMap((m) => ({ ...m, [d.key]: false })); } const mine = activeKey.current; if (d.key && mine && d.key !== mine && !(d.key === mine.split("#")[0] && !mine.includes("#"))) return; if (["model", "tool", "thinking", "delta", "retry"].includes(d.type)) setBusy(true); if (d.type === "model") setActiveModel(`${d.provider}/${d.model}${d.thinking ? ` · ${d.thinking}` : ""}`); if (d.type === "tool") setLiveTool(`${d.name} ${String(JSON.stringify(d.args ?? {})).slice(0, 90)}`); if (d.type === "thinking") { setThinkBuf((b) => (b + d.text).slice(-600)); setLiveText(""); } if (d.type === "delta") { deltaBuf.current += d.text; setLiveText(deltaBuf.current.slice(-2000)); } if (d.type === "retry") { setLiveTool(`重试 ${d.attempt}/${d.maxAttempts} · ${Math.round((d.delayMs ?? 0) / 1000)}s · ${String(d.message).slice(0, 60)}`); } if (d.type === "queue") { setBusy(true); setLiveTool(`⏳ 模型并发已满，排队中（第 ${d.position} 位）——前序任务完成后自动开始`); } if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao")); if (d.type === "ask") { if (d.event === "new") setAsk({ id: d.id, question: d.question, options: d.options ?? [], detail: d.detail, expiresAt: d.expiresAt, expired: false }); else setAsk((a) => (a && a.id === d.id ? { ...a, expired: true } : a)); } if (d.type === "error") onError(d.message); if (d.type === "done") { setBusy(false); setLiveTool(""); setThinkBuf(""); setLiveText(""); deltaBuf.current = ""; const [hid, hrest] = activeKey.current.split(":"); const [hrole, hseq] = hrest.split("#"); api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}${hseq ? `&seq=${hseq}` : ""}`).then((r) => setHistory(r.msgs ?? [])).catch((e: any) => onError(e.message)); } } catch {} }; // C2: ask 事件——超时灰化不静默（new/expired）
+    es.onerror = () => { setSseDown(true); es.close(); setTimeout(() => setEsEpoch((n) => n + 1), 3000); }; // ponytail: 3s 定时重连；C8 断线期间挂横幅
     return () => es.close();
   }, [esEpoch]);
   useEffect(() => {
-    const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch(() => {});
+    const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
     pull();
     window.addEventListener("pi:refresh", pull);
     return () => window.removeEventListener("pi:refresh", pull);
@@ -727,7 +755,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
         ?? { ...all[0], provider: groups[0].provider };
       setModelRef(`${hit.provider}/${hit.id}`);
       setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
-    }).catch(() => {});
+    }).catch((e: any) => onError(e.message));
   }, [groups, role, roles]);
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
   const send = async () => {
@@ -770,14 +798,14 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
       <div className="conv-group-items">{grp.items.map((c) => { const active = ticket?.id === c.id && role === c.role && curSeq === c.seq; const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${c.seq}`]; const isNew = (() => { const k = `pi:seen:${c.id}:${c.role}:${c.seq}`; const seen = localStorage.getItem(k); return (!seen || c.updatedAt > seen) && c.count > 0; })(); return <div className="conv-row" key={`${c.id}:${c.role}:${c.seq}`}>{isNew && <u className="new-dot" title="有新回复"/>}{busyNow && <u className="busy-dot" title="生成中"/>}<button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c)} onDoubleClick={(e) => { e.stopPropagation(); renameConversation(c); }} title={`${c.title ?? `${aliasMap[c.id] ?? c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}（双击重命名）`}><span className="conv-copy"><strong>{c.title ?? `${aliasMap[c.id] ?? c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}</strong></span><em className="conv-age">{relativeAge(c.updatedAt)}</em></button><button className="conv-pin" aria-label={`置顶 ${c.id} #${c.seq}`} onClick={() => togglePin(c)}>{isPinned(c) ? "★" : "☆"}</button><button className="conv-delete" aria-label={`删除 ${c.id} #${c.seq}`} onClick={() => deleteConv(c)}>×</button></div>; })}</div></details>)}</div>
       {trash.length > 0 && <details className="trash-panel"><summary>🗑 回收站 ({trash.length})</summary>
         {trash.map((x) => <div className="trash-row" key={x.file}><span>{x.id} · {x.role} #{x.seq}</span><button onClick={() => restoreConv(x.file)}>恢复</button><button className="ws-add" title="彻底删除" onClick={() => purgeConv(x.file)}>×</button></div>)}
-      </details>}<div className="conv-resizer" onPointerDown={(e) => { const panel = document.querySelector(".conv-panel") as HTMLElement; const startX = e.clientX; const startW = panel.getBoundingClientRect().width; const move = (ev: PointerEvent) => { const w = Math.min(560, Math.max(220, startW + ev.clientX - startX)); panel.style.setProperty("--conv-w", `${w}px`); localStorage.setItem("pi:conv-w", String(w)); }; const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); }; window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); }}/></aside><div className="chat-main"><div className="chat-meta"><code>{ticket ? (aliasMap[ticket.id] ?? ticket.id) : "未选择工单"}</code>{ticket && busyList.includes(ticket.id) && <span className="pill warn" title="该工单有角色正在执行（可能在别的对话/看板触发）">⟳ 执行中</span>}<span>{ticket ? STAGE_NAME[ticket.stage] : "历史会话"}</span>{activeModel && <span role="button" title="点击修改当前模型的上下文长度（写入供应商配置）" style={{cursor:"pointer"}} onClick={async () => { if (!curModel) return; const prov = activeModel.split("/")[0]; const v = await uiPrompt(`修改 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? "")); if (v === null) return; try { const pv = await api<Provider[]>("/providers"); const p = pv.find((x) => x.name === prov); if (!p) throw new Error(`内置供应商 ${prov} 的上下文由 pi 注册表定义，请在供应商页自定义`); await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) }); } catch (e: any) { onError(e.message); } }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow/1000)}k ctx` : ""}</span>}<small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small></div><div className="messages" ref={msgsRef} onScroll={(e) => { const el = e.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60); }}>{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{stageArts.length > 0 && <div className="stage-arts">{stageArts.map((sa) => <details className="stage-art" key={sa.stage} open={sa.stage === ticket?.stage}><summary>{sa.verdict ? <span className={`verdict-badge ${sa.verdict === "PASS" ? "pass" : "fail"}`}>{sa.verdict}</span> : "📄"} {STAGE_NAME[sa.stage as Stage] ?? sa.stage} 产物 <em>{new Date(sa.at).toLocaleString()}</em></summary><pre>{(sa.reply ?? "").slice(0, 1500)}</pre></details>)}</div>}{history.map((m, i) => m.who === "system" ? <div className="sys-note" key={i}>{m.text}</div> : <div className={m.who === "你" || m.who === "user" ? "message mine" : "message"} key={i}><strong>{m.who === "user" ? "你" : m.who}</strong>{(m as any).image && <img src={(m as any).image} className="msg-img"/>}<pre>{stripMemoryBlock(m.text)}</pre></div>)}{busy && <div className="live-block">{liveText && <div className="message"><strong>assistant</strong><pre>{liveText}▍</pre></div>}{(thinkBuf || liveTool) && <details open={!!liveText} className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && !liveText && <div className="typing"><i/><i/><i/></div>}{busy && <span className="turn-elapsed">{(() => { const s = Math.floor((Date.now() - turnStartRef.current) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s/60)} 分 ${s%60} 秒` : `${Math.floor(s/3600)} 小时 ${Math.floor(s%3600/60)} 分`; })()}</span>}</div>}</div>{queue.length > 0 && <div className="queue-card">
+      </details>}<div className="conv-resizer" onPointerDown={(e) => { const panel = document.querySelector(".conv-panel") as HTMLElement; const startX = e.clientX; const startW = panel.getBoundingClientRect().width; const move = (ev: PointerEvent) => { const w = Math.min(560, Math.max(220, startW + ev.clientX - startX)); panel.style.setProperty("--conv-w", `${w}px`); localStorage.setItem("pi:conv-w", String(w)); }; const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); }; window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); }}/></aside><div className="chat-main">{sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…（期间界面不更新，操作会报错）</div>}<div className="chat-meta"><code>{ticket ? (aliasMap[ticket.id] ?? ticket.id) : "未选择工单"}</code>{ticket && busyList.includes(ticket.id) && <span className="pill warn" title="该工单有角色正在执行（可能在别的对话/看板触发）">⟳ 执行中</span>}<span>{ticket ? STAGE_NAME[ticket.stage] : "历史会话"}</span>{activeModel && <span role="button" title="点击修改当前模型的上下文长度（写入供应商配置）" style={{cursor:"pointer"}} onClick={async () => { if (!curModel) return; const prov = activeModel.split("/")[0]; const v = await uiPrompt(`修改 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? "")); if (v === null) return; try { const pv = await api<Provider[]>("/providers"); const p = pv.find((x) => x.name === prov); if (!p) throw new Error(`内置供应商 ${prov} 的上下文由 pi 注册表定义，请在供应商页自定义`); await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) }); } catch (e: any) { onError(e.message); } }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow/1000)}k ctx` : ""}</span>}<small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small></div><div className="messages" ref={msgsRef} onScroll={(e) => { const el = e.currentTarget; setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60); }}>{!history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}{stageArts.length > 0 && <div className="stage-arts">{stageArts.map((sa) => <details className="stage-art" key={sa.stage} open={sa.stage === ticket?.stage}><summary>{sa.verdict ? <span className={`verdict-badge ${sa.verdict === "PASS" ? "pass" : "fail"}`}>{sa.verdict}</span> : "📄"} {STAGE_NAME[sa.stage as Stage] ?? sa.stage} 产物 <em>{new Date(sa.at).toLocaleString()}</em></summary><pre>{artExpanded[sa.stage] ? (sa.reply ?? "") : (sa.reply ?? "").slice(0, 1500)}{(sa.reply ?? "").length > 1500 && <button className="art-expand" onClick={(e) => { e.stopPropagation(); setArtExpanded((m) => ({ ...m, [sa.stage]: !m[sa.stage] })); }}>{artExpanded[sa.stage] ? "收起" : "展开全文"}</button>}</pre></details>)}</div>}{history.map((m, i) => m.who === "system" ? <div className="sys-note" key={i}>{m.text}</div> : <div className={m.who === "你" || m.who === "user" ? "message mine" : "message"} key={i}><strong>{m.who === "user" ? "你" : m.who}</strong>{(m as any).image && <img src={(m as any).image} className="msg-img"/>}<pre>{stripMemoryBlock(m.text)}</pre></div>)}{busy && <div className="live-block">{liveText && <div className="message"><strong>assistant</strong><pre>{liveText}▍</pre></div>}{(thinkBuf || liveTool) && <details open={!!liveText} className="think-box"><summary>{liveTool ? `工具 ${liveTool.split(" ")[0]}` : "思考中…"}</summary>{thinkBuf && <pre>{thinkBuf}</pre>}</details>}{!thinkBuf && !liveTool && !liveText && <div className="typing"><i/><i/><i/></div>}{busy && <span className="turn-elapsed">{(() => { const s = Math.floor((Date.now() - turnStartRef.current) / 1000); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s/60)} 分 ${s%60} 秒` : `${Math.floor(s/3600)} 小时 ${Math.floor(s%3600/60)} 分`; })()}</span>}</div>}</div>{queue.length > 0 && <div className="queue-card">
   <div className="queue-head"><span>⏳ 消息队列</span><em>{queue.length}</em></div>
   <div className="queue-list">{queue.map((qm, i) => <div className="queue-row" key={qm.id}>
     <i>{i + 1}</i>
     <span>{qm.text.slice(0, 40)}</span>
     <div className="queue-ops">
-      <button className="steer-btn" title="立即插入当前对话（当前轮工具调用结束即送达，不等整个任务完成）" onClick={() => api("/prompt", { id: ticket!.id, role, message: qm.text, steer: true, msgId: qm.id }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch(() => {})}>⚡</button><button title="移到最前" disabled={i === 0} onClick={() => api("/queue/move", { id: ticket!.id, role, msgId: qm.id }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch(() => {})}>↑</button>
-      <button title="移除" aria-label={`移除排队消息 ${qm.id}`} onClick={() => fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket!.id, role, msgId: qm.id }) }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch(() => {})}>×</button>
+      <button className="steer-btn" title="立即插入当前对话（当前轮工具调用结束即送达，不等整个任务完成）" onClick={() => api("/prompt", { id: ticket!.id, role, message: qm.text, steer: true, msgId: qm.id }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch((e: any) => onError(e.message))}>⚡</button><button title="移到最前" disabled={i === 0} onClick={() => api("/queue/move", { id: ticket!.id, role, msgId: qm.id }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message))}>↑</button>
+      <button title="移除" aria-label={`移除排队消息 ${qm.id}`} onClick={() => fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket!.id, role, msgId: qm.id }) }).then(() => setQueue((q) => q.filter((x) => x.id !== qm.id))).catch((e: any) => onError(e.message))}>×</button>
     </div>
   </div>)}
   </div></div>}
@@ -796,7 +824,7 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
                   if (!pr) throw new Error("内置供应商由 pi 注册表定义");
                   await api("/providers", { name: prov0, baseUrl: pr.baseUrl, api: pr.api, models: pr.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
                   window.dispatchEvent(new Event("pi:refresh"));
-                  api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(ticket!.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
+                  api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(ticket!.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch((e: any) => onError(e.message));
                 } catch (e: any) { onError(e.message); }
               };
               if (!cw) return <span className="ctx-usage" title="发送首条消息后显示用量；点击预设模型上下文长度" style={{ cursor: "pointer" }} onClick={edit}>ctx 待统计</span>;
@@ -805,11 +833,13 @@ useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1
               const fmt = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${(n / 1000).toFixed(1)}k`;
             return <span className={`ctx-usage${tier}`} title={pct > 85 ? "上下文接近上限——建议点「+ 新对话」开新时间线（上下文重置）" : "点击编辑上下文长度"} style={{ cursor: "pointer" }} onClick={edit}>{fmt(used)} / {fmt(cw)} · 剩余 {fmt(cw-used)}</span>;
             })()}<span className="context-bar"><i className={(() => { const pct = ctxUsage?.percent ?? 0; return pct > 80 ? "danger" : pct > 60 ? "warn" : ""; })()} style={{ width: `${Math.min(100, ctxUsage?.percent ?? 0)}%` }}/></span></div><textarea disabled={!ticket} value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} onPaste={(e) => { const items = Array.from(e.clipboardData?.items ?? []); const img = items.find((i) => i.type.startsWith("image/")); if (img) { e.preventDefault(); const f = img.getAsFile(); if (!f) return; const rd = new FileReader(); rd.onload = () => setImgPreview(String(rd.result)); rd.readAsDataURL(f); } }} placeholder="输入消息... (Enter 发送，Shift+Enter 换行，可粘贴图片)" rows={1}/>{imgPreview && <div className="img-preview"><img src={imgPreview} alt="粘贴的图片预览"/><button aria-label="移除图片" onClick={() => setImgPreview("")}>×</button></div>}<div className="composer-tools"><select aria-label="模型" value={modelRef} onChange={(e) => { setModelRef(e.target.value); localStorage.setItem("pi:model", e.target.value); const g2 = groups.flatMap((x) => x.models.map((m) => ({ ...m, provider: x.provider }))).find((m) => `${m.provider}/${m.id}` === e.target.value); const lv = g2?.levels ?? ["high"]; setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]); }} className="think-select">{groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((m) => <option key={m.id} value={`${g.provider}/${m.id}`}>{m.name}</option>)}</optgroup>)}</select><select aria-label="思考级别" value={thinking} onChange={(e) => setThinking(e.target.value)} className="think-select">{(curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}</select>{busy && <button className="stop-btn" onClick={stop}>停止</button>}<button className="send-btn" disabled={!ticket || (!message.trim() && !imgPreview)} onClick={send} aria-label={busy ? "插话排队" : "发送"} title={busy ? "插话：本轮完成后自动送达" : "发送（Enter）"}>{busy ? "⇥" : "↑"}</button></div></div></div></div>
-    {ask && <div className="gate-float" style={{ bottom: 64 }}>
-      <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认</div>
+    {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
+      <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>
       <div className="gate-float-body" style={{ color: "var(--accent)", whiteSpace: "pre-wrap" }}>{ask.question}</div>
-      {ask.options.length > 0 && <div className="ask-opts">{ask.options.map((o) => <button key={o} className="ask-opt" onClick={() => { api("/ask", { id: ask.id, answer: o }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}>{o}</button>)}</div>}
-      <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>
+      {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
+      {!ask.expired && ask.expiresAt && (() => { const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000)); const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100))); return <div className="ask-countdown" title="90 秒内不答复将自动按拒绝处理"><i style={{ width: pct + "%" }}/>剩 {remain}s 自动拒绝</div>; })()}
+      {ask.options.length > 0 && <div className="ask-opts">{ask.options.map((o) => <button key={o} className="ask-opt" disabled={ask.expired} onClick={() => { api("/ask", { id: ask.id, answer: o }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}>{o}</button>)}</div>}
+      {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
     </div>}
     <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => { const nm = typeof t === "string" ? t : t.name; const ask = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask ? " ?" : ""}</code>; })}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;

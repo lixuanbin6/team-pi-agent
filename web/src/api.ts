@@ -5,6 +5,6 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({ error: r.statusText }));
-  if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+  if (!r.ok) { const err = new Error(data.error ?? `HTTP ${r.status}`) as Error & { status?: number }; err.status = r.status; throw err; }
   return data as T;
 }

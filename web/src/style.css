@@ -622,3 +622,19 @@ nav button span{filter:grayscale(1) opacity(.9)}
 .event-type.gate-pass{color:var(--success);background:rgba(102,187,106,.08)}
 .event-type.recover{color:var(--warning);background:rgba(255,183,77,.08)}
 .event-type.gate-reject{color:#ef9a9a;background:rgba(239,83,80,.08)}
+
+/* ---- C2: ask 卡上下文与倒计时 ---- */
+.ask-detail { background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; padding: 6px 10px; margin: 8px 0 0; font-size: 12px; color: #b8bcc4; white-space: pre-wrap; word-break: break-all; max-height: 130px; overflow: auto; }
+.ask-countdown { position: relative; height: 18px; margin-top: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; font-size: 11px; line-height: 18px; text-align: right; padding-right: 8px; color: #e8c07d; }
+.ask-countdown i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, rgba(232,192,125,.15), rgba(232,192,125,.55)); transition: width 1s linear; }
+.gate-float.ask-card.expired { opacity: .75; filter: grayscale(.4); }
+.ask-expired-note { margin-left: 8px; color: #e8907d; font-style: normal; font-size: 12px; }
+.gate-float .toast-x { margin-left: auto; }
+/* ---- C6: 带行动按钮的 toast ---- */
+.toast-act { flex-shrink: 0; margin-left: 8px; background: rgba(255,255,255,.12); border: none; color: inherit; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
+.toast-act:hover { background: rgba(255,255,255,.22); }
+/* ---- C7: 产物展开全文 ---- */
+.art-expand { display: block; margin-top: 6px; background: rgba(255,255,255,.08); color: #8ab0ff; border: none; border-radius: 4px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+.art-expand:hover { background: rgba(255,255,255,.16); }
+/* ---- C8: SSE 断线横幅 ---- */
+.sse-banner { position: sticky; top: 0; z-index: 30; background: #4a3a10; color: #f0d48a; border-bottom: 1px solid rgba(240,212,138,.35); padding: 6px 14px; font-size: 13px; text-align: center; }
