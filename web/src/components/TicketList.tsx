@@ -35,7 +35,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           <div className={selected === t.id ? "tl-row selected" : "tl-row"} onClick={() => onSelect(t.id)}>
           <span className="tl-exp" role="button" title="展开/收起" onClick={(e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; }); }}>{expanded.has(t.id) ? "▾" : "▸"}</span>
           <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}`}>{t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎</span>}{t.alias ?? t.id}{(() => { const lb = Object.values(tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return lb.length ? <span className="gate-badge" title={`被关联：${lb.join("、")}`}>⛓{lb.length}</span> : ""; })()}</span>
-          <span className="tl-stage"><span className={`tl-status ${t.stage}`}>{STAGE_NAME[t.stage]}</span>{isBusy && <em className="tl-busy">⟳ 执行中</em>}{t.sprint && <em className="tl-sprint" title="迭代">🏃{t.sprint}</em>}{arts.map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"}</button>)}</span>
+          <span className="tl-stage"><span className={`tl-status ${t.stage}`}>{STAGE_NAME[t.stage]}</span>{isBusy && <em className="tl-busy">⟳ 执行中</em>}{t.sprint && <em className="tl-sprint" title="迭代">{t.sprint}</em>}{arts.map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "❏"}</button>)}</span>
           <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? `⎇ ${t.worktree.split("/").pop()}` : "--"}</span>
           {/* ponytail: 三列原生控件行内直编（列序与表头一致）；云效状态选择即回写云效 */}
           <span className="tl-plan" onClick={(e) => e.stopPropagation()}>
@@ -51,7 +51,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
             {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "⟳" : action.label}</button>}
             <button className="ws-add" title="回退" onClick={() => goBack(t)}>←</button>
             <button className="ws-add" title="改 worktree" onClick={() => pickerFor(t)}>⌗</button>
-            {t.stage === "deployed" && <button className="ws-add" title="归档" onClick={() => doArchive(t, true)}>📦</button>}
+            {t.stage === "deployed" && <button className="ws-add" title="归档" onClick={() => doArchive(t, true)}>▤</button>}
             <button className="ws-add tl-del" title="移除工单（历史保留）" onClick={() => removeTicket(t)}>×</button>
           </span>
           </div>

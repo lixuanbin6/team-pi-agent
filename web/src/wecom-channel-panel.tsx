@@ -25,7 +25,7 @@ export function WecomChannelPanel({ onError }: { onError: (e: string) => void })
 		} catch (e: any) { setStatus(""); onError(e.message); }
 	};
 	return <section className="page">
-		<div className="notice"><span>💬</span><div><b>频道</b><p>每个机器人固定干固定的活（频道绑定角色）。收到的消息按频道角色路由到全局对话，流式回复回企微。任意机器人发「日志 &lt;关键字&gt;」都可查测试环境日志。保存即热重连。</p></div></div>
+		<div className="notice"><span>⇄</span><div><b>频道</b><p>每个机器人固定干固定的活（频道绑定角色）。收到的消息按频道角色路由到全局对话，流式回复回企微。任意机器人发「日志 &lt;关键字&gt;」都可查测试环境日志。保存即热重连。</p></div></div>
 		<div className="channel-list">
 			{channels.map((c, i) => <article className="channel-card" key={i}>
 				<header className="channel-head">
