@@ -6,8 +6,11 @@ import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, ty
 import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
+import { WorktreeModal } from "./WorktreeModal";
+import { useApp } from "../state/AppContext";
 
-export function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string, chatRole?: string) => void; onError: (e: string, level?: ToastLevel, action?: ToastAction) => void }) {
+export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => void }) {
+  const { project, state, selected, onSelect, onRefresh, onError } = useApp();
   const [sprintFilter, setSprintFilter] = useState("");
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
   const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (t.project ?? project) === project && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
@@ -17,29 +20,10 @@ export function Board({ project, state, selected, onSelect, onRefresh, onChat, o
   const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
   const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
   const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project }); setId(""); setWorktree(""); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
-  // 新建工单：项目下拉 + worktree 目录浏览器（复用新建项目的 modal，选中即回填路径，不手敲）
-  const wtModal = (apply: (path: string) => void) => {
-    const scan = (dir?: string) => api<{ root: string; parent: string; dirs: { name: string; git: boolean }[] }>(`/projects/scan${dir ? `?root=${encodeURIComponent(dir)}` : ""}`);
-    const overlay = document.createElement("div"); overlay.className = "modal-overlay";
-    const close = () => overlay.remove();
-    let cur = "";
-    const render = async () => {
-      let d: Awaited<ReturnType<typeof scan>>;
-      try { d = await scan(cur || undefined); } catch (e: any) { onError(e.message); return close(); }
-      overlay.innerHTML = `<div class="modal"><div class="modal-head"><strong>选择工作树目录</strong><button class="modal-x" aria-label="关闭">×</button></div>
-        <div class="crumbs">${d.parent !== d.root ? `<a data-p="${d.parent}">← 上级</a>` : ""}<code>${d.root}</code></div>
-        <div class="dir-list">${d.dirs.map((x) => `<button data-p="${d.root}/${x.name}" class="${x.git ? "has-git" : ""}">${x.git ? "⎇" : "▸"} ${x.name}${x.git ? '<em>git</em>' : ""}</button>`).join("") || "<p class='empty-dir'>空目录</p>"}</div>
-        <div class="modal-foot"><button class="primary" id="wt-ok">选定 ${cur ? cur.split("/").filter(Boolean).pop() : "当前目录"}</button></div></div>`;
-      overlay.querySelector(".modal-x")!.addEventListener("click", close);
-      overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
-      for (const a of overlay.querySelectorAll("[data-p]")) a.addEventListener("click", () => { cur = a.getAttribute("data-p")!; render(); });
-      overlay.querySelector("#wt-ok")!.addEventListener("click", () => { if (cur) { apply(cur); close(); } });
-    };
-    render();
-    document.body.appendChild(overlay);
-  };
-  const picker = () => wtModal(setWorktree);
-  const pickerFor = (t: Ticket) => wtModal((p) => api("/pin", { id: t.id, worktree: p, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)));
+  // 新建工单：worktree 目录浏览器（P1-b 声明式 WorktreeModal，替代 innerHTML 拼接）
+  const [wtPick, setWtPick] = useState<{ title: string; apply: (p: string) => void } | null>(null);
+  const picker = () => setWtPick({ title: "选择工作树目录", apply: setWorktree });
+  const pickerFor = (t: Ticket) => setWtPick({ title: `设置工作区（worktree）——${t.id}`, apply: (p) => api("/pin", { id: t.id, worktree: p, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)) });
   const createWorktree = async (t: Ticket) => {
     try { await api("/worktree", { id: t.id }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
@@ -145,7 +129,7 @@ export function Board({ project, state, selected, onSelect, onRefresh, onChat, o
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
     })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}>⌗</button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "◫ 看板" : "☰ 列表"}</button></div>
-    {view === "list" ? <TicketList tickets={visible} selected={selected} onSelect={onSelect} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} onError={onError}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
+    {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `🏃 ${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
@@ -166,5 +150,6 @@ export function Board({ project, state, selected, onSelect, onRefresh, onChat, o
         {artifacts.map((a) => <details key={a.stage} open><summary>{a.verdict ? <span className={`verdict-badge ${a.verdict === "PASS" ? "pass" : "fail"}`}>{a.verdict}</span> : "📄"} {STAGE_NAME[a.stage as Stage] ?? a.stage} <em>{new Date(a.at).toLocaleString()}</em></summary><pre>{a.reply || "（全文见 " + a.ref + "）"}</pre></details>)}
       </div>
     </div>}
+    {wtPick && <WorktreeModal title={wtPick.title} apply={(p) => { wtPick.apply(p); setWtPick(null); }} onClose={() => setWtPick(null)} onError={onError}/>}
   </section>;
 }

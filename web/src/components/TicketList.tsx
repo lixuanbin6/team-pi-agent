@@ -3,15 +3,17 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "../model";
 import { STAGE_NAME } from "../lib";
+import { useApp } from "../state/AppContext";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
-export function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan, onError }: {
-  tickets: Record<string, Ticket>; selected: string; onSelect: (id: string) => void; busy: string[];
+export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan }: {
+  tickets: Record<string, Ticket>; busy: string[];
   onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void; goBack: (t: Ticket) => void;
   pickerFor: (t: Ticket) => void; removeTicket: (t: Ticket) => void; doArchive: (t: Ticket, on: boolean) => void;
   showArtifacts: (t: Ticket) => void;
-  setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void; onError: (m: string) => void;
+  setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
 }) {
+  const { selected, onSelect, onError } = useApp();
   const [stageFilter, setStageFilter] = useState<Stage | "">("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [yxSyncing, setYxSyncing] = useState(false); // ponytail: 行内云效状态回写中（TicketList 作用域——行内控件在这，不在 ExpandRow）
@@ -53,7 +55,7 @@ export function TicketList({ tickets, selected, onSelect, busy, onChat, advance,
             <button className="ws-add tl-del" title="移除工单（历史保留）" onClick={() => removeTicket(t)}>×</button>
           </span>
           </div>
-          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan} onError={onError}/>}
+          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
         </div>;
       })}
       {!rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
@@ -62,11 +64,12 @@ export function TicketList({ tickets, selected, onSelect, busy, onChat, advance,
 }
 
 // ponytail: 展开明细行——本地字段点按即改 + 云效子项懒加载（编号跳云效详情）
-function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, patchPlan, onError }: {
+function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, patchPlan }: {
   t: Ticket; tickets: Record<string, Ticket>;
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void;
-  pickerFor: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void; onError: (m: string) => void;
+  pickerFor: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
 }) {
+  const { onError } = useApp();
   const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {

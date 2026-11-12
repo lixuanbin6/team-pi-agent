@@ -2,12 +2,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
-import type { Role, Conv, Provider, ModelGroup } from "../ui";
+import type { Conv, Provider, ModelGroup } from "../ui";
 import type { Stage, Ticket } from "../model";
 import { renderMd } from "../md";
 import { STAGE_NAME, relativeAge, stripMemoryBlock } from "../lib";
+import { useApp } from "../state/AppContext";
 
-export function Chat({ project, tickets: stateTickets, ticket, roles, aliasMap, busyList = [], initialRole = "", onSelectTicket, onRefresh, onError }: { project: string; initialRole?: string; tickets: Record<string, Ticket>; ticket?: Ticket; roles: Record<string, Role>; aliasMap: Record<string, string>; busyList: string[]; onSelectTicket: (id: string) => void; onRefresh: () => Promise<void>; onError: (e: string) => void }) {
+export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; aliasMap: Record<string, string>; initialRole?: string }) {
+  const { project, tickets: stateTickets, roles, busyList, onSelectTicket, onRefresh, onError } = useApp();
   const [role, setRole] = useState(initialRole || "analyst");
   useEffect(() => { if (initialRole) setRole(initialRole); }, [initialRole]); // 看板跳转带角色
   const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);

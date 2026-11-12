@@ -9,45 +9,12 @@ import { RolesPanel } from "./roles-panel";
 import { WecomChannelPanel } from "./wecom-channel-panel";
 import "./provider-form.css";
 import { Board } from "./components/Board";
+import { ProjectModal } from "./components/ProjectModal";
+import { AppContext, type AppCtx } from "./state/AppContext";
 import { Chat } from "./components/Chat";
 import { useToasts, Toasts } from "./components/Toasts";
 
 type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills";
-
-// 深色确认弹层（替代浏览器原生 confirm——白底蓝钮和整站风格不在一个次元）
-function openProjModal(onError: (e: string) => void, refresh: (reset?: boolean) => Promise<unknown>) {
-  const scan = (dir?: string) => api<{ root: string; parent: string; dirs: { name: string; git: boolean }[] }>(`/projects/scan${dir ? `?root=${encodeURIComponent(dir)}` : ""}`);
-  const overlay = document.createElement("div"); overlay.className = "modal-overlay";
-  const close = () => overlay.remove();
-  let cur = "";          // 当前浏览目录；空 = 用 kernel 默认（~/workspace）
-  let lastRoot = "";     // 最近一次 scan 返回的目录，创建时兜底
-  const render = async () => {
-    let d: Awaited<ReturnType<typeof scan>>;
-    try { d = await scan(cur || undefined); } catch (e: any) { onError(e.message); return close(); }
-    lastRoot = d.root;
-    overlay.innerHTML = `<div class="modal"><div class="modal-head"><strong>新建项目</strong><button class="modal-x" aria-label="关闭">×</button></div>
-      <div class="proj-remote"><input id="pj-repo" placeholder="git 远程地址（填了走 repo 托管模式，自动 clone）"/><input id="pj-base" placeholder="基线分支（默认 main）" style="max-width:140px"/></div>
-      <div class="crumbs">或选本机目录：${d.parent !== d.root ? `<a data-p="${d.parent}">← 上级</a>` : ""}<code>${d.root}</code></div>
-      <div class="dir-list">${d.dirs.map((x) => `<button data-p="${d.root}/${x.name}" class="${x.git ? "has-git" : ""}">${x.git ? "⎇" : "▸"} ${x.name}${x.git ? '<em>git</em>' : ""}</button>`).join("") || "<p class='empty-dir'>空目录</p>"}</div>
-      <div class="modal-foot"><input id="pj-name" placeholder="项目名（默认取目录名）"/><button class="primary" id="pj-ok">创建</button></div></div>`;
-    overlay.querySelector(".modal-x")!.addEventListener("click", close);
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
-    for (const a of overlay.querySelectorAll("[data-p]")) a.addEventListener("click", () => { cur = a.getAttribute("data-p")!; render(); });
-    overlay.querySelector("#pj-ok")!.addEventListener("click", async () => {
-      const dir = cur || lastRoot;
-      const name = (overlay.querySelector("#pj-name") as HTMLInputElement).value.trim() || dir.split("/").filter(Boolean).pop() || "project";
-      const repoUrl = ((overlay.querySelector("#pj-repo") as HTMLInputElement).value || "").trim();
-      const base = ((overlay.querySelector("#pj-base") as HTMLInputElement).value || "").trim();
-      if (!/^[a-zA-Z0-9][\w.-]*$/.test(name)) return onError("项目名只能含字母数字 . - _");
-      try {
-        await api("/projects/create", repoUrl ? { name, repo: repoUrl, baseBranch: base || undefined } : { name, path: dir });
-        close(); await refresh(true);
-      } catch (e: any) { onError(e.message); }
-    });
-  };
-  render();
-  document.body.appendChild(overlay);
-}
 
 const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
   { id: "board", icon: "◫", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
@@ -113,6 +80,7 @@ export default function App() {
   useEffect(() => { refresh(); }, []);
   // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
   const [needSetup, setNeedSetup] = useState(false);
+  const [projModal, setProjModal] = useState(false);
   useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, []);
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
   const [kbdHelp, setKbdHelp] = useState(false);
@@ -162,8 +130,10 @@ export default function App() {
     } catch (e: any) { onError(e.message); }
   };
   const ticket = state.tickets[selected];
+  const ctx: AppCtx = { state, roles, project: ws.current, selected, onSelect: setSelected, busyList: state.busy ?? [], onRefresh: refresh, tickets: state.tickets, onSelectTicket: setSelected, refresh, onError };
 
-  return <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+  return <AppContext.Provider value={ctx}>
+  <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
       <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span>{n.icon}</span>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
@@ -178,7 +148,7 @@ export default function App() {
             <select aria-label="工作区" value={ws.current} onChange={(e) => selectWs(e.target.value)}>
               {ws.list.map((w) => <option key={w.name} value={w.name}>{w.kind === "project" ? "项目" : "智能体"} · {w.name}</option>)}
             </select>
-            <button className="ws-add" title="新建项目（可选本机目录）" onClick={() => openProjModal((m) => onError(m), refresh)}>+</button>
+            <button className="ws-add" title="新建项目（可选本机目录）" onClick={() => setProjModal(true)}>+</button>
             <button className="ws-add ws-del" title="删除当前项目（确认框，path 模式源目录不动）" onClick={deleteWs}>×</button>
           </label>
         </div>
@@ -190,9 +160,9 @@ export default function App() {
       </div>}
       {gate.until > Date.now() && !gate.pending && <div className="gate-float live"><div className="gate-float-head"><span className="gate-dot ok" aria-hidden="true"/>云效写窗口开放中（{Math.ceil((gate.until - Date.now()) / 60000)} 分钟）</div></div>}
       {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTab("providers")}>⚠️ 首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
-      {tab === "board" && <Board project={ws.current} state={state} selected={selected} onSelect={setSelected} onRefresh={refresh} onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
-        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }} onError={onError}/>}
-      {tab === "chat" && <Chat project={ws.current} tickets={state.tickets} ticket={ticket} roles={roles} aliasMap={aliasMap} busyList={state.busy ?? []} initialRole={roleHack} onSelectTicket={setSelected} onRefresh={refresh} onError={onError}/>}
+      {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
+        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }}/>}
+      {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={onError}/>}
       {tab === "mcp" && <McpPanel onError={onError}/>}
       {tab === "memory" && <MemoryPanel onError={onError}/>}
@@ -201,6 +171,7 @@ export default function App() {
       {tab === "skills" && <SkillsPanel onError={onError}/>}
       {tab === "roles" && <RolesPanel roles={roles} onError={onError} onRefresh={() => refresh()} />}
       {tab === "wecom" && <WecomChannelPanel onError={onError} />}
+      {projModal && <ProjectModal onClose={() => setProjModal(false)} onError={onError} refresh={refresh}/>}
       <Toasts toasts={toasts} dismiss={dismiss} toggle={toggle}/>
       {kbdHelp && <div className="kbd-help" role="button" tabIndex={-1} onClick={() => setKbdHelp(false)}>
         <div className="kbd-help-card" onClick={(e) => e.stopPropagation()}>
@@ -217,5 +188,6 @@ export default function App() {
         </div>
       </div>}
     </main>
-  </div>;
+  </div>
+  </AppContext.Provider>;
 }
