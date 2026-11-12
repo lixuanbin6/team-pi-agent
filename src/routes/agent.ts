@@ -1,0 +1,149 @@
+// agent.ts — P0-c agent 路由域（events/ask/prompt）：SSE 事件流 / 人工应答 / 对话主入口
+// 纯移动自 kernel.ts routes 表；agent 能力经 AG 命名空间注入，SSE 总线直连 core/bus
+import { join } from "node:path";
+import { mkdirSync, renameSync, existsSync } from "node:fs";
+import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../core/paths";
+import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
+import { upsert } from "../core/tickets";
+import { WORKFLOW } from "../core/workflow";
+import { memCfgOf, memSearch, type MemCfg } from "../memory";
+import { getCurrentWorkspace } from "../core/workspace";
+import { emit, listeners, type Listener } from "../core/bus";
+import type * as Agent from "../core/agent";
+import type { RouteTable } from "./types";
+
+export interface AgentDeps { ag: typeof Agent }
+
+export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
+    "GET /events": () => {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          const send: Listener = (frame) => { try { controller.enqueue(enc.encode(frame)); } catch { listeners.delete(send); } };
+          listeners.add(send);
+          // 定期注释帧防代理超时 + 作为存活信号
+          const keepAlive = setInterval(() => { try { controller.enqueue(enc.encode(": ka\n\n")); } catch { clearInterval(keepAlive); listeners.delete(send); } }, 15000);
+          (send as any)._ka = keepAlive;
+        },
+        cancel() { /* 单连接场景：断开由 enqueue throw 兜底清理 */ },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+    },
+    "POST /ask": async (req) => {
+      const { id, answer } = await req.json().catch(() => ({ id: "", answer: "" }));
+      const ask = ag.pendingAsks.get(String(id));
+      if (!ask) return Response.json({ ok: false, error: "问题不存在或已超时" }, { status: 404 });
+      ag.pendingAsks.delete(String(id));
+      clearTimeout(ask.timer);
+      emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
+      // ponytail: 答复=确认创建 且有云效草稿 → 代签发写窗口，再回给 agent 确认结果（无需用户再点确认条）
+      if (String(answer ?? "").includes("确认创建") && process.env.YUNXIAO_WRITE_DRAFT) {
+        delete process.env.YUNXIAO_WRITE_DRAFT;
+        process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
+        emit({ type: "yunxiao-draft", pending: false });
+        ask.resolve("用户已确认创建（写窗口已放行 10 分钟），请继续执行云效创建，完成后回报工单号。");
+        return Response.json({ ok: true });
+      }
+      ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
+      return Response.json({ ok: true });
+    },
+    "POST /prompt": async (req): Promise<Response> => {
+      // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
+      try {
+        const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
+        const t = upsert(id);
+        const roleName = role ?? WORKFLOW[t.stage]?.role;
+        if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
+        if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
+        await ag.runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
+        const key = `${id}:${roleName}`;
+        const session = ag.sessions.get(key)!;
+        emit({ key: ag.ekey(key), type: "model", source: "accepted", provider: session.agent.state.model.provider, model: session.agent.state.model.id, thinking: "" }); // ponytail: 立即回 busy 帧——memSearch/排队期间 UI 打点不再空窗
+        // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
+        const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
+        // ponytail: 身份/产物注入不再独立成轮（旧实现 await 完整 LLM 回合 → 首条消息 /prompt 阻塞 30s+）——拼进首条用户消息头部，0 额外往返
+        let injectPrefix = "";
+        if (!session.agent.state.isStreaming && !ag.sessionPromptedInjected.has(`${key}#${curSeq(key)}`) && !loadHist(key, curSeq(key)).some((m) => m.who === "system" && m.text.includes("已注入"))) {
+          ag.sessionPromptedInjected.add(`${key}#${curSeq(key)}`);
+          // 工单身份必带（agent 由此知道去云效看哪个需求）；有产物再附产物全文
+          const ident = `当前工单：${id}。本会话历史中出现的其他工单号与本任务无关，一切以 ${id} 为准（云效 workItemId 用 yunxiao_call/search_workitems 按编号查询）。`;
+          const summary = priorArts.map(([st, a]: [string, any]) => `【${st}${a.verdict ? ` verdict=${a.verdict}` : ""}】${(a.reply ?? "").slice(0, 8000)}`).join("\n\n");
+          // 设计文档物理路径（worktree docs/）——摘要之外给 read 入口，超长设计自己读全文
+          const designHint = t.worktree ? `设计文档（如需全文）：在当前工作目录 find docs/ 找文件名含 ${id} 的设计文档并 read。` : "";
+          const body = priorArts.length
+            ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${designHint}\n${ident}`
+            : `${ident} 这是新工单，暂无前序产物——用户指令会指向具体任务，涉及需求内容时先查云效。`;
+          injectPrefix = `${body}\n\n---\n\n`;
+          appendHist(key, "system", priorArts.length ? `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")} + 工单身份（随首条消息注入）` : `📎 已注入工单身份：${id}（随首条消息注入）`);
+        }
+        // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
+        // /clear 特殊处理：立即清上下文+瘦 JSON（不排队）；旧行挪进 archive 子目录（对话仍在磁盘，不占会话列表）
+        if (message.trim() === "/clear" || message.trim() === "/clear --history") {
+          const keepDecisions = message.trim() === "/clear";
+          const next = curSeq(key) + 1;
+          const oldSeq = curSeq(key);
+          const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
+          const decisions = keepDecisions ? (old?.decisions ?? []) : [];
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          writeHist(key, next, { ...seed, decisions });
+          setActiveSeq(key, next);
+          ag.disposeSession(key);
+          // ponytail: 旧行（>0 条消息）挪 archive 子目录——不在 /conversations 列出，磁盘可查；/clear --history 连决议都不带
+          if (old && (old.msgs ?? []).length > 0) {
+            try {
+              const arcDir = join(HIST_DIR, "archive");
+              mkdirSync(arcDir, { recursive: true });
+              const oldFile = histFile(key, oldSeq);
+              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.split(":")[0]}__${key.split(":")[1]}__${oldSeq}.${Date.now()}.json`));
+            } catch { /* 挪不动就留着，只是列表多一条 */ }
+          }
+          return Response.json({ reply: "", cleared: true, seq: next });
+        }
+        // ⚡立即插入：先按 msgId 从等待队列摘除原条目（无论后续走 steer 还是竞态兑底，都避免 drain 双发）
+        if (steer && msgId) {
+          const q = ag.pendingQueue(key);
+          const qi = q.findIndex((x) => x.id === msgId);
+          if (qi >= 0) q.splice(qi, 1);
+        }
+        if (session.agent.state.isStreaming) {
+          // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
+          if (steer) {
+            appendHist(key, "user", message, image);
+            session.steer(message, ag.toImages(image)).catch((e: any) => { ag.lastErrorOf.set(key, e.message ?? "steer failed"); });
+            return Response.json({ reply: "", steered: true });
+          }
+          const q = ag.pendingQueue(key);
+          q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message, image });
+          ag.drainQueue(key, session); // 挂后台：idle 后自动按序发
+          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+        }
+        appendHist(key, "user", message, image);
+        const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
+        // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
+        // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）
+        let memPrefix = "";
+        if (!ag.isGlobalConv(key)) {
+          const mc2 = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
+          if (mc2) {
+            // ponytail: 检索不阻塞发送（3s 超时也嫌久）——与 prompt 竞速，慢了就本轮不带记忆
+            const hits = await Promise.race([memSearch(mc2, message.slice(0, 500), 4).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([] as never), 1200))]);
+            if (hits.length) memPrefix = `<memory-context>\n${hits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
+          }
+        }
+        // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果
+        // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
+        // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
+        // ponytail: watchdog 在排队期间计时会误杀未启动的会话（并发>2 时第 3 个工单等槽 >2min 即被 abort）——获槽后重置计时
+        ag.withAgentSlot(session.agent.state.model.provider, () => {
+          ag.watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
+          return session.prompt(`${injectPrefix}${memPrefix}${message}`, images ? { images } : undefined).catch((e: any) => {
+            const msg = e.message ?? "prompt failed";
+            ag.lastErrorOf.set(key, msg);
+            emit({ key: ag.ekey(key), type: "error", message: msg });
+          })
+        }, key).then(async () => { try { await session.waitForIdle(); } catch {} });
+        return Response.json({ reply: "", async: true });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+});
