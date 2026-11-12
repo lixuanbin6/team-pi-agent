@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "../model";
 import { STAGE_NAME } from "../lib";
+import { StageTrack } from "./StageTrack";
 import { useApp } from "../state/AppContext";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
@@ -83,6 +84,7 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
     return () => { alive = false; };
   }, [t.id]);
   return <div className="tl-detail" onClick={(e) => e.stopPropagation()}>
+    <span className="tl-field tl-track-row"><StageTrack stage={t.stage}/></span>
     <span className="tl-field"><em>别名</em><code role="button" title="点击修改" onClick={() => setAlias(t)}>{t.alias ?? "--"}</code></span>
     <span className="tl-field"><em>迭代</em><code role="button" title="点击修改" onClick={() => setSprint(t)}>{t.sprint ?? "--"}</code></span>
     <span className="tl-field tl-rel"><em>关联工单</em>{t.related?.length ? t.related.map((rid) => <code key={rid} role="button" title="点击修改关联" onClick={() => setRelated(t)}>⇄ {rid}{tickets[rid] ? ` ${STAGE_NAME[tickets[rid].stage]}` : ""}</code>) : <code role="button" title="点击添加关联" onClick={() => setRelated(t)}>--</code>}</span>

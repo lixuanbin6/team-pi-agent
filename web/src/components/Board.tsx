@@ -6,6 +6,7 @@ import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, ty
 import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
+import { StageTrack } from "./StageTrack";
 import { WorktreeModal } from "./WorktreeModal";
 import { useApp } from "../state/AppContext";
 
@@ -133,6 +134,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
+        <div className="ticket-track"><StageTrack stage={t.stage}/></div>
         <p>{t.worktree ? (t.worktree.split("/").pop() === (t.alias ?? t.id) ? "✓ worktree 就绪" : t.worktree.split("/").pop()) : "未钉 worktree"}{t.worktree && !isSharedRepo(t) && t.worktree.split("/").pop() !== (t.alias ?? t.id) ? <em className="branch-tag" title={t.worktree}>⎇ {t.worktree.split("/").pop()}</em> : ""}</p>
         {isSharedRepo(t) && !isBusy && <button className="shared-warn" title="与其他工单共享 repo，点击创建独立 worktree 并行开发" onClick={(e) => { e.stopPropagation(); createWorktree(t); }}>⚠ 共享工作区 · 点击隔离</button>}
         <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
