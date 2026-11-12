@@ -1,0 +1,320 @@
+// admin.ts — P0-b 写路由·管理配置域（roles/apitest/projects/schedule/mcp/skills/settings/providers/memory/workspaces-select）
+// 纯移动自 kernel.ts routes 表；kernel 状态（currentWorkspace 单例/reloadSessions/testMcp/记忆配置）经 deps 注入
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync } from "node:fs";
+import { join, resolve as pathResolve } from "node:path";
+import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
+import { ROLES } from "../core/workflow";
+import { loadSched, saveSched } from "../core/scheduler";
+import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels } from "../core/provider-store";
+import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
+import { listWorkspaces } from "../core/workspace";
+import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
+import { loadStore } from "../models";
+import { toStoredModels, normalizeContext } from "../provider-models";
+import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, type MemCfg } from "../memory";
+import type { RouteTable } from "./types";
+
+export interface AdminDeps {
+  currentWorkspace: () => string;
+  setCurrentWorkspace: (name: string) => void;
+  workspaceFile: () => string;
+  reloadSessions: () => number;
+  testMcp: (connector: McpConnector) => Promise<{ ok: boolean; message: string }>;
+  refreshProviderModelsAndReload: (name: string) => Promise<{ endpoint: string; models: string[] }>;
+  runTask: (name: string) => Promise<unknown>;
+  memCfgCurrent: () => MemCfg | null;
+}
+
+export const adminRoutes = (d: AdminDeps): RouteTable => ({
+    // ponytail: 角色可配置（参照 Wa-PiAgent）——保存即热生效（ROLES 对象原位替换），roles.json 落盘
+    "POST /roles/save": async (req) => {
+      const { name, role } = await req.json();
+      if (!name || !role?.displayName || !Array.isArray(role.tools) || !role.systemPrompt || !role.model) {
+        return Response.json({ error: "name、displayName、tools、systemPrompt、model 必填" }, { status: 400 });
+      }
+      const p = join(WF_ROOT, "roles.json");
+      const all = JSON.parse(readFileSync(p, "utf8"));
+      const store = all.roles ?? all;
+      store[name] = { displayName: role.displayName, ...(role.description ? { description: role.description } : {}), tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}) };
+      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
+      Object.assign(ROLES, store);
+      return Response.json({ ok: true, roles: Object.keys(ROLES) });
+    },
+    "POST /roles/delete": async (req) => {
+      const { name } = await req.json();
+      const p = join(WF_ROOT, "roles.json");
+      const all = JSON.parse(readFileSync(p, "utf8"));
+      const store = all.roles ?? all;
+      if (!store[name]) return Response.json({ error: `角色 ${name} 不存在` }, { status: 404 });
+      delete store[name]; delete ROLES[name];
+      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      return Response.json({ ok: true });
+    },
+    "POST /apitest": async (req) => {
+      try {
+        const { cfg: cfg0 } = await req.json();
+        if (!cfg0 || !cfg0.baseUrl || !cfg0.loginPath) return Response.json({ error: "baseUrl 和 loginPath 必填" }, { status: 400 });
+        const wFile = d.workspaceFile();
+        const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
+        wsCfg.apiTest = { ...wsCfg.apiTest, ...cfg0 };
+        // 启用 api-test 连接器（没配过就补一条）
+        if (!wsCfg.mcp?.some((x: McpConnector) => x.name === "api-test")) {
+          wsCfg.mcp = [...(wsCfg.mcp ?? []), { name: "api-test", path: "_shared/extensions/api-test-mcp.ts", enabled: true }];
+        } else {
+          wsCfg.mcp = wsCfg.mcp.map((x: McpConnector) => x.name === "api-test" ? { ...x, enabled: true } : x);
+        }
+        writeFileSync(wFile, JSON.stringify(wsCfg, null, 2) + "\n");
+        return Response.json({ ok: true, cfg: wsCfg.apiTest });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+"POST /apitest/test": async () => {
+      const steps: { step: string; ok: boolean; message: string }[] = [];
+      const wsCfg = (() => { try { return JSON.parse(readFileSync(d.workspaceFile(), "utf8")); } catch { return {}; } })();
+      const c = wsCfg.apiTest;
+      steps.push({ step: "配置", ok: Boolean(c?.baseUrl && c?.loginPath), message: c ? `${c.baseUrl}${c.loginPath}` : "workspace.json 无 apiTest 节" });
+      if (!c) return Response.json({ ok: false, steps });
+      const user = process.env[c.userEnv ?? ""], pass = process.env[c.passEnv ?? ""];
+      steps.push({ step: "凭据", ok: Boolean(user && pass), message: user && pass ? `${c.userEnv}/${c.passEnv} 就绪` : `.env 缺 ${c.userEnv ?? "?"}/${c.passEnv ?? "?"}` });
+      if (!user || !pass) return Response.json({ ok: false, steps });
+      try {
+        const r = await fetch(c.baseUrl + c.loginPath, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [c.userKey ?? "username"]: user, [c.passKey ?? "password"]: pass, ...(c.extraBody ? JSON.parse(c.extraBody) : {}) }), signal: AbortSignal.timeout(20000) });
+        const body = await r.json().catch(() => ({}));
+        const dig = (o: unknown, path: string) => path.split(".").reduce<unknown>((x, k) => (x && typeof x === "object" ? (x as any)[k] : undefined), o);
+        const tok = dig(body, c.tokenField ?? "data.token");
+        steps.push({ step: "登录", ok: r.ok && Boolean(tok), message: r.ok ? (tok ? `HTTP ${r.status}，token 已取到` : `HTTP ${r.status}，但 ${c.tokenField ?? "data.token"} 没取到`) : `HTTP ${r.status}` });
+        if (r.ok && tok && c.probePath) {
+          const dig = (o: unknown, path: string) => path.split(".").reduce<unknown>((x, k) => (x && typeof x === "object" ? (x as any)[k] : undefined), o);
+          const uid = String(dig(body, "content.userId") ?? dig(body, "data.userId") ?? "");
+          const mid = String(dig(body, "content.merchantId") ?? dig(body, "data.merchantId") ?? "");
+          const h2: Record<string, string> = { [c.tokenHeader ?? "Authorization"]: `${c.tokenPrefix ?? "Bearer "}${tok}` };
+          if (uid) h2.userId = uid;
+          if (mid) h2.merchantId = mid;
+          const r2 = await fetch(c.baseUrl + c.probePath, { headers: h2, signal: AbortSignal.timeout(20000) });
+          steps.push({ step: "探活", ok: r2.ok, message: `GET ${c.probePath} → HTTP ${r2.status}` });
+        }
+      } catch (e: any) { steps.push({ step: "登录", ok: false, message: e.message }); }
+      return Response.json({ ok: steps.every((s) => s.ok), steps });
+    },
+    "POST /projects/delete": async (req) => {
+      const { name, confirm } = await req.json();
+      if (!name || !confirm) return Response.json({ error: "name 与 confirm:true 必填" }, { status: 400 });
+      const dir = join(WF_ROOT, "projects", String(name));
+      if (!existsSync(dir)) return Response.json({ error: `项目 ${name} 不存在` }, { status: 400 });
+      const isCurrent = name === d.currentWorkspace();
+      const cfg = (() => { try { return JSON.parse(readFileSync(join(dir, "workspace.json"), "utf8")); } catch { return {}; } })();
+      const isPathMode = Boolean(cfg.path);
+      if (!isPathMode) {
+        rmSync(dir, { recursive: true, force: true });
+      } else {
+        for (const f of ["workspace.json", ".DS_Store"]) { try { unlinkSync(join(dir, f)); } catch {} }
+        for (const sub of ["worktrees", "knowledge"]) { try { rmSync(join(dir, sub), { recursive: true, force: true }); } catch {} }
+      }
+      d.reloadSessions();
+      if (isCurrent) {
+        const rest = listWorkspaces().filter((w: any) => w.name !== name);
+        d.setCurrentWorkspace(rest[0]?.name ?? "");
+        writeFileSync(WS_CURRENT_FILE, d.currentWorkspace() + "\n");
+        d.reloadSessions();
+      }
+      return Response.json({ ok: true, removedDir: !isPathMode });
+    },
+    "POST /projects/create": async (req) => {
+      const { name, repo, path, baseBranch } = await req.json();
+      if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
+      if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
+      const dir = join(WF_ROOT, "projects", name);
+      mkdirSync(dir, { recursive: true });
+      const cfgFile = join(dir, "workspace.json");
+      if (existsSync(cfgFile)) return Response.json({ error: `项目 ${name} 已存在` }, { status: 409 });
+      if (repo && !path) {
+        const { execFileSync } = await import("node:child_process");
+        try { execFileSync("git", ["clone", String(repo), join(dir, "repo")], { encoding: "utf8", timeout: 600_000 }); }
+        catch (e: any) { rmSync(dir, { recursive: true, force: true }); return Response.json({ error: `clone 失败: ${(e.stderr ?? e.message ?? "").slice(0, 200)}` }, { status: 500 }); }
+      } else if (!path) {
+        mkdirSync(join(dir, "repo"), { recursive: true });
+      }
+      writeFileSync(cfgFile, JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo, mainBranch: baseBranch ?? "main" } } : {}), ...(!path && baseBranch ? { worktreeBaseBranch: baseBranch } : {}) }, null, 2) + "\n");
+      d.setCurrentWorkspace(name);
+      writeFileSync(WS_CURRENT_FILE, name + "\n");
+      d.reloadSessions();
+      return Response.json({ ok: true, current: d.currentWorkspace() });
+    },
+    "POST /schedule": async (req) => {
+      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
+      if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
+      if (cron.trim().split(/\s+/).length !== 5) return Response.json({ error: "cron 需 5 字段" }, { status: 400 });
+      const tasks = loadSched();
+      tasks[name] = { name, cron, role, prompt, enabled, title: title?.trim() || undefined, assignee: assignee?.trim() || undefined, planStart: planStart || undefined, planEnd: planEnd || undefined, status: status || undefined, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
+      saveSched(tasks);
+      return Response.json(tasks[name]);
+    },
+    "POST /schedule/toggle": async (req) => {
+      const { name, enabled } = await req.json();
+      const tasks = loadSched();
+      if (!tasks[name]) return Response.json({ error: `未知任务 ${name}` }, { status: 404 });
+      tasks[name].enabled = enabled; saveSched(tasks);
+      return Response.json(tasks[name]);
+    },
+    "DELETE /schedule": async (req) => {
+      const { name } = await req.json();
+      const tasks = loadSched();
+      if (!tasks[name]) return Response.json({ error: `未知任务 ${name}` }, { status: 404 });
+      delete tasks[name]; saveSched(tasks);
+      return Response.json({ ok: true });
+    },
+    "POST /schedule/run": async (req) => {
+      const { name } = await req.json();
+      try { return Response.json(await d.runTask(name)); }
+      catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /mcp/toggle": async (req) => {
+      try {
+        const { name, enabled } = await req.json();
+        const connector = toggleMcp(d.workspaceFile(), name, enabled);
+        return Response.json({ connector, reloadedSessions: d.reloadSessions() });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /mcp/test": async (req) => {
+      const { name } = await req.json();
+      const connector = listMcp(d.workspaceFile()).find((x) => x.name === name);
+      return connector ? Response.json(await d.testMcp(connector)) : Response.json({ error: `未知 MCP ${name}` }, { status: 404 });
+    },
+    "POST /mcp/reload": () => Response.json({ reloadedSessions: d.reloadSessions() }),
+    "POST /skills/toggle": async (req) => {
+      try {
+        const { name, enabled } = await req.json();
+        const all = loadSkillsList(d.currentWorkspace()).map((x: any) => x.name);
+        if (!all.includes(name)) return Response.json({ error: `未知技能 ${name}` }, { status: 404 });
+        const cur = new Set(readWorkspaceSkills(d.workspaceFile()).disabled);
+        enabled ? cur.delete(name) : cur.add(name);
+        writeWorkspaceSkills(d.workspaceFile(), [...cur]);
+        const n = d.reloadSessions();
+        return Response.json({ name, enabled, reloadedSessions: n });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /settings": async (req) => {
+      try {
+        const { defaultProvider, defaultModel, defaultThinkingLevel } = await req.json();
+        const file = join(AGENT_DIR, "settings.json");
+        const s = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+        if (defaultProvider) s.defaultProvider = defaultProvider;
+        if (defaultModel) s.defaultModel = defaultModel;
+        if (defaultThinkingLevel) s.defaultThinkingLevel = defaultThinkingLevel;
+        writeFileSync(file, JSON.stringify(s, null, 2));
+        d.reloadSessions();
+        return Response.json({ ok: true, defaultProvider: s.defaultProvider, defaultModel: s.defaultModel });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /providers/discover": async (req) => {
+      try {
+        const { baseUrl, apiKey, api = "openai-completions" } = await req.json();
+        if (!baseUrl || !apiKey) return Response.json({ error: "Base URL 和 API Key 必填" }, { status: 400 });
+        const result = await discoverProviderModels(baseUrl, apiKey, api);
+        const models = toStoredModels("preview", result.baseUrl, result.models, api).map((m) => m.id);
+        return Response.json({ ok: true, endpoint: result.endpoint, baseUrl: result.baseUrl, count: models.length, models });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /providers": async (req) => {
+      try {
+        const { name, apiKey, baseUrl, api = "openai-completions", models = [] } = await req.json();
+        if (!name) return Response.json({ error: "供应商名称必填" }, { status: 400 });
+        const existing = listProviders().find((x) => x.name === name);
+        if (!existing && !apiKey) return Response.json({ error: "新供应商 API Key 必填" }, { status: 400 });
+        if (!existing && (!baseUrl || !models.length)) return Response.json({ error: "添加供应商前，请至少添加一个模型" }, { status: 400 });
+        if (apiKey) saveProviderKey(name, apiKey);
+        if (baseUrl && models.length) {
+          const ids = models.map((m: any) => typeof m === "string" ? m : m.id).filter(Boolean);
+          // contextWindow/maxTokens 按模型携带（{id, contextWindow, maxTokens} 或旧式纯 id）
+          const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
+          for (const m of models) if (typeof m === "object" && m.id) overrides[m.id] = { contextWindow: m.contextWindow, maxTokens: m.maxTokens };
+          const stored = toStoredModels(name, baseUrl, ids, api, overrides).map((m) => ({ ...m, ...normalizeContext(m) }));
+          if (!stored.length) return Response.json({ error: "没有可用的文本对话模型" }, { status: 400 });
+          const store = loadStore(MODELS_FILE);
+          store[name] = { ...(store[name] ?? {}), models: stored, checkedAt: Date.now() };
+          writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2));
+          writeCustomProviderConfig(name, baseUrl, stored, api);
+        }
+        d.reloadSessions();
+        return Response.json({ ok: true });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /providers/models": async (req) => {
+      try {
+        const { name } = await req.json();
+        const result = await d.refreshProviderModelsAndReload(name);
+        return Response.json({ ok: true, count: result.models.length, ...result });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /providers/test": async (req) => {
+      const { name } = await req.json();
+      const p = listProviders().find((x) => x.name === name);
+      if (!p) return Response.json({ error: `未知供应商 ${name}` }, { status: 404 });
+      if (!p.hasKey || !p.baseUrl) return Response.json({ ok: false, message: !p.hasKey ? "未配置密钥" : "无 baseUrl" });
+      const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+      const t0 = Date.now();
+      try {
+        const baseUrl = p.baseUrl.replace(/\/$/, "");
+        const model = p.models[0]?.id ?? "custom";
+        const endpoint = p.api === "anthropic-messages" ? `${baseUrl}/messages` : p.api === "openai-responses" ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`;
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (p.api === "anthropic-messages") { headers["x-api-key"] = auth[name].key; headers["anthropic-version"] = "2023-06-01"; }
+        else headers.authorization = `Bearer ${auth[name].key}`;
+        const body = p.api === "anthropic-messages"
+          ? { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }
+          : p.api === "openai-responses"
+            ? { model, input: "hi", max_output_tokens: 1 }
+            : { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 };
+        const r = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+        const contentType = r.headers.get("content-type") ?? "";
+        const validJson = contentType.includes("json");
+        return Response.json({ ok: r.ok && validJson, message: validJson ? `HTTP ${r.status} (${Date.now() - t0}ms)` : `HTTP ${r.status} 但返回 ${contentType || "非 JSON"}，请检查 baseUrl` });
+      } catch (e: any) { return Response.json({ ok: false, message: e.message }); }
+    },
+"PUT /memory/global": async (req) => {
+      const { url } = await req.json();
+      if (typeof url !== "string") return Response.json({ error: "url 必填（空串=清除）" }, { status: 400 });
+      writeMemoryGlobal(MEMORY_GLOBAL_FILE, url.trim());
+      return Response.json({ ok: true, active: Boolean(d.memCfgCurrent()) });
+    },
+"PUT /memory/project": async (req) => {
+      try {
+        const { enabled, scope } = await req.json();
+        if (typeof enabled !== "boolean") return Response.json({ error: "enabled 必须为布尔" }, { status: 400 });
+        writeMemoryProject(d.workspaceFile(), { enabled, scope: typeof scope === "string" ? scope.trim() : "" });
+        return Response.json({ ok: true, active: Boolean(d.memCfgCurrent()), reloadedSessions: d.reloadSessions() });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+"GET /memory/list": async () => {
+      const mc = d.memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用（检查 mem0 地址与项目开关）" }, { status: 400 });
+      try { return Response.json({ scope: mc.scope, items: await memList(mc) }); }
+      catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
+    },
+"POST /memory/add": async (req) => {
+      const mc = d.memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      try {
+        const { text } = await req.json();
+        if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
+        await memAdd(mc, text.trim(), "");
+        return Response.json({ ok: true });
+      } catch (e: any) { return Response.json({ error: `写入失败：${e.message}` }, { status: 502 }); }
+    },
+"DELETE /memory/item": async (req) => {
+      const mc = d.memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      const id = new URL(req.url).searchParams.get("id");
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      try { await memDelete(mc, id); return Response.json({ ok: true }); }
+      catch (e: any) { return Response.json({ error: `删除失败：${e.message}` }, { status: 502 }); }
+    },
+    "POST /workspaces/select": async (req) => {
+      const { name } = await req.json();
+      if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
+      d.setCurrentWorkspace(name);
+      writeFileSync(WS_CURRENT_FILE, name + "\n");
+      d.reloadSessions();
+      return Response.json({ current: d.currentWorkspace() });
+    },
+});
