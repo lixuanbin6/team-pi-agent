@@ -1,0 +1,135 @@
+// TicketList.tsx — 云效风列表视图 + 展开明细行 + 云效子项递归行（Task 4 自 App.tsx 拆出）
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "../model";
+import { STAGE_NAME } from "../lib";
+
+// ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
+export function TicketList({ tickets, selected, onSelect, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan, onError }: {
+  tickets: Record<string, Ticket>; selected: string; onSelect: (id: string) => void; busy: string[];
+  onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void; goBack: (t: Ticket) => void;
+  pickerFor: (t: Ticket) => void; removeTicket: (t: Ticket) => void; doArchive: (t: Ticket, on: boolean) => void;
+  showArtifacts: (t: Ticket) => void;
+  setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void; onError: (m: string) => void;
+}) {
+  const [stageFilter, setStageFilter] = useState<Stage | "">("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [yxSyncing, setYxSyncing] = useState(false); // ponytail: 行内云效状态回写中（TicketList 作用域——行内控件在这，不在 ExpandRow）
+  const all = Object.values(tickets).filter((t) => !t.id.startsWith("sched:")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const byStage = groupTickets(Object.fromEntries(all.map((t) => [t.id, t])));
+  const rows = stageFilter ? byStage[stageFilter] : all;
+  return <div className="ticket-list">
+    <div className="tl-groupbar">
+      <em>按阶段：</em>
+      <button className={stageFilter === "" ? "grp on" : "grp"} onClick={() => setStageFilter("")}>全部<sup>{all.length}</sup></button>
+      {STAGES.map((st) => byStage[st].length > 0 && <button key={st} className={stageFilter === st ? "grp on" : "grp"} onClick={() => setStageFilter(stageFilter === st ? "" : st)}>{STAGE_NAME[st]}<sup>{byStage[st].length}</sup></button>)}
+    </div>
+    <div className="tl-table">
+      <div className="tl-head"><span>工单</span><span>状态</span><span>负责人</span><span>计划开始</span><span>计划完成</span><span>worktree / 分支</span><span>更新时间</span><span className="tl-ops">操作</span></div>
+      {rows.map((t) => {
+        const action = stageAction(t.stage); const isBusy = busy.includes(t.id);
+        const arts = Object.entries(t.artifacts ?? {});
+        return <div className="tl-rowwrap" key={t.id}>
+          <div className={selected === t.id ? "tl-row selected" : "tl-row"} onClick={() => onSelect(t.id)}>
+          <span className="tl-exp" role="button" title="展开/收起" onClick={(e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; }); }}>{expanded.has(t.id) ? "▾" : "▸"}</span>
+          <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}`}>{t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎</span>}{t.alias ?? t.id}{(() => { const lb = Object.values(tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return lb.length ? <span className="gate-badge" title={`被关联：${lb.join("、")}`}>⛓{lb.length}</span> : ""; })()}</span>
+          <span className="tl-stage"><span className={`tl-status ${t.stage}`}>{STAGE_NAME[t.stage]}</span>{isBusy && <em className="tl-busy">⟳ 执行中</em>}{t.sprint && <em className="tl-sprint" title="迭代">🏃{t.sprint}</em>}{arts.map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"}</button>)}</span>
+          <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? `⎇ ${t.worktree.split("/").pop()}` : "--"}</span>
+          {/* ponytail: 三列原生控件行内直编（列序与表头一致）；云效状态选择即回写云效 */}
+          <span className="tl-plan" onClick={(e) => e.stopPropagation()}>
+            <span className="tl-assignee" title={t.yxAssignee ?? ""}>{t.yxAssignee ?? "--"}</span>
+            <input type="date" className="plan-input" defaultValue={t.planStart ?? ""} onChange={(e) => patchPlan(t, { planStart: e.target.value })}/>
+            <input type="date" className="plan-input" defaultValue={t.planEnd ?? ""} onChange={(e) => patchPlan(t, { planEnd: e.target.value })}/>
+            <select className={`plan-select${t.yxStatus === "已完成" ? " st-done" : t.yxStatus === "进行中" ? " st-doing" : t.yxStatus === "已阻塞" ? " st-block" : ""}`} defaultValue={t.yxStatus ?? ""} onChange={(e) => { const v = e.target.value; patchPlan(t, { yxStatus: v }); if (v && /^HLKCRM-\d+$/.test(t.id)) { setYxSyncing(true); api<{ ok: boolean; message: string }>("/meta/yxsync", { id: t.id, yxStatus: v }).then((r) => { if (!r.ok && r.message) onError(`云效回写失败：${r.message}`, "warn"); }).catch((e2: any) => onError(`云效回写失败：${e2.message}`, "warn")).finally(() => setYxSyncing(false)); } }} disabled={yxSyncing}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select>
+            {yxSyncing && <span className="tl-busy">⟳</span>}
+          </span>
+          <span className="tl-time">{t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : "--"}</span>
+          <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => onChat(t.id)}>对话</button>
+            {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "⟳" : action.label}</button>}
+            <button className="ws-add" title="回退" onClick={() => goBack(t)}>←</button>
+            <button className="ws-add" title="改 worktree" onClick={() => pickerFor(t)}>⌗</button>
+            {t.stage === "deployed" && <button className="ws-add" title="归档" onClick={() => doArchive(t, true)}>📦</button>}
+            <button className="ws-add tl-del" title="移除工单（历史保留）" onClick={() => removeTicket(t)}>×</button>
+          </span>
+          </div>
+          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan} onError={onError}/>}
+        </div>;
+      })}
+      {!rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
+    </div>
+  </div>;
+}
+
+// ponytail: 展开明细行——本地字段点按即改 + 云效子项懒加载（编号跳云效详情）
+function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, patchPlan, onError }: {
+  t: Ticket; tickets: Record<string, Ticket>;
+  setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void;
+  pickerFor: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void; onError: (m: string) => void;
+}) {
+  const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!/^HLKCRM-\d+$/.test(t.id)) return;
+    let alive = true;
+    setLoading(true);
+    api<{ items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>(`/yunxiao/children?id=${encodeURIComponent(t.id)}`)
+      .then((d) => { if (alive) setKids(d.items ?? []); })
+      .catch((e: any) => { if (alive) { setKids([]); onError(e.message); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [t.id]);
+  return <div className="tl-detail" onClick={(e) => e.stopPropagation()}>
+    <span className="tl-field"><em>别名</em><code role="button" title="点击修改" onClick={() => setAlias(t)}>{t.alias ?? "--"}</code></span>
+    <span className="tl-field"><em>迭代</em><code role="button" title="点击修改" onClick={() => setSprint(t)}>{t.sprint ?? "--"}</code></span>
+    <span className="tl-field tl-rel"><em>关联工单</em>{t.related?.length ? t.related.map((rid) => <code key={rid} role="button" title="点击修改关联" onClick={() => setRelated(t)}>⇄ {rid}{tickets[rid] ? ` ${STAGE_NAME[tickets[rid].stage]}` : ""}</code>) : <code role="button" title="点击添加关联" onClick={() => setRelated(t)}>--</code>}</span>
+    <span className="tl-field"><em>worktree</em><code role="button" title="点击修改" onClick={() => pickerFor(t)}>{t.worktree ?? "--"}</code></span>
+    <div className="tl-kids">
+      <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && <button className="ws-add" onClick={() => window.open(`https://devops.aliyun.com/projex/project/f9464a01e909d4da2a63b54e5d/workitem/search?keyword=${encodeURIComponent(t.id)}`, "_blank")}>在云效中打开 ↗</button>}</div>
+      {kids?.map((k) => <KidRow key={k.serial} k={k} depth={0}/>)}
+    </div>
+  </div>;
+}
+
+// ponytail: 子项递归行——有下级可展开再查（每层单独拉，5min 缓存在 kernel）；状态列行内下拉直改（回写云效）
+function KidRow({ k, depth }: { k: { serial: string; subject: string; status: string; assignee: string; url: string }; depth: number }) {
+  const [open, setOpen] = useState(false);
+  const [grandkids, setGrandkids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState(k.status);
+  const [saving, setSaving] = useState(false);
+  const changeStatus = (v: string) => {
+    if (!v || v === status) return;
+    const old = status; setStatus(v); setSaving(true);
+    api<{ ok: boolean; message: string }>("/meta/yxsync", { id: k.serial, yxStatus: v })
+      .then((r) => { if (!r.ok) { setStatus(old); if (r.message) console.warn("云效回写失败:", r.message); } })
+      .catch(() => setStatus(old))
+      .finally(() => setSaving(false));
+  };
+  const toggle = () => {
+    setOpen((o) => !o);
+    if (!open && !grandkids && !loading) {
+      setLoading(true);
+      api<{ items: typeof grandkids }>(`/yunxiao/children?id=${encodeURIComponent(k.serial)}&drill=1`)
+        .then((d) => setGrandkids(d.items ?? []))
+        .catch(() => setGrandkids([]))
+        .finally(() => setLoading(false));
+    }
+  };
+  return <>
+    <div className={`tl-kid${depth > 0 ? " kid-nested" : ""}`} style={{ paddingLeft: depth * 16 }}>
+      <button className={`kid-toggle${open ? " open" : ""}`} title={open ? "收起" : "查询子项"} onClick={toggle}>{loading ? "⟳" : "▸"}</button>
+      <a className="tl-kid-id" href={k.url} target="_blank" rel="noreferrer" title="打开云效详情">{k.serial}</a>
+      <span className="tl-kid-subject" title={k.subject}>{k.subject}</span>
+      <span className="tl-kid-user" title={k.assignee}>{k.assignee}</span>
+      {/* ponytail: 状态行内下拉直改——选择即回写云效（失败回滚显示） */}
+      <select className={`tl-kid-status-edit ${status.includes("完成") ? "st-done" : status.includes("进行") || status.includes("开发") ? "st-doing" : "st-todo"}`} value={status} disabled={saving} onChange={(e) => changeStatus(e.target.value)}>
+        <option value="未开始">未开始</option>
+        <option value="处理中">处理中</option>
+        <option value="已完成">已完成</option>
+      </select>
+    </div>
+    {open && grandkids?.map((g) => <KidRow key={g.serial} k={g} depth={depth + 1}/>)}
+    {open && grandkids && !grandkids.length && <div className="tl-faint kid-empty" style={{ paddingLeft: depth * 16 + 30 }}>无下级子项</div>}
+  </>;
+}

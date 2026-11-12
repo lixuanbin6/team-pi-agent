@@ -1,0 +1,170 @@
+// Board.tsx — 工作流看板页（Task 4 自 App.tsx 拆出；列表/展开行/云效子项见 TicketList.tsx）
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, type Ticket } from "../model";
+import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
+import type { State } from "../ui";
+import { TicketList } from "./TicketList";
+
+export function Board({ project, state, selected, onSelect, onRefresh, onChat, onError }: { project: string; state: State; selected: string; onSelect: (id: string) => void; onRefresh: () => Promise<unknown>; onChat: (id: string, chatRole?: string) => void; onError: (e: string, level?: ToastLevel, action?: ToastAction) => void }) {
+  const [sprintFilter, setSprintFilter] = useState("");
+  const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
+  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (t.project ?? project) === project && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter]);
+  const archived = useMemo(() => Object.values(state.tickets).filter((t) => t.archived && (t.project ?? project) === project), [state, project]);
+  const doArchive = async (t: Ticket, on: boolean) => { try { await api("/meta", { id: t.id, archived: on }); await onRefresh(); } catch (e: any) { onError(e.message); } };
+  const groups = useMemo(() => groupTickets(visible), [visible]);
+  const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
+  const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
+  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project }); setId(""); setWorktree(""); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
+  // 新建工单：项目下拉 + worktree 目录浏览器（复用新建项目的 modal，选中即回填路径，不手敲）
+  const wtModal = (apply: (path: string) => void) => {
+    const scan = (dir?: string) => api<{ root: string; parent: string; dirs: { name: string; git: boolean }[] }>(`/projects/scan${dir ? `?root=${encodeURIComponent(dir)}` : ""}`);
+    const overlay = document.createElement("div"); overlay.className = "modal-overlay";
+    const close = () => overlay.remove();
+    let cur = "";
+    const render = async () => {
+      let d: Awaited<ReturnType<typeof scan>>;
+      try { d = await scan(cur || undefined); } catch (e: any) { onError(e.message); return close(); }
+      overlay.innerHTML = `<div class="modal"><div class="modal-head"><strong>选择工作树目录</strong><button class="modal-x" aria-label="关闭">×</button></div>
+        <div class="crumbs">${d.parent !== d.root ? `<a data-p="${d.parent}">← 上级</a>` : ""}<code>${d.root}</code></div>
+        <div class="dir-list">${d.dirs.map((x) => `<button data-p="${d.root}/${x.name}" class="${x.git ? "has-git" : ""}">${x.git ? "⎇" : "▸"} ${x.name}${x.git ? '<em>git</em>' : ""}</button>`).join("") || "<p class='empty-dir'>空目录</p>"}</div>
+        <div class="modal-foot"><button class="primary" id="wt-ok">选定 ${cur ? cur.split("/").filter(Boolean).pop() : "当前目录"}</button></div></div>`;
+      overlay.querySelector(".modal-x")!.addEventListener("click", close);
+      overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+      for (const a of overlay.querySelectorAll("[data-p]")) a.addEventListener("click", () => { cur = a.getAttribute("data-p")!; render(); });
+      overlay.querySelector("#wt-ok")!.addEventListener("click", () => { if (cur) { apply(cur); close(); } });
+    };
+    render();
+    document.body.appendChild(overlay);
+  };
+  const picker = () => wtModal(setWorktree);
+  const pickerFor = (t: Ticket) => wtModal((p) => api("/pin", { id: t.id, worktree: p, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message)));
+  const createWorktree = async (t: Ticket) => {
+    try { await api("/worktree", { id: t.id }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  const cleanupWorktree = async (t: Ticket) => {
+    if (!(await uiConfirm(`清理 ${t.id} 的 worktree？（目录与分支删除，MR 需已合并）`, { danger: true }))) return;
+    try { await api("/worktree/cleanup", { id: t.id, confirm: true }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  const goBack = async (t: Ticket) => {
+    const to = prevStage(t.stage); if (!to) return;
+    try { await api("/advance", { id: t.id, to }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  // C5: 右键不再是唯一入口——「…」溢出菜单收编（右键保留）
+  const openTicketMenu = async (t: Ticket) => {
+    const kind = await uiPick(`工单 ${t.id} 操作`, [{ value: "wt", label: "设置工作区（worktree）" }, { value: "rel", label: `关联工单（当前 ${t.related?.join("、") || "无"}）` }]);
+    if (kind === "rel") return setRelated(t);
+    const repoPath = `~/.pi/workspaces/projects/${t.project ?? project}/repo`;
+    const candidates = [...new Set([repoPath, ...Object.values(visible).filter((x) => x.worktree).map((x) => x.worktree!), t.worktree ?? ""].filter(Boolean))];
+    const pick = await uiPick("设置工作区（worktree）", [...candidates.map((c) => ({ value: c, label: c })), { value: "__custom__", label: "手动输入路径…" }]);
+    if (pick === null) return;
+    let w = pick;
+    if (pick === "__custom__") { const v = await uiPrompt("worktree 路径", t.worktree ?? ""); if (!v?.trim()) return; w = v.trim(); }
+    api("/pin", { id: t.id, worktree: w, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message));
+  };
+  const advance = async (t: Ticket) => {
+    const a = stageAction(t.stage); if (!a) return;
+    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
+    const effects: Partial<Record<Stage, string>> = {
+      confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
+      deployed: "清除 worktree 提示会出现；云效状态同步待接入",
+    };
+    if (a.confirm && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
+    if (a.to === "done") onError("审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
+    if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 📄 产物徽章", "info");
+    try {
+      await api("/advance", { id: t.id, to: a.to, confirm: a.confirm });
+      // 确认需求后：自动新建 developer 对话并注入任务（云效父/子任务 + 按设计开发），用户只需在该对话里下指令
+      if (a.to === "done") onChat(t.id, "reviewer"); // 跳到审查者对话（base 线=阶段执行同槽）
+      if (a.to === "cased") onChat(t.id, "analyst"); // 跳到 analyst 对话看 Case 生成进度
+      if (a.to === "confirmed") {
+        onChat(t.id, "developer"); // 只切到开发对话备好；prompt 等 developing 阶段（developer 门控只在 developing 放行，confirmed 发必被拒）
+        await api("/conversations/new", { id: t.id, role: "developer" });
+      }
+      if (a.to === "developing") {
+        // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码
+        onChat(t.id, "developer");
+        await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
+      }
+      await onRefresh();
+    } catch (e: any) {
+      // C6: 执行中/非法流转不再是冷冰冰的报错——人话 + 「查看状态」行动按钮
+      const msg = String(e?.message ?? e);
+      if ((e as any)?.status === 409 || /执行中|勿重复/.test(msg)) onError("阶段执行中：等卡片上 ⟳ 消失再推进（可先开对话看实时进度）", "warn", { label: "查看状态", run: () => onChat(t.id) });
+      else if (/非法|门控|绑定|不能|拒绝/.test(msg)) onError(`${msg}——请检查阶段顺序，或先把工单切回对应阶段`, "warn", { label: "查看状态", run: () => onChat(t.id) });
+      else onError(msg);
+    }
+  };
+  // busy 轮询：阶段执行（reviewer 编译等）持续数分钟，按钮灰 + ⟳ 是唯一"还活着"信号
+  useEffect(() => { const iv = setInterval(() => { apiSafe<State>("/state", undefined, { silent: true }).then((s) => { if (s) setStateHack({ busy: s.busy ?? [] }); }); }, 5000); return () => clearInterval(iv); }, []); // C3: 5s 轮询静默——断连由 C8 横幅提示
+  const [stateHack, setStateHack] = useState<{ busy: string[] }>({ busy: [] });
+  const busy = stateHack.busy;
+  const [artifacts, setArtifacts] = useState<{ stage: string; verdict?: string; at: string; ref: string; reply?: string }[] | null>(null);
+  const [events, setEvents] = useState<{ at: string; type: string; detail: string }[]>([]);
+  const showArtifacts = (t: Ticket) => api<Record<string, any>>(`/artifacts?id=${encodeURIComponent(t.id)}`)
+    .then((d) => { const { events: evs, ...arts } = d; setEvents(evs ?? []); setArtifacts(Object.entries(arts).map(([stage, v]) => ({ stage, ...v }))); })
+    .catch((e: any) => onError(e.message));
+  const isSharedRepo = (t: Ticket) => !!t.worktree && !t.worktree.includes("/worktrees/") && /\/projects\/[^/]+\/repo$/.test(t.worktree.replace(/\/+$/, ""));
+  // ponytail: 已上线的单点 × = 归档（不是移除）——上线的只该归档；未上线的才真移除
+  // ponytail: × 一律归档（含未上线）——会话历史与产物保留，「📦 归档」可恢复；硬删除走回收站彻底删除
+  const removeTicket = async (t: Ticket) => {
+    if (!(await uiConfirm(`归档工单 ${t.id}？（从看板移除，可在「📦 归档」恢复）`))) return;
+    await doArchive(t, true);
+  };
+  const setAlias = async (t: Ticket) => {
+    const v = await uiPrompt("设置别名（对话/搜索用）", t.alias ?? "");
+    if (v === null) return;
+    try { await api("/meta", { id: t.id, alias: v.trim() }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  // v6.2: 关联工单（同 sprint 内选，replace 语义全量提交）
+  const setRelated = async (t: Ticket) => {
+    // ponytail: 前后端联动——跨项目可选，label 带项目与阶段；再点已关联的=取消
+    const pool = Object.values(state.tickets).filter((x) => x.id !== t.id && !x.id.startsWith("sched:") && !x.archived);
+    if (!pool.length) return onError("没有其他工单可关联", "warn");
+    const picked = await uiPick(`关联工单（当前：${t.related?.join("、") || "无"}；再点已关联的=取消）`, pool.map((x) => ({ value: x.id, label: `${x.id} · ${x.project ?? "hlk"} · ${STAGE_NAME[x.stage]}${t.related?.includes(x.id) ? " ✓已关联" : ""}` })));
+    if (picked === null) return;
+    const next = t.related?.includes(picked!) ? t.related!.filter((x) => x !== picked) : [...(t.related ?? []), picked!]; // 再点已关联的=取消
+    try { await api("/meta", { id: t.id, related: next }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  const setSprint = async (t: Ticket) => {
+    const v = await uiPrompt(`归入迭代（现有：${sprints.filter(Boolean).join("、") || "无"}；留空 = 未分组）`, t.sprint ?? "");
+    if (v === null) return;
+    try { await api("/meta", { id: t.id, sprint: v.trim() }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  // ponytail: 计划起止/云效状态镜像——行内原生控件直编，选择即存（不碰 stage，stage 走工作流）
+  const patchPlan = async (t: Ticket, fields: Partial<Ticket>) => {
+    try { await api("/meta", { id: t.id, ...fields }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  return <section className="page board-page">
+    <div className="create-bar"><select aria-label="迭代筛选" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} className="think-select"><option value="">全部迭代</option>{sprints.map((s) => <option key={s} value={s}>{s || "未分组"}</option>)}</select><span className="sprint-closure" title="迭代闭环度：已部署/总数，按项目">{(() => { // v6.2: 每迭代已部署占比
+      const src = sprintFilter ? Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.sprint ?? "") === sprintFilter)) : Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !sprintFilter && false));
+      const scope = sprintFilter ? src : state.tickets;
+      const byProj: Record<string, { done: number; total: number }> = {};
+      for (const t of Object.values(scope)) { if (t.id.startsWith("sched:")) continue; const p = /-fe$|front|web/i.test(t.project ?? "") ? "前端" : "后端"; byProj[p] ??= { done: 0, total: 0 }; if (t.stage === "deployed") byProj[p]!.done++; byProj[p]!.total++; }
+      const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
+      return txt || "无工单";
+    })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}>⌗</button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "◫ 看板" : "☰ 列表"}</button></div>
+    {view === "list" ? <TicketList tickets={visible} selected={selected} onSelect={onSelect} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} onError={onError}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
+      <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
+      {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
+        <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `🏃 ${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
+        <p>{t.worktree ? (t.worktree.split("/").pop() === (t.alias ?? t.id) ? "✓ worktree 就绪" : t.worktree.split("/").pop()) : "未钉 worktree"}{t.worktree && !isSharedRepo(t) && t.worktree.split("/").pop() !== (t.alias ?? t.id) ? <em className="branch-tag" title={t.worktree}>⎇ {t.worktree.split("/").pop()}</em> : ""}</p>
+        {isSharedRepo(t) && !isBusy && <button className="shared-warn" title="与其他工单共享 repo，点击创建独立 worktree 并行开发" onClick={(e) => { e.stopPropagation(); createWorktree(t); }}>⚠ 共享工作区 · 点击隔离</button>}
+        <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
+        {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict ?? "📄"} {STAGE_NAME[st as Stage] ?? st}</button>)}</div>}
+        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "⟳" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{t.stage === "developing" && <button className="ws-add" title="▶ 一键开发：developer 按设计要点在 worktree 实现" onClick={(e) => { e.stopPropagation(); onChat(t.id); api("/prompt", { id: t.id, role: "developer", message: `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}>▶</button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}>←</button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}>⌗</button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}>…</button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}>🧹</button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}>📦</button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}>×</button></div>
+      </article>; })}
+      {!groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
+    </div>)}</div>}
+    {archived.length > 0 && <details className="trash-panel" style={{ margin: "12px 0" }}><summary>📦 归档（{archived.length}）——对话在 history/archive，可恢复</summary>
+      {archived.map((t) => <div className="trash-row" key={t.id}><span>{t.id}{t.alias ? ` · ${t.alias}` : ""} · {t.sprint ?? "未分组"}</span><button onClick={() => doArchive(t, false)}>恢复</button></div>)}
+    </details>}
+    {artifacts && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setArtifacts(null); }}>
+      <div className="modal artifacts-modal"><div className="modal-head"><strong>阶段产物</strong><button className="modal-x" aria-label="关闭" onClick={() => setArtifacts(null)}>×</button></div>
+        {events.length > 0 && <details open className="events-box"><summary>时间线（{events.length}）</summary>{[...events].reverse().map((ev, i) => <div className="event-row" key={i}><code className={`event-type ${ev.type}`}>{ev.type}</code><span>{ev.detail}</span><em title={new Date(ev.at).toLocaleString()}>{relativeAge(ev.at)}前</em></div>)}</details>}
+        {artifacts.map((a) => <details key={a.stage} open><summary>{a.verdict ? <span className={`verdict-badge ${a.verdict === "PASS" ? "pass" : "fail"}`}>{a.verdict}</span> : "📄"} {STAGE_NAME[a.stage as Stage] ?? a.stage} <em>{new Date(a.at).toLocaleString()}</em></summary><pre>{a.reply || "（全文见 " + a.ref + "）"}</pre></details>)}
+      </div>
+    </div>}
+  </section>;
+}
