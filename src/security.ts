@@ -1,6 +1,9 @@
-import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
+import { resolve as pathResolve, join } from "node:path";
 
 type BashPolicy = { bashAllowlist?: string[]; bashDenylist?: string[] };
+// ponytail: docs-only 写守卫——只放行 docs/ 与知识索引；写别的路径直接拒（analyst 类只写文档角色用）
+type WritePolicy = { docsOnlyRoot?: string };
 
 // 模式形如 "python3 *es_query*"——按 * 切段，段间按序子串匹配（首段锚开头，末段锚结尾）
 function matchesPattern(cmd: string, pattern: string): boolean {
@@ -41,6 +44,25 @@ export function createSafeBash(cwd: string, policy: BashPolicy) {
       };
       return base.execute(id, params, signal, onUpdate, ctx);
     },
+  };
+  return safe;
+}
+
+export function createSafeWrite(cwd: string, policy: WritePolicy) {
+  const base = createWriteToolDefinition(cwd) as any;
+  if (!policy.docsOnlyRoot) return base; // 未配守卫 = 原生 write
+  const root = policy.docsOnlyRoot;
+  const allowed = (p: string) => {
+    const r = pathResolve(p);
+    return r.startsWith(pathResolve(join(root, "docs")) + "/") || r === pathResolve(join(root, "docs")) || /knowledge[\\/]_index\.md$/.test(r);
+  };
+  const safe: any = { ...base, name: "safe_write", label: "Safe Write" };
+  safe.execute = function (id: string, params: { path: string }, signal: AbortSignal | undefined, onUpdate: any, ctx: any) {
+    if (!allowed(params.path)) return {
+      content: [{ type: "text", text: `ROLE_BOUNDARY: write 拒绝 ${params.path}——本角色只允许写 docs/ 目录与 knowledge/_index.md。把方案写成 docs/ 下的文档。` }],
+      details: {}, isError: true,
+    };
+    return base.execute(id, params, signal, onUpdate, ctx);
   };
   return safe;
 }

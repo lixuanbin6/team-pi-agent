@@ -55,7 +55,7 @@ class StdioMcp {
 				} catch (e: any) {
 					this.pending.delete(id); clearTimeout(timer);
 					// ponytail: 子进程秒退（冷启动失败/被杀）→ 清掉退出回调置空的 child，prune 重试一次
-					if (retry) { this.child = null; this.inited = null; resolve(this.attempt(false)); }
+					if (retry) { this.child = null; this.inited = null; resolve(attempt(false)); }
 					else reject(new Error(`MCP ${method} 写入失败: ${e.message}`));
 				}
 			});
