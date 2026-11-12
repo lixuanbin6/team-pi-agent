@@ -137,7 +137,7 @@ export default function App() {
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
       <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span>{n.icon}</span>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
-      <div className="side-foot"><span className="live"/> Kernel <code>:9800</code></div>
+      <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code></div>
     </aside>
     <main>
       <header>
