@@ -12,176 +12,23 @@ import { levelsFor, splitModelRef, loadStore } from "./models";
 import { modelEndpoints, parseModelList, toStoredModels, normalizeContext, type ProviderApi } from "./provider-models";
 import { memCfgOf, memSearch, memList, memAdd, memDelete, readMemoryGlobal, writeMemoryGlobal, readMemoryProject, writeMemoryProject, shouldRemember, type MemCfg } from "./memory";
 
-const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces/pi-workflows");
-const STATE_FILE = join(WF_ROOT, "state.json");
-const ARTIFACT_DIR = join(WF_ROOT, "artifacts");
-const PORT = Number(process.env.TEAM_PI_PORT ?? 9800);
-// ponytail: 桌面版由 main.cjs 注入 TEAM_PI_UI_ROOT（resources/ui）；源码跑时回落仓库 dist/ui
-const UI_ROOT = process.env.TEAM_PI_UI_ROOT ?? join(import.meta.dir, "../dist/ui");
-const AGENT_DIR = join(homedir(), ".pi/agent");
+// ---------- P0-a 接线：域模块唯一真相源收敛到 src/core，只读路由拆 src/routes ----------
+import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, PORT, UI_ROOT, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, projectConfigFile, workspaceConfigFile } from "./core/paths";
+import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg } from "./core/workflow";
+import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory } from "./core/history";
+import { loadState, saveState, upsert, isGlobalTicket, pinWorktree, setTicketArtifact, type Ticket, type Artifact } from "./core/tickets";
+import { loadSched, saveSched, cronMatches, type SchedTask } from "./core/scheduler";
+import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, refreshProviderModels, type ProviderInfo } from "./core/provider-store";
+import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "./core/skills";
+import { listWorkspaces, initialWorkspace } from "./core/workspace";
+import { metaRoutes } from "./routes/meta";
+import { historyRoutes } from "./routes/history";
 
-// .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
-// 凭据放仓库外一层（~/.pi/workspaces/.env）；仓库根旧位置仍读，兼容已部署机器
-const envFile = [join(WF_ROOT, ".env"), join(WF_ROOT, "..", ".env")].find((x) => existsSync(x)) ?? join(WF_ROOT, "..", ".env");
-if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(/\r?\n/)) {
-  const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line);
-  if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
-}
+// 兼容面保持：kernel-exports.test / 桌面壳仍从 kernel 取这些名字
+export { normalizeHistory, isGlobalTicket, pinWorktree, listProviders };
 
-const projectConfigFile = (project: string) => join(WF_ROOT, "projects", project, "workspace.json");
-
-// ---------- 项目记忆（mem0）----------
-const MEMORY_GLOBAL_FILE = join(WF_ROOT, "memory.json");
 const memCfgFor = (wFile: string): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, wFile);
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
-const workspaceConfigFile = (name: string) => {
-  const project = join(WF_ROOT, "projects", name, "workspace.json");
-  return existsSync(project) ? project : join(WF_ROOT, "agents", name, "workspace.json");
-};
-
-// ---------- 配置（pi-workflows 仓库，MR 评审后生效）----------
-type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "testing" | "deployed";
-interface StageCfg { role?: string; auto?: boolean; gate?: "human" | "review-pass" | "test-pass" }
-interface RoleCfg {
-  displayName: string; description?: string;
-  tools: (string | { name: string; ask?: boolean })[]; cwd: "$repo" | "$worktree";
-  readOnly: boolean; model: string; systemPrompt: string;
-  bashAllowlist?: string[]; bashDenylist?: string[];
-  skills?: string[]; // 可选：角色技能白名单（缺省=workspace 全量启用，兼容旧配置）
-}
-const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
-const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));
-
-// ponytail: NEXT 正向流转；PREV 反向回退（部署后不可退，review-pass 弹回除外）
-const NEXT: Record<Stage, Stage[]> = {
-  picked: ["confirmed"], confirmed: ["developing"], developing: ["done"],
-  done: ["cased", "developing"], cased: ["testing"], testing: ["deployed"], deployed: [],
-};
-const PREV: Record<Stage, Stage[]> = {
-  confirmed: ["picked"], developing: ["confirmed"], done: ["developing"],
-  cased: ["done"], testing: ["cased"], deployed: ["testing"], picked: [],
-};
-
-// ---------- 会话历史（落盘，kernel 重启不丢）----------
-// ponytail: 文件结构 {title?, msgs}；旧文件是纯数组，读取时兼容
-interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
-interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[] }
-const HIST_DIR = join(WF_ROOT, "history");
-const PI_SESSION_DIR = join(HIST_DIR, "sessions");
-const readHistFile = (file: string): HistFile => {
-  const raw = JSON.parse(readFileSync(file, "utf8"));
-  return Array.isArray(raw) ? { msgs: raw } : raw; // 旧版纯数组 → 无 title
-};
-
-function histFile(key: string, seq = 1) {
-  const [ticket, roleName] = key.split(":");
-  const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-  // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
-  if (seq === 1) {
-    const legacy = join(HIST_DIR, `${safe}__${roleName}.json`);
-    if (existsSync(legacy)) return legacy;
-  }
-  return join(HIST_DIR, `${safe}__${roleName}__${seq}.json`);
-}
-const knowledgeRepoBase = (): string => {
-  try {
-    const cfg = JSON.parse(readFileSync(workspaceConfigFile(currentWorkspace), "utf8"));
-    if (cfg.path && existsSync(cfg.path)) return cfg.path;
-  } catch {}
-  return join(WF_ROOT, "projects", currentWorkspace, "repo");
-};
-
-const activeSeqOf = new Map<string, number>();
-function maxSeqInDir(key: string): number {
-  if (!existsSync(HIST_DIR)) return 0;
-  const [ticket, roleName] = key.split(":");
-  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const prefix = `${safe}__${roleName}__`;
-  let max = 0;
-  for (const f of readdirSync(HIST_DIR)) {
-    if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
-    const seq = Number(f.slice(prefix.length, -5));
-    if (Number.isInteger(seq)) max = Math.max(max, seq);
-  }
-  return max;
-}
-const curSeq = (key: string) => activeSeqOf.get(key) ?? Math.max(1, maxSeqInDir(key));
-const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {
-  try { return readHistFile(histFile(key, seq)).msgs; } catch { return []; }
-};
-function writeHist(key: string, seq: number, hf: HistFile) {
-  mkdirSync(HIST_DIR, { recursive: true });
-  writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
-}
-function appendHist(key: string, who: string, text: string, image?: string) {
-  if (!text.trim() && !image) return;
-  const seq = curSeq(key);
-  const file = histFile(key, seq);
-  let hf: HistFile = { msgs: [] };
-  try { hf = readHistFile(file); } catch {}
-  // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
-  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
-  // ponytail: 纠偏即记录——user 纠偏消息时在瘦 JSON 头部累积「口径决议」，超长会话 /clear 后新会话首条 system 注入，防口径遗忘
-  if (who === "user" && /(口径|不对|应该是|改成|保持一致|你对比的|其实|别用|换.*分支)/.test(text) && !text.startsWith("/")) {
-    hf.decisions ??= [];
-    const line = `${new Date().toISOString().slice(5, 16)} ${text.slice(0, 200)}`;
-    if (!hf.decisions.includes(line)) hf.decisions.push(line);
-    if (hf.decisions.length > 20) hf.decisions.splice(0, hf.decisions.length - 20);
-  }
-  writeHist(key, seq, hf);
-}
-
-// 旧瘦历史一次性迁入 pi SessionManager：丢掉无 user 对应的启动回复，合并同角色连续消息
-export function normalizeHistory(msgs: HistMsg[]): HistMsg[] {
-  const out: HistMsg[] = [];
-  for (const m of msgs.filter((x) => x.text.trim())) {
-    const who = m.who === "user" || m.who === "你" ? "user" : "assistant";
-    if (who === "assistant" && !out.length) continue;
-    const last = out[out.length - 1];
-    if (last?.who === who) last.text += `\n\n${m.text}`;
-    else out.push({ ...m, who });
-  }
-  if (out.at(-1)?.who === "user") out.pop(); // 只迁完整轮次，避免恢复后连续两个 user
-  return out;
-}
-
-
-interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string }
-interface Ticket { id: string; stage: Stage; worktree?: string; project?: string; sprint?: string; alias?: string; updatedAt: string; artifacts?: Partial<Record<Stage, Artifact>> }
-interface State { tickets: Record<string, Ticket> }
-
-const loadState = (): State => {
-  if (!existsSync(STATE_FILE)) return { tickets: {} };
-  const s = JSON.parse(readFileSync(STATE_FILE, "utf8"));
-  // 自愈：键为 "undefined"/无 id 字段的脏工单（来源=入口传 undefined id，如 setTicketMeta("")）——留着会让 /conversations 遍历 500
-  const bad = Object.entries(s.tickets ?? {}).filter(([k, v]: [string, any]) => k === "undefined" || !v?.id);
-  if (bad.length) { for (const [k] of bad) delete s.tickets[k]; saveState(s); }
-  return s;
-};
-// ponytail: 临时文件+rename 原子替换——loadState/saveState 并发撞半截写入 JSON.parse 会炸（丢全部工单）
-const saveState = (s: State) => { const tmp = STATE_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(s, null, 2)); renameSync(tmp, STATE_FILE); };
-const upsert = (id: string): Ticket => {
-  if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`); // 根治：别让 undefined id 再落盘
-  const s = loadState();
-  if (!s.tickets[id]) {
-    // ponytail: __global__ 是对话容器不是工单——不进看板（picked 语义仅内部占位）
-    s.tickets[id] = { id, stage: "picked", updatedAt: new Date().toISOString(), ...(id === "__global__" ? { alias: "全局对话" } : {}) };
-    saveState(s);
-  }
-  return s.tickets[id];
-};
-export const isGlobalTicket = (id: string): boolean => id === "__global__" || id.startsWith("wecom:");
-
-export function pinWorktree(id: string, worktree: string, project?: string): Ticket {
-  if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
-  const s = loadState();
-  const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
-  t.worktree = pathResolve(worktree); if (project) t.project = project;
-  t.updatedAt = new Date().toISOString();
-  s.tickets[id] = t; saveState(s);
-  return t;
-}
-
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
 export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
@@ -921,164 +768,15 @@ function reloadSessions(): number {
 
 // ---------- 供应商（读 pi auth.json + models-store.json；写回 auth.json）----------
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
-const AUTH_FILE = join(AGENT_DIR, "auth.json");
-const MODELS_FILE = join(AGENT_DIR, "models-store.json");
-const MODELS_CONFIG_FILE = join(AGENT_DIR, "models.json");
-
-interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; models: { id: string; name: string; reasoning: boolean }[] }
-
-export function listProviders(): ProviderInfo[] {
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
-  const store = existsSync(MODELS_FILE) ? JSON.parse(readFileSync(MODELS_FILE, "utf8")) : {};
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
-  const names = new Set([...Object.keys(auth), ...Object.keys(store), ...Object.keys(config.providers ?? {})]);
-  return [...names].filter((n) => n !== "schemaVersion").map((name) => ({
-    name,
-    hasKey: Boolean(auth[name]?.key),
-    baseUrl: config.providers?.[name]?.baseUrl ?? store[name]?.models?.[0]?.baseUrl,
-    api: (config.providers?.[name]?.api ?? store[name]?.models?.[0]?.api ?? "openai-completions") as ProviderApi,
-    models: (store[name]?.models ?? config.providers?.[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
-  }));
-}
-
-function saveProviderKey(name: string, apiKey: string): void {
-  if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
-  auth[name] = { type: "api_key", key: apiKey };
-  writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2));
-}
-
-function writeCustomProviderConfig(name: string, baseUrl: string, models: ReturnType<typeof toStoredModels>, api: ProviderApi = "openai-completions") {
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
-  config.providers ??= {};
-  const openAICompat = api === "openai-completions" ? {
-    supportsFinishReason: false,
-    supportsUsageInStreaming: false,
-  } : undefined;
-  config.providers[name] = {
-    ...(config.providers[name] ?? {}),
-    baseUrl: baseUrl.replace(/\/+$/, ""),
-    api,
-    ...(openAICompat ? { compat: { ...(config.providers[name]?.compat ?? {}), ...openAICompat } } : {}),
-    models: models.map(({ id, name: modelName, reasoning, input, ...rest }) => ({ id, name: modelName, reasoning, input, ...rest })),
-  };
-  writeFileSync(MODELS_CONFIG_FILE, JSON.stringify(config, null, 2));
-}
-
-async function discoverProviderModels(baseUrl: string, apiKey: string, api: ProviderApi): Promise<{ endpoint: string; baseUrl: string; models: string[] }> {
-  if (api === "anthropic-messages") throw new Error("Anthropic Messages 没有标准模型列表接口，请手动添加模型");
-  const errors: string[] = [];
-  for (const endpoint of modelEndpoints(baseUrl)) {
-    try {
-      const response = await fetch(endpoint, {
-        headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) { errors.push(`${endpoint}: HTTP ${response.status}`); continue; }
-      const ids = parseModelList(await response.json());
-      if (!ids.length) { errors.push(`${endpoint}: 未返回模型`); continue; }
-      return { endpoint, baseUrl: endpoint.slice(0, -"/models".length), models: ids };
-    } catch (e: any) { errors.push(`${endpoint}: ${e.message}`); }
-  }
-  throw new Error(`获取模型失败：${errors.join("；")}`);
-}
-
-async function refreshProviderModels(name: string): Promise<{ endpoint: string; models: string[] }> {
-  const providers = listProviders();
-  const provider = providers.find((x) => x.name === name);
-  if (!provider) throw new Error(`未知供应商 ${name}`);
-  if (!provider.hasKey) throw new Error(`供应商 ${name} 未配置密钥`);
-  if (!provider.baseUrl) throw new Error(`供应商 ${name} 未配置 baseUrl`);
-  if (provider.api === "anthropic-messages") throw new Error("Anthropic Messages 没有标准模型列表接口，请手动添加模型");
-
-  const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
-  const discovered = await discoverProviderModels(provider.baseUrl, auth[name].key, provider.api);
-  const store = loadStore(MODELS_FILE);
-  const stored = toStoredModels(name, discovered.baseUrl, discovered.models, provider.api);
-  store[name] = { ...(store[name] ?? {}), models: stored, checkedAt: Date.now() };
-  writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2));
-  writeCustomProviderConfig(name, discovered.baseUrl, stored, provider.api);
+// ponytail: core/provider-store 不碰 agent 状态——拆分前 refreshProviderModels 末尾原地 reloadSessions，包装保行为一致
+async function refreshProviderModelsAndReload(name: string): Promise<{ endpoint: string; models: string[] }> {
+  const r = await refreshProviderModels(name);
   reloadSessions();
-  return { endpoint: discovered.endpoint, models: stored.map((m) => m.id) };
+  return r;
 }
 
-function skillRoots(workspace = currentWorkspace): string[] {
-  // ponytail: 用户级 ~/.pi/agent/skills 也算（Skill 生成器落这里；与 git-worktree-flow 等并列）
-  const roots = [join(AGENT_DIR, "skills"), join(WF_ROOT, "_shared", "skills")];
-  const projectSkills = join(WF_ROOT, "projects", workspace, "skills");
-  const agentSkills = join(WF_ROOT, "agents", workspace, "skills");
-  if (existsSync(projectSkills)) roots.push(projectSkills);
-  if (existsSync(agentSkills)) roots.push(agentSkills);
-  return roots;
-}
-
-function loadSkillsList(workspace = currentWorkspace) {
-  const cfg = readWorkspaceSkills(workspaceConfigFile(workspace));
-  const found = new Map<string, { name: string; description: string; enabled: boolean; path: string }>();
-  for (const dir of skillRoots(workspace)) {
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      const md = join(dir, name, "SKILL.md");
-      if (!existsSync(md)) continue;
-      const m = /^description:\s*(.+)$/m.exec(readFileSync(md, "utf8"));
-      found.set(name, { name, description: m?.[1]?.replace(/^["']|["']$/g, "").slice(0, 120) ?? "", enabled: !cfg.disabled.includes(name), path: join(dir, name) });
-    }
-  }
-  return [...found.values()];
-}
-
-// workspace.json: {"skills": {"disabled": ["log-routing"]}}
-function readWorkspaceSkills(file = workspaceFile()): { disabled: string[] } {
-  try { return { disabled: (JSON.parse(readFileSync(file, "utf8")).skills?.disabled ?? []) }; } catch { return { disabled: [] }; }
-}
-function writeWorkspaceSkills(file: string, disabled: string[]) {
-  const cfg = JSON.parse(readFileSync(file, "utf8"));
-  cfg.skills = { disabled };
-  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
-}
-
-// ---------- 工作区（projects/*/ + agents/*）----------
-// 目录即工作区，workspace.json 存在即合法
-function listWorkspaces(): { name: string; kind: "project" | "agent" }[] {
-  const out: { name: string; kind: "project" | "agent" }[] = [];
-  for (const kind of ["projects", "agents"] as const) {
-    const dir = join(WF_ROOT, kind);
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      if (existsSync(join(dir, name, "workspace.json")) || kind === "agents") out.push({ name, kind: kind === "projects" ? "project" : "agent" });
-    }
-  }
-  return out;
-}
-
-// 上次工作区持久化；首次无记录时选第一个项目，而不是写死某个项目名
-const WS_CURRENT_FILE = join(WF_ROOT, "current-workspace");
-function initialWorkspace(): string {
-  const names = listWorkspaces();
-  try { const last = readFileSync(WS_CURRENT_FILE, "utf8").trim(); if (last && names.some((w) => w.name === last)) return last; } catch {}
-  return names.find((w) => w.kind === "project")?.name ?? "default";
-}
 let currentWorkspace = "";
 const workspaceFile = () => workspaceConfigFile(currentWorkspace);
-
-// ---------- scheduler（收编 launchd ticket_watch；单阶段工作流 + cron 触发）----------
-// cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
-interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
-const SCHED_FILE = join(WF_ROOT, "schedule.json");
-const loadSched = (): Record<string, SchedTask> =>
-  existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
-const saveSched = (t: Record<string, SchedTask>) => writeFileSync(SCHED_FILE, JSON.stringify(t, null, 2));
-
-function cronMatches(cron: string, d: Date): boolean {
-  const f = cron.trim().split(/\s+/);
-  if (f.length !== 5) return false;
-  const vals = [d.getMinutes(), d.getHours(), d.getDate(), d.getMonth() + 1, d.getDay()];
-  return f.every((p, i) => {
-    if (p === "*") return true;
-    if (p.startsWith("*/")) return vals[i] % Number(p.slice(2)) === 0;
-    return p.split(",").some((x) => Number(x) === vals[i]);
-  });
-}
 
 const taskRunning = new Set<string>();
 async function runTask(name: string): Promise<SchedTask & { skipped?: boolean }> {
@@ -1120,59 +818,19 @@ function startScheduler() {
 
 // ---------- HTTP ----------
 const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
-    "GET /history": (req) => {
-      const url = new URL(req.url);
-      const id = url.searchParams.get("id") ?? "";
-      const role = url.searchParams.get("role") ?? "";
-      const seq = Number(url.searchParams.get("seq") ?? "0") || undefined;
-      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
-      const key = `${id}:${role}`;
-      const session = sessions.get(key);
-      // 存量消息剥离 <memory-context> 块（模型曾复述系统注入内容，界面不展示）
-      const clean = (msgs: { who: string; text: string }[]) => msgs.map((m) => ({ ...m, text: m.text.replace(/<memory-context>[\s\S]*?<\/memory-context>/g, "").trim() }));
-      const hist = clean(loadHist(key, seq));
-      // 刷新后不丢生成中的内容：会话 streaming 时，取 SessionManager 里未闭合的 assistant 消息
-      let streaming: { busy: boolean; text: string; model?: string } | undefined;
-      if (session?.agent.state.isStreaming) {
-        const msgs = session.sessionManager.buildSessionContext().messages as any[];
-        const last = msgs[msgs.length - 1];
-        const text = Array.isArray(last?.content)
-          ? last.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("")
-          : "";
-        const m = session.agent.state.model;
-        streaming = { busy: true, text, model: m ? `${m.provider}/${m.id}` : undefined };
-      }
-      return Response.json({ msgs: hist, ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
-    },
-    "GET /conversations": () => {
-      if (!existsSync(HIST_DIR)) return Response.json([]);
-      const s = loadState();
-      const out: any[] = [];
-      // ponytail: state 锚定解析——每票 × 角色 组合出候选文件名（与 histFile 同规则），中文 id 兼容
-      for (const t of Object.values(s.tickets)) {
-        const safe = t.id.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
-        // ponytail: wecom 频道票的历史文件名含中文频道名（旧规则未折叠），按「频道名 + __role」前缀匹配
-        const chanName = t.channel ?? (t.alias ?? "").replace(/^频道 · /, "");
-        for (const roleName of Object.keys(ROLES)) {
-          const files = readdirSync(HIST_DIR).filter((x) => x.endsWith(".json") && (x.startsWith(`${safe}__${roleName}`) || (chanName && x.startsWith(`wecom__${chanName}`))));
-          for (const f of files) {
-            const legacy = f.startsWith("wecom__"); // 旧命名无 role 段
-            const seq = Number((/__([\d+]+)\.json$/.exec(f) || [])[1] ?? 1);
-            let hf: HistFile;
-            try { hf = readHistFile(join(HIST_DIR, f)); } catch { continue; }
-            const msgs = hf.msgs ?? [];
-            const last = msgs[msgs.length - 1];
-            const updatedAt = last?.at ?? statSync(join(HIST_DIR, f)).mtime.toISOString();
-            out.push({ id: t.id, role: legacy ? "developer" : roleName, seq, project: t.project ?? currentWorkspace, channel: t.channel, title: hf.title, count: msgs.length, updatedAt: String(updatedAt), preview: String(last?.text ?? "").slice(0, 60) ?? "新对话" });
-          }
-        }
-      }
-      // ponytail: 去重（同 id+role+seq 只留一条）
-      const seen = new Set<string>();
-      const dedup = out.filter((c) => { const k = `${c.id}:${c.role}:${c.seq}`; if (seen.has(k)) return false; seen.add(k); return true; });
-      dedup.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return Response.json(dedup);
-    },
+    // P0-a：只读路由两域（meta 17 + history 7）拆至 src/routes/，deps 注入 kernel 状态；快照 scripts/snapshot-routes.ts --check 兜底
+    ...metaRoutes({
+      currentWorkspace: () => currentWorkspace,
+      workspaceFile,
+      memCfgCurrent,
+      getYunxiaoDraftSrc: () => yunxiaoDraftSrc,
+    }),
+    ...historyRoutes({
+      sessions,
+      busyList,
+      pendingQueue,
+      currentWorkspace: () => currentWorkspace,
+    }),
     "POST /conversations/new": async (req) => {
       const { id, role } = await req.json();
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
@@ -1181,11 +839,11 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       const latest = maxSeqInDir(key);
       if (latest >= 1) {
         try {
-          if (!(readHistFile(histFile(key, latest)).msgs ?? []).length) { activeSeqOf.set(key, latest); return Response.json({ ok: true, seq: latest, reused: true }); }
+          if (!(readHistFile(histFile(key, latest)).msgs ?? []).length) { setActiveSeq(key, latest); return Response.json({ ok: true, seq: latest, reused: true }); }
         } catch { /* 文件坏了走正常新建 */ }
       }
       const next = maxSeqInDir(key) + 1;
-      activeSeqOf.set(key, next);
+      setActiveSeq(key, next);
       writeHist(key, next, { msgs: [] });
       // 运行中的会话切到新线不打断：内核侧 agent 继续跑，只是 UI 视图换线
       const sess = sessions.get(key);
@@ -1200,7 +858,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       if (!existsSync(file)) return Response.json({ error: "会话不存在" }, { status: 404 });
       const nativeFile = readHistFile(file).sessionFile;
       if (curSeq(key) === Number(seq)) {
-        activeSeqOf.delete(key);
+        deleteActiveSeq(key);
         disposeSession(key);
       }
       // ponytail: rename 进回收站（同盘原子），误删可从 /trash 恢复；不自动清理，真满了再说
@@ -1219,7 +877,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
       if (!existsSync(histFile(key, seq))) return Response.json({ error: "会话不存在" }, { status: 404 });
-      activeSeqOf.set(key, seq);
+      setActiveSeq(key, seq);
       // 运行中的会话切走不打断（并行多对话核心语义）：内核侧 agent 继续跑，切回时 /history streaming 恢复
       // 仅同 key 且未在跑的旧会话才销毁
       const sess = sessions.get(key);
@@ -1237,29 +895,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       writeFileSync(file, JSON.stringify(hf, null, 2));
       return Response.json({ ok: true, title: hf.title });
     },
-    "GET /state": () => Response.json({ ...JSON.parse(readFileSync(STATE_FILE, "utf8")), busy: busyList() }),
-    // 会话上下文用量：{tokens, contextWindow, percent}（pi getContextUsage 现成）
-    // 未跑过 prompt 的会话（sessions 无键）用模型默认 ctx + tokens 0，而不是隐藏——UI 始终可见剩余预算
-    "GET /context": (req) => {
-      const id = new URL(req.url).searchParams.get("id");
-      const role = new URL(req.url).searchParams.get("role");
-      const session = id && role ? sessions.get(`${id}:${role}`) : undefined;
-      const u = session?.getContextUsage();
-      if (u) return Response.json({ tokens: u.tokens, contextWindow: u.contextWindow, percent: u.percent });
-      const modelName = (session?.agent.state.model?.id ?? ROLES[role!]?.model.split(":")[0]) || "";
-      const store = loadStore(MODELS_FILE);
-      const provider = session?.agent.state.model?.provider ?? Object.keys(store).find((n) => (store[n]?.models ?? []).some((m: any) => m.id === modelName)) ?? "";
-      const mw = (store[provider]?.models ?? []).find((m: any) => m.id === modelName);
-      // 内置注册表模型（如 zai/glm-5.2）models-store 无记录但 pi 自带 contextWindow；会话存在时优先取
-      const fallbackWindow = session?.agent.state.model?.contextWindow ?? mw?.contextWindow ?? 0;
-      return Response.json({ tokens: 0, contextWindow: fallbackWindow, percent: fallbackWindow ? 0 : null });
-    },
-    // 产物只读：state.json 已有全部字段（ref/reply/verdict），差一个端点
-    "GET /artifacts": (req) => {
-      const id = new URL(req.url).searchParams.get("id");
-      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      return Response.json(loadState().tickets[id]?.artifacts ?? {});
-    },
     "GET /events": () => {
       const enc = new TextEncoder();
       const stream = new ReadableStream({
@@ -1274,7 +909,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       });
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     },
-    "GET /roles": () => Response.json(ROLES),
     // ponytail: 角色可配置（参照 Wa-PiAgent）——保存即热生效（ROLES 对象原位替换），roles.json 落盘
     "POST /roles/save": async (req) => {
       const { name, role } = await req.json();
@@ -1300,18 +934,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       return Response.json({ ok: true });
     },
-    // 回收站：删除的会话可列出/恢复
-    "GET /trash": () => {
-      const dir = join(HIST_DIR, "trash");
-      if (!existsSync(dir)) return Response.json([]);
-      return Response.json(readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => {
-        // 文件名 HLKCRM-3809__analyst__2.178799....json（role 段不含 __）
-        const m = /^(.*)__([a-z]+)__(\d+)\.(\d+)\.json$/i.exec(f);
-        let title = "";
-        try { title = readHistFile(join(dir, f)).title ?? ""; } catch {}
-        return { file: f, id: m?.[1] ?? f, role: m?.[2] ?? "", seq: Number(m?.[3] ?? 0), at: Number(m?.[4] ?? 0), title };
-      }));
-    },
     "POST /trash/restore": async (req) => {
       const { file } = await req.json();
       const dir = join(HIST_DIR, "trash");
@@ -1332,13 +954,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       const hf = readHistFile(destHist);
       if (hf.sessionFile) { hf.sessionFile = join(PI_SESSION_DIR, `${base}__s${seq}.jsonl`); writeHist(`${id}:${role}`, seq, hf); }
       return Response.json({ ok: true, id, role, seq });
-    },
-    // 消息队列卡片：查看/上移/删除 busy 会话的 pending 插话
-    "GET /queue": (req) => {
-      const id = new URL(req.url).searchParams.get("id");
-      const role = new URL(req.url).searchParams.get("role");
-      if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
-      return Response.json(pendingQueue(`${id}:${role}`).map((x) => ({ id: x.id, text: x.text.slice(0, 120) })));
     },
     "POST /queue/move": async (req) => {
       const { id, role, msgId } = await req.json();
@@ -1503,11 +1118,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
   return Response.json(r, { status: r.ok ? 200 : 400 });
 },
 // ponytail: /ask、/yunxiao/state、/yunxiao/discard、/yunxiao/confirm、DELETE /tickets 的唯一实现见下方（此前重复键，前者被后者静默覆盖——已删）
-    "GET /apitest": () => {
-      const cfg0 = (() => { try { return JSON.parse(readFileSync(workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;
-      const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
-      return Response.json({ cfg: cfg0, credReady: ready });
-    },
 "POST /apitest": async (req) => {
       try {
         const { cfg: cfg0 } = await req.json();
@@ -1553,10 +1163,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       } catch (e: any) { steps.push({ step: "登录", ok: false, message: e.message }); }
       return Response.json({ ok: steps.every((s) => s.ok), steps });
     },
-        "GET /wecom-channels": () => {
-      try { const ws = JSON.parse(readFileSync(workspaceConfigFile(currentWorkspace), "utf8")); return Response.json({ channels: ws.wecomChannels ?? [] }); }
-      catch { return Response.json({ channels: [] }); }
-    },
     "POST /wecom-channels/save": async (req) => {
       const { channels } = await req.json();
       if (!Array.isArray(channels)) return Response.json({ error: "channels 数组必填" }, { status: 400 });
@@ -1583,7 +1189,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       });
       return Response.json({ ok: true, connected });
     },
-"GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
     "POST /projects/delete": async (req) => {
       const { name, confirm } = await req.json();
       if (!name || !confirm) return Response.json({ error: "name 与 confirm:true 必填" }, { status: 400 });
@@ -1607,11 +1212,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
         reloadSessions();
       }
       return Response.json({ ok: true, removedDir: !isPathMode });
-    },
-    "GET /yunxiao/state": () => {
-      const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
-      const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
-      return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0, src: draft ? yunxiaoDraftSrc : "" });
     },
     "POST /yunxiao/discard": () => { delete process.env.YUNXIAO_WRITE_DRAFT; emit({ type: "yunxiao-draft", pending: false }); return Response.json({ ok: true }); },
     "POST /yunxiao/confirm": async (req) => {
@@ -1650,19 +1250,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       delete s.tickets[id]; saveState(s);
       for (const [key, sess] of sessions) if (key.split(":")[0] === id) { sess.dispose(); sessions.delete(key); }
       return Response.json({ ok: true });
-    },
-    "GET /projects/scan": (req) => {
-      // ponytail: 浏览起点默认 <home>/workspace（无则 home），平台自适应（Windows 不存在该目录时回落 home）
-      const home = homedir();
-      const fallback = [join(home, "workspace"), home].find((d) => existsSync(d))!;
-      const root = pathResolve(new URL(req.url).searchParams.get("root") || fallback);
-      if (!existsSync(root)) return Response.json({ error: `目录不存在：${root}` }, { status: 400 });
-      const parent = pathResolve(root, "..");
-      let dirs: { name: string; git: boolean }[] = [];
-      try { for (const d of readdirSync(root, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith(".")) dirs.push({ name: d.name, git: existsSync(join(root, d.name, ".git")) }); } catch {}
-      // ponytail: 截断 300 条；真要浏览巨型目录再说
-      dirs.sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
-      return Response.json({ root, parent, dirs: dirs.slice(0, 300) });
     },
     "POST /projects/create": async (req) => {
       const { name, repo, path, baseBranch } = await req.json();
@@ -1730,7 +1317,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
           const decisions = keepDecisions ? (old?.decisions ?? []) : [];
           const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
-          activeSeqOf.set(key, next);
+          setActiveSeq(key, next);
           disposeSession(key);
           // ponytail: 旧行（>0 条消息）挪 archive 子目录——不在 /conversations 列出，磁盘可查；/clear --history 连决议都不带
           if (old && (old.msgs ?? []).length > 0) {
@@ -1771,7 +1358,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
           const decisions = keepDecisions ? (old?.decisions ?? []) : [];
           const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
-          activeSeqOf.set(key, next);
+          setActiveSeq(key, next);
           disposeSession(key);
           if (old && (old.msgs ?? []).length > 0) {
             try {
@@ -1827,7 +1414,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       await aborted;
       return Response.json({ ok: true, stopped: true });
     },
-    "GET /schedule": () => Response.json(loadSched()),
     "POST /schedule": async (req) => {
       const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
@@ -1856,7 +1442,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       try { return Response.json(await runTask(name)); }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
-    "GET /mcp": () => Response.json(listMcp(workspaceFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
     "POST /mcp/toggle": async (req) => {
       try {
         const { name, enabled } = await req.json();
@@ -1870,31 +1455,17 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       return connector ? Response.json(await testMcp(connector)) : Response.json({ error: `未知 MCP ${name}` }, { status: 404 });
     },
     "POST /mcp/reload": () => Response.json({ reloadedSessions: reloadSessions() }),
-    "GET /skills": () => Response.json(loadSkillsList()),
     "POST /skills/toggle": async (req) => {
       try {
         const { name, enabled } = await req.json();
-        const all = loadSkillsList().map((x: any) => x.name);
+        const all = loadSkillsList(currentWorkspace).map((x: any) => x.name);
         if (!all.includes(name)) return Response.json({ error: `未知技能 ${name}` }, { status: 404 });
-        const cur = new Set(readWorkspaceSkills().disabled);
+        const cur = new Set(readWorkspaceSkills(workspaceFile()).disabled);
         enabled ? cur.delete(name) : cur.add(name);
         writeWorkspaceSkills(workspaceFile(), [...cur]);
         const n = reloadSessions();
         return Response.json({ name, enabled, reloadedSessions: n });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
-    },
-    "GET /models": () => {
-      const store = loadStore(MODELS_FILE);
-      return Response.json(Object.entries(store).filter(([n]) => n !== "schemaVersion").map(([provider, v]: any) => ({
-        provider,
-        models: (v.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), levels: levelsFor(store, provider, m.id), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
-      })));
-    },
-    "GET /providers": () => Response.json(listProviders()),
-    // pi 默认模型真源 = ~/.pi/agent/settings.json（Hermes config.yaml model.default 同形态）
-    "GET /settings": () => {
-      const s = existsSync(join(AGENT_DIR, "settings.json")) ? JSON.parse(readFileSync(join(AGENT_DIR, "settings.json"), "utf8")) : {};
-      return Response.json({ defaultProvider: s.defaultProvider ?? "", defaultModel: s.defaultModel ?? "", defaultThinkingLevel: s.defaultThinkingLevel ?? "high" });
     },
     "POST /settings": async (req) => {
       try {
@@ -1945,7 +1516,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     "POST /providers/models": async (req) => {
       try {
         const { name } = await req.json();
-        const result = await refreshProviderModels(name);
+        const result = await refreshProviderModelsAndReload(name);
         return Response.json({ ok: true, count: result.models.length, ...result });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -1973,12 +1544,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
         const validJson = contentType.includes("json");
         return Response.json({ ok: r.ok && validJson, message: validJson ? `HTTP ${r.status} (${Date.now() - t0}ms)` : `HTTP ${r.status} 但返回 ${contentType || "非 JSON"}，请检查 baseUrl` });
       } catch (e: any) { return Response.json({ ok: false, message: e.message }); }
-    },
-"GET /memory/config": () => {
-      const p = readMemoryProject(workspaceFile());
-      const url = readMemoryGlobal(MEMORY_GLOBAL_FILE).url;
-      const mc = memCfgCurrent();
-      return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc) });
     },
 "PUT /memory/global": async (req) => {
       const { url } = await req.json();
@@ -2018,30 +1583,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       try { await memDelete(mc, id); return Response.json({ ok: true }); }
       catch (e: any) { return Response.json({ error: `删除失败：${e.message}` }, { status: 502 }); }
     },
-"GET /knowledge/index": () => {
-      const file = join(WF_ROOT, "projects", currentWorkspace, "knowledge", "_index.md");
-      if (!existsSync(file)) return Response.json({ scope: currentWorkspace, raw: "" });
-      // ponytail: 直接返回原文 + 前端按 ### / - 行渲染，不建结构化模型
-      return Response.json({ scope: currentWorkspace, raw: readFileSync(file, "utf8") });
-    },
-
-"GET /knowledge/files": (req) => {
-      const dir = new URL(req.url).searchParams.get("dir") ?? "";
-      const full = pathResolve(knowledgeRepoBase(), dir);
-      // ponytail: 路径必须落在 repo 内，防目录穿越
-      if (!full.startsWith(pathResolve(knowledgeRepoBase()))) return Response.json({ error: "路径越界" }, { status: 400 });
-      if (!existsSync(full)) return Response.json({ files: [] });
-      const files = readdirSync(full, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".md")).map((d) => d.name);
-      return Response.json({ dir, files });
-    },
-"GET /knowledge/file": (req) => {
-      const p = new URL(req.url).searchParams.get("path") ?? "";
-      const full = pathResolve(knowledgeRepoBase(), p);
-      if (!full.startsWith(pathResolve(knowledgeRepoBase())) || !full.endsWith(".md")) return Response.json({ error: "路径越界" }, { status: 400 });
-      try { return Response.json({ path: p, content: readFileSync(full, "utf8").slice(0, 50_000) }); }
-      catch { return Response.json({ error: "文件不可读" }, { status: 404 }); }
-    },
-    "GET /workspaces": () => Response.json({ current: currentWorkspace, list: listWorkspaces() }),
     "POST /workspaces/select": async (req) => {
       const { name } = await req.json();
       if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });

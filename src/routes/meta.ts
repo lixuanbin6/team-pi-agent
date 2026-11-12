@@ -1,0 +1,112 @@
+// meta.ts — P0-a 只读路由·元数据域（roles/models/providers/settings/schedule/mcp/skills/workspaces/apitest/wecom-channels/yunxiao 读/memory-config/knowledge/projects-scan）
+// 纯移动自 kernel.ts routes 表；kernel 可变状态（currentWorkspace/云效草稿来源/memCfg）经 deps 注入，不 import kernel（防环）
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { join, resolve as pathResolve } from "node:path";
+import { homedir } from "node:os";
+import { AGENT_DIR, WF_ROOT, MODELS_FILE, MEMORY_GLOBAL_FILE, workspaceConfigFile } from "../core/paths";
+import { ROLES } from "../core/workflow";
+import { loadSched } from "../core/scheduler";
+import { listProviders } from "../core/provider-store";
+import { loadSkillsList } from "../core/skills";
+import { listWorkspaces } from "../core/workspace";
+import { listMcp } from "../mcp-config";
+import { loadStore, levelsFor } from "../models";
+import { readMemoryGlobal, readMemoryProject, type MemCfg } from "../memory";
+import type { RouteTable } from "./types";
+
+export interface MetaDeps {
+  currentWorkspace: () => string;        // kernel 持有的进程级单选（P0-c 收编 core/workspace 后换真源）
+  workspaceFile: () => string;           // 当前工作区 workspace.json 路径
+  memCfgCurrent: () => MemCfg | null;    // 记忆生效配置（项目开关 × 全局 mem0 地址）
+  getYunxiaoDraftSrc: () => string;      // 云效写草稿来源会话（/ask 代签发后确认回对对话）
+}
+
+export const metaRoutes = (d: MetaDeps): RouteTable => ({
+    "GET /roles": () => Response.json(ROLES),
+    "GET /models": () => {
+      const store = loadStore(MODELS_FILE);
+      return Response.json(Object.entries(store).filter(([n]) => n !== "schemaVersion").map(([provider, v]: any) => ({
+        provider,
+        models: (v.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), levels: levelsFor(store, provider, m.id), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
+      })));
+    },
+    "GET /providers": () => Response.json(listProviders()),
+    // pi 默认模型真源 = ~/.pi/agent/settings.json（Hermes config.yaml model.default 同形态）
+    "GET /settings": () => {
+      const s = existsSync(join(AGENT_DIR, "settings.json")) ? JSON.parse(readFileSync(join(AGENT_DIR, "settings.json"), "utf8")) : {};
+      return Response.json({ defaultProvider: s.defaultProvider ?? "", defaultModel: s.defaultModel ?? "", defaultThinkingLevel: s.defaultThinkingLevel ?? "high" });
+    },
+    "GET /schedule": () => Response.json(loadSched()),
+    "GET /mcp": () => Response.json(listMcp(d.workspaceFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
+    "GET /skills": () => Response.json(loadSkillsList(d.currentWorkspace())),
+    "GET /workspaces": () => Response.json({ current: d.currentWorkspace(), list: listWorkspaces() }),
+    "GET /apitest": () => {
+      const cfg0 = (() => { try { return JSON.parse(readFileSync(d.workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;
+      const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
+      return Response.json({ cfg: cfg0, credReady: ready });
+    },
+    "GET /wecom-channels": () => {
+      try { const ws = JSON.parse(readFileSync(workspaceConfigFile(d.currentWorkspace()), "utf8")); return Response.json({ channels: ws.wecomChannels ?? [] }); }
+      catch { return Response.json({ channels: [] }); }
+    },
+    "GET /yunxiao/state": () => {
+      const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
+      const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
+      return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0, src: draft ? d.getYunxiaoDraftSrc() : "" });
+    },
+"GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
+    "GET /memory/config": () => {
+      const p = readMemoryProject(d.workspaceFile());
+      const url = readMemoryGlobal(MEMORY_GLOBAL_FILE).url;
+      const mc = d.memCfgCurrent();
+      return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc) });
+    },
+"GET /knowledge/index": () => {
+      const ws = d.currentWorkspace();
+      const file = join(WF_ROOT, "projects", ws, "knowledge", "_index.md");
+      if (!existsSync(file)) return Response.json({ scope: ws, raw: "" });
+      // ponytail: 直接返回原文 + 前端按 ### / - 行渲染，不建结构化模型
+      return Response.json({ scope: ws, raw: readFileSync(file, "utf8") });
+    },
+
+"GET /knowledge/files": (req) => {
+      const dir = new URL(req.url).searchParams.get("dir") ?? "";
+      const base = knowledgeRepoBase(d.currentWorkspace());
+      const full = pathResolve(base, dir);
+      // ponytail: 路径必须落在 repo 内，防目录穿越
+      if (!full.startsWith(pathResolve(base))) return Response.json({ error: "路径越界" }, { status: 400 });
+      if (!existsSync(full)) return Response.json({ files: [] });
+      const files = readdirSync(full, { withFileTypes: true }).filter((x) => x.isFile() && x.name.endsWith(".md")).map((x) => x.name);
+      return Response.json({ dir, files });
+    },
+"GET /knowledge/file": (req) => {
+      const p = new URL(req.url).searchParams.get("path") ?? "";
+      const base = knowledgeRepoBase(d.currentWorkspace());
+      const full = pathResolve(base, p);
+      if (!full.startsWith(pathResolve(base)) || !full.endsWith(".md")) return Response.json({ error: "路径越界" }, { status: 400 });
+      try { return Response.json({ path: p, content: readFileSync(full, "utf8").slice(0, 50_000) }); }
+      catch { return Response.json({ error: "文件不可读" }, { status: 404 }); }
+    },
+    "GET /projects/scan": (req) => {
+      // ponytail: 浏览起点默认 <home>/workspace（无则 home），平台自适应（Windows 不存在该目录时回落 home）
+      const home = homedir();
+      const fallback = [join(home, "workspace"), home].find((x) => existsSync(x))!;
+      const root = pathResolve(new URL(req.url).searchParams.get("root") || fallback);
+      if (!existsSync(root)) return Response.json({ error: `目录不存在：${root}` }, { status: 400 });
+      const parent = pathResolve(root, "..");
+      let dirs: { name: string; git: boolean }[] = [];
+      try { for (const f of readdirSync(root, { withFileTypes: true })) if (f.isDirectory() && !f.name.startsWith(".")) dirs.push({ name: f.name, git: existsSync(join(root, f.name, ".git")) }); } catch {}
+      // ponytail: 截断 300 条；真要浏览巨型目录再说
+      dirs.sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
+      return Response.json({ root, parent, dirs: dirs.slice(0, 300) });
+    },
+});
+
+// knowledgeRepoBase：项目 repo 根（配置 path 优先，回落 projects/<ws>/repo）——只被 knowledge 读路由用，随域搬来
+const knowledgeRepoBase = (ws: string): string => {
+  try {
+    const cfg = JSON.parse(readFileSync(workspaceConfigFile(ws), "utf8"));
+    if (cfg.path && existsSync(cfg.path)) return cfg.path;
+  } catch {}
+  return join(WF_ROOT, "projects", ws, "repo");
+};

@@ -1,0 +1,82 @@
+// history.ts — 瘦历史（kernel 侧 JSON；pi 原生 jsonl 由 SessionManager 管）
+// 文件结构 {title?, sessionFile?, decisions?, msgs}；旧文件是纯数组，读取时兼容
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { HIST_DIR, PI_SESSION_DIR } from "./paths";
+
+export interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
+export interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[] }
+
+export const readHistFile = (file: string): HistFile => {
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  return Array.isArray(raw) ? { msgs: raw } : raw; // 旧版纯数组 → 无 title
+};
+
+export function histFile(key: string, seq = 1) {
+  const [ticket, roleName] = key.split(":");
+  const safe = ticket.replace(/[^a-zA-Z0-9_\-\\u4e00-\\u9fa5]/g, "_");
+  // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
+  if (seq === 1) {
+    const legacy = join(HIST_DIR, `${safe}__${roleName}.json`);
+    if (existsSync(legacy)) return legacy;
+  }
+  return join(HIST_DIR, `${safe}__${roleName}__${seq}.json`);
+}
+
+const activeSeqOf = new Map<string, number>();
+export function maxSeqInDir(key: string): number {
+  if (!existsSync(HIST_DIR)) return 0;
+  const [ticket, roleName] = key.split(":");
+  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const prefix = `${safe}__${roleName}__`;
+  let max = 0;
+  for (const f of readdirSync(HIST_DIR)) {
+    if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
+    const seq = Number(f.slice(prefix.length, -5));
+    if (Number.isInteger(seq)) max = Math.max(max, seq);
+  }
+  return max;
+}
+export const curSeq = (key: string) => activeSeqOf.get(key) ?? Math.max(1, maxSeqInDir(key));
+export const setActiveSeq = (key: string, seq: number) => { activeSeqOf.set(key, seq); };
+export const deleteActiveSeq = (key: string) => { activeSeqOf.delete(key); };
+export const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {
+  try { return readHistFile(histFile(key, seq)).msgs; } catch { return []; }
+};
+export function writeHist(key: string, seq: number, hf: HistFile) {
+  mkdirSync(HIST_DIR, { recursive: true });
+  writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
+}
+export function appendHist(key: string, who: string, text: string, image?: string) {
+  if (!text.trim() && !image) return;
+  const seq = curSeq(key);
+  const file = histFile(key, seq);
+  let hf: HistFile = { msgs: [] };
+  try { hf = readHistFile(file); } catch {}
+  // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
+  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
+  // ponytail: 纠偏即记录——user 纠偏消息时在瘦 JSON 头部累积「口径决议」，超长会话 /clear 后新会话首条 system 注入，防口径遗忘
+  if (who === "user" && /(口径|不对|应该是|改成|保持一致|你对比的|其实|别用|换.*分支)/.test(text) && !text.startsWith("/")) {
+    hf.decisions ??= [];
+    const line = `${new Date().toISOString().slice(5, 16)} ${text.slice(0, 200)}`;
+    if (!hf.decisions.includes(line)) hf.decisions.push(line);
+    if (hf.decisions.length > 20) hf.decisions.splice(0, hf.decisions.length - 20);
+  }
+  writeHist(key, seq, hf);
+}
+
+// 旧瘦历史一次性迁入 pi SessionManager：丢掉无 user 对应的启动回复，合并同角色连续消息
+export function normalizeHistory(msgs: HistMsg[]): HistMsg[] {
+  const out: HistMsg[] = [];
+  for (const m of msgs.filter((x) => x.text.trim())) {
+    const who = m.who === "user" || m.who === "你" ? "user" : "assistant";
+    if (who === "assistant" && !out.length) continue;
+    const last = out[out.length - 1];
+    if (last?.who === who) last.text += `\n\n${m.text}`;
+    else out.push({ ...m, who });
+  }
+  if (out.at(-1)?.who === "user") out.pop(); // 只迁完整轮次，避免恢复后连续两个 user
+  return out;
+}
+
+export { HIST_DIR, PI_SESSION_DIR };

@@ -1,0 +1,54 @@
+// tickets.ts — 工单状态存储（state.json 原子读写 + upsert/pin/meta）
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { join, resolve as pathResolve } from "node:path";
+import { WF_ROOT, STATE_FILE } from "./paths";
+
+interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string }
+export interface Ticket {
+  id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
+  alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
+  yxStatus?: string; yxAssignee?: string; related?: string[];
+  artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
+}
+export type { Artifact };
+interface State { tickets: Record<string, Ticket> }
+
+export const loadState = (): State => {
+  if (!existsSync(STATE_FILE)) return { tickets: {} };
+  const s = JSON.parse(readFileSync(STATE_FILE, "utf8"));
+  // 自愈：键为 "undefined"/无 id 字段的脏工单（来源=入口传 undefined id，如 setTicketMeta("")）——留着会让 /conversations 遍历 500
+  const bad = Object.entries(s.tickets ?? {}).filter(([k, v]: [string, any]) => k === "undefined" || !v?.id);
+  if (bad.length) { for (const [k] of bad) delete s.tickets[k]; saveState(s); }
+  return s;
+};
+// ponytail: 临时文件+rename 原子替换——loadState/saveState 并发撞半截写入 JSON.parse 会炸（丢全部工单）
+export const saveState = (s: State) => { const tmp = STATE_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(s, null, 2)); renameSync(tmp, STATE_FILE); };
+export const upsert = (id: string): Ticket => {
+  if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`); // 根治：别让 undefined id 再落盘
+  const s = loadState();
+  if (!s.tickets[id]) {
+    // ponytail: __global__ 是对话容器不是工单——不进看板（picked 语义仅内部占位）
+    s.tickets[id] = { id, stage: "picked", updatedAt: new Date().toISOString(), ...(id === "__global__" ? { alias: "全局对话" } : {}) };
+    saveState(s);
+  }
+  return s.tickets[id];
+};
+export const isGlobalTicket = (id: string): boolean => id === "__global__" || id.startsWith("wecom:");
+
+export function pinWorktree(id: string, worktree: string, project?: string): Ticket {
+  if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
+  const s = loadState();
+  const t = s.tickets[id] ?? { id, stage: "picked" as import("./workflow").Stage, updatedAt: "" };
+  t.worktree = pathResolve(worktree); if (project) t.project = project;
+  t.updatedAt = new Date().toISOString();
+  s.tickets[id] = t; saveState(s);
+  return t;
+}
+
+export function setTicketArtifact(id: string, stage: string, artifact: Artifact) {
+  const s = loadState();
+  s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
+  saveState(s);
+}
+
+export { join };

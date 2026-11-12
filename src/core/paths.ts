@@ -1,0 +1,44 @@
+// paths.ts — 路径与启动环境（唯一真相源；kernel 与各域模块统一从这里拿）
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+
+export const WF_ROOT = process.env.PI_WORKFLOWS_ROOT ?? join(homedir(), ".pi/workspaces/pi-workflows");
+export const STATE_FILE = join(WF_ROOT, "state.json");
+export const ARTIFACT_DIR = join(WF_ROOT, "artifacts");
+export const PORT = Number(process.env.TEAM_PI_PORT ?? 9800);
+// ponytail: 桌面版由 main.cjs 注入 TEAM_PI_UI_ROOT（resources/ui）；源码跑时回落仓库 dist/ui
+export const UI_ROOT = process.env.TEAM_PI_UI_ROOT ?? join(import.meta.dir, "../dist/ui");
+export const AGENT_DIR = join(homedir(), ".pi/agent");
+
+// .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
+// 凭据放仓库外一层（~/.pi/workspaces/.env）；仓库根旧位置仍读，兼容已部署机器
+const envFile = [join(WF_ROOT, ".env"), join(WF_ROOT, "..", ".env")].find((x) => existsSync(x)) ?? join(WF_ROOT, "..", ".env");
+if (existsSync(envFile)) for (const line of readFileSync(envFile, "utf8").split(/\r?\n/)) {
+  const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line);
+  if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+}
+
+export const projectConfigFile = (project: string) => join(WF_ROOT, "projects", project, "workspace.json");
+export const workspaceConfigFile = (name: string) => {
+  const project = join(WF_ROOT, "projects", name, "workspace.json");
+  return existsSync(project) ? project : join(WF_ROOT, "agents", name, "workspace.json");
+};
+
+// ---------- 会话历史（落盘，kernel 重启不丢）----------
+export const HIST_DIR = join(WF_ROOT, "history");
+export const PI_SESSION_DIR = join(HIST_DIR, "sessions");
+
+// ---------- scheduler ----------
+export const SCHED_FILE = join(WF_ROOT, "schedule.json");
+
+// ---------- 工作区持久化 ----------
+export const WS_CURRENT_FILE = join(WF_ROOT, "current-workspace");
+
+// ---------- 项目记忆（mem0）----------
+export const MEMORY_GLOBAL_FILE = join(WF_ROOT, "memory.json");
+
+// ---------- 供应商（读 pi auth.json + models-store.json；写回 auth.json）----------
+export const AUTH_FILE = join(AGENT_DIR, "auth.json");
+export const MODELS_FILE = join(AGENT_DIR, "models-store.json");
+export const MODELS_CONFIG_FILE = join(AGENT_DIR, "models.json");
