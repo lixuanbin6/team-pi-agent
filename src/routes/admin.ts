@@ -9,6 +9,7 @@ import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProv
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
+import type { ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
 import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, type MemCfg } from "../memory";
@@ -217,23 +218,39 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
     },
     "POST /providers": async (req) => {
       try {
-        const { name, apiKey, baseUrl, api = "openai-completions", models = [] } = await req.json();
+        const { name, apiKey, baseUrl, api, models = [] } = await req.json();
         if (!name) return Response.json({ error: "供应商名称必填" }, { status: 400 });
+        const store = loadStore(MODELS_FILE);
         const existing = listProviders().find((x) => x.name === name);
-        if (!existing && !apiKey) return Response.json({ error: "新供应商 API Key 必填" }, { status: 400 });
-        if (!existing && (!baseUrl || !models.length)) return Response.json({ error: "添加供应商前，请至少添加一个模型" }, { status: 400 });
+        const effApi = (api ?? existing?.api ?? "openai-completions") as ProviderApi;
+        if (!existing) {
+          // 新增：key/baseUrl/模型必填
+          if (!apiKey) return Response.json({ error: "新供应商 API Key 必填" }, { status: 400 });
+          if (!baseUrl || !models.length) return Response.json({ error: "添加供应商前，请至少添加一个模型" }, { status: 400 });
+        } else if (!apiKey && !baseUrl && !models.length) {
+          return Response.json({ error: "没有需要修改的字段（填 API Key 或 Base URL）" }, { status: 400 });
+        }
         if (apiKey) saveProviderKey(name, apiKey);
-        if (baseUrl && models.length) {
-          const ids = models.map((m: any) => typeof m === "string" ? m : m.id).filter(Boolean);
-          // contextWindow/maxTokens 按模型携带（{id, contextWindow, maxTokens} 或旧式纯 id）
-          const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
-          for (const m of models) if (typeof m === "object" && m.id) overrides[m.id] = { contextWindow: m.contextWindow, maxTokens: m.maxTokens };
-          const stored = toStoredModels(name, baseUrl, ids, api, overrides).map((m) => ({ ...m, ...normalizeContext(m) }));
-          if (!stored.length) return Response.json({ error: "没有可用的文本对话模型" }, { status: 400 });
-          const store = loadStore(MODELS_FILE);
-          store[name] = { ...(store[name] ?? {}), models: stored, checkedAt: Date.now() };
+        // 配置变更：新增必有；编辑时任一给了就按「新 baseUrl + 现存模型目录」重写（上下文/输出设置保留）
+        const wantConfig = !existing || Boolean(baseUrl || models.length || (api && api !== existing.api));
+        if (wantConfig) {
+          const effBase = baseUrl ?? existing?.baseUrl ?? "";
+          if (!effBase) return Response.json({ error: "baseUrl 必填" }, { status: 400 });
+          let effModels = store[name]?.models ?? [];
+          if (models.length) {
+            const ids = models.map((m: any) => typeof m === "string" ? m : m.id).filter(Boolean);
+            const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
+            for (const m of models) if (typeof m === "object" && m.id) overrides[m.id] = { contextWindow: m.contextWindow, maxTokens: m.maxTokens };
+            effModels = toStoredModels(name, effBase, ids, effApi, overrides).map((m) => ({ ...m, ...normalizeContext(m) }));
+          } else if (!effModels.length && existing?.models?.length) {
+            const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
+            for (const m of existing.models) { const x = m as any; overrides[m.id] = { contextWindow: x.contextWindow, maxTokens: x.maxTokens }; }
+            effModels = toStoredModels(name, effBase, existing.models.map((m) => m.id), effApi, overrides);
+          }
+          if (!effModels.length) return Response.json({ error: "没有可用的文本对话模型" }, { status: 400 });
+          store[name] = { ...(store[name] ?? {}), models: effModels, checkedAt: Date.now() };
           writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2));
-          writeCustomProviderConfig(name, baseUrl, stored, api);
+          writeCustomProviderConfig(name, effBase, effModels, effApi);
         }
         d.reloadSessions();
         return Response.json({ ok: true });

@@ -9,7 +9,7 @@ export const ARTIFACT_DIR = join(WF_ROOT, "artifacts");
 export const PORT = Number(process.env.TEAM_PI_PORT ?? 9800);
 // ponytail: 桌面版由 main.cjs 注入 TEAM_PI_UI_ROOT（resources/ui）；源码跑时回落仓库 dist/ui
 export const UI_ROOT = process.env.TEAM_PI_UI_ROOT ?? join(import.meta.dir, "../../dist/ui") // ponytail: paths 迁入 core/ 后基准是 src/core——dist 在仓库根两层上;
-export const AGENT_DIR = join(homedir(), ".pi/agent");
+export const AGENT_DIR = process.env.TEAM_PI_AGENT_DIR ?? join(homedir(), ".pi/agent"); // ponytail: 隔离实例可指向副本，供应商配置编辑不写穿生产
 
 // .env 仅支持 KEY=VALUE（当前团队模板正是此格式）；需要引号/展开时再换 dotenv
 // 凭据放仓库外一层（~/.pi/workspaces/.env）；仓库根旧位置仍读，兼容已部署机器

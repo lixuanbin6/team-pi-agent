@@ -289,13 +289,18 @@ export function McpPanel({ onError }: { onError: (e: string) => void }) {
 
 export function Providers({ onError }: { onError: (e: string) => void }) {
   const [items, setItems] = useState<Provider[]>([]); const [editing, setEditing] = useState<string>(""); const [key, setKey] = useState("");
+  const [editUrl, setEditUrl] = useState(""); const [editApi, setEditApi] = useState<Provider["api"]>("openai-completions");
   const [def, setDef] = useState<{ defaultProvider: string; defaultModel: string }>({ defaultProvider: "", defaultModel: "" });
   const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((s) => setDef({ defaultProvider: s.defaultProvider, defaultModel: s.defaultModel })).catch(() => {});
   const [status, setStatus] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false); const [nName, setNName] = useState(""); const [nKey, setNKey] = useState(""); const [nUrl, setNUrl] = useState("");
   const [nApi, setNApi] = useState<Provider["api"]>("openai-completions"); const [nModels, setNModels] = useState<{ id: string; contextWindow?: number; maxTokens?: number }[]>([]); const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
   const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
-  const save = async (name: string) => { try { await api("/providers", { name, apiKey: key }); setEditing(""); setKey(""); window.dispatchEvent(new Event("pi:refresh")); await refresh(); } catch (e: any) { onError(e.message); } };
+  // P2.1 编辑供应商：key 留空=不变；baseUrl/api 预填当前值可改
+  const save = async (name: string) => {
+    try { await api("/providers", { name, ...(key ? { apiKey: key } : {}), baseUrl: editUrl, api: editApi }); setEditing(""); setKey(""); window.dispatchEvent(new Event("pi:refresh")); await refresh(); }
+    catch (e: any) { onError(e.message); }
+  };
   const test = async (name: string) => { setStatus((s) => ({ ...s, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((s) => ({ ...s, [name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
   const fetchModels = async (name: string) => { setStatus((s) => ({ ...s, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((s) => ({ ...s, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { setStatus((s) => ({ ...s, [name]: `! ${e.message}` })); } };
   const addManualModel = () => { const id = modelDraft.trim(); if (id && !nModels.some((m) => m.id === id)) setNModels((m) => [...m, { id }]); setModelDraft(""); };
@@ -341,8 +346,18 @@ export function Providers({ onError }: { onError: (e: string) => void }) {
           : <button className="plink" onClick={() => setDefaultProvider(p.name)}>设为默认 Provider</button>}
         <button className="plink" onClick={() => test(p.name)}>连接测试</button>
         <button className="plink" onClick={() => fetchModels(p.name)}>获取模型</button>
-        {editing === p.name ? <div className="key-edit"><input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="API Key"/><button className="primary" onClick={() => save(p.name)}>保存</button><button onClick={() => { setEditing(""); setKey(""); }}>取消</button></div>
-          : <button className="plink" onClick={() => { setEditing(p.name); setKey(""); }}>{p.hasKey ? "更换密钥" : "配置密钥"}</button>}
+        {editing === p.name ? <div className="key-edit provider-edit">
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={p.hasKey ? "API Key（不填=保持不变）" : "API Key（必填）"}/>
+          <input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="Base URL" title="接口地址，改后模型目录保留"/>
+          <select value={editApi} onChange={(e) => setEditApi(e.target.value as Provider["api"])}>
+            <option value="anthropic-messages">Anthropic Messages</option>
+            <option value="openai-completions">Chat Completions</option>
+            <option value="openai-responses">Responses</option>
+          </select>
+          <button className="primary" onClick={() => save(p.name)}>保存</button>
+          <button onClick={() => { setEditing(""); setKey(""); }}>取消</button>
+        </div>
+          : <button className="plink" onClick={() => { setEditing(p.name); setKey(""); setEditUrl(p.baseUrl ?? ""); setEditApi(p.api); }}>编辑</button>}
       </div>
     </article>)}</div>
   </section>;
