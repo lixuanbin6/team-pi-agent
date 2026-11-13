@@ -242,7 +242,11 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
             const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
             for (const m of models) if (typeof m === "object" && m.id) overrides[m.id] = { contextWindow: m.contextWindow, maxTokens: m.maxTokens };
             effModels = toStoredModels(name, effBase, ids, effApi, overrides).map((m) => ({ ...m, ...normalizeContext(m) }));
-          } else if (!effModels.length && existing?.models?.length) {
+          } else {
+            // 只改地址/格式：保留现存模型目录，但刷平每条内嵌的 baseUrl/api（listProviders 回退读取用）
+            effModels = effModels.map((m: any) => ({ ...m, baseUrl: effBase.replace(/\/+$/, ""), api: effApi }));
+          }
+          if (!effModels.length && existing?.models?.length) {
             const overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {};
             for (const m of existing.models) { const x = m as any; overrides[m.id] = { contextWindow: x.contextWindow, maxTokens: x.maxTokens }; }
             effModels = toStoredModels(name, effBase, existing.models.map((m) => m.id), effApi, overrides);

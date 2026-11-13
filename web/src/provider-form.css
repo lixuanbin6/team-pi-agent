@@ -30,3 +30,6 @@
 .plink.disabled { cursor: default; color: var(--faint, #777); }
 .chips code.is-default { border-color: rgba(232,167,53,.5); color: #e8a735; }
 .chips code .default-tag { font-style: normal; font-size: 9px; color: #e8a735; margin-left: 3px; }
+
+/* P2.2 统一表单：编辑模式名称锁定 */
+.provider-form-body input:disabled,.provider-form-body select:disabled{opacity:.55;cursor:not-allowed}
