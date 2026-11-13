@@ -13,6 +13,7 @@ import { ProjectModal } from "./components/ProjectModal";
 import { AppContext, type AppCtx } from "./state/AppContext";
 import { Chat } from "./components/Chat";
 import { useToasts, Toasts } from "./components/Toasts";
+import { Ico } from "./components/icons";
 
 type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills";
 
@@ -136,7 +137,7 @@ export default function App() {
   <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span>{n.icon}</span>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
+      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><Ico name={n.id}/>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code></div>
     </aside>
     <main>
@@ -144,7 +145,7 @@ export default function App() {
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
           <label className="ws-picker">
-            <span className="ws-icon">⌗</span>
+            <span className="ws-icon"><Ico name="wt" size={14}/></span>
             <select aria-label="工作区" value={ws.current} onChange={(e) => selectWs(e.target.value)}>
               {ws.list.map((w) => <option key={w.name} value={w.name}>{w.kind === "project" ? "项目" : "智能体"} · {w.name}</option>)}
             </select>
@@ -153,13 +154,17 @@ export default function App() {
           </label>
         </div>
       </header>
-      {gate.pending && <div className="gate-float">
-        <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>云效写入待确认<button className="toast-x" aria-label="关闭" onClick={() => gateDecide(false)}>×</button></div>
-        <div className="gate-float-body">{gate.tool === "create_work_item" ? "创建工单" : gate.tool === "update_work_item" ? "更新工单" : "工单评论"}{gate.subject && <>「{gate.subject}」</>}</div>
-        <div className="gate-float-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></div>
+      {/* P0：闸门条从右下浮层改为 main 顶部常驻（琥珀左线 + 单号 + 倒计时 + 去处理），ask 卡仍用 gate-float */}
+      {(gate.pending || gate.until > Date.now()) && <div className={`gate-bar${gate.pending ? "" : " open"}`} role="status">
+        <span className={`gate-dot${gate.pending ? "" : " ok"}`} aria-hidden="true"/>
+        <strong>{gate.pending ? "云效写入待确认" : "云效写窗口开放中"}</strong>
+        <span className="gate-bar-tool">{gate.tool === "create_work_item" ? "创建工单" : gate.tool === "update_work_item" ? "更新工单" : gate.tool ? "工单评论" : ""}{gate.subject ? ` · ${gate.subject}` : ""}</span>
+        {gate.pending
+          ? <span className="gate-bar-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></span>
+          : <span className="gate-bar-count">剩 {Math.max(1, Math.ceil((gate.until - Date.now()) / 60000))} 分钟</span>}
+        {gate.src && <button className="ws-add gate-go" title="跳到来源对话" onClick={() => { const id = gate.src!.split(":")[0]; if (id && state.tickets[id]) setSelected(id); setTab("chat"); }}>去处理</button>}
       </div>}
-      {gate.until > Date.now() && !gate.pending && <div className="gate-float live"><div className="gate-float-head"><span className="gate-dot ok" aria-hidden="true"/>云效写窗口开放中（{Math.ceil((gate.until - Date.now()) / 60000)} 分钟）</div></div>}
-      {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTab("providers")}>⚠️ 首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
+      {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTab("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
       {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
         const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }}/>}
       {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
