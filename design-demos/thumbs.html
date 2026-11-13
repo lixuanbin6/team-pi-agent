@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>huashu-design · team-pi-agent 六格缩略图</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#111;color:#e0e0e0;font-family:-apple-system,'PingFang SC',system-ui,sans-serif;padding:32px}
+  h1{font-size:20px;font-weight:600;margin-bottom:4px}
+  .sub{font-size:13px;color:#999;margin-bottom:24px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(480px,1fr));gap:20px}
+  .cell{border:1px solid #333;border-radius:8px;overflow:hidden;background:#000}
+  .cell h2{font-size:13px;font-weight:600;padding:8px 12px;background:#1a1a1a;border-bottom:1px solid #333}
+  .cell h2 small{font-weight:400;color:#888;margin-left:8px}
+  .thumb{width:100%;aspect-ratio:16/10;position:relative;overflow:hidden}
+  .pick{outline:2px solid #ffb74d;outline-offset:-2px}
+  .tag-pick{position:absolute;top:8px;right:8px;background:#ffb74d;color:#1a1a1a;font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;z-index:5}
+  .tag-alt{position:absolute;top:8px;right:8px;background:#444;color:#ccc;font-size:11px;padding:2px 8px;border-radius:4px;z-index:5}
+
+  /* ── 1 Tufte 数据墨水 ── */
+  [data-thumb="1"]{background:#fbfbf8;color:#111;font-family:'IBM Plex Sans',-apple-system,sans-serif}
+  [data-thumb="1"] .tufte-head{padding:14px 16px 8px;border-bottom:1px solid #ddd}
+  [data-thumb="1"] .tufte-head b{font-size:16px;font-weight:600}
+  [data-thumb="1"] .tufte-head span{font-size:11px;color:#666;margin-left:8px}
+  [data-thumb="1"] .spark{display:flex;gap:3px;align-items:center;height:18px;margin-top:8px}
+  [data-thumb="1"] .spark i{width:22px;height:6px;border-radius:1px;background:#ddd}
+  [data-thumb="1"] .spark i.on{background:#b3541e}
+  [data-thumb="1"] .spark i.gate{background:#b3541e;opacity:.4}
+  [data-thumb="1"] table{width:100%;border-collapse:collapse;font-size:12px}
+  [data-thumb="1"] td{padding:7px 8px;border-bottom:1px solid #e8e8e4}
+  [data-thumb="1"] td.id{font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:#111}
+  [data-thumb="1"] td.st{color:#666}
+  [data-thumb="1"] .mini{display:inline-flex;gap:2px;vertical-align:middle}
+  [data-thumb="1"] .mini i{width:9px;height:5px;background:#e5e5e0}
+  [data-thumb="1"] .mini i.f{background:#b3541e}
+  [data-thumb="1"] .mini i.g{background:#b3541e;box-shadow:0 0 0 1px #b3541e}
+  [data-thumb="1"] .drawer{position:absolute;right:0;top:0;bottom:0;width:38%;background:#fff;border-left:1px solid #ddd;padding:12px;box-shadow:-8px 0 20px rgba(0,0,0,.06)}
+  [data-thumb="1"] .drawer b{font-size:12px}
+  [data-thumb="1"] .drawer .gate-n{font-size:22px;font-weight:600;color:#b3541e;font-variant-numeric:tabular-nums}
+  [data-thumb="1"] .drawer small{display:block;font-size:10.5px;color:#777;margin:4px 0 8px}
+
+  /* ── 2 Aicher 轨道 ── */
+  [data-thumb="2"]{background:#e8e6e1;color:#1a1a1a;font-family:'IBM Plex Sans',sans-serif}
+  [data-thumb="2"] .rail{position:relative;height:64px;margin:18px 16px 8px}
+  [data-thumb="2"] .rail .line{position:absolute;left:0;right:0;top:28px;height:2px;background:#1a1a1a}
+  [data-thumb="2"] .node{position:absolute;top:12px;width:32px;height:32px;display:grid;place-items:center}
+  [data-thumb="2"] .node i{width:14px;height:14px;display:block}
+  [data-thumb="2"] .node span{position:absolute;top:34px;font-size:9px;letter-spacing:.05em;white-space:nowrap;color:#333}
+  [data-thumb="2"] .n1{left:2%}.n2{left:18%}.n3{left:34%}.n4{left:50%}.n5{left:66%}.n6{left:82%}.n7{left:94%;transform:translateX(-100%)}
+  [data-thumb="2"] .sq{background:#8a8a8a}
+  [data-thumb="2"] .tri{width:0!important;height:0!important;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:14px solid #d97b00}
+  [data-thumb="2"] .cir{background:#c47b17;border-radius:50%}
+  [data-thumb="2"] .dia{background:#2e6e4e;transform:rotate(45deg)}
+  [data-thumb="2"] .hex{background:#2e5a8a;border-radius:3px;transform:rotate(45deg) scale(.9)}
+  [data-thumb="2"] .gate-node{width:40px!important;height:40px!important;top:8px;border:2px solid #d97b00;border-radius:50%;background:#e8e6e1;animation:none}
+  [data-thumb="2"] .cards{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:20px 16px 12px}
+  [data-thumb="2"] .acard{background:#f4f2ee;border:1px solid #c8c5be;padding:8px;font-size:10.5px}
+  [data-thumb="2"] .acard b{font-family:'IBM Plex Mono',monospace;font-size:10px;display:block}
+  [data-thumb="2"] .acard em{font-style:normal;font-size:9px;color:#666}
+  [data-thumb="2"] .acard.hot{border-color:#d97b00;border-width:2px}
+
+  /* ── 3 Linear ── */
+  [data-thumb="3"]{background:#08090a;color:#e6e6e6;font-family:Inter,-apple-system,sans-serif}
+  [data-thumb="3"] .ln-top{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #1f1f1f;font-size:11px;color:#888}
+  [data-thumb="3"] .ln-top .cmd{margin-left:auto;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;padding:2px 8px;font-size:10px;color:#aaa}
+  [data-thumb="3"] .ln-body{display:grid;grid-template-columns:1.4fr 1fr;height:calc(100% - 33px)}
+  [data-thumb="3"] .ln-list{border-right:1px solid #1f1f1f}
+  [data-thumb="3"] .ln-row{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:11.5px;border-bottom:1px solid #141414}
+  [data-thumb="3"] .ln-row.sel{background:#141419}
+  [data-thumb="3"] .dotst{width:10px;height:10px;border-radius:3px;flex:none}
+  [data-thumb="3"] .d-dev{background:#f2994a}
+  [data-thumb="3"] .d-rev{background:#4a9ff2}
+  [data-thumb="3"] .d-con{background:#f2c94a}
+  [data-thumb="3"] .ln-row code{font-family:'JetBrains Mono',monospace;font-size:10px;color:#888}
+  [data-thumb="3"] .ln-det{padding:10px 12px;font-size:11px}
+  [data-thumb="3"] .ln-det b{font-size:12px;font-weight:500}
+  [data-thumb="3"] .ln-det .btn{display:inline-block;margin-top:8px;background:#5e6ad2;color:#fff;font-size:10.5px;padding:5px 10px;border-radius:6px}
+  [data-thumb="3"] .ln-det .art{margin-top:10px;font-size:10px;color:#888}
+  [data-thumb="3"] .ln-det .art code{color:#4a9ff2}
+
+  /* ── 4 Editorial Brutalism ── */
+  [data-thumb="4"]{background:#000;color:#fff;font-family:Helvetica,Arial,sans-serif}
+  [data-thumb="4"] .br-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;border-right:1px solid #fff;border-bottom:1px solid #fff;height:100%}
+  [data-thumb="4"] .br-c{border-right:1px solid #fff;padding:10px;overflow:hidden}
+  [data-thumb="4"] .br-c h3{font-size:28px;font-weight:800;letter-spacing:-.03em;line-height:1;font-family:'IBM Plex Mono',monospace}
+  [data-thumb="4"] .br-c p{font-size:10px;line-height:1.4;color:#ccc;margin-top:6px}
+  [data-thumb="4"] .rule{border-top:1px solid #fff;margin:6px 0}
+  [data-thumb="4"] .blue{color:#0000ee;text-decoration:underline;font-family:'IBM Plex Mono',monospace;font-size:10px}
+  [data-thumb="4"] .orange{color:#ff433d}
+
+  /* ── 5 Hardware Panel ── */
+  [data-thumb="5"]{background:#0b0b0b;color:#e9e9e4;font-family:'Space Mono','IBM Plex Mono',monospace}
+  [data-thumb="5"] .panel{padding:12px}
+  [data-thumb="5"] .lcd{background:#1a1208;border:1px solid #333;border-radius:4px;padding:8px 10px;font-size:11px;color:#ff5a1f;letter-spacing:.05em}
+  [data-thumb="5"] .keys{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:10px}
+  [data-thumb="5"] .key{aspect-ratio:1;background:#e9e9e4;border-radius:3px;box-shadow:inset 0 -4px 0 #c8c8c2;display:grid;place-items:center;font-size:8px;color:#0b0b0b}
+  [data-thumb="5"] .key.on{background:#ff5a1f;box-shadow:inset 0 -4px 0 #c2410c}
+  [data-thumb="5"] .key.gate{background:#ff5a1f;color:#0b0b0b;font-weight:700}
+  [data-thumb="5"] .silk{font-size:8px;letter-spacing:.15em;color:#888;margin-top:10px;text-transform:uppercase}
+
+  /* ── 6 吕敬人 ── */
+  [data-thumb="6"]{background:#f4efe4;color:#1a1a1a;font-family:'Noto Serif SC',serif}
+  [data-thumb="6"] .ban{display:flex;height:100%}
+  [data-thumb="6"] .margin-col{width:72px;border-right:1px solid #d4cbb8;padding:12px 8px;font-size:9px;color:#8a7a5c;writing-mode:vertical-rl}
+  [data-thumb="6"] .main{flex:1;padding:18px 20px}
+  [data-thumb="6"] .main h3{font-size:20px;font-weight:600;letter-spacing:.02em}
+  [data-thumb="6"] .main .zhu{display:inline-block;margin-top:8px;background:#a03a2a;color:#f4efe4;font-size:11px;padding:3px 10px}
+  [data-thumb="6"] .main p{font-size:11px;line-height:2;margin-top:10px;color:#3a3020}
+  [data-thumb="6"] .seal{position:absolute;right:14px;bottom:12px;width:36px;height:36px;background:#a03a2a;color:#f4efe4;display:grid;place-items:center;font-size:12px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>team-pi-agent WebUI · 六格缩略图</h1>
+<p class="sub">huashu-design 3.3.0 三方向门 · 1440×900 等比 16:10 · 金框 = 入选三版 · 灰标 = 备选</p>
+<div class="grid">
+
+  <div class="cell pick">
+    <h2>1 · Tufte 数据墨水 <small>最佳设计师 · 列表优先</small></h2>
+    <div class="thumb" data-thumb="1">
+      <div class="tufte-head">
+        <b>工作流</b><span>4 张进行中 · 2 道人工闸门</span>
+        <div class="spark">
+          <i class="on"></i><i></i><i class="on"></i><i></i><i class="gate"></i><i></i><i></i>
+          <span style="font-size:10px;color:#888;margin-left:8px">全项目阶段分布 · 琥珀 = 闸门</span>
+        </div>
+      </div>
+      <table>
+        <tr><td class="id">HLKCRM-4411</td><td>顾客档案AI 分析</td><td class="st">开发中 v41</td><td><span class="mini"><i class="f"></i><i></i><i class="f"></i><i></i><i class="g"></i><i></i><i></i></span></td></tr>
+        <tr><td class="id">HLKCRM-4645</td><td>稳定性紧急风险项</td><td class="st">开发中 v41</td><td><span class="mini"><i class="f"></i><i></i><i class="f"></i><i></i><i></i><i></i><i></i></span></td></tr>
+        <tr><td class="id">HLKCRM-4381</td><td>慧来客mcp</td><td class="st">需求分析</td><td><span class="mini"><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i></span></td></tr>
+        <tr><td class="id">HLKCRM-4100</td><td>门店会员跨店消费归属</td><td class="st">开发中 v40</td><td><span class="mini"><i class="f"></i><i></i><i class="f"></i><i></i><i></i><i></i><i></i></span></td></tr>
+      </table>
+      <div class="drawer">
+        <b>HLKCRM-4645</b>
+        <small>稳定性紧急风险项 · 开发者 · worktree /hlk-be-parent</small>
+        <div class="gate-n">04:12</div>
+        <small>距写闸门窗口关闭</small>
+        <div style="font-size:11px;margin-top:8px">产物 <u>report.md</u> · 审查 <b style="color:#2e6e4e">PASS</b></div>
+        <div style="margin-top:10px;font-size:11px;border:1px solid #b3541e;color:#b3541e;display:inline-block;padding:4px 10px">确认进入审查 →</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell pick">
+    <h2>2 · Aicher 七段轨道 <small>最佳设计师 · 轨道优先</small></h2>
+    <div class="thumb" data-thumb="2">
+      <div class="rail">
+        <div class="line"></div>
+        <div class="node n1"><i class="sq"></i><span>需求</span></div>
+        <div class="node n2"><i class="tri"></i><span>确认</span></div>
+        <div class="node n3 gate-node"><i class="cir"></i><span style="top:44px;color:#d97b00;font-weight:700">闸门</span></div>
+        <div class="node n4"><i class="dia"></i><span>审查</span></div>
+        <div class="node n5"><i class="hex"></i><span>Case</span></div>
+        <div class="node n6"><i class="sq" style="background:#2e8a8a"></i><span>测试</span></div>
+        <div class="node n7"><i class="sq" style="background:#1a1a1a"></i><span>部署</span></div>
+      </div>
+      <div class="cards">
+        <div class="acard hot"><b>HLKCRM-4645</b>稳定性紧急风险项<br><em>开发中 v41 · 挂在闸门节点</em></div>
+        <div class="acard"><b>HLKCRM-4411</b>顾客档案AI 分析<br><em>开发中 v41</em></div>
+        <div class="acard"><b>HLKCRM-4381</b>慧来客mcp<br><em>需求分析</em></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell pick">
+    <h2>3 · Linear 暗色进化 <small>现实参照 · master-detail</small></h2>
+    <div class="thumb" data-thumb="3">
+      <div class="ln-top">
+        <span>Team Pi</span><span>/</span><span>hlk-be-parent</span><span style="color:#5e6ad2">工作流</span>
+        <span class="cmd">⌘K 命令</span>
+      </div>
+      <div class="ln-body">
+        <div class="ln-list">
+          <div class="ln-row sel"><span class="dotst d-dev"></span>HLKCRM-4645 <code>v41</code><span style="margin-left:auto;color:#666">稳定性紧急风险项</span></div>
+          <div class="ln-row"><span class="dotst d-dev"></span>HLKCRM-4411 <code>v41</code><span style="margin-left:auto;color:#666">顾客档案AI</span></div>
+          <div class="ln-row"><span class="dotst d-con"></span>HLKCRM-4381 <code>v41</code><span style="margin-left:auto;color:#666">慧来客mcp</span></div>
+          <div class="ln-row"><span class="dotst d-rev"></span>HLKCRM-4100 <code>v40</code><span style="margin-left:auto;color:#666">门店会员归属</span></div>
+        </div>
+        <div class="ln-det">
+          <b>HLKCRM-4645 稳定性紧急风险项</b>
+          <div style="color:#888;margin-top:4px">开发者 · developing · worktree /hlk-be-p…</div>
+          <div class="art">产物 report.md · 复测基线 200 · verdict <b style="color:#59d499">PASS</b></div>
+          <div style="color:#f2994a;margin-top:8px;font-size:10.5px">● 写闸门等待确认 · 窗口 04:12</div>
+          <span class="btn">确认放行 → 审查</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell">
+    <h2>4 · Editorial Brutalism <small>秒数轮盘 · 备选</small></h2>
+    <div class="thumb" data-thumb="4">
+      <div class="br-grid">
+        <div class="br-c">
+          <h3>HLKCRM-<br>4645</h3>
+          <div class="rule"></div>
+          <p>稳定性紧急风险项。写闸门 04:12 后关闭。审查 PASS。</p>
+          <span class="blue">进入对话</span>
+        </div>
+        <div class="br-c">
+          <p style="font-size:9px;letter-spacing:.1em">进行中 4</p>
+          <h3 style="font-size:18px">4 <span style="font-size:10px">单</span></h3>
+          <div class="rule"></div>
+          <p>4411 顾客档案AI<br>4381 慧来客mcp<br>4100 门店会员</p>
+        </div>
+        <div class="br-c">
+          <p style="font-size:9px;letter-spacing:.1em">闸门</p>
+          <h3 class="orange" style="font-size:18px">2</h3>
+          <div class="rule"></div>
+          <p>confirmed 待点头<br>deployed 未开窗</p>
+          <span class="blue">去处理</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell">
+    <h2>5 · Hardware Panel <small>秒数轮盘 App · 备选</small></h2>
+    <div class="thumb" data-thumb="5">
+      <div class="panel">
+        <div class="lcd">HLKCRM-4645 ▏DEV ▏GATE 04:12 ▏PASS</div>
+        <div class="keys">
+          <div class="key">需<br>求</div>
+          <div class="key on">确<br>认</div>
+          <div class="key gate">闸<br>门</div>
+          <div class="key">开<br>发</div>
+          <div class="key">审<br>查</div>
+          <div class="key">Case</div>
+          <div class="key">部<br>署</div>
+        </div>
+        <div class="silk">Team Pi · Workflow Panel · 9800</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell">
+    <h2>6 · 吕敬人版心 <small>秒数轮盘 东亚 · 备选</small></h2>
+    <div class="thumb" data-thumb="6">
+      <div class="ban">
+        <div class="margin-col">team-pi-agent · 工作流 · 二〇二六年十一月十三日 · hlke-parent</div>
+        <div class="main">
+          <h3>稳定性紧急风险项</h3>
+          <span class="zhu">写闸门 · 四刻十二分</span>
+          <p>HLKCRM-4645。开发者已出报告，复测基线二百，审查通过。此单卡在确认闸门，待一人点头放行进入审查。</p>
+        </div>
+      </div>
+      <div class="seal">闸</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>记忆 / 知识库 · 展示方案（真实数据）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#1a1a1a;--bg2:#252525;--side:#202020;--card:#2a2a2a;--hover:#333;--input:#2a2a2a;
+  --border:#3a3a3a;--bl:#333;--bs:#4a4a4a;
+  --t1:#f5f5f5;--t2:#e0e0e0;--t3:#bdbdbd;--t4:#969696;--dim:#9a9a9a;
+  --amber:#ffb74d;--info:#6ba3d6;--ok:#66bb6a;--err:#ef5350;--warn-soft:rgba(255,183,77,.08);
+  --mono:'IBM Plex Mono',ui-monospace,monospace;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'PingFang SC',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{color-scheme:dark}
+body{background:#111;color:var(--t2);font-family:var(--sans);font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--info);text-decoration:none}
+a:hover{text-decoration:underline}
+.mono{font-family:var(--mono)}
+[hidden]{display:none!important}
+
+/* ── 顶部对比导航 ── */
+.topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;padding:10px 20px;background:rgba(17,17,17,.92);backdrop-filter:blur(8px);border-bottom:1px solid #2a2a2a}
+.topbar strong{font-size:13px;font-weight:600;color:var(--t1);letter-spacing:.01em}
+.topbar .switch{display:flex;gap:2px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:2px}
+.topbar .switch button{border:0;background:transparent;color:var(--t4);padding:5px 12px;border-radius:6px;font-size:13px}
+.topbar .switch button:hover{color:var(--t1)}
+.topbar .switch button.on{background:var(--hover);color:var(--t1)}
+.topbar .hint{margin-left:auto;font-size:12px;color:var(--t4)}
+@media(max-width:760px){.topbar{flex-wrap:wrap}.topbar .hint{display:none}.topbar .switch{order:3;width:100%;justify-content:space-between}.topbar .switch button{flex:1}}
+
+/* ── 方案对比页 ── */
+.intro{max-width:1080px;margin:0 auto;padding:28px 20px 80px}
+.intro h1{font-size:22px;font-weight:600;color:var(--t1);letter-spacing:-.01em}
+.intro .lede{color:var(--t3);margin:6px 0 20px;font-size:14px;max-width:46em}
+.pains{display:grid;gap:8px;margin:0 0 28px}
+.pains li{list-style:none;display:flex;gap:10px;font-size:13px;color:var(--t3);padding:8px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:8px}
+.pains li::before{content:"→";color:var(--amber);font-family:var(--mono);flex:none}
+.pains li b{color:var(--t1);font-weight:500}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:24px}
+@media(max-width:860px){.cards{grid-template-columns:1fr}}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.card.hot{border-color:rgba(255,183,77,.45)}
+.card .tag{font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:.06em}
+.card h2{font-size:16px;font-weight:600;color:var(--t1)}
+.card p{font-size:13px;color:var(--t3)}
+.card ul{list-style:none;display:grid;gap:4px;font-size:12px;color:var(--t4);margin-top:2px}
+.card ul li::before{content:"·";color:var(--amber);margin-right:6px}
+.card .go{margin-top:auto;padding-top:8px}
+.card .go button{width:100%;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;color:var(--t2)}
+.card .go button:hover{border-color:var(--bs);color:var(--t1);background:var(--hover)}
+.card.hot .go button{background:var(--amber);border-color:var(--amber);color:#1a1a1a;font-weight:500}
+.card.hot .go button:hover{filter:brightness(1.05)}
+.cmp{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+.cmp th,.cmp td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.cmp th{color:var(--t4);font-weight:500;font-size:12px}
+.cmp td:first-child{color:var(--t4);white-space:nowrap;font-size:12px}
+.cmp .hot{color:var(--amber)}
+.howto{font-size:12px;color:var(--t4);margin-top:16px}
+.howto kbd{font-family:var(--mono);background:var(--card);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:11px}
+
+/* ── 演示台 ── */
+.demo{padding:16px 16px 60px}
+.demo-bar{display:flex;align-items:center;gap:8px;max-width:1480px;margin:0 auto 10px;font-size:12px;color:var(--t4)}
+.demo-bar .ws{display:flex;gap:2px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:2px}
+.demo-bar .ws button{border:0;background:transparent;color:var(--t4);padding:3px 8px;border-radius:4px;font-family:var(--mono);font-size:11px}
+.demo-bar .ws button.on{background:var(--hover);color:var(--t1)}
+.demo-bar .claim{margin-left:auto}
+.frame{max-width:1480px;margin:0 auto;container-type:inline-size;background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden;transition:max-width .25s ease}
+.frame.w375{max-width:375px}
+.frame.w768{max-width:768px}
+.frame.w1440{max-width:1440px}
+.frame.wfull{max-width:1480px}
+
+/* ── 应用壳（三案共用） ── */
+.app{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:640px}
+.aside{background:var(--side);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;align-items:center;gap:8px;padding:2px 8px 12px}
+.brand .logo{width:26px;height:26px;display:grid;place-items:center;background:var(--amber);color:#1a1a1a;border-radius:7px;font-weight:600;font-size:14px}
+.brand strong{display:block;font-size:13px;color:var(--t1);line-height:1.2}
+.brand small{display:block;font-size:10px;color:var(--t4);letter-spacing:.04em}
+.navb{border:0;background:transparent;display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;font-size:13px;color:var(--t3);text-align:left}
+.navb:hover{background:var(--hover);color:var(--t1)}
+.navb.on{background:var(--hover);color:var(--t1)}
+.navb .no{font-family:var(--mono);font-size:10px;color:var(--t4);width:16px}
+.navb.on .no{color:var(--amber)}
+.side-foot{margin-top:auto;padding:10px 8px 2px;font-size:11px;color:var(--t4);border-top:1px solid var(--border)}
+.side-foot .live{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);margin-right:6px}
+
+.main{display:flex;flex-direction:column;min-width:0}
+.hdr{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--border)}
+.hdr h1{font-size:16px;font-weight:600;color:var(--t1)}
+.hdr p{font-size:12px;color:var(--t4);margin-top:1px}
+.hdr .sp{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--t4)}
+.hdr .wsb{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-family:var(--mono);font-size:11px;color:var(--t3)}
+.mtabs{display:flex;gap:2px;padding:8px 20px 0;border-bottom:1px solid var(--border)}
+.mtabs button{border:0;background:transparent;color:var(--t4);padding:8px 12px;font-size:13px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.mtabs button:hover{color:var(--t2)}
+.mtabs button.on{color:var(--t1);border-bottom-color:var(--amber)}
+
+/* 容器查询：窄屏收侧栏 / 压 header */
+@container (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .aside{display:none}
+  .hdr{padding:10px 14px}
+  .hdr p{display:none}
+}
+@container (max-width:700px){
+  .hdr .wsb{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mtabs{padding:6px 12px 0}
+}
+
+@container (max-width:700px){
+  .pa-cfg .mono,.pa-cfg .dot+span+span{display:none}
+  .pa-cfg{gap:6px}
+  .pa-cfg .gear{margin-left:auto}
+}
+
+/* ── 通用安静控件 ── */
+.btn{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:13px;color:var(--t2)}
+.btn:hover{background:var(--hover);color:var(--t1);border-color:var(--bs)}
+.btn.pri{background:var(--amber);border-color:var(--amber);color:#1a1a1a;font-weight:500}
+.btn.pri:hover{filter:brightness(1.05)}
+.btn.pri:disabled{opacity:.4;cursor:not-allowed;filter:none}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--t4)}
+.btn.ghost:hover{color:var(--t1);background:var(--hover)}
+.btn.danger{color:var(--err)}
+.inp{background:var(--input);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;color:var(--t2);outline:none;min-width:0}
+.inp:focus{border-color:#a0a0a0}
+.inp::placeholder{color:#8a8a8a}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.dot.off{background:var(--t4)}
+.chip{border:1px solid transparent;background:transparent;color:var(--t3);padding:4px 10px;border-radius:6px;font-size:12px;display:inline-flex;gap:5px;align-items:baseline}
+.chip:hover{background:var(--hover);color:var(--t1)}
+.chip.on{background:var(--hover);color:var(--t1);box-shadow:inset 0 -2px 0 var(--amber)}
+.chip i{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--t4)}
+.chip.on i{color:var(--amber)}
+.dm{font-family:var(--mono);font-size:11px;color:var(--t4);background:none;border:0;padding:2px 4px;border-radius:4px}
+.dm:hover{color:var(--amber);background:var(--warn-soft)}
+.tk{font-family:var(--mono);font-size:11px;color:var(--info)}
+.empty{padding:40px 16px;text-align:center;color:var(--t4);font-size:13px}
+.note{font-size:12px;color:var(--t4);padding:0 20px 8px}
+
+/* ═══════════ 方案 A · 阅读流 ═══════════ */
+.pa-body{padding:14px 20px 40px;display:grid;gap:12px;align-content:start}
+@container (max-width:700px){.pa-body{padding:12px 12px 32px}}
+.pa-cfg{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--t3);background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px 12px}
+.pa-cfg .mono{font-size:11px;color:var(--t4)}
+.pa-cfg .gear{margin-left:auto}
+.pa-drawer{display:grid;gap:10px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:14px}
+.pa-drawer label{display:grid;gap:4px;font-size:12px;color:var(--t4)}
+.pa-drawer .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@container (max-width:700px){.pa-drawer .row2{grid-template-columns:1fr}}
+.pa-drawer .hint{font-size:12px;color:var(--t4)}
+.pa-tool{display:flex;gap:8px}
+.pa-tool .inp:first-child{flex:1}
+.pa-tool .inp:last-child{flex:1.4}
+@container (max-width:700px){.pa-tool{flex-wrap:wrap}.pa-tool .inp{flex:1 1 100%}}
+.pa-cats{display:flex;gap:2px;flex-wrap:wrap}
+.pa-list{display:grid}
+.mi{position:relative;display:grid;gap:4px;padding:12px 8px 12px 12px;border-bottom:1px solid var(--border);border-left:2px solid transparent;border-radius:0}
+.mi:hover{background:var(--bg2);border-left-color:var(--border)}
+.mi.arm{border-left-color:var(--err)}
+.mi .meta-top{display:flex;align-items:baseline;gap:8px;font-family:var(--mono);font-size:11px;color:var(--t4)}
+.mi .cat{color:var(--t3)}
+.mi .cat b{color:var(--t1);font-weight:500}
+.mi .del{margin-left:auto;opacity:0;border:0;background:transparent;color:var(--t4);font-size:12px;padding:2px 6px;border-radius:4px}
+.mi:hover .del,.mi .del.arm{opacity:1}
+.mi .del:hover{color:var(--err);background:rgba(239,83,80,.08)}
+.mi .del.arm{color:var(--err);font-weight:500}
+.mi .txt{font-size:14px;color:var(--t1);line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+.mi .meta{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--t4)}
+.mi .meta .tk{color:var(--info)}
+/* 知识条目 */
+.ki{display:grid;gap:3px;padding:12px 8px 12px 12px;border-bottom:1px solid var(--border);border-left:2px solid transparent}
+.ki:hover{background:var(--bg2);border-left-color:var(--amber)}
+.ki .nm{font-size:14px;color:var(--t1);font-weight:500}
+.ki .pth{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ki .pth code{font-family:var(--mono);font-size:12px;color:var(--info);overflow-wrap:anywhere;cursor:pointer}
+.ki .pth code:hover{text-decoration:underline}
+.ki .pth .nfiles{font-size:11px;color:var(--t4)}
+.ki .desc{font-size:13px;color:var(--t3);overflow-wrap:anywhere}
+.ki .dms{display:flex;gap:2px;flex-wrap:wrap}
+.ki .files{display:flex;gap:6px;flex-wrap:wrap;padding-top:6px}
+.ki .files button{background:var(--card);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--t3);font-family:var(--mono)}
+.ki .files button:hover{color:var(--t1);border-color:var(--bs)}
+.pa-sec{display:flex;align-items:baseline;gap:8px;margin-top:6px;padding-top:8px;border-top:1px solid var(--border)}
+.pa-sec:first-of-type{border-top:0;padding-top:0}
+.pa-sec h3{font-size:13px;font-weight:600;color:var(--t1)}
+.pa-sec span{font-family:var(--mono);font-size:11px;color:var(--t4)}
+
+/* ═══════════ 方案 B · 双栏档案 ═══════════ */
+.pb-app{display:grid;grid-template-columns:228px minmax(0,1fr);min-height:640px}
+@container (max-width:900px){
+  .pb-app{grid-template-columns:1fr}
+  .pb-left{display:none}
+  .pb-left-m{display:flex!important}
+}
+.pb-left{background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.pb-left .hd{padding:14px 14px 8px;font-size:11px;color:var(--t4);letter-spacing:.08em}
+.pb-tree{flex:1;overflow:auto;padding:0 8px 8px;display:grid;gap:1px;align-content:start}
+.pb-it{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:var(--t3);padding:7px 8px;border-radius:7px;font-size:13px;text-align:left}
+.pb-it:hover{background:var(--hover);color:var(--t1)}
+.pb-it.on{background:var(--hover);color:var(--t1)}
+.pb-it.on .n{color:var(--amber)}
+.pb-it .n{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--t4)}
+.pb-it.sub{padding-left:20px;font-size:12px}
+.pb-cfg{border-top:1px solid var(--border);padding:10px 12px;display:grid;gap:6px;font-size:12px;color:var(--t3)}
+.pb-cfg .k{color:var(--t4);font-size:11px}
+.pb-cfg .v{font-family:var(--mono);font-size:11px;color:var(--t2);overflow-wrap:anywhere}
+.pb-cfg .edit{justify-self:start}
+.pb-cfg .fields{display:grid;gap:8px}
+.pb-cfg .fields label{display:grid;gap:3px;font-size:11px;color:var(--t4)}
+.pb-right{display:flex;flex-direction:column;min-width:0}
+.pb-toolbar{display:flex;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border)}
+.pb-toolbar .inp{flex:1}
+.pb-left-m{display:none;gap:6px;padding:10px 14px 0;overflow-x:auto}
+.pb-left-m button{flex:none;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--t3)}
+.pb-left-m button.on{background:var(--hover);color:var(--t1);border-color:var(--bs)}
+.pb-flow{flex:1;overflow:auto;padding:6px 16px 32px}
+.pb-flow .mi,.pb-flow .ki{padding-left:8px}
+.pb-back{display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--info);font-size:13px;padding:8px 0}
+.pb-doc{padding:4px 4px 24px}
+.pb-doc h4{font-size:13px;color:var(--t1);font-family:var(--mono);margin-bottom:8px}
+.pb-doc .md{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:16px;font-size:13px;color:var(--t3);overflow:auto;max-height:60vh}
+.pb-doc .md h1{font-size:16px;color:var(--t1);margin-bottom:8px}
+.pb-doc .md h2{font-size:14px;color:var(--t1);margin:14px 0 6px}
+.pb-doc .md blockquote{border-left:2px solid var(--amber);padding-left:10px;color:var(--t4);margin:8px 0}
+.pb-doc .md table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.pb-doc .md th,.pb-doc .md td{border:1px solid var(--border);padding:4px 8px}
+.pb-doc .md li{margin-left:18px}
+
+/* ═══════════ 方案 C · 密表 ═══════════ */
+.pc-body{padding:0 0 40px}
+.pc-cfg{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 20px 0;padding:8px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--t3)}
+.pc-cfg .gear{margin-left:auto}
+.pc-tool{display:flex;gap:8px;margin:10px 20px 0}
+.pc-tool .inp{flex:1}
+.pc-table{margin:10px 20px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.pc-hd,.pc-r{display:grid;grid-template-columns:88px minmax(0,1fr) 110px 72px 88px 56px;gap:10px;align-items:center;padding:0 12px}
+@container (max-width:860px){
+  .pc-hd,.pc-r{grid-template-columns:72px minmax(0,1fr) 88px 48px}
+  .pc-src,.pc-time,.pc-hd .h-src,.pc-hd .h-time{display:none}
+}
+.pc-hd{height:34px;background:var(--side);font-size:11px;color:var(--t4);border-bottom:1px solid var(--border)}
+.pc-r{min-height:44px;background:var(--card);border-bottom:1px solid var(--bl);border-left:2px solid transparent;padding-top:8px;padding-bottom:8px}
+.pc-r:hover{background:var(--hover)}
+.pc-r.open{border-left-color:var(--amber)}
+.pc-r .cat{font-size:12px;color:var(--t3)}
+.pc-r .cat b{color:var(--t1);font-weight:500;display:block}
+.pc-r .cat i{font-style:normal;font-size:11px;color:var(--t4)}
+.pc-r .txt{font-size:13px;color:var(--t2);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer}
+.pc-r.open .txt{-webkit-line-clamp:unset}
+.pc-r .src,.pc-r .time{font-size:11px;color:var(--t4);font-family:var(--mono)}
+.pc-r .del{opacity:0;border:0;background:transparent;color:var(--t4);font-size:12px}
+.pc-r:hover .del,.pc-r .del.arm{opacity:1}
+.pc-r .del:hover,.pc-r .del.arm{color:var(--err)}
+.pc-r .more{font-size:11px;color:var(--t4)}
+.pc-kd,.pc-kr{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(0,1.4fr) 110px minmax(0,1fr);gap:10px;align-items:center;padding:0 12px}
+@container (max-width:860px){
+  .pc-kd,.pc-kr{grid-template-columns:minmax(0,1fr) 96px}
+  .pc-kr .pth,.pc-kr .desc,.pc-kd .h-pth,.pc-kd .h-desc{display:none}
+}
+.pc-kd{height:34px;background:var(--side);font-size:11px;color:var(--t4);border-bottom:1px solid var(--border)}
+.pc-kr{min-height:42px;background:var(--card);border-bottom:1px solid var(--bl);padding-top:7px;padding-bottom:7px}
+.pc-kr:hover{background:var(--hover)}
+.pc-kr .nm{font-size:13px;color:var(--t1);font-weight:500}
+.pc-kr .pth{font-family:var(--mono);font-size:11px;color:var(--info);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.pc-kr .pth:hover{text-decoration:underline}
+.pc-kr .desc{font-size:12px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-kr .files{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;padding:4px 0 6px}
+.pc-kr .files button{background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:11px;color:var(--t3);font-family:var(--mono)}
+.pc-kr .files button:hover{color:var(--t1);border-color:var(--bs)}
+.pc-sec{grid-column:1/-1;padding:6px 12px;font-size:11px;color:var(--t4);background:var(--bg2);font-family:var(--mono)}
+.pc-modal{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:20px}
+.pc-modal .box{width:min(760px,100%);max-height:80vh;background:var(--bg);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+.pc-modal .mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.pc-modal .mh strong{font-family:var(--mono);font-size:12px;color:var(--t1);font-weight:500;overflow-wrap:anywhere}
+.pc-modal .mh button{margin-left:auto}
+.pc-modal .mb{padding:16px;overflow:auto;font-size:13px;color:var(--t3)}
+.pc-modal .mb h1{font-size:16px;color:var(--t1);margin-bottom:8px}
+.pc-modal .mb h2{font-size:14px;color:var(--t1);margin:14px 0 6px}
+.pc-modal .mb blockquote{border-left:2px solid var(--amber);padding-left:10px;color:var(--t4);margin:8px 0}
+.pc-modal .mb table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.pc-modal .mb th,.pc-modal .mb td{border:1px solid var(--border);padding:4px 8px}
+.pc-modal .mb li{margin-left:18px}
+
+/* 标注角标 */
+.foot-note{max-width:1480px;margin:8px auto 0;font-size:12px;color:var(--t4);display:flex;gap:14px;flex-wrap:wrap}
+.foot-note span::before{content:"◦";color:var(--amber);margin-right:5px}
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <strong>Team Pi · 记忆 / 知识库 重设计</strong>
+  <div class="switch" role="tablist">
+    <button data-view="intro" class="on">方案对比</button>
+    <button data-view="a">A · 阅读流</button>
+    <button data-view="b">B · 双栏档案</button>
+    <button data-view="c">C · 密表</button>
+  </div>
+  <span class="hint">真实数据 · 主题不变 · 可搜索 / 过滤 / 展开文档 / 改宽度</span>
+</nav>
+
+<!-- ═══════════ 方案对比 ═══════════ -->
+<main id="view-intro" class="intro">
+  <h1>先对症，再换皮</h1>
+  <p class="lede">上一版把「配置当首屏、标题截断、双列卡片、路径藏进展开」当成了默认。这一轮只动信息架构，不动深色主题与 amber / IBM Plex 那套令牌。三个方案骨架不同，都能落地到 <code class="mono">panels.tsx + style.css</code>。</p>
+
+  <ul class="pains">
+    <li><span><b>配置占首屏</b> —— mem0 地址 / scope / 开关每天不看，却排在第一行。</span></li>
+    <li><span><b>记忆看不全</b> —— 标题截断，要点开才知道整句；204 字的长句更惨。</span></li>
+    <li><span><b>双列卡片密度低</b> —— 20 条记忆还要分页。</span></li>
+    <li><span><b>知识库视线跳</b> —— 名称左、描述右；路径要展开才出现。</span></li>
+    <li><span><b>chips 两行 + 01/02 编号</b> —— 分类占空间，编号只是装饰。</span></li>
+  </ul>
+
+  <div class="cards">
+    <div class="card hot">
+      <span class="tag">方案 A · 推荐</span>
+      <h2>阅读流</h2>
+      <p>单列、整句、路径常显。这两个面板是「查」和「存」，不是「管」。配置收成一行状态 + 抽屉。</p>
+      <ul>
+        <li>记忆默认全文可见，不截断</li>
+        <li>知识库 名称 / 路径 / 说明 三行纵排</li>
+        <li>一组分类 chips，无编号，无双列</li>
+        <li>移动端自然单列，改动最小</li>
+      </ul>
+      <div class="go"><button data-view="a">看方案 A →</button></div>
+    </div>
+    <div class="card">
+      <span class="tag">方案 B</span>
+      <h2>双栏档案</h2>
+      <p>左目录（分类 / 域 / 节），右条目。适合按类翻找；配置住左栏底，不占阅读区。</p>
+      <ul>
+        <li>左栏 = 过滤器 + 配置，右栏只有内容</li>
+        <li>点知识条目，右栏切文件列表 / 全文</li>
+        <li>窄屏左栏折叠成顶部横滑 chips</li>
+        <li>信息密度中等，查找靠目录</li>
+      </ul>
+      <div class="go"><button data-view="b">看方案 B →</button></div>
+    </div>
+    <div class="card">
+      <span class="tag">方案 C</span>
+      <h2>密表</h2>
+      <p>与工单表同语言：一行一条、列对齐、两行截断点开全文。密度最高，管理感最强。</p>
+      <ul>
+        <li>配置折叠成一行，点开才出现表单</li>
+        <li>记忆表：分类 / 内容 / 工单 / 来源 / 时间</li>
+        <li>知识表：名称 / 路径 / 域 / 说明</li>
+        <li>窄屏自动藏次要列</li>
+      </ul>
+      <div class="go"><button data-view="c">看方案 C →</button></div>
+    </div>
+  </div>
+
+  <table class="cmp">
+    <thead><tr><th></th><th>当前版</th><th class="hot">A 阅读流</th><th>B 双栏</th><th>C 密表</th></tr></thead>
+    <tbody>
+      <tr><td>记忆全文</td><td>截断，点开看</td><td class="hot">默认全显</td><td>默认全显</td><td>两行截断，点开</td></tr>
+      <tr><td>配置</td><td>首屏一行输入框</td><td class="hot">状态行 + 抽屉</td><td>左栏底部</td><td>折叠一行</td></tr>
+      <tr><td>知识路径</td><td>展开才见</td><td class="hot">常显第二行</td><td>常显</td><td>独立一列</td></tr>
+      <tr><td>密度（一屏记忆）</td><td>双列 ~8 条</td><td>单列 ~7-9 条全文</td><td>单列 ~8 条</td><td class="hot">~12-16 条</td></tr>
+      <tr><td>过滤器</td><td>分类 + 功能两行</td><td class="hot">分类一行</td><td>左栏树</td><td>分类一行</td></tr>
+      <tr><td>与工单表一致性</td><td>不一致</td><td>不同（更安静）</td><td>不同</td><td class="hot">一致</td></tr>
+      <tr><td>移动端</td><td>已修但仍挤</td><td class="hot">最自然</td><td>横滑 chips</td><td>藏列成两栏</td></tr>
+      <tr><td>实现量</td><td>—</td><td class="hot">小（改渲染与样式）</td><td>中（加左栏状态）</td><td>中（表格列）</td></tr>
+    </tbody>
+  </table>
+
+  <p class="howto">怎么看：点上方 A / B / C 进入；演示台右上角切 <kbd>375</kbd> / <kbd>768</kbd> / <kbd>1440</kbd> 宽度；搜索、分类、展开文档、两段删除都能点。<br>推荐 A：20 条记忆 + 68 条索引（45 有文档 + 23 代码即文档），痛点是「看不全」不是「不够密」；C 留给想和工单表统一的那天。</p>
+</main>
+
+<!-- ═══════════ 演示台共用骨架由 JS 渲染 ═══════════ -->
+<main id="view-a" class="demo" hidden>
+  <div class="demo-bar">
+    <span>方案 A · 阅读流</span>
+    <div class="ws" data-widths>
+      <button data-w="375">375</button>
+      <button data-w="768">768</button>
+      <button data-w="1440" class="on">1440</button>
+      <button data-w="wfull">铺满</button>
+    </div>
+    <span class="claim">配置不占首屏 · 全文可见 · 路径常显</span>
+  </div>
+  <div class="frame w1440" data-frame>
+    <div class="app">
+      <aside class="aside">
+        <div class="brand"><span class="logo">π</span><div><strong>Team Pi</strong><small>AGENT WORKFLOW</small></div></div>
+        <button class="navb"><span class="no">01</span>工作流</button>
+        <button class="navb"><span class="no">02</span>对话</button>
+        <button class="navb"><span class="no">03</span>定时</button>
+        <button class="navb"><span class="no">04</span>MCP</button>
+        <button class="navb on"><span class="no">05</span>记忆</button>
+        <button class="navb"><span class="no">06</span>知识库</button>
+        <button class="navb"><span class="no">07</span>Providers</button>
+        <button class="navb"><span class="no">08</span>Skills</button>
+        <div class="side-foot"><span class="live"></span>Kernel <code class="mono">:9810</code></div>
+      </aside>
+      <div class="main">
+        <div class="hdr">
+          <div><h1 id="a-h1">记忆</h1><p id="a-hp">会话冷启动注入；对话里「记住 / 以后 / 纠正」自动沉淀</p></div>
+          <div class="sp"><span>workspace</span><span class="wsb">hlk-be-parent</span></div>
+        </div>
+        <div class="mtabs">
+          <button data-pane="mem" class="on">记忆</button>
+          <button data-pane="kb">知识库</button>
+        </div>
+        <div id="a-mem"></div>
+        <div id="a-kb" hidden></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-note"><span>点「配置」展开 mem0 / scope / 开关</span><span>删除 hover 出现，两段确认</span><span>知识库路径永远是第二行</span></div>
+</main>
+
+<main id="view-b" class="demo" hidden>
+  <div class="demo-bar">
+    <span>方案 B · 双栏档案</span>
+    <div class="ws" data-widths>
+      <button data-w="375">375</button>
+      <button data-w="768">768</button>
+      <button data-w="1440" class="on">1440</button>
+      <button data-w="wfull">铺满</button>
+    </div>
+    <span class="claim">左目录右条目 · 配置住左栏 · 窄屏横滑</span>
+  </div>
+  <div class="frame w1440" data-frame>
+    <div class="main" style="display:flex;flex-direction:column">
+      <div class="hdr">
+        <div><h1 id="b-h1">记忆</h1><p id="b-hp">左栏选分类 / 域，右栏只有条目</p></div>
+        <div class="sp"><span>workspace</span><span class="wsb">hlk-be-parent</span></div>
+      </div>
+      <div class="mtabs">
+        <button data-pane="mem" class="on">记忆</button>
+        <button data-pane="kb">知识库</button>
+      </div>
+      <div class="pb-app" style="flex:1">
+        <div class="pb-left" id="b-left"></div>
+        <div class="pb-right">
+          <div class="pb-left-m" id="b-left-m"></div>
+          <div class="pb-toolbar"><input class="inp" id="b-q" placeholder="搜索…"></div>
+          <div class="pb-flow" id="b-flow"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-note"><span>左栏底部是记忆配置（点「编辑」才出输入框）</span><span>知识库点条目 → 右栏切文件 / 全文</span><span>≤900px 左栏收成顶部横滑</span></div>
+</main>
+
+<main id="view-c" class="demo" hidden>
+  <div class="demo-bar">
+    <span>方案 C · 密表</span>
+    <div class="ws" data-widths>
+      <button data-w="375">375</button>
+      <button data-w="768">768</button>
+      <button data-w="1440" class="on">1440</button>
+      <button data-w="wfull">铺满</button>
+    </div>
+    <span class="claim">与工单表同语言 · 两行截断 · 密度最高</span>
+  </div>
+  <div class="frame w1440" data-frame>
+    <div class="app">
+      <aside class="aside">
+        <div class="brand"><span class="logo">π</span><div><strong>Team Pi</strong><small>AGENT WORKFLOW</small></div></div>
+        <button class="navb"><span class="no">01</span>工作流</button>
+        <button class="navb on"><span class="no">05</span>记忆</button>
+        <button class="navb"><span class="no">06</span>知识库</button>
+        <div class="side-foot"><span class="live"></span>Kernel <code class="mono">:9810</code></div>
+      </aside>
+      <div class="main">
+        <div class="hdr">
+          <div><h1>记忆</h1><p>一行一条，点内容展开全文；列对齐工单表</p></div>
+          <div class="sp"><span>workspace</span><span class="wsb">hlk-be-parent</span></div>
+        </div>
+        <div class="mtabs">
+          <button data-pane="mem" class="on">记忆</button>
+          <button data-pane="kb">知识库</button>
+        </div>
+        <div class="pc-body">
+          <div id="c-mem"></div>
+          <div id="c-kb" hidden></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-note"><span>配置折叠在表格上方</span><span>点内容行展开全文与元信息</span><span>知识库路径是独立一列，悬停看全</span></div>
+</main>
+
+<script>
+const RAW = {"mem": {"items": [{"id": "01462428-9782-4ffd-bd41-aa97072199d2", "memory": "【约定|其他】本项目 SQL 结论写云效工单评论", "ticket": "", "attributedTo": "", "createdAt": "2026-09-18T07:26:15.490584+00:00"}, {"id": "036fbc3a-5d40-4809-ac87-2506a0552c71", "memory": "【约定|其他】团队规范的仓库落位是 `docs/开发手册/`", "ticket": "HLKCRM-3871", "attributedTo": "assistant", "createdAt": "2026-09-20T02:14:49.233220+00:00"}, {"id": "04bcf566-2689-4317-a75a-23a04825db85", "memory": "【约定|文档】头部模块范围同步修正（此前标注 service-customer「非本篇契约范围」是这次漏掉的根源）", "ticket": "HLKCRM-4100", "attributedTo": "assistant", "createdAt": "2026-10-16T10:07:32.633036+00:00"}, {"id": "052cb5de-b2e7-48eb-ad60-29aeaa331ff9", "memory": "【纠偏|编码】规范位置确认：实体应在 `hlk-common-model/.../entity/customer/`（与 `CustomerTask` 同目录），且范式是 `@Data @TableName @KeySequence extends BaseEntity`", "ticket": "HLKCRM-4139", "attributedTo": "assistant", "createdAt": "2026-10-21T07:23:32.495105+00:00"}, {"id": "0813983a-4481-4117-9124-1d25c80560d2", "memory": "【环境|工具】必须从 worktree 手动启动服务，并确认 hlk-restart 的目录逻辑", "ticket": "HLKCRM-4646", "attributedTo": "", "createdAt": "2026-11-06T08:37:30.522346+00:00"}, {"id": "085b5f63-bead-4621-9847-2cc47d7416ea", "memory": "【约定|编码】新增实体 DB 字段时，必须同步检查并补充 MyBatis XML 的显式列清单，否则 entity.setXxx + mapper.updateById 写入会被静默丢弃且不报错。案例：HLKCRM-3963 加 `Cu...", "ticket": "HLKCRM-4100", "attributedTo": "assistant", "createdAt": "2026-10-16T10:07:32.632955+00:00"}, {"id": "08a5fe78-d076-449a-b1a5-c03fedb763e6", "memory": "【约定|其他】hlk-be-parent 闸门窗口纪律：yunxiao confirm 消费当前草稿，窗口期间写调用真实落库，禁用占位调用探窗口/测链路，探活用 get_current_user，headless 会话重启会话生效", "ticket": "", "attributedTo": "", "createdAt": "2026-09-18T07:26:15.490470+00:00"}, {"id": "0de13626-3c1f-4069-8f81-c9bc8d91eeb1", "memory": "【约定|工单】hlk-be-parent 云效 create_work_item 必填项：zod 必填 assignedTo（李璇彬=68ec74a419f260d93e7bbe2f），customFieldValues 必含 任务类型（键=e9fba0c0f74301ff43352b1ce5，值=开发任务）与 优先级（键=priority，值=0153d2b926b781207ce1ffb0b8 即中）", "ticket": "", "attributedTo": "user", "createdAt": "2026-09-18T07:25:20.019711+00:00"}, {"id": "0dead6d9-133b-4a65-83a2-da8d93e597a7", "memory": "【约定|其他】记住命名规范不要1,2,3,4这种", "ticket": "HLKCRM-4100", "attributedTo": "", "createdAt": "2026-11-09T00:33:47.025263+00:00"}, {"id": "0f367941-7860-4cfc-88fb-798d322233d2", "memory": "【环境/工具】hlk-restart 是钉死主仓库目录跑的，启动的是主仓库旧代码，主仓库 checkout 处于版本错位状态", "ticket": "HLKCRM-4646", "attributedTo": "", "createdAt": "2026-11-06T08:32:28.305278+00:00"}, {"id": "112e728d-641a-4a5c-b5e4-a20650413963", "memory": "【约定|测试】服务启动必须加上 `-Dspring.cloud.nacos.username=nacos -Dspring.cloud.nacos.password=123456`", "ticket": "HLKCRM-3824", "attributedTo": "user", "createdAt": "2026-09-17T03:17:27.885314+00:00"}, {"id": "11406574-f5cd-46ab-a8d4-358d785380b0", "memory": "【约定|其他】进行片段命名去数字化，采用语义命名", "ticket": "HLKCRM-4100", "attributedTo": "assistant", "createdAt": "2026-11-09T00:17:13.190811+00:00"}, {"id": "11b6cdbf-0311-48ca-a088-01f498261da7", "memory": "【环境/工具】hlk-restart 钉死主仓库目录运行，导致启动的是主仓库旧代码", "ticket": "HLKCRM-4646", "attributedTo": "assistant", "createdAt": "2026-11-06T08:36:08.033100+00:00"}, {"id": "127efa7f-1432-4376-9921-bd773f8c3e86", "memory": "【约定|工单】修复数据库实体类生成位置和 taskId 为双数的问题，使用 mybatisPlus", "ticket": "HLKCRM-4100", "attributedTo": "", "createdAt": "2026-10-26T09:21:39.759420+00:00"}, {"id": "12d7e83d-4900-4319-bdea-b89a9a0027ad", "memory": "【约定|工单】hlk-be-parent 云效 create_work_item 必填项：zod 必填 assignedTo（李璇彬=68ec74a419f260d93e7bbe2f），customFieldValues 必含 任务类型与优先级", "ticket": "HLKCRM-4100", "attributedTo": "assistant", "createdAt": "2026-10-26T09:23:07.111638+00:00"}, {"id": "12fe58f1-5d7e-4644-a364-f30e3dd78286", "memory": "【纠偏|编码】记住合并冲突应该是切到对应的分支，而不是直接拉取代码", "ticket": "HLKCRM-4099", "attributedTo": "user", "createdAt": "2026-10-26T02:13:22.686132+00:00"}, {"id": "13df0fe3-a305-445d-a965-0dfa1f7d9be1", "memory": "【约定|其他】记住 xml 增加规范：使用 <![CDATA[]]> 提高可读性", "ticket": "HLKCRM-3772", "attributedTo": "user", "createdAt": "2026-09-20T03:39:50.102442+00:00"}, {"id": "140c294f-41c6-40bb-aff7-42a38803e73e", "memory": "【约定|文档】API 文档规范漏加了补上，不要再溜了", "ticket": "HLKCRM-4100", "attributedTo": "user", "createdAt": "2026-10-16T10:07:32.632994+00:00"}, {"id": "1492faf1-2600-44ee-afca-589978c01a7f", "memory": "【流程|工单】用户执行查询：api/customer/14821/corss_detail?shopId=16441&startTime=1793808000000&endTime=1793894399999&optType=OUT&debtSplitEnabled=Y&pageNum=1&pageSize=20&dataRole=MERCHANT", "ticket": "HLKCRM-4100", "attributedTo": "", "createdAt": "2026-11-09T00:24:30.799111+00:00"}, {"id": "1514a043-53fb-4fa4-99ac-d954e48375d0", "memory": "【流程|工单】16484/IN 的行2（flip=None、cardType=None）不是 branch3——疑来自 branch2。查 branch2 列片段的 cardAmount 实际文本：", "ticket": "HLKCRM-4100", "attributedTo": "assistant", "createdAt": "2026-11-09T00:23:43.195860+00:00"}]}, "kb": {"raw": "# 功能知识索引\n\n> agent 干活前先读本目录对应条目；条目内容指向 repo 内真实文档/代码路径，不在本文件复制正文。\n> 新功能：加一节条目（两行——路径 + 一句话范围）。MR 评审后生效。\n\n### 有文档的功能\n\n- 跨店业绩归属门店方案 → docs/commission-home-store-scheme/（梳理阶梯提成结算、反结算、撤单等入口及跨店归属门店计算流程）[域:calc,cashier]\n- 阶梯提成优化 → docs/commission-optimization/（优化阶梯提成配置查询及跨店业绩字段支持）[域:calc]\n- 跨店业绩 → docs/cross-store-performance/（支持业绩汇总、明细及导出接口的跨店筛选）[域:calc,report]\n- HLKCRM-3143 模块续费优化 → docs/HLKCRM-3143-模块续费优化/（调整模块续费弹窗、门店隔离及多门店管理员续费流程）[域:merchant,mall]\n- 预约帮助员工 → docs/v38/预约帮助员工/（支持员工代顾客完成预约及预约信息处理）[域:mall]\n- 门店店长管理绩效制度（定制报表） → docs/v38/门店店长管理绩效制度（定制报表）/（按门店店长绩效制度生成定制报表）[域:calc,report]\n- 岗位的总业绩提成核算阶梯（KA定制报表） → docs/v38/岗位的总业绩提成核算阶梯（KA定制报表）/（按岗位及业绩阶梯核算提成并提供定制报表）[域:calc,report]\n- 个性化设置积分记录子模块开关 → docs/v39/HLKCRM-4050积分记录时间范围/（个性化设置新增积分记录开关与顾客可见范围，C端积分记录列表服务端按范围过滤，无DB变更）[域:mall,customer]\n- 第三方数据同步 → docs/v38/third-party-sync/（实现第三方数据同步及同步记录管理）[域:merchant]\n- 开放平台销售数据第三方采集接口 → docs/v39/HLKCRM-3871三方采集/（第三方卖场以 shopId+authCode 拉取未同步销售单据、回执同步结果与分页查询历史单据；延续 v38 third-party-sync）[域:cashier]\n- 顾客列表增加邀客上级 → docs/v38/HLKCRM-3825（顾客列表增加邀客上级）/（在顾客列表展示邀客上级信息）[域:customer]\n- 新客增加查看详情 → docs/v38/HLKCRM-3823（新客增加查看详情）/（支持新客列表查看顾客详情）[域:customer]\n- 项目消耗存表快捷搜索项目 → docs/v38/HLKCRM-3811-项目消耗存表快捷搜索项目/（为项目消耗存表增加项目快捷搜索）[域:report]\n- 会员阶段新增新客分类 → docs/HLKCRM-3963/（会员阶段新增「新客」：开单/预约到店自动升级、撤单回落新客与统计口径调整）[域:customer,cashier]\n- 服务日志归档 → docs/HLKCRM-3961/（T_LOG_0~99 分表按 cutoff 归档到 _BACK 表：一次性存量 SQL + XXL-Job 定时滚动归档）[域:log]\n- 跨店打卡 → docs/v36/跨店打卡/（支持员工跨门店考勤打卡）[域:attendance]\n- 自定义插件菜单 → docs/v36/自定义插件菜单/（实现后台自定义插件菜单配置与权限管理）[域:merchant]\n- 百励华支付音响 → docs/v36/百励华支付音响设计文档.md（对接支付音响完成支付结果播报）[域:payment]\n- 抖音核销 → docs/v36/抖音/（实现抖音项目绑定、核销及业绩统计）[域:mall,calc]\n- 分类调整后业绩跟最新分类同步 → docs/v36/分类调整后业绩跟最新分类同步/（同步分类调整后的业绩与最新分类数据）[域:calc,report]\n- 顾客标签设计 → docs/v35/顾客标签设计/（实现顾客标签配置、采集及查询能力）[域:customer]\n- 调拨单跳过审核与门店确认收货 → docs/v35/调拨单跳过审核与门店确认收货修改计划.md（优化库存调拨审核及门店收货流程）[域:stock]\n- 未配置公众号商户支付fallback → docs/v35/未配置公众号商户支付fallback设计文档.md（补充未配置公众号时的商户支付兜底流程）[域:payment,wechat]\n- 开票优化 → docs/v35/开票优化/（优化开票流程及发票处理能力）[域:cashier]\n- 票通收银开票 → docs/v34/票通收银开票/（对接票通实现收银开票及数电发票能力）[域:cashier]\n- 男女客统计 → docs/v34/男女客统计设计文档.md（统计业绩及顾客性别维度数据）[域:report,customer]\n- 审批功能 → docs/v33/审批/（实现审批流程及收银敏感权限审批）[域:flow,cashier]\n- 已到店顾客二次跟进 → docs/v37/已到店顾客二次跟进-设计文档.md（已到店顾客二次跟进流程与接口）[域:customer]\n- 自然到店自动建单回传 → docs/v37/自然到店自动建单回传-设计文档.md（自然到店自动建单及回传总部）[域:customer,flow]\n- 预约时间点空位查询 → docs/v37/预约时间点空位查询API文档.md（预约时间点空位查询与置灰）[域:mall]\n\n- 已到店顾客二次跟进 → docs/v37/已到店顾客二次跟进-设计文档.md（已到店顾客二次跟进流程与接口）[域:customer]\n- 自然到店自动建单回传 → docs/v37/自然到店自动建单回传-设计文档.md（自然到店自动建单及回传总部）[域:customer,flow]\n- 预约时间点空位查询 → docs/v37/预约时间点空位查询API文档.md（预约时间点空位查询与置灰）[域:mall]\n- 储值人数统计口径 → docs/v37/储值人数统计设计文档.md（储值人数统计口径与接口）[域:report]\n- 邀客返利总表按消费统计维度 → docs/v39/HLKCRM-3952增加按消费统计维度/（返利总表新增按消费统计水单明细维度、邀客/消费双门店筛选与水单消费门店列）[域:customer]\n- 自然到店回传·取消预约前置（HLKCRM-4098） → docs/v39/HLKCRM-4098门店自建咨询线索回传规则调整/（无预约单/美团抖音/补录单结算成功也回传总部自动建「门店自建」咨询单；期初导入不发结算消息经确认不回传；无预约字段规则与触发成交流水撤单回退；依赖 v37 自然到店回传）[域:medicine,cashier]\n- 休假类型与休假说明（HLKCRM-4136） → docs/v40/HLKCRM-4136休假类型支持/（考勤记录分表加 VACATION_TYPE/VACATION_REMARK 两列，10 项固定假别默认事假+≤300字说明；仅改 attendance_record/add 与 PATCH 两个接口，设休假双写排班+考勤行类型随考勤行落库，列表 SELECT * 直出，统计口径不变）[域:attendance]\n- 新增顾客设置会员分类（HLKCRM-4049） → docs/v40/HLKCRM-4049新增顾客设置会员分类/（PC/企微建档新增非必填「会员分类」，按期初导入同款规则落库四件套；CLASSIFYS JSON 加 createProtect 标记让建档当日设置的分类进入自动分类观察期保护，禁写 INIT_ID，无 DDL 无新接口）[域:customer]\n- 换项目换入套餐（HLKCRM-4099） → docs/v40/HLKCRM-4099换项目换入套餐/（换项目换入区新增第三类换入对象「套餐」：报文按套餐购买形态展开套内项+packageList，消费链路零改动；后端仅 checkPackTimes 扩 SWAP_BILL、出库按套餐 isOutDepot 过滤、水单/报表「换入套餐」识别三处；无 DDL 无新接口，赠券不发放是红线）[域:cashier,stock,report]\n- 套餐整体退款（HLKCRM-4137） → docs/v40/HLKCRM-4137套餐整体退款/（套餐卡片新增整体退款：一次 SWAP_BILL 全量换出+现金负退款，billBody.isRefundPackage 触发 cashier checkRefundPackageAmount 校验（ROLE_GK1117/换出集合≡套餐全部资产/退款≤余额-欠款）；T_BILL_EXT 加列 IS_REFUND_PACKAGE 落库（生产执行.sql 含分表DDL+权限GK1117初始化），YJMX 数量 SQL 负分支整退销量-1、换项目仍0；customer/calc 链路零改动；金额/门店现金业绩维持负冲减）[域:cashier,report]\n- 收银资产归属（HLKCRM-4100） → docs/v40/HLKCRM-4100（收银资产归属）/（设置→收银新增租户唯一配置表 META_CASHIER_GLOBAL_CONFIG（一商户一行，upsert 接口 GET/POST {merchantId}/cashier_global_config）；CUSTOMER_SHOP 时开卡/充值/售卖项目产品含赠送的资产记顾客归属门店，账单业绩水单现金恒归收银门店，换项目换入不跟随维持记收银门店；BillCashierUtil 三处资产生成收敛 resolveAssetShop（swapType=IN 排除），service-customer 直读配置表，流水三元组跨店口径现状已具备零改动；商城/期初/调店/等级赠送/META_CASHIER_CONFIG 是红线不碰）[域:cashier,customer]\n- 会员等级周期起算口径（HLKCRM-3970） → docs/v40/HLKCRM-3970会员等级周期规则新增/（等级全局配置新增 cycleCalcType 双口径（FIRST_GRADE 按首次定级起算/GRADE_CHANGE 原口径，null=原口径零回溯）；新口径周期内变化沿用旧记录三元组、无门槛落位 INVALID=NULL、到期续期新起点=原到期次日、同步类按操作时刻重算；T_CUSTOMER_GRADE 流水链结构零 DDL，收敛点 insertCustomerGrade）[域:customer]\n- 期初数据批量导入任务化（HLKCRM-4139） → docs/v40/HLKCRM-4139（数据初始化导入性能优化）/（四页签期初导入由同步写入改 MQ 异步任务：preview 响应瘦身、新建 t_init_import_task/t_init_import_task_detail 双表 + 独立 MQ 主题 INIT_IMPORT_TASK_TOPIC、明细行级隔离+进度冗余、中断查询时懒收敛不新增 Job、失败明细导出重提、24h rowsHash 防重；判重/模板/校验口径零改动，旧任务体系零接触）[域:customer]\n- 咨询单流水反向关联（HLKCRM-4349） → docs/v40/HLKCRM-4349咨询流水反向关联/（自然到店自动建单/轻量更新后触发生成水单回写 CHANNEL_TYPE='CONSULT'+CHANNEL_TRANSACTION_ID=咨询单id，水单↔咨询单双向闭环；v2 四点扩展：消费入口 META_SHOP_MODULE 开通 MEDICINE 前置判断（故障降级放行）、新增 META_CONSULT_AUTO_CONFIG 商户级建单开关表（默认关闭 opt-in，显式 Y 才建单）、挂单不再插 T_MEDICINE_CONSULT_BILL 关联、预约命中咨询单补回写；守卫 IS NULL 不覆盖美团/抖音渠道；DDL 见生产执行.sql；模块开关降级口径：查询异常放行、服务故障+缓存未命中按未开通阻断（已接受风险）；30 天 3 单额度收紧待产品确认）[域:medicine,cashier]\n- 顾客档案 AI 分析（HLKCRM-4411） → docs/v41/HLKCRM-4411顾客档案AI分析/（PC「AI 洞察」+小程序「AI 分析」页签：DeepSeek 生成客情速览双版（完整/脱敏）+画像推断 33 项（结论+依据+置信度）；每顾客每日 1 次速览免费+两池算力值包（更新/高级）+在线充值 NATIVE/XCX；新增 6 张 AI 分表 TASK/RECORD/QUOTA/QUOTA_LOG/RECHARGE/FEEDBACK + META_AI_ANALYSIS_PACKAGE，存量表零 ALTER；敏感三组权限 GK1118（GK1117 已被项目转出占用）、红点 read_mark、10 分钟共用频控、点赞/踩反馈一次不可撤销）[域:customer,wecom,payment]\n\n### 代码即文档（老功能，无文档，入口 Controller 即起点）\n\n- 通用监控 → hlk-common/src/main/java/com/qisheng/common/monitor/MonitorController.java\n- 管理后台 → service-admin/src/main/java/com/qisheng/admin/web/*Controller.java\n- 考勤休假 → service-attendance/src/main/java/com/qisheng/attendance/web/*Controller.java\n- 业绩提成计算 → service-calc/src/main/java/com/qisheng/calc/web/*Controller.java\n- 收银结算 → service-cashier/src/main/java/com/qisheng/cashier/web/*Controller.java\n- 客户管理 → service-customer/src/main/java/com/qisheng/customer/web/*Controller.java\n- 数据仓库报表 → service-dwsReport/src/main/java/com/qisheng/dwsReport/interfaces/web/*Controller.java\n- 文件管理 → service-file/src/main/java/com/qisheng/file/controller/*Controller.java\n- 日志管理 → service-log/src/main/java/com/qisheng/log/web/*Controller.java\n- 商城 → service-mall/src/main/java/com/qisheng/mall/web/*Controller.java\n- 医疗项目 → service-medicine/src/main/java/com/qisheng/medicine/web/*Controller.java\n- 商户与门店配置 → service-merchant/src/main/java/com/qisheng/merchant/web/*Controller.java\n- OAuth2 认证 → service-oauth2/src/main/java/com/qisheng/oauth2/web/*Controller.java\n- 支付 → service-payment/src/main/java/com/qisheng/payment/web/*Controller.java\n- 消息推送 → service-push/src/main/java/com/qisheng/push/web/*Controller.java\n- 经营报表 → service-report/src/main/java/com/qisheng/report/web/*Controller.java\n- 预约管理 → service-reservation/src/main/java/com/qisheng/reservation/web/*Controller.java\n- WebSocket 通信 → service-socket/src/main/java/com/qisheng/socket/web/WebSocketController.java\n- 库存管理 → service-stock/src/main/java/com/qisheng/stock/web/*Controller.java\n- 用户与绩效 → service-user/src/main/java/com/qisheng/user/web/*Controller.java\n- 微信生态 → service-wechat/src/main/java/com/qisheng/wechat/web/*Controller.java\n- 企业微信 → service-wecom/src/main/java/com/qisheng/wecom/web/*Controller.java\n\n## 约定\n\n- 每个功能的流程/调用链/表字段写 repo docs，本目录只做指针。\n- 记忆（mem0）只存纠偏和约定短句；结构化知识必须落文档。\n- 升级/补充类工单不覆盖原文档，新文档写自己的版本目录。\n- 索引条目用「功能名·升级点」命名，同域自动聚合。\n- 口径/流程行为变化，再补一条 mem0 记忆（文档记结构，记忆记当前有效口径）。\n- 换入套餐升单分析口径修复（HLKCRM-4646） → docs/v41/HLKCRM-4646换入套餐升单分析口径/（换单换入套餐计入套餐消耗升单分析：读侧types加IN+列表口径对齐IS_DEPOSIT；伴生修复顾客详情停售列表${}注入ORA-01722；纯查询口径修复无DDL）[域:customer]\n"}};
+const DEMO_MD = "# 演示 Case：跨店业绩按员工归属门店方案计算\n\n> 功能：勾选跨店业绩后，阶梯提成计算使用员工归属门店的方案（而非单据所在门店的方案）\n> 改动文件：`service-calc/.../CommonStepService.java`（+64/-16 行）\n\n## 一、转测自检清单\n\n- [x] 金额/数量保留正确小数位\n- [x] 方案匹配为实时计算，幂等\n- [ ] 核心功能转测前向测试/产品做功能演示 — **待演示后填写**\n\n## 二、影响范围\n\n| 项 | 说明 |\n|------|------|\n| 改动文件 | `service-calc/.../CommonStepService.java` 1 个文件 |\n| SQL / Mapper | **无改动** |\n| 其他服务 | **无改动** |\n";
+const FILES = ["demo-case.md", "calc-flow-diagram.md", "calc-flow-before-change.md", "calc-flow-comparison.md"];
+
+/* ── 数据整形 ── */
+function parseMem(m){
+  const t = m.memory || "";
+  const mm = /^【([^|/】]+)[|/]([^】]+)】\s*/.exec(t);
+  if (mm) return {...m, cat: mm[1].trim(), sub: mm[2].trim(), text: t.slice(mm[0].length)};
+  return {...m, cat: "其他", sub: "", text: t};
+}
+const MEM = RAW.mem.items.map(parseMem);
+const CATS = [...new Set(MEM.map(x => x.cat))];
+
+function parseKb(raw){
+  const sections = []; let cur = null;
+  for (const l of raw.split("\n")){
+    if (l.startsWith("### ")){ cur = { title: l.slice(4).trim(), items: [] }; sections.push(cur); }
+    else if (l.startsWith("- ") && cur){
+      const dm = /\[域:([^\]]+)\]/.exec(l);
+      const domains = dm ? dm[1].split(",").map(s => s.trim()).filter(Boolean) : [];
+      const line = l.replace(/\s*\[域:[^\]]+\]\s*$/, "").slice(2);
+      const arrow = line.indexOf(" → ");
+      if (arrow < 0) continue;
+      const name = line.slice(0, arrow).trim();
+      const rest = line.slice(arrow + 3).trim();
+      let path = rest, desc = "";
+      const pi = rest.lastIndexOf("（");
+      if (pi >= 0){ path = rest.slice(0, pi).trim(); desc = rest.slice(pi + 1).replace(/）$/, "").trim(); }
+      if (path) cur.items.push({ name, path, desc, domains });
+    }
+  }
+  return sections;
+}
+const KB = parseKb(RAW.kb.raw);
+const DOMS = [...new Set(KB.flatMap(s => s.items.flatMap(i => i.domains)))].sort();
+const domCount = {};
+for (const s of KB) for (const it of s.items) for (const d of it.domains) domCount[d] = (domCount[d] || 0) + 1;
+const KB_TOTAL = KB.reduce((n, s) => n + s.items.length, 0);
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtDate = (iso) => { if (!iso) return ""; const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const who = (w) => w === "assistant" ? "助手沉淀" : w === "user" ? "用户" : "手动";
+
+/* 顶部视图切换 */
+$$(".topbar .switch button, .card .go button").forEach(b => b.addEventListener("click", () => {
+  const v = b.dataset.view;
+  $$(".topbar .switch button").forEach(x => x.classList.toggle("on", x.dataset.view === v));
+  ["intro", "a", "b", "c"].forEach(k => $("#view-" + k).hidden = k !== v);
+  window.scrollTo({ top: 0 });
+}));
+
+/* 宽度切换 */
+$$("[data-widths]").forEach(group => group.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-w]"); if (!b) return;
+  const frame = group.closest(".demo").querySelector("[data-frame]");
+  frame.className = "frame " + (b.dataset.w === "wfull" ? "wfull" : "w" + b.dataset.w);
+  $$("button", group).forEach(x => x.classList.toggle("on", x === b));
+}));
+
+/* 面板内 记忆/知识库 切换（每个 demo 独立） */
+function setPane(demo, isMem){
+  $$("[data-pane]", demo).forEach(x => x.classList.toggle("on", (x.dataset.pane === "mem") === isMem));
+  if (demo.id === "view-b"){
+    window.__bPane && window.__bPane(isMem ? "mem" : "kb");
+    return;
+  }
+  const mem = $("[id$='-mem']", demo), kb = $("[id$='-kb']", demo);
+  if (mem) mem.hidden = !isMem;
+  if (kb) kb.hidden = isMem;
+  const h1 = $(".hdr h1", demo);
+  if (h1) h1.textContent = isMem ? "记忆" : "知识库";
+}
+$$(".demo").forEach(demo => {
+  $$("[data-pane]", demo).forEach(b => b.addEventListener("click", () => setPane(demo, b.dataset.pane === "mem")));
+});
+
+/* ═══════ 方案 A ═══════ */
+(function initA(){
+  const memEl = $("#a-mem"), kbEl = $("#a-kb");
+  let q = "", cat = "", dom = "", armId = "", openFiles = null, cfgOpen = false;
+
+  function memHTML(){
+    const list = MEM.filter(it => (!q || it.text.toLowerCase().includes(q)) && (!cat || it.cat === cat));
+    const counts = {}; MEM.forEach(it => counts[it.cat] = (counts[it.cat] || 0) + 1);
+    return `
+      <div class="pa-body">
+        <div class="pa-cfg">
+          <span class="dot"></span><span>已启用</span>
+          <span class="mono">mem0 127.0.0.1:8050</span>
+          <span class="mono">scope hlk-be-parent</span>
+          <button class="btn ghost gear" data-cfg>${cfgOpen ? "收起" : "配置"}</button>
+        </div>
+        ${cfgOpen ? `
+        <div class="pa-drawer">
+          <div class="row2">
+            <label>mem0 地址<input class="inp" value="http://127.0.0.1:8050"></label>
+            <label>scope（留空继承项目名）<input class="inp" value="" placeholder="hlk-be-parent"></label>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center">
+            <button class="btn pri">保存</button>
+            <span class="hint">改地址失焦即存；scope 留空 = 继承项目名。开关在左上「已启用」处点切。</span>
+          </div>
+        </div>` : ""}
+        <div class="pa-tool">
+          <input class="inp" id="a-q" placeholder="搜索记忆…" value="${esc(q)}">
+          <input class="inp" placeholder="手动添加：说清一条约定 / 纠偏 / 环境…">
+          <button class="btn pri">添加</button>
+        </div>
+        <div class="pa-cats">
+          <button class="chip ${cat === "" ? "on" : ""}" data-cat="">全部 <i>${MEM.length}</i></button>
+          ${CATS.map(c => `<button class="chip ${cat === c ? "on" : ""}" data-cat="${esc(c)}">${esc(c)} <i>${counts[c] || 0}</i></button>`).join("")}
+        </div>
+        ${list.length ? list.map(it => `
+          <article class="mi ${armId === it.id ? "arm" : ""}">
+            <div class="meta-top">
+              <span class="cat"><b>${esc(it.cat)}</b>${it.sub ? " · " + esc(it.sub) : ""}</span>
+              <button class="del ${armId === it.id ? "arm" : ""}" data-del="${it.id}">${armId === it.id ? "确认删除" : "删除"}</button>
+            </div>
+            <p class="txt">${esc(it.text)}</p>
+            <div class="meta">
+              ${it.ticket ? `<a class="tk" href="#" onclick="return false">${esc(it.ticket)}</a>` : ""}
+              <span>${who(it.attributedTo)}</span>
+              ${it.createdAt ? `<span class="mono">${fmtDate(it.createdAt)}</span>` : ""}
+            </div>
+          </article>`).join("") : `<p class="empty">${q ? "没有匹配的记忆" : "暂无记忆"}</p>`}
+      </div>`;
+  }
+
+  function kbHTML(){
+    const secs = KB.map(s => ({ ...s, items: s.items.filter(it => (!q || (it.name + " " + it.path + " " + it.desc).toLowerCase().includes(q)) && (!dom || it.domains.includes(dom))) })).filter(s => s.items.length);
+    return `
+      <div class="pa-body">
+        <div class="pa-tool">
+          <input class="inp" id="a-qk" placeholder="搜索功能 / 路径 / 说明…" value="${esc(q)}">
+        </div>
+        <div class="pa-cats">
+          <button class="chip ${dom === "" ? "on" : ""}" data-dom="">全部 <i>${KB_TOTAL}</i></button>
+          ${DOMS.map(d => `<button class="chip ${dom === d ? "on" : ""}" data-dom="${esc(d)}">${esc(d)} <i>${domCount[d] || 0}</i></button>`).join("")}
+        </div>
+        ${secs.length ? secs.map(s => `
+          <div>
+            <div class="pa-sec"><h3>${esc(s.title)}</h3><span>${s.items.length}</span></div>
+            ${s.items.map((it, i) => `
+              <article class="ki">
+                <div class="nm">${esc(it.name)}</div>
+                <div class="pth">
+                  <code data-open="${esc(it.path)}">${esc(it.path)}</code>
+                  ${it.path.endsWith("/") || it.path.includes("*") ? `<span class="nfiles">文档目录</span>` : ""}
+                </div>
+                ${it.desc ? `<p class="desc">${esc(it.desc)}</p>` : ""}
+                ${it.domains.length ? `<div class="dms">${it.domains.map(d => `<button class="dm" data-dmset="${esc(d)}">/${esc(d)}</button>`).join("")}</div>` : ""}
+                ${openFiles && (it.path.startsWith(openFiles.dir) || openFiles.dir.startsWith(it.path.replace(/\/$/, ""))) ? `
+                  <div class="files">
+                    ${FILES.map(f => `<button data-file="${esc(f)}">${esc(f)}</button>`).join("")}
+                  </div>` : ""}
+              </article>`).join("")}
+          </div>`).join("") : `<p class="empty">${q || dom ? "没有匹配的条目" : "当前项目暂无知识索引"}</p>`}
+      </div>`;
+  }
+
+  function render(){ memEl.innerHTML = memHTML(); kbEl.innerHTML = kbHTML(); bind(); }
+
+  function bind(){
+    $$("[data-cfg]", memEl).forEach(b => b.onclick = () => { cfgOpen = !cfgOpen; render(); });
+    const iq = $("#a-q", memEl); if (iq) iq.oninput = (e) => { q = e.target.value; render(); const n = $("#a-q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+    const iqk = $("#a-qk", kbEl); if (iqk) iqk.oninput = (e) => { q = e.target.value; render(); const n = $("#a-qk"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+    $$("[data-cat]", memEl).forEach(b => b.onclick = () => { cat = b.dataset.cat; render(); });
+    $$("[data-dom]", kbEl).forEach(b => b.onclick = () => { dom = b.dataset.dom; render(); });
+    $$("[data-dmset]", kbEl).forEach(b => b.onclick = () => { dom = b.dataset.dmset; render(); });
+    $$("[data-del]", memEl).forEach(b => b.onclick = (e) => { e.stopPropagation(); if (armId === b.dataset.del) armId = ""; else armId = b.dataset.del; render(); });
+    $$("[data-open]", kbEl).forEach(b => b.onclick = () => { openFiles = { dir: b.dataset.open }; render(); });
+    $$("[data-file]", kbEl).forEach(b => b.onclick = () => { openFiles = { ...(openFiles || {}), file: b.dataset.file }; render(); });
+  }
+  render();
+})();
+
+/* ═══════ 方案 B ═══════ */
+(function initB(){
+  const leftEl = $("#b-left"), flowEl = $("#b-flow"), mobileEl = $("#b-left-m");
+  let pane = "mem", cat = "", sec = "", dom = "", q = "", armId = "", cfgOpen = false;
+  let view = { type: "list" }; // list | files | doc
+
+  function leftHTML(){
+    if (pane === "mem"){
+      const counts = {}; MEM.forEach(it => counts[it.cat] = (counts[it.cat] || 0) + 1);
+      return `
+        <div class="hd">分类</div>
+        <div class="pb-tree">
+          <button class="pb-it ${cat === "" ? "on" : ""}" data-cat="">全部 <span class="n">${MEM.length}</span></button>
+          ${CATS.map(c => `<button class="pb-it ${cat === c ? "on" : ""}" data-cat="${esc(c)}">${esc(c)} <span class="n">${counts[c] || 0}</span></button>`).join("")}
+        </div>
+        <div class="pb-cfg">
+          <div style="display:flex;align-items:center;gap:8px"><span class="dot"></span><span>已启用</span><button class="btn ghost edit" style="margin-left:auto" data-cfg>${cfgOpen ? "收起" : "编辑"}</button></div>
+          <div><div class="k">mem0</div><div class="v">127.0.0.1:8050</div></div>
+          <div><div class="k">scope</div><div class="v">hlk-be-parent</div></div>
+          ${cfgOpen ? `
+          <div class="fields">
+            <label>mem0 地址<input class="inp" value="http://127.0.0.1:8050"></label>
+            <label>scope<input class="inp" placeholder="留空继承项目名"></label>
+            <button class="btn pri">保存</button>
+          </div>` : ""}
+        </div>`;
+    }
+    return `
+      <div class="hd">知识索引</div>
+      <div class="pb-tree">
+        <button class="pb-it ${sec === "" && !dom ? "on" : ""}" data-sec="">全部 <span class="n">${KB_TOTAL}</span></button>
+        ${KB.map(s => `<button class="pb-it ${sec === s.title ? "on" : ""}" data-sec="${esc(s.title)}">${esc(s.title)} <span class="n">${s.items.length}</span></button>`).join("")}
+        <div class="hd" style="padding:12px 8px 4px">域</div>
+        ${DOMS.map(d => `<button class="pb-it sub ${dom === d ? "on" : ""}" data-dom="${esc(d)}">/${esc(d)} <span class="n">${domCount[d] || 0}</span></button>`).join("")}
+      </div>`;
+  }
+
+  function flowHTML(){
+    if (view.type === "doc"){
+      return `
+        <button class="pb-back" data-back>‹ ${esc(view.from || "返回列表")}</button>
+        <div class="pb-doc">
+          <h4>${esc(view.file)}</h4>
+          <div class="md">${simpleMd(DEMO_MD)}</div>
+        </div>`;
+    }
+    if (view.type === "files"){
+      return `
+        <button class="pb-back" data-back>‹ 返回列表</button>
+        <div class="pb-doc">
+          <h4>${esc(view.dir)}</h4>
+          <div style="display:grid;gap:6px">
+            ${FILES.map(f => `<button class="btn" style="text-align:left;font-family:var(--mono);font-size:12px" data-file="${esc(f)}">${esc(f)}</button>`).join("")}
+          </div>
+        </div>`;
+    }
+    if (pane === "mem"){
+      const list = MEM.filter(it => (!q || it.text.toLowerCase().includes(q)) && (!cat || it.cat === cat));
+      return list.length ? list.map(it => `
+        <article class="mi ${armId === it.id ? "arm" : ""}">
+          <div class="meta-top">
+            <span class="cat"><b>${esc(it.cat)}</b>${it.sub ? " · " + esc(it.sub) : ""}</span>
+            <button class="del ${armId === it.id ? "arm" : ""}" data-del="${it.id}">${armId === it.id ? "确认删除" : "删除"}</button>
+          </div>
+          <p class="txt">${esc(it.text)}</p>
+          <div class="meta">
+            ${it.ticket ? `<a class="tk" href="#" onclick="return false">${esc(it.ticket)}</a>` : ""}
+            <span>${who(it.attributedTo)}</span>
+            ${it.createdAt ? `<span class="mono">${fmtDate(it.createdAt)}</span>` : ""}
+          </div>
+        </article>`).join("") : `<p class="empty">没有匹配的记忆</p>`;
+    }
+    const secs = KB.map(s => ({ ...s, items: s.items.filter(it => (!q || (it.name + " " + it.path + " " + it.desc).toLowerCase().includes(q)) && (!dom || it.domains.includes(dom)) && (!sec || s.title === sec)) })).filter(s => s.items.length);
+    return secs.length ? secs.map(s => `
+      <div class="pa-sec"><h3>${esc(s.title)}</h3><span>${s.items.length}</span></div>
+      ${s.items.map(it => `
+        <article class="ki">
+          <div class="nm">${esc(it.name)}</div>
+          <div class="pth"><code data-open="${esc(it.path)}">${esc(it.path)}</code></div>
+          ${it.desc ? `<p class="desc">${esc(it.desc)}</p>` : ""}
+          ${it.domains.length ? `<div class="dms">${it.domains.map(d => `<button class="dm" data-dmset="${esc(d)}">/${esc(d)}</button>`).join("")}</div>` : ""}
+        </article>`).join("")}`).join("") : `<p class="empty">没有匹配的条目</p>`;
+  }
+
+  function mobileChips(){
+    if (pane === "mem"){
+      const counts = {}; MEM.forEach(it => counts[it.cat] = (counts[it.cat] || 0) + 1);
+      return `<button class="${cat === "" ? "on" : ""}" data-cat="">全部 ${MEM.length}</button>` +
+        CATS.map(c => `<button class="${cat === c ? "on" : ""}" data-cat="${esc(c)}">${esc(c)} ${counts[c] || 0}</button>`).join("");
+    }
+    return `<button class="${sec === "" && !dom ? "on" : ""}" data-sec="">全部</button>` +
+      KB.map(s => `<button class="${sec === s.title ? "on" : ""}" data-sec="${esc(s.title)}">${esc(s.title)}</button>`).join("") +
+      DOMS.slice(0, 6).map(d => `<button class="${dom === d ? "on" : ""}" data-dom="${esc(d)}">/${esc(d)}</button>`).join("");
+  }
+
+  function render(){ leftEl.innerHTML = leftHTML(); flowEl.innerHTML = flowHTML(); mobileEl.innerHTML = mobileChips(); bind(); }
+
+  function bind(){
+    $$("[data-cat]", leftEl).concat($$("[data-cat]", mobileEl)).forEach(b => b.onclick = () => { cat = b.dataset.cat; view = { type: "list" }; render(); });
+    $$("[data-sec]", leftEl).concat($$("[data-sec]", mobileEl)).forEach(b => b.onclick = () => { sec = b.dataset.sec; view = { type: "list" }; render(); });
+    $$("[data-dom]", leftEl).concat($$("[data-dom]", mobileEl)).forEach(b => b.onclick = () => { dom = b.dataset.dom; view = { type: "list" }; render(); });
+    $$("[data-cfg]", leftEl).forEach(b => b.onclick = () => { cfgOpen = !cfgOpen; render(); });
+    $$("[data-del]", flowEl).forEach(b => b.onclick = () => { armId = armId === b.dataset.del ? "" : b.dataset.del; render(); });
+    $$("[data-open]", flowEl).forEach(b => b.onclick = () => { view = { type: "files", dir: b.dataset.open }; render(); });
+    $$("[data-file]", flowEl).forEach(b => b.onclick = () => { view = { type: "doc", file: b.dataset.file, from: view.dir || "文件" }; render(); });
+    $$("[data-back]", flowEl).forEach(b => b.onclick = () => { view = { type: "list" }; render(); });
+    $$("[data-dmset]", flowEl).forEach(b => b.onclick = () => { dom = b.dataset.dmset; render(); });
+    const iq = $("#b-q"); iq.value = q;
+    iq.oninput = (e) => { q = e.target.value; flowEl.innerHTML = flowHTML(); bindFlowOnly(); };
+  }
+  function bindFlowOnly(){
+    $$("[data-del]", flowEl).forEach(b => b.onclick = () => { armId = armId === b.dataset.del ? "" : b.dataset.del; render(); });
+    $$("[data-open]", flowEl).forEach(b => b.onclick = () => { view = { type: "files", dir: b.dataset.open }; render(); });
+    $$("[data-file]", flowEl).forEach(b => b.onclick = () => { view = { type: "doc", file: b.dataset.file, from: view.dir || "文件" }; render(); });
+    $$("[data-back]", flowEl).forEach(b => b.onclick = () => { view = { type: "list" }; render(); });
+    $$("[data-dmset]", flowEl).forEach(b => b.onclick = () => { dom = b.dataset.dmset; render(); });
+  }
+  window.__bPane = (p) => { pane = p; view = { type: "list" }; render(); };
+  render();
+})();
+
+/* ═══════ 方案 C ═══════ */
+(function initC(){
+  const memEl = $("#c-mem"), kbEl = $("#c-kb");
+  let q = "", cat = "", dom = "", armId = "", openId = "", cfgOpen = false, fileRow = null;
+
+  function memHTML(){
+    const list = MEM.filter(it => (!q || it.text.toLowerCase().includes(q)) && (!cat || it.cat === cat));
+    const counts = {}; MEM.forEach(it => counts[it.cat] = (counts[it.cat] || 0) + 1);
+    return `
+      <div class="pc-cfg">
+        <span class="dot"></span><span>已启用</span>
+        <span class="mono">mem0 127.0.0.1:8050</span>
+        <span class="mono">scope hlk-be-parent</span>
+        <button class="btn ghost gear" data-cfg>${cfgOpen ? "收起配置" : "配置"}</button>
+      </div>
+      ${cfgOpen ? `
+      <div class="pa-drawer" style="margin:10px 20px 0">
+        <div class="row2">
+          <label>mem0 地址<input class="inp" value="http://127.0.0.1:8050"></label>
+          <label>scope<input class="inp" placeholder="hlk-be-parent"></label>
+        </div>
+        <button class="btn pri" style="justify-self:start">保存</button>
+      </div>` : ""}
+      <div class="pc-tool">
+        <input class="inp" id="c-q" placeholder="搜索记忆…" value="${esc(q)}">
+        <input class="inp" placeholder="输入新记忆，回车添加">
+        <button class="btn pri">添加</button>
+      </div>
+      <div class="pc-tool" style="margin-top:0;padding-top:0">
+        <div class="pa-cats" style="width:100%">
+          <button class="chip ${cat === "" ? "on" : ""}" data-cat="">全部 <i>${MEM.length}</i></button>
+          ${CATS.map(c => `<button class="chip ${cat === c ? "on" : ""}" data-cat="${esc(c)}">${esc(c)} <i>${counts[c] || 0}</i></button>`).join("")}
+        </div>
+      </div>
+      <div class="pc-table">
+        <div class="pc-hd"><span>分类</span><span>内容</span><span>工单</span><span class="h-src">来源</span><span class="h-time">时间</span><span></span></div>
+        ${list.map(it => `
+          <div class="pc-r ${openId === it.id ? "open" : ""}" data-id="${it.id}">
+            <span class="cat"><b>${esc(it.cat)}</b><i>${esc(it.sub)}</i></span>
+            <span class="txt">${esc(it.text)}</span>
+            <span class="tk">${it.ticket ? esc(it.ticket) : "—"}</span>
+            <span class="src h-src">${who(it.attributedTo)}</span>
+            <span class="time h-time">${fmtDate(it.createdAt)}</span>
+            <button class="del ${armId === it.id ? "arm" : ""}" data-del="${it.id}">${armId === it.id ? "确认" : "删除"}</button>
+          </div>`).join("") || `<p class="empty">没有匹配</p>`}
+      </div>`;
+  }
+
+  function kbHTML(){
+    const secs = KB.map(s => ({ ...s, items: s.items.filter(it => (!q || (it.name + " " + it.path + " " + it.desc).toLowerCase().includes(q)) && (!dom || it.domains.includes(dom))) })).filter(s => s.items.length);
+    return `
+      <div class="pc-tool">
+        <input class="inp" id="c-qk" placeholder="搜索功能 / 路径 / 说明…" value="${esc(q)}">
+      </div>
+      <div class="pc-tool" style="margin-top:0">
+        <div class="pa-cats" style="width:100%">
+          <button class="chip ${dom === "" ? "on" : ""}" data-dom="">全部 <i>${KB_TOTAL}</i></button>
+          ${DOMS.map(d => `<button class="chip ${dom === d ? "on" : ""}" data-dom="${esc(d)}">${esc(d)} <i>${domCount[d] || 0}</i></button>`).join("")}
+        </div>
+      </div>
+      <div class="pc-table">
+        <div class="pc-kd"><span>名称</span><span class="h-pth">路径</span><span>域</span><span class="h-desc">说明</span></div>
+        ${secs.map(s => s.items.map((it, i) => `
+          <div class="pc-kr" data-path="${esc(it.path)}">
+            <span class="nm">${esc(it.name)}</span>
+            <code class="pth h-pth" title="${esc(it.path)}">${esc(it.path)}</code>
+            <span>${it.domains.map(d => `<button class="dm" data-dmset="${esc(d)}">/${esc(d)}</button>`).join(" ") || "—"}</span>
+            <span class="desc">${esc(it.desc || "—")}</span>
+            ${fileRow && (it.path.startsWith(fileRow.dir) || fileRow.dir.startsWith(it.path.replace(/\/$/, ""))) ? `
+              <div class="files">${FILES.map(f => `<button data-file="${esc(f)}">${esc(f)}</button>`).join("")}</div>` : ""}
+          </div>`).join("")).join("") || `<p class="empty">没有匹配</p>`}
+      </div>`;
+  }
+
+  function render(){ memEl.innerHTML = memHTML(); kbEl.innerHTML = kbHTML(); bind(); }
+
+  function bind(){
+    $$("[data-cfg]", memEl).forEach(b => b.onclick = () => { cfgOpen = !cfgOpen; render(); });
+    const iq = $("#c-q", memEl); if (iq) iq.oninput = (e) => { q = e.target.value; render(); const n = $("#c-q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+    const iqk = $("#c-qk", kbEl); if (iqk) iqk.oninput = (e) => { q = e.target.value; render(); const n = $("#c-qk"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+    $$("[data-cat]", memEl).forEach(b => b.onclick = () => { cat = b.dataset.cat; render(); });
+    $$("[data-dom]", kbEl).forEach(b => b.onclick = () => { dom = b.dataset.dom; render(); });
+    $$("[data-del]", memEl).forEach(b => b.onclick = (e) => { e.stopPropagation(); armId = armId === b.dataset.del ? "" : b.dataset.del; render(); });
+    $$(".pc-r", memEl).forEach(r => r.onclick = (e) => { if (e.target.closest("[data-del]")) return; openId = openId === r.dataset.id ? "" : r.dataset.id; render(); });
+    // 展开全文：把 .txt 换成不截断（open class 已处理），再补一行元信息
+    $$(".pc-kr", kbEl).forEach(r => r.onclick = (e) => {
+      if (e.target.closest("[data-file]") || e.target.closest("[data-dmset]")) return;
+      fileRow = { dir: r.dataset.path }; render();
+    });
+    $$("[data-file]", kbEl).forEach(b => b.onclick = (e) => { e.stopPropagation(); openModal(b.dataset.file); });
+    $$("[data-dmset]", kbEl).forEach(b => b.onclick = (e) => { e.stopPropagation(); dom = b.dataset.dmset; render(); });
+  }
+
+  function openModal(name){
+    const ov = document.createElement("div");
+    ov.className = "pc-modal";
+    ov.innerHTML = `
+      <div class="box">
+        <div class="mh"><strong>${esc(name)}</strong><button class="btn ghost" data-x>×</button></div>
+        <div class="mb">${simpleMd(DEMO_MD)}</div>
+      </div>`;
+    document.body.appendChild(ov);
+    ov.onclick = (e) => { if (e.target === ov || e.target.closest("[data-x]")) ov.remove(); };
+  }
+  render();
+})();
+
+/* 极简 md（演示用） */
+function simpleMd(md){
+  let h = esc(md);
+  h = h.replace(/^# (.+)$/m, "<h1>$1</h1>");
+  h = h.replace(/^## (.+)$/m, "<h2>$1</h2>");
+  h = h.replace(/^> (.+)$/m, "<blockquote>$1</blockquote>");
+  h = h.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  h = h.replace(/`([^`]+)`/g, "<code>$1</code>");
+  h = h.replace(/^- \[x\] (.+)$/gm, "<li>☑ $1</li>");
+  h = h.replace(/^- \[ \] (.+)$/gm, "<li>☐ $1</li>");
+  h = h.replace(/^- (.+)$/gm, "<li>$1</li>");
+  h = h.replace(/\n\n/g, "<br><br>");
+  // 粗糙表格
+  h = h.replace(/(\|.+\|\n\|[-| ]+\|\n(\|.*\|\n?)*)/g, (m) => {
+    const rows = m.trim().split("\n").filter(r => !/^\|[-| ]+\|$/.test(r));
+    const cells = rows.map(r => r.split("|").slice(1, -1).map(c => c.trim()));
+    const th = cells[0].map(c => `<th>${c}</th>`).join("");
+    const tr = cells.slice(1).map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("");
+    return `<table><tr>${th}</tr>${tr}</table>`;
+  });
+  return h;
+}
+</script>
+</body>
+</html>

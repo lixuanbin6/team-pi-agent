@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方向 2 · Irma Boom 活页档案 — team-pi-agent 记忆/知识库</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#f6f1e7; --paper2:#f1ebe0; --ink:#221c14; --ink2:#4a3f2f;
+  --amber:#9a5b12; --amber-soft:rgba(154,91,18,.12);
+  --rule:rgba(34,28,20,.22); --rule-soft:rgba(34,28,20,.12);
+  --mut:#8a7a5c;
+  --sp1:4px;--sp2:8px;--sp3:12px;--sp4:16px;--sp5:24px;--sp6:32px;--sp7:48px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--paper);color:var(--ink);font-family:'Newsreader',Georgia,'Songti SC',serif;font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+.ui{font-family:'IBM Plex Sans',sans-serif}
+.mono{font-family:'IBM Plex Mono',monospace}
+
+.strip{position:sticky;top:0;z-index:9;background:var(--ink);color:var(--paper);font-size:12px;padding:6px 16px;display:flex;gap:12px;align-items:center;font-family:'IBM Plex Sans',sans-serif}
+.strip b{font-weight:600}
+.strip span{opacity:.65}
+
+.app{display:grid;grid-template-columns:200px 1fr;min-height:calc(100vh - 29px)}
+
+/* ── 侧栏（活页封皮） ── */
+.side{background:var(--paper2);border-right:1px solid var(--rule);padding:var(--sp5) var(--sp4);display:flex;flex-direction:column;gap:var(--sp4)}
+.logo .pi{font-size:22px;line-height:1}
+.logo p{font-size:11px;color:var(--mut);margin-top:2px;font-family:'IBM Plex Sans',sans-serif}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;justify-content:space-between;align-items:baseline;background:none;border:0;padding:6px 8px;cursor:pointer;font-size:13px;color:var(--ink2);font-family:'IBM Plex Sans',sans-serif;border-radius:4px;text-align:left}
+.nav button:hover{background:var(--amber-soft);color:var(--amber)}
+.nav button.on{background:var(--ink);color:var(--paper)}
+.nav button .n{font-family:'IBM Plex Mono',monospace;font-size:11px;opacity:.6}
+.side .ker{margin-top:auto;font-size:11px;color:var(--mut);font-family:'IBM Plex Sans',sans-serif}
+.side .ker i{font-style:normal;color:#1f6b3a}
+
+/* ── 主区 ── */
+.main{min-width:0;display:flex;flex-direction:column}
+.rh{display:flex;justify-content:space-between;align-items:center;gap:var(--sp3);padding:10px var(--sp6);border-bottom:1px solid var(--rule);font-size:12px;color:var(--mut);font-family:'IBM Plex Sans',sans-serif;letter-spacing:.06em}
+.rh .tabs{display:flex;gap:2px}
+.rh .tabs button{background:none;border:0;padding:6px 14px;cursor:pointer;font-size:14px;color:var(--ink2);border-radius:3px;font-family:'Newsreader',serif}
+.rh .tabs button.on{background:var(--amber);color:#fff}
+.rh .tabs button:not(.on):hover{color:var(--amber)}
+.rh .ws b{color:var(--ink);font-weight:600}
+
+.sheet{padding:var(--sp5) var(--sp6) var(--sp7);max-width:1080px;width:100%}
+.hide{display:none}
+
+/* 扉页配置 */
+.front{border:1px solid var(--rule);background:var(--paper2);padding:var(--sp4) var(--sp5);margin-bottom:var(--sp5)}
+.front h2{font-size:18px;font-weight:500;margin-bottom:var(--sp2)}
+.front .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--sp4)}
+@media(max-width:900px){.front .grid{grid-template-columns:1fr}}
+.field label{display:block;font-size:11px;letter-spacing:.1em;color:var(--mut);font-family:'IBM Plex Sans',sans-serif;margin-bottom:4px}
+.field input[type=text]{width:100%;background:var(--paper);border:1px solid var(--rule);padding:8px 10px;font-size:14px;font-family:'IBM Plex Mono',monospace;outline:none;border-radius:3px}
+.field input[type=text]:focus{border-color:var(--amber)}
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin-top:4px}
+.switch input{appearance:none;width:36px;height:20px;background:var(--rule);border-radius:99px;position:relative;cursor:pointer;transition:.15s}
+.switch input:checked{background:var(--amber)}
+.switch input::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;background:#fff;border-radius:50%;transition:.15s}
+.switch input:checked::after{left:18px}
+.switch span{font-size:13px}
+
+h1.doc{font-size:26px;font-weight:500;letter-spacing:-.01em;margin-bottom:var(--sp1)}
+h1.doc em{font-style:italic;color:var(--amber)}
+.lead{font-size:13px;color:var(--ink2);margin-bottom:var(--sp4);font-family:'IBM Plex Sans',sans-serif}
+
+.tool{display:flex;gap:var(--sp2);margin-bottom:var(--sp4);flex-wrap:wrap}
+.tool input{flex:1;min-width:180px;background:var(--paper);border:1px solid var(--rule);border-radius:3px;padding:8px 12px;font-size:14px;outline:none}
+.tool input:focus{border-color:var(--amber)}
+.tool .add{background:var(--ink);color:var(--paper);border:0;padding:8px 16px;cursor:pointer;border-radius:3px;font-family:'IBM Plex Sans',sans-serif}
+.tool .add:hover{background:var(--amber)}
+
+/* 词典行 */
+.dict{border-top:2px solid var(--ink)}
+.drow{padding:var(--sp3) 0;border-bottom:1px solid var(--rule-soft)}
+.drow .w{display:flex;align-items:baseline;gap:10px}
+.drow .w b{font-weight:600;font-size:15px}
+.drow .w .cls{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--mut)}
+.drow .w .del{margin-left:auto;font-size:12px;color:var(--mut);background:none;border:0;cursor:pointer;opacity:0;transition:.12s;font-family:'IBM Plex Sans',sans-serif}
+.drow:hover .del{opacity:.7}
+.drow .del:hover{color:var(--amber)}
+.drow .del.arm{opacity:1;color:#8c2f1b;font-weight:600}
+.drow .def{font-size:14px;color:var(--ink2);margin-top:2px}
+.drow .def.hide{display:none}
+.drow{cursor:pointer}
+
+/* chips */
+.chips{display:flex;gap:var(--sp2);flex-wrap:wrap;margin-bottom:var(--sp4)}
+.chips button{background:none;border:1px solid var(--rule);border-radius:99px;padding:4px 12px;font-size:12px;cursor:pointer;color:var(--ink2);font-family:'IBM Plex Sans',sans-serif}
+.chips button.on{background:var(--amber);border-color:var(--amber);color:#fff}
+.chips button:hover:not(.on){border-color:var(--amber);color:var(--amber)}
+.chips .lab{font-size:12px;color:var(--mut);align-self:center;font-family:'IBM Plex Sans',sans-serif}
+
+.pager{display:flex;align-items:center;gap:var(--sp3);margin-top:var(--sp5);font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--mut)}
+.pager button{background:none;border:1px solid var(--rule);padding:4px 10px;cursor:pointer;font-size:12px;border-radius:3px}
+.pager button:disabled{opacity:.35;cursor:not-allowed}
+.empty{padding:var(--sp6) 0;color:var(--mut);font-style:italic}
+
+/* 知识库条目 */
+.krow{padding:var(--sp3) 0;border-bottom:1px solid var(--rule-soft);cursor:pointer}
+.krow .t{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.krow .t b{font-size:15px;font-weight:600}
+.krow .t .dm{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--amber)}
+.krow .t .del{margin-left:auto;font-size:12px;color:var(--mut);background:none;border:0;cursor:pointer;opacity:0;font-family:'IBM Plex Sans',sans-serif}
+.krow:hover .del{opacity:.7}
+.krow p{font-size:14px;color:var(--ink2);margin-top:2px}
+.krow .pth{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--mut);margin-top:2px}
+
+@media(max-width:820px){
+  .app{grid-template-columns:1fr}
+  .side{flex-direction:row;align-items:center;border-right:0;border-bottom:1px solid var(--rule);padding:8px 12px}
+  .logo{display:flex;align-items:baseline;gap:8px}
+  .nav{flex-direction:row;flex-wrap:wrap}
+  .nav button{padding:6px 8px}
+  .nav button .n{display:none}
+  .side .ker{margin:0 0 0 auto}
+  .sheet{padding:var(--sp4)}
+  .front .grid{grid-template-columns:1fr}
+}
+.colophon{margin-top:var(--sp7);padding-top:var(--sp4);border-top:1px solid var(--rule);font-size:12px;color:var(--mut);font-family:'IBM Plex Sans',sans-serif;display:flex;gap:16px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="strip"><b>方向 2</b><span>Irma Boom · 活页档案 · 暖纸 / 墨 / 印刷琥珀</span></div>
+<div class="app">
+  <aside class="side">
+    <div class="logo"><div class="pi">π</div><p>Team Pi · Agent</p></div>
+    <nav class="nav">
+      <button><span>工作流</span><span class="n">—</span></button>
+      <button><span>对话</span><span class="n">—</span></button>
+      <button><span>定时任务</span><span class="n">—</span></button>
+      <button><span>MCP</span><span class="n">—</span></button>
+      <button class="on" data-go="memory"><span>记忆</span><span class="n">05</span></button>
+      <button data-go="kb"><span>知识库</span><span class="n">06</span></button>
+      <button><span>供应商</span><span class="n">—</span></button>
+      <button><span>技能</span><span class="n">—</span></button>
+      <button><span>角色</span><span class="n">—</span></button>
+      <button><span>频道</span><span class="n">—</span></button>
+    </nav>
+    <div class="ker">Kernel <i>●</i> :9810</div>
+  </aside>
+
+  <main class="main">
+    <div class="rh">
+      <div class="tabs">
+        <button class="on" data-tab="memory">记忆</button>
+        <button data-tab="kb">知识库</button>
+      </div>
+      <div class="ws">hlk-be-parent · <b>活页 20</b></div>
+    </div>
+
+    <!-- 记忆 -->
+    <section class="sheet" id="v-memory">
+      <h1 class="doc">记忆库 <em id="m-count">二十条</em></h1>
+      <p class="lead">项目级 mem0 · scope 隔离 · 会话内「记住 / 以后 / 纠正」自动沉淀，此处可查、可补、可删。</p>
+
+      <!-- 扉页 = 配置 -->
+      <div class="front">
+        <h2>配置 · 扉页</h2>
+        <div class="grid">
+          <div class="field">
+            <label>MEM0 地址</label>
+            <input type="text" value="http://127.0.0.1:8050" spellcheck="false">
+          </div>
+          <div class="field">
+            <label>项目 SCOPE</label>
+            <input type="text" value="hlk-be-parent" spellcheck="false">
+          </div>
+          <div class="field">
+            <label>项目记忆</label>
+            <label class="switch"><input type="checkbox" checked id="m-sw"><span id="m-swlab">已启用</span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="tool">
+        <input id="m-q" placeholder="搜索" aria-label="搜索记忆">
+        <input id="m-add" placeholder="添加一条记忆" aria-label="添加记忆">
+        <button class="add" id="m-addbtn">添加</button>
+      </div>
+      <div class="chips" id="m-cats">
+        <span class="lab">分类</span>
+        <button class="on" data-c="all">全部 20</button>
+        <button data-c="约定/其他">约定 / 其他 11</button>
+        <button data-c="流程/工单">流程 / 工单 4</button>
+        <button data-c="环境/工具">环境 / 工具 3</button>
+        <button data-c="SQL/数据库">SQL / 数据库 2</button>
+      </div>
+      <div class="dict" id="m-list"></div>
+      <div class="pager">
+        <button id="m-prev">←</button><span id="m-page">1 / 2</span><button id="m-next">→</button>
+        <span id="m-show"></span>
+      </div>
+      <div class="colophon">
+        <span>mem0 · 项目 hlk-be-parent</span><span>删除需二次确认</span><span>点条目展开释义</span>
+      </div>
+    </section>
+
+    <!-- 知识库 -->
+    <section class="sheet hide" id="v-kb">
+      <h1 class="doc">知识库 <em id="k-count">四十五功能</em></h1>
+      <p class="lead">knowledge/_index.md 词典 · 「名称 → 路径（说明）[域]」逐条成目 · 随 pi-workflows MR 评审更新。</p>
+      <div class="tool">
+        <input id="k-q" placeholder="搜索" aria-label="搜索功能">
+      </div>
+      <div class="chips" id="k-cats">
+        <span class="lab">域</span>
+        <button class="on" data-d="all">全部</button>
+        <button data-d="calc">calc</button>
+        <button data-d="cashier">cashier</button>
+        <button data-d="merchant">merchant</button>
+        <button data-d="mall">mall</button>
+        <button data-d="report">report</button>
+        <button data-d="flow">flow</button>
+        <button data-d="env">env</button>
+        <button data-d="sql">sql</button>
+      </div>
+      <div class="dict" id="k-list"></div>
+      <div class="empty hide" id="k-empty">没有匹配的功能。</div>
+      <div class="colophon">
+        <span>共 <b id="k-show">45</b> 条</span><span>源 _index.md</span><span>域标签可点</span>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const MEM=[
+ {t:"本项目 SQL 结论写云效工单评论",c:"SQL/数据库",f:"SQL",p:"团队评审产生的 SQL 结论必须落到对应云效工单评论，不散落在会话里。"},
+ {t:"团队规范的仓库落位是 docs/开发手册/",c:"约定/其他",f:"文档",p:"所有规范类文档落 docs/开发手册/，不另起目录。"},
+ {t:"头部模块范围同步修正",c:"约定/其他",f:"编码",p:"此前标注 service-customer「非本篇契约范围」是这次漏掉的根源。"},
+ {t:"规范位置确认：customer 实体",c:"约定/其他",f:"编码",p:"实体应在 hlk-common-model/../entity/customer/（与 CustomerTask 同目录），范式 @Data @TableName @KeySequence extends BaseEntity。"},
+ {t:"必须从 worktree 手动启动服务",c:"环境/工具",f:"工具",p:"并确认 hlk-restart 的目录逻辑。"},
+ {t:"新增实体 DB 字段须同步 MyBatis XML",c:"约定/其他",f:"编码",p:"显式列清单，否则 entity.setXxx + mapper.updateById 写入会被静默丢弃且不报错。案例：HLKCRM-3963 加「Cu…」。"},
+ {t:"hlk-be-parent 闸门口径",c:"约定/其他",f:"工单",p:"yunxiao confirm 消费当前草稿，窗口期间写调用真实落库，禁用占位调用探窗口/测链路，预占用 get_current_user，headless 会话跑后会话生效。"},
+ {t:"云效工单评论格式",c:"流程/工单",f:"工单",p:"评论须带工单号前缀，结论加粗，附最小复现。"},
+ {t:"MR 评审先看索引",c:"流程/工单",f:"工单",p:"pi-workflows 的 knowledge/_index.md 随 MR 评审，先更索引再合码。"},
+ {t:"本地内核端口 9800",c:"环境/工具",f:"工具",p:"WebUI vite 代理 /api → 9800；调试用 9810 起 vite。"},
+ {t:"HLKCRM-3963 报错案例",c:"SQL/数据库",f:"SQL",p:"加字段漏 MyBatis 显式列导致 updateById 静默丢弃。"},
+ {t:"角色边界写在 roles.json",c:"约定/其他",f:"其他",p:"工具/模型/人设可配置，不硬编码。"},
+ {t:"定时任务只读智能体",c:"流程/工单",f:"通用",p:"schedule 触发的智能体不写状态机。"},
+ {t:"供应商密钥不进库",c:"环境/工具",f:"工具",p:"providers 配置留在本地，dist 不带密钥。"},
+ {t:"文档二分：知识库 vs 记忆",c:"约定/其他",f:"文档",p:"可公开的功能知识进 knowledge/；个人/项目规约进 mem0。"},
+ {t:"编码前读同目录实体",c:"约定/其他",f:"编码",p:"新增字段先看同目录 BaseEntity 与既有实体范式。"},
+ {t:"工单生命周期七阶段",c:"流程/工单",f:"工单",p:"picked→confirmed→developing→done→cased→testing→deployed，confirmed/deployed 人工闸门。"},
+ {t:"测试环境 get_current_user",c:"环境/工具",f:"测试",p:"headless 会话跑后生效，不占真实登录。"},
+ {t:"通用：先搜后问",c:"约定/其他",f:"通用",p:"进新模块先查知识库索引与既有记忆，再提问。"},
+ {t:"其他：日志级别",c:"约定/其他",f:"其他",p:"内核日志 debug 只在本地开，production info。"},
+];
+const KB=[
+ {t:"跨店业绩归属门店方案",d:"梳理阶梯提成结算、反结算、撤单等入口及跨店归属门店计算流程",dm:["calc","cashier"],p:"docs/commission-home-store-scheme/"},
+ {t:"阶梯提成优化",d:"优化阶梯提成配置查询及跨店业绩字段支持",dm:["calc"],p:"docs/commission-optimization/"},
+ {t:"跨店业绩",d:"支持业绩汇总、明细及导出接口的跨店筛选",dm:["calc","report"],p:"docs/cross-store-performance/"},
+ {t:"门店店长管理绩效制度（定制报表）",d:"按门店店长绩效制度生成定制报表",dm:["calc","report"],p:"docs/v38/门店店长管理绩效制度（定制报表）/"},
+ {t:"岗位的总业绩提成核算阶梯（KA定制报表）",d:"按岗位及业绩阶梯核算提成并提供定制报表",dm:["calc","report"],p:"docs/v38/岗位的总业绩提成核算阶梯（KA定制报表）/"},
+ {t:"HLKCRM-3143 模块续费优化",d:"调整模块续费弹窗、门店周期及多门店管理员续费流程",dm:["merchant","mall"],p:"docs/HLKCRM-3143-模块续费优化/"},
+ {t:"预约帮助员工",d:"支持员工代履完成预约及预约的信息处理",dm:["mall"],p:"docs/v38/预约帮助员工/"},
+ {t:"企微好友分配记录子模块",d:"管理企微好友、客户关系及跟进分配，含离职继承",dm:["merchant","report"],p:"docs/wecom-friend-assign/"},
+ {t:"yunxiao confirm 消费当前草稿",d:"闸门确认只消费当前草稿，窗口期写真实落库",dm:["flow"],p:"docs/pi-workflows/confirm/"},
+ {t:"本项目 SQL 结论写云效工单",d:"SQL 评审结论落云效工单评论的规约",dm:["sql","flow"],p:"docs/开发手册/sql-to-yunxiao/"},
+ {t:"头部模块范围同步修正",d:"service-customer 契约范围判定与同步",dm:["env"],p:"docs/开发手册/contract-scope/"},
+ {t:"worktree 手动启动服务",d:"hlk-restart 目录逻辑与本地启动",dm:["env"],p:"docs/开发手册/worktree-restart/"},
+ {t:"规范化位置确认 CustomerTask",d:"实体落位与 BaseEntity 范式",dm:["sql","env"],p:"docs/开发手册/entity-customer/"},
+ {t:"MyBatis XML 显式列清单",d:"新增字段必须同步 XML 列，防静默丢弃",dm:["sql"],p:"docs/开发手册/mybatis-columns/"},
+ {t:"仓库落位 docs/开发手册/",d:"规范类文档统一落位",dm:["env"],p:"docs/开发手册/"},
+ {t:"HLKCRM-4411 顾客档案迭代",d:"顾客档案 v41 迭代范围与接口",dm:["merchant"],p:"docs/HLKCRM-4411/"},
+ {t:"性能报表导出",d:"业绩报表导出接口与权限",dm:["report","calc"],p:"docs/report-export/"},
+ {t:"商城预约状态机",d:"预约单状态流转与取消规则",dm:["mall"],p:"docs/v38/预约状态机/"},
+ {t:"多门店管理员续费",d:"多门店管理员角色与续费周期",dm:["merchant","mall"],p:"docs/HLKCRM-3143/admin-renew/"},
+ {t:"提成反结算",d:"反结算入口与跨店归属回滚",dm:["calc"],p:"docs/commission-home-store-scheme/reverse/"},
+];
+
+const tabs=document.querySelectorAll('.rh [data-tab]');
+tabs.forEach(b=>b.onclick=()=>{
+  tabs.forEach(x=>x.classList.toggle('on',x===b));
+  document.getElementById('v-memory').classList.toggle('hide',b.dataset.tab!=='memory');
+  document.getElementById('v-kb').classList.toggle('hide',b.dataset.tab!=='kb');
+});
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>tabs.forEach(x=>x.classList.toggle('on',x.dataset.tab===b.dataset.go)));
+
+let mCat='all',mQ='',mPage=1;const PER=8;
+const mFiltered=()=>MEM.filter(m=>(mCat==='all'||m.c===mCat)&&(m.t+m.p+m.c).toLowerCase().includes(mQ.toLowerCase()));
+function renderM(){
+  const list=mFiltered(),start=(mPage-1)*PER,slice=list.slice(start,start+PER);
+  document.getElementById('m-count').textContent=MEM.length+' 条';
+  document.getElementById('m-show').textContent=`${list.length?start+1:0}–${Math.min(start+PER,list.length)} / ${list.length}`;
+  document.getElementById('m-page').textContent=`${mPage} / ${Math.max(1,Math.ceil(list.length/PER))}`;
+  document.getElementById('m-prev').disabled=mPage<=1;
+  document.getElementById('m-next').disabled=start+PER>=list.length;
+  const el=document.getElementById('m-list');el.innerHTML='';
+  slice.forEach(m=>{
+    const d=document.createElement('div');d.className='drow';d.tabIndex=0;
+    d.innerHTML=`<div class="w"><b>${esc(m.t)}</b><span class="cls">【${esc(m.c)}】【${esc(m.f)}】</span>
+      <button class="del">删除</button></div><div class="def hide">${esc(m.p)}</div>`;
+    d.onclick=e=>{if(e.target.closest('.del'))return;d.querySelector('.def').classList.toggle('hide')};
+    d.onkeydown=e=>{if(e.key==='Enter')d.querySelector('.def').classList.toggle('hide')};
+    const del=d.querySelector('.del');
+    del.onclick=e=>{e.stopPropagation();
+      if(!del.classList.contains('arm')){del.classList.add('arm');del.textContent='确认删除';setTimeout(()=>{del.classList.remove('arm');del.textContent='删除'},2500);}
+      else{MEM.splice(MEM.indexOf(m),1);renderM();}
+    };
+    el.appendChild(d);
+  });
+  if(!slice.length)el.innerHTML='<div class="empty">没有匹配的记忆。</div>';
+}
+document.getElementById('m-cats').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;
+  document.querySelectorAll('#m-cats [data-c]').forEach(x=>x.classList.toggle('on',x===b));mCat=b.dataset.c;mPage=1;renderM();};
+document.getElementById('m-q').oninput=e=>{mQ=e.target.value;mPage=1;renderM()};
+document.getElementById('m-addbtn').onclick=()=>{
+  const v=document.getElementById('m-add').value.trim();if(!v)return;
+  MEM.unshift({t:v,c:'约定/其他',f:'其他',p:'手动添加 · 待归类'});document.getElementById('m-add').value='';mPage=1;renderM();};
+document.getElementById('m-add').onkeydown=e=>{if(e.key==='Enter')document.getElementById('m-addbtn').click()};
+document.getElementById('m-prev').onclick=()=>{mPage--;renderM()};
+document.getElementById('m-next').onclick=()=>{mPage++;renderM()};
+document.getElementById('m-sw').onchange=e=>{document.getElementById('m-swlab').textContent=e.target.checked?'已启用':'已停用'};
+
+let kD='all',kQ='';
+const kFiltered=()=>KB.filter(k=>(kD==='all'||k.dm.includes(kD))&&(k.t+k.d+k.p).toLowerCase().includes(kQ.toLowerCase()));
+function renderK(){
+  const list=kFiltered();
+  document.getElementById('k-count').textContent='四十五功能';
+  document.getElementById('k-show').textContent=list.length;
+  document.getElementById('k-empty').classList.toggle('hide',!!list.length);
+  const el=document.getElementById('k-list');el.innerHTML='';
+  list.forEach(k=>{
+    const d=document.createElement('div');d.className='krow';d.tabIndex=0;
+    d.innerHTML=`<div class="t"><b>${esc(k.t)}</b><span class="dm">${k.dm.map(x=>'/'+x).join(' ')}</span></div>
+      <p>${esc(k.d)}</p><div class="pth">→ ${esc(k.p)}</div>`;
+    d.onclick=()=>d.classList.toggle('open');
+    el.appendChild(d);
+  });
+}
+document.getElementById('k-cats').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;
+  document.querySelectorAll('#k-cats [data-d]').forEach(x=>x.classList.toggle('on',x===b));kD=b.dataset.d;renderK();};
+document.getElementById('k-q').oninput=e=>{kQ=e.target.value;renderK()};
+
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+renderM();renderK();
+</script>
+</body>
+</html>

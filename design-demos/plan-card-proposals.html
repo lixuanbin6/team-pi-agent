@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>计划卡 · 三方向初稿（先选后改）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#1a1a1a;--bg2:#252525;--side:#202020;--card:#2a2a2a;--hover:#333;--input:#2a2a2a;
+  --border:#3a3a3a;--bl:#333;--bs:#4a4a4a;
+  --t1:#f5f5f5;--t2:#e0e0e0;--t3:#bdbdbd;--t4:#969696;--dim:#9a9a9a;--faint:#9a9a9a;
+  --amber:#ffb74d;--info:#6ba3d6;--ok:#66bb6a;--err:#ef9a9a;--err-deep:#e06c75;
+  --warn-soft:rgba(255,183,77,.08);
+  --ok-soft:rgba(102,187,106,.14);
+  --err-soft:rgba(224,108,117,.14);
+  --info-soft:rgba(107,163,214,.14);
+  --hover-overlay:rgba(255,255,255,.06);
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,monospace;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'PingFang SC',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{color-scheme:dark}
+body{background:#111;color:var(--t2);font-family:var(--sans);font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+[hidden]{display:none!important}
+.mono{font-family:var(--mono)}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:4px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ── 顶栏 ── */
+.topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:14px;padding:10px 20px;background:rgba(17,17,17,.92);backdrop-filter:blur(8px);border-bottom:1px solid #2a2a2a}
+.topbar strong{font-size:13px;font-weight:600;color:var(--t1);letter-spacing:.01em}
+.topbar .switch{display:flex;gap:2px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:2px}
+.topbar .switch button{border:0;background:transparent;color:var(--t4);padding:5px 12px;border-radius:6px;font-size:13px}
+.topbar .switch button:hover{color:var(--t1)}
+.topbar .switch button.on{background:var(--hover);color:var(--t1)}
+.topbar .hint{margin-left:auto;font-size:12px;color:var(--t4)}
+@media(max-width:760px){.topbar{flex-wrap:wrap}.topbar .hint{display:none}.topbar .switch{order:3;width:100%;justify-content:space-between}.topbar .switch button{flex:1}}
+
+.intro{max-width:1080px;margin:0 auto;padding:28px 20px 12px}
+.intro h1{font-size:21px;font-weight:600;color:var(--t1);letter-spacing:-.01em}
+.intro .lede{color:var(--t3);margin:6px 0 18px;font-size:14px;max-width:46em}
+.pains{display:grid;gap:8px;margin:0 0 22px}
+.pains li{list-style:none;display:flex;gap:10px;font-size:13px;color:var(--t3);padding:8px 12px;background:var(--bg2);border:1px solid var(--border);border-radius:8px}
+.pains li::before{content:"→";color:var(--amber);font-family:var(--mono);flex:none}
+.pains li b{color:var(--t1);font-weight:500}
+
+/* ── 现状复刻 ── */
+.now{max-width:1080px;margin:0 auto;padding:0 20px 8px}
+.now h2{font-size:15px;font-weight:600;color:var(--t1);margin-bottom:4px}
+.now p{font-size:13px;color:var(--t3);margin-bottom:12px;max-width:52em}
+.now-stage{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.now-shot{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:22px 18px;flex:1;min-width:300px;display:flex;justify-content:center}
+.now-note{flex:1;min-width:260px;font-size:13px;color:var(--t3);display:grid;gap:8px;align-content:start}
+.now-note b{color:var(--t1);font-weight:500}
+/* 复刻截图的浅色卡 */
+.legacy{width:100%;max-width:520px;background:#f7f7f5;border-radius:10px;padding:12px 14px;color:#1a1a1a;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.legacy-head{display:flex;align-items:center;gap:8px}
+.legacy-head b{font-size:14px;font-weight:600}
+.legacy-head .lg-prog{margin-left:auto;font-size:12px;color:#666;display:flex;align-items:center;gap:4px}
+.legacy-head .lg-prog::after{content:"";border:4px solid transparent;border-top-color:#666;transform:translateY(2px)}
+.legacy-step{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #ececea;font-size:13px}
+.legacy-step:last-of-type{border-bottom:0}
+.legacy-step .lg-check{color:#3d9a4e;flex:none;font-size:13px}
+.legacy-step .lg-st{margin-left:auto;font-size:12px;color:#999}
+.legacy-sum{font-size:12px;color:#8a8a8a;padding:8px 0 2px;border-top:1px solid #ececea;margin-top:2px}
+.legacy-foot{font-size:12px;color:#999;padding-top:6px}
+
+/* ── 方向概览卡 ── */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;max-width:1080px;margin:20px auto 8px;padding:0 20px}
+@media(max-width:860px){.cards{grid-template-columns:1fr}}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.card .tag{font-family:var(--mono);font-size:12px;color:var(--amber);letter-spacing:.05em}
+.card h2{font-size:16px;font-weight:600;color:var(--t1)}
+.card p{font-size:13px;color:var(--t3)}
+.card ul{list-style:none;display:grid;gap:4px;font-size:12px;color:var(--t4);margin-top:2px}
+.card ul li::before{content:"·";color:var(--amber);margin-right:6px}
+.card .go{margin-top:auto;padding-top:10px;display:flex;gap:8px}
+.card .go button{flex:1;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;color:var(--t2)}
+.card .go button:hover{border-color:var(--bs);color:var(--t1);background:var(--hover)}
+
+/* ── 演示台 ── */
+.demo{padding:18px 16px 80px}
+.demo-bar{display:flex;align-items:center;gap:8px;max-width:900px;margin:0 auto 12px;font-size:12px;color:var(--t4);flex-wrap:wrap}
+.demo-bar .ws{display:flex;gap:2px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:2px}
+.demo-bar .ws button{border:0;background:transparent;color:var(--t4);padding:3px 8px;border-radius:4px;font-family:var(--mono);font-size:11px}
+.demo-bar .ws button.on{background:var(--hover);color:var(--t1)}
+.demo-bar .play{margin-left:auto;font-size:12px;color:var(--amber);border:1px solid rgba(255,183,77,.35);border-radius:6px;padding:3px 10px}
+.demo-bar .play:hover{background:var(--warn-soft)}
+.frame{max-width:900px;margin:0 auto;container-type:inline-size;background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden;transition:max-width .25s ease}
+.frame.w375{max-width:375px}
+.frame.w640{max-width:640px}
+
+/* 迷你对话流（让卡片待在它真实的位置） */
+.chat{padding:16px 14px 20px;display:grid;gap:10px}
+.msg{max-width:88%;font-size:14px;line-height:1.6}
+.msg .who{font-size:12px;color:var(--t3);margin-bottom:3px;font-weight:500}
+.msg .bub{padding:8px 12px;border-radius:10px;background:var(--bg2);color:var(--t2)}
+.msg.mine{margin-left:auto}
+.msg.mine .bub{background:rgba(255,183,77,.1);color:var(--t1);border:1px solid rgba(255,183,77,.18)}
+.msg.assistant .bub{border:1px solid var(--bl)}
+.sec-label{grid-column:1/-1;font-family:var(--mono);font-size:11px;color:var(--t4);letter-spacing:.06em;margin:14px 0 2px;display:flex;align-items:center;gap:8px}
+.sec-label::after{content:"";flex:1;height:1px;background:var(--border)}
+.sec-label:first-child{margin-top:0}
+
+/* ══════════════════════════════════════════
+   方向 1 · 缄默行内  qc- (quiet)
+   计划是消息流里的一段事实，不是一块仪表
+   ══════════════════════════════════════════ */
+.qc{margin:2px 0 4px;position:relative;padding:2px 0 2px 12px}
+.qc::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--amber);opacity:.55}
+.qc.is-done::before{background:var(--ok);opacity:.4}
+.qc.is-block::before{background:var(--err-deep);opacity:.6}
+.qc-head{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:3px 0;border-radius:6px}
+.qc-head:hover .qc-title{color:var(--t1)}
+.qc-kicker{font-family:var(--mono);font-size:10.5px;color:var(--t4);letter-spacing:.08em;flex:none}
+.qc-title{font-size:14px;font-weight:500;color:var(--t2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qc-meta{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.qc-count{font-family:var(--mono);font-size:11.5px;color:var(--t3)}
+.qc-count b{color:var(--t1);font-weight:500}
+.qc-bar{width:36px;height:2px;border-radius:2px;background:var(--hover-overlay);overflow:hidden}
+.qc-bar i{display:block;height:100%;background:var(--amber);border-radius:2px;transition:width .4s cubic-bezier(.22,1,.36,1)}
+.qc.is-done .qc-bar i{background:var(--ok)}
+.qc.chev{width:14px;height:14px;color:var(--t4);transition:transform .18s ease;flex:none}
+.qc.open .chev{transform:rotate(180deg)}
+.qc-steps{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.22,1,.36,1)}
+.qc.open .qc-steps{grid-template-rows:1fr}
+.qc-steps>div{overflow:hidden;min-height:0}
+.qc-row{display:flex;align-items:baseline;gap:9px;padding:4px 0;font-size:14px;color:var(--t3)}
+.qc-row:last-child{padding-bottom:6px}
+.qc-row .ic{flex:none;width:16px;height:16px;display:grid;place-items:center;align-self:center}
+.qc-row .no{font-family:var(--mono);font-size:12px;color:var(--t3);min-width:16px;text-align:center}
+.qc-row .tx{min-width:0;overflow-wrap:anywhere}
+.qc-row.done{color:var(--t4)}
+.qc-row.done .tx{color:var(--t4)}
+.qc-row.doing{color:var(--t1)}
+.qc-row.doing .tx::after{content:"·进行中";font-size:12px;color:var(--amber);margin-left:8px}
+.qc-row.fail{color:var(--err)}
+/* doing 脉冲点 */
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--amber);position:relative}
+.pulse::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1px solid var(--amber);opacity:.5;animation:pw 1.6s ease-out infinite}
+@keyframes pw{0%{transform:scale(.6);opacity:.6}100%{transform:scale(1.4);opacity:0}}
+/* 完成态默认收起：只留头一行（Chat.tsx done 后 8s 清 live 卡，历史卡同理收起） */
+.qc.is-done:not(.open):not(.force-open) .qc-steps{grid-template-rows:0fr}
+
+/* ══════════════════════════════════════════
+   方向 2 · 工位仪表  in- (instrument)
+   一眼看出跑到哪、卡在哪
+   ══════════════════════════════════════════ */
+.in{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:11px 13px 10px;margin:2px 0 4px;max-width:100%}
+.in-head{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left}
+.in-head-txt{min-width:0;flex:1}
+.in-kicker{font-family:var(--mono);font-size:12px;color:var(--t3);letter-spacing:.06em;display:block;margin-bottom:2px}
+.in-title{font-size:14px;font-weight:600;color:var(--t1);line-height:1.4;overflow-wrap:anywhere}
+.in-pill{flex:none;font-size:12px;padding:3px 10px;border-radius:99px;font-weight:500;align-self:center}
+.in-pill.done{color:var(--ok);background:var(--ok-soft)}
+.in-pill.doing{color:var(--amber);background:var(--warn-soft)}
+.in-pill.block{color:var(--err);background:var(--err-soft)}
+.in-pill.pending{color:var(--t4);background:var(--hover-overlay)}
+.in-track{display:flex;align-items:center;gap:10px;margin:9px 0 4px}
+.in-bar{flex:1;height:3px;border-radius:3px;background:var(--hover-overlay);overflow:hidden}
+.in-bar i{display:block;height:100%;border-radius:3px;background:var(--amber);transition:width .45s cubic-bezier(.22,1,.36,1)}
+.in.is-done .in-bar i{background:var(--ok)}
+.in.is-block .in-bar i{background:var(--err-deep)}
+.in-frac{font-family:var(--mono);font-size:12px;color:var(--t3);flex:none}
+.in-frac b{color:var(--t1);font-weight:500}
+.in-pct{font-family:var(--mono);font-size:12px;color:var(--amber);flex:none;min-width:36px;text-align:right}
+.in.is-done .in-pct{color:var(--ok)}
+.in.is-block .in-pct{color:var(--err)}
+.in-steps{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.22,1,.36,1)}
+.in.open .in-steps{grid-template-rows:1fr}
+.in-steps>div{overflow:hidden;min-height:0}
+.in-row{display:flex;align-items:center;gap:9px;padding:5px 0;font-size:14px;color:var(--t3);border-top:1px solid var(--bl)}
+.in-row:first-child{border-top:0}
+.in-row .ic{flex:none;width:16px;height:16px;display:grid;place-items:center}
+.in-row .tx{min-width:0;flex:1;overflow-wrap:anywhere}
+.in-row .st{flex:none;font-size:12px;color:var(--t3)}
+.in-row.done{color:var(--t4)}
+.in-row.doing{color:var(--t1)}
+.in-row.doing .st{color:var(--amber)}
+.in-row.fail{color:var(--err)}
+.in-row.fail .st{color:var(--err)}
+.in.chev-wrap{display:flex;align-items:center;gap:6px}
+.in-fold{display:flex;align-items:center;gap:6px;margin-left:auto;color:var(--t3);font-size:12px;padding:4px 0}
+.in-fold svg{transition:transform .18s ease}
+.in.open .in-fold svg{transform:rotate(180deg)}
+.in-note{margin-top:6px;padding-top:7px;border-top:1px solid var(--bl);font-size:12px;color:var(--t4);line-height:1.55}
+/* 完成后不自动消失感：保留一屏摘要，步骤可折 */
+.in.is-done .in-steps{grid-template-rows:0fr}
+.in.is-done.open .in-steps{grid-template-rows:1fr}
+
+/* ══════════════════════════════════════════
+   方向 3 · 垂直轨道  rl- (rail)
+   计划是一条已经走了一半的线
+   ══════════════════════════════════════════ */
+.rl{margin:2px 0 4px;padding:4px 0 2px}
+.rl-head{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:2px 0 6px}
+.rl-kicker{font-family:var(--mono);font-size:12px;color:var(--t3);letter-spacing:.06em;flex:none}
+.rl-title{font-size:14px;font-weight:500;color:var(--t2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl-head:hover .rl-title{color:var(--t1)}
+.rl-meta{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.rl-count{font-family:var(--mono);font-size:12px;color:var(--t3)}
+.rl-count b{color:var(--t1);font-weight:500}
+.rl svg.chev{width:14px;height:14px;color:var(--t4);transition:transform .18s ease}
+.rl.open svg.chev{transform:rotate(180deg)}
+.rl-body{position:relative;padding-left:18px}
+.rl-body::before{content:"";position:absolute;left:7px;top:8px;bottom:10px;width:1px;background:var(--border)}
+.rl-body.is-done::before{background:var(--ok);opacity:.35}
+.rl-row{position:relative;display:flex;align-items:baseline;gap:9px;padding:4px 0;font-size:14px;color:var(--t3)}
+.rl-row .node{position:absolute;left:-18px;top:8px;width:15px;height:15px;border-radius:50%;display:grid;place-items:center;background:var(--bg);border:1px solid var(--bs);flex:none}
+.rl-row .node svg{width:9px;height:9px}
+.rl-row.done{color:var(--t4)}
+.rl-row.done .node{border-color:var(--ok);background:var(--ok-soft)}
+.rl-row.done .node svg{color:var(--ok)}
+.rl-row.doing{color:var(--t1)}
+.rl-row.doing .node{border-color:var(--amber);background:var(--warn-soft)}
+.rl-row.doing .node i{width:6px;height:6px;border-radius:50%;background:var(--amber)}
+.rl-row.doing .node::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1px solid var(--amber);opacity:.5;animation:pw 1.6s ease-out infinite}
+.rl-row.todo .node i{width:5px;height:5px;border-radius:50%;background:var(--t4)}
+.rl-row.fail{color:var(--err)}
+.rl-row.fail .node{border-color:var(--err-deep);background:var(--err-soft)}
+.rl-row.fail .node svg{color:var(--err)}
+.rl-row .tx{min-width:0;overflow-wrap:anywhere}
+.rl-row .st{margin-left:auto;flex:none;font-size:12px;color:var(--t3)}
+.rl-row.doing .st{color:var(--amber)}
+.rl-row.fail .st{color:var(--err)}
+.rl-steps{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.22,1,.36,1)}
+.rl.open .rl-steps{grid-template-rows:1fr}
+.rl-steps>div{overflow:hidden;min-height:0}
+/* 完成态：轨道收成头一行 */
+.rl.is-done:not(.open) .rl-steps{grid-template-rows:0fr}
+/* 进行中默认展开，但长列表折尾 */
+.rl-clamp{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s cubic-bezier(.22,1,.36,1)}
+.rl.open .rl-clamp{grid-template-rows:0fr}
+.rl-clamp>div{overflow:hidden;min-height:0}
+.rl-more{font-size:12px;color:var(--t3);padding:2px 0 6px 0}
+.rl-more button{color:var(--info);font-size:12px;padding:0}
+.rl-more button:hover{text-decoration:underline}
+
+/* ── 对比表 / 说明 ── */
+.cmpwrap{max-width:1080px;margin:26px auto 0;padding:0 20px 40px}
+.cmpwrap h2{font-size:16px;font-weight:600;color:var(--t1);margin-bottom:10px}
+.cmp-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.cmp{width:100%;min-width:680px;border-collapse:collapse;font-size:13px}
+.cmp th,.cmp td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.cmp th{color:var(--t4);font-weight:500;font-size:12px}
+.cmp td:first-child{color:var(--t4);white-space:nowrap;font-size:12px}
+.howto{font-size:13.5px;color:var(--t3);margin-top:14px;line-height:1.7;max-width:52em}
+.howto b{color:var(--t1);font-weight:500}
+.impl{font-size:13.5px;color:var(--t3);margin-top:10px;line-height:1.7;max-width:56em}
+.impl code{font-family:var(--mono);font-size:12px;background:var(--card);border:1px solid var(--border);border-radius:4px;padding:1px 5px;color:var(--t2)}
+
+/* 图标基线 */
+svg{display:block}
+.ic svg{width:12px;height:12px}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <strong>计划卡 · 三方向初稿</strong>
+  <div class="switch" role="tablist" aria-label="选择方向">
+    <button class="on" data-dir="all" role="tab">全部对比</button>
+    <button data-dir="q1" role="tab">1 缄默行内</button>
+    <button data-dir="q2" role="tab">2 工位仪表</button>
+    <button data-dir="q3" role="tab">3 垂直轨道</button>
+  </div>
+  <span class="hint">先选方向，再动 web/src · 暗色令牌不换</span>
+</header>
+
+<section class="intro">
+  <h1>计划卡重做 — 先看样子，你定了我再实现</h1>
+  <p class="lede">截图里的浅色卡贴在暗色工作台上像一张模切贴纸：三处重复「已完成」、没有进行中/失败态、步骤多时把对话顶走、图标是 emoji。下面三版都只用现有 <code class="mono">:root</code> 令牌（#1a1a1a / amber / IBM Plex Mono 数字），不改后端 API。</p>
+  <ul class="pains">
+    <li><b>割裂</b>——浅灰白卡 + 黑字，与 #1a1a1a 工作台不在一个材质上</li>
+    <li><b>冗余</b>——右上「2/2 已完成」、每行右侧「已完成」、左下「已完成」，同一句话说三遍</li>
+    <li><b>状态只有终态</b>——解析器其实认得 <code class="mono">doing</code>，但 UI 丢掉了；也没有失败/阻塞</li>
+    <li><b>不可折叠</b>——6 步以上的计划是一根不可折的棍子；完成后的卡永远占着一屏</li>
+    <li><b>两套渲染没统一</b>——SSE 实时卡（Chat.tsx）和历史消息还原卡（md.ts）各写一遍，图标一个 ≡ 一个 📋</li>
+  </ul>
+</section>
+
+<section class="now">
+  <h2>现状复刻（你截图的那张）</h2>
+  <p>放在暗色对话流里，问题一目了然。以下三版都在同一段对话语境里演示。</p>
+  <div class="now-stage">
+    <div class="now-shot">
+      <div class="legacy" aria-label="现状复刻">
+        <div class="legacy-head"><b>任务计划</b><span class="lg-prog">2/2 已完成</span></div>
+        <div class="legacy-step"><span class="lg-check">✓</span><span>梳理 kernel.ts 与 UI 现状（模块划分、痛点证据）</span><span class="lg-st">已完成</span></div>
+        <div class="legacy-step"><span class="lg-check">✓</span><span>产出重构建议：后端拆分方案 + UI 交互改进清单</span><span class="lg-st">已完成</span></div>
+        <div class="legacy-sum">已给出现状盘点与 P0/P1/P2 重构建议，用户选择先不动手</div>
+        <div class="legacy-foot">已完成</div>
+      </div>
+    </div>
+    <div class="now-note">
+      <b>截图里多出来的「总结」和「已完成」页脚</b>
+      <span>那两行其实是助手回复的正文，被一起截进了卡里。三版都把「计划」和「回复正文」拆开：计划卡只做进度，总结留在下方消息气泡里，不再抢戏。</span>
+      <b>数据边界（不编造字段）</b>
+      <span>后端只给 <code class="mono">title + steps[n, text, done]</code>。三版都用这份契约；<code class="mono">doing</code> 只是把解析器已经捕获、当前被扔掉的状态捡回来，不算改 API。</span>
+    </div>
+  </div>
+</section>
+
+<section class="cards">
+  <div class="card">
+    <span class="tag">方向 1</span>
+    <h2>缄默行内</h2>
+    <p>计划是消息流里的一段事实。没有卡片盒，左侧一根 2px 琥珀短线；完成 8 秒后收成一行（对齐现在 done 后延迟清 live 卡的节奏）。</p>
+    <ul>
+      <li>最安静，不抢对话</li>
+      <li>完成态自动折叠成一行</li>
+      <li>每步状态只用图标说一次</li>
+    </ul>
+    <div class="go"><button data-dir="q1">只看这一版</button></div>
+  </div>
+  <div class="card">
+    <span class="tag">方向 2</span>
+    <h2>工位仪表</h2>
+    <p>截图的信息架构，翻译成暗色工作台语言：标题 + 状态 pill + 真进度条 + 等宽字 2/5 · 40%。进行中/阻塞一眼可辨，可折叠。</p>
+    <ul>
+      <li>信息最全，最像「仪器」</li>
+      <li>保留每步右侧状态字（仅 doing/失败显字）</li>
+      <li>进度条 + 百分比，IBM Plex Mono</li>
+    </ul>
+    <div class="go"><button data-dir="q2">只看这一版</button></div>
+  </div>
+  <div class="card">
+    <span class="tag">方向 3</span>
+    <h2>垂直轨道</h2>
+    <p>计划是一条已经走了一半的线。当前步放大、琥珀脉冲；长计划默认只露当前±1 步，「还有 N 步」展开。5 步以上的计划最不吃亏。</p>
+    <ul>
+      <li>空间感最强，当前步突出</li>
+      <li>长计划折尾，不顶走对话</li>
+      <li>完成态整条线收成一行</li>
+    </ul>
+    <div class="go"><button data-dir="q3">只看这一版</button></div>
+  </div>
+</section>
+
+<div class="demo">
+  <div class="demo-bar">
+    <span>视口</span>
+    <div class="ws" id="ws">
+      <button data-w="w375">375</button>
+      <button class="on" data-w="w640">640</button>
+      <button data-w="">900</button>
+    </div>
+    <button class="play" id="play">▶ 演示进度推进（方向 2 · 进行中那张）</button>
+  </div>
+
+  <div class="frame w640" id="frame">
+    <div class="chat" id="chat">
+
+      <!-- ═══ 方向 1 ═══ -->
+      <div class="dir" id="d-q1">
+        <div class="sec-label">方向 1 · 缄默行内 — 完成态 12 秒后自动收成一行</div>
+
+        <div class="msg mine"><div class="who">你</div><div class="bub">帮我梳理 kernel.ts 和 UI 的现状，出个重构建议</div></div>
+
+        <div class="qc is-done open" data-auto>
+          <button class="qc-head" aria-expanded="true">
+            <span class="qc-kicker">计划</span>
+            <span class="qc-title">任务计划</span>
+            <span class="qc-meta">
+              <span class="qc-count"><b>2</b>/2</span>
+              <span class="qc-bar"><i style="width:100%"></i></span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="qc-steps"><div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">梳理 kernel.ts 与 UI 现状（模块划分、痛点证据）</span>
+            </div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">产出重构建议：后端拆分方案 + UI 交互改进清单</span>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="msg assistant"><div class="who">assistant</div><div class="bub">已给出现状盘点与 P0/P1/P2 重构建议，用户选择先不动手。总结留在消息里，不再塞进卡。</div></div>
+
+        <div class="sec-label">进行中 · doing 被捡回来了</div>
+        <div class="msg mine"><div class="who">你</div><div class="bub">排查 HLKCRM-1024 结算金额不一致，走一遍</div></div>
+
+        <div class="qc is-doing open">
+          <button class="qc-head" aria-expanded="true">
+            <span class="qc-kicker">计划</span>
+            <span class="qc-title">排查结算金额不一致</span>
+            <span class="qc-meta">
+              <span class="qc-count"><b>2</b>/5</span>
+              <span class="qc-bar"><i style="width:40%"></i></span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="qc-steps"><div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">复现 cashier 提交单条流水</span>
+            </div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">对比 calc 服务本地与预发返回</span>
+            </div>
+            <div class="qc-row doing">
+              <span class="ic"><span class="pulse"></span></span>
+              <span class="tx">定位 report 汇总口径差异</span>
+            </div>
+            <div class="qc-row">
+              <span class="ic"><span class="no">4</span></span>
+              <span class="tx">修复并补回归用例</span>
+            </div>
+            <div class="qc-row">
+              <span class="ic"><span class="no">5</span></span>
+              <span class="tx">更新知识库 cashier / calc 条目</span>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="sec-label">有失败 · 不再用删除线说「完成」</div>
+        <div class="qc is-block open">
+          <button class="qc-head" aria-expanded="true">
+            <span class="qc-kicker">计划</span>
+            <span class="qc-title">重构 MemoryPanel 阅读流</span>
+            <span class="qc-meta">
+              <span class="qc-count"><b>2</b>/3</span>
+              <span class="qc-bar"><i style="width:66%"></i></span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="qc-steps"><div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">盘点 20 条记忆的字段与分类</span>
+            </div>
+            <div class="qc-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">出三方向设计稿</span>
+            </div>
+            <div class="qc-row fail">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--err-deep)" stroke-width="2" stroke-linecap="round"><path d="M5 5l6 6M11 5l-6 6"/></svg></span>
+              <span class="tx">等用户选定方向后落地 web/src</span>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="sec-label">长计划 · 完成态默认只剩一行</div>
+        <div class="qc is-done" data-auto>
+          <button class="qc-head" aria-expanded="false">
+            <span class="qc-kicker">计划</span>
+            <span class="qc-title">v39 发版前清账</span>
+            <span class="qc-meta">
+              <span class="qc-count"><b>7</b>/7</span>
+              <span class="qc-bar"><i style="width:100%"></i></span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="qc-steps"><div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">拉取云效迭代缺陷清单</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">核实 worktree 归属</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">P0 缺陷修复</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">tsc 基线核对（11 个既有错误不扩大）</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">vite build 通过</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">移动端 375px 过一遍</span></div>
+            <div class="qc-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">更新 knowledge 发版条目</span></div>
+          </div></div>
+        </div>
+      </div>
+
+      <!-- ═══ 方向 2 ═══ -->
+      <div class="dir" id="d-q2" hidden>
+        <div class="sec-label">方向 2 · 工位仪表 — 四种状态</div>
+
+        <div class="msg mine"><div class="who">你</div><div class="bub">帮我梳理 kernel.ts 和 UI 的现状，出个重构建议</div></div>
+
+        <div class="in is-done" data-fold>
+          <button class="in-head" aria-expanded="false">
+            <span class="in-head-txt">
+              <span class="in-kicker">PLAN</span>
+              <span class="in-title">任务计划</span>
+            </span>
+            <span class="in-pill done">已完成</span>
+          </button>
+          <div class="in-track">
+            <span class="in-bar"><i style="width:100%"></i></span>
+            <span class="in-frac"><b>2</b>/2</span>
+            <span class="in-pct">100%</span>
+          </div>
+          <div class="in-steps"><div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">梳理 kernel.ts 与 UI 现状（模块划分、痛点证据）</span>
+            </div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">产出重构建议：后端拆分方案 + UI 交互改进清单</span>
+            </div>
+          </div></div>
+          <div class="in-fold" aria-hidden="true">
+            <span>步骤</span>
+            <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14"><path d="M4 6l4 4 4-4"/></svg>
+          </div>
+        </div>
+
+        <div class="msg assistant"><div class="who">assistant</div><div class="bub">已给出现状盘点与 P0/P1/P2 重构建议，用户选择先不动手。</div></div>
+
+        <div class="sec-label">进行中 · 点右上「演示进度」能看它活过来</div>
+        <div class="msg mine"><div class="who">你</div><div class="bub">排查 HLKCRM-1024 结算金额不一致，走一遍</div></div>
+
+        <div class="in is-doing open" id="liveIn">
+          <button class="in-head" aria-expanded="true">
+            <span class="in-head-txt">
+              <span class="in-kicker">PLAN</span>
+              <span class="in-title">排查结算金额不一致</span>
+            </span>
+            <span class="in-pill doing">进行中</span>
+          </button>
+          <div class="in-track">
+            <span class="in-bar"><i style="width:40%"></i></span>
+            <span class="in-frac"><b>2</b>/5</span>
+            <span class="in-pct">40%</span>
+          </div>
+          <div class="in-steps"><div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">复现 cashier 提交单条流水</span>
+              <span class="st">完成</span>
+            </div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">对比 calc 服务本地与预发返回</span>
+              <span class="st">完成</span>
+            </div>
+            <div class="in-row doing">
+              <span class="ic"><span class="pulse"></span></span>
+              <span class="tx">定位 report 汇总口径差异</span>
+              <span class="st">进行中</span>
+            </div>
+            <div class="in-row">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--t4)" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg></span>
+              <span class="tx">修复并补回归用例</span>
+              <span class="st"></span>
+            </div>
+            <div class="in-row">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--t4)" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg></span>
+              <span class="tx">更新知识库 cashier / calc 条目</span>
+              <span class="st"></span>
+            </div>
+          </div></div>
+          <div class="in-fold" aria-hidden="true">
+            <span>步骤</span>
+            <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14"><path d="M4 6l4 4 4-4"/></svg>
+          </div>
+        </div>
+
+        <div class="sec-label">有失败 · 状态字只给非正常步</div>
+        <div class="in is-block open">
+          <button class="in-head" aria-expanded="true">
+            <span class="in-head-txt">
+              <span class="in-kicker">PLAN</span>
+              <span class="in-title">重构 MemoryPanel 阅读流</span>
+            </span>
+            <span class="in-pill block">已阻塞</span>
+          </button>
+          <div class="in-track">
+            <span class="in-bar"><i style="width:66%"></i></span>
+            <span class="in-frac"><b>2</b>/3</span>
+            <span class="in-pct">66%</span>
+          </div>
+          <div class="in-steps"><div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">盘点 20 条记忆的字段与分类</span>
+            </div>
+            <div class="in-row done">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+              <span class="tx">出三方向设计稿</span>
+            </div>
+            <div class="in-row fail">
+              <span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--err-deep)" stroke-width="2" stroke-linecap="round"><path d="M5 5l6 6M11 5l-6 6"/></svg></span>
+              <span class="tx">等用户选定方向后落地 web/src</span>
+              <span class="st">阻塞</span>
+            </div>
+          </div></div>
+          <div class="in-fold" aria-hidden="true">
+            <span>步骤</span>
+            <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14"><path d="M4 6l4 4 4-4"/></svg>
+          </div>
+        </div>
+
+        <div class="sec-label">长计划 · 完成后收成摘要，不占一屏</div>
+        <div class="in is-done" data-fold>
+          <button class="in-head" aria-expanded="false">
+            <span class="in-head-txt">
+              <span class="in-kicker">PLAN</span>
+              <span class="in-title">v39 发版前清账</span>
+            </span>
+            <span class="in-pill done">已完成</span>
+          </button>
+          <div class="in-track">
+            <span class="in-bar"><i style="width:100%"></i></span>
+            <span class="in-frac"><b>7</b>/7</span>
+            <span class="in-pct">100%</span>
+          </div>
+          <div class="in-steps"><div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">拉取云效迭代缺陷清单</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">核实 worktree 归属</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">P0 缺陷修复</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">tsc 基线核对（11 个既有错误不扩大）</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">vite build 通过</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">移动端 375px 过一遍</span></div>
+            <div class="in-row done"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span><span class="tx">更新 knowledge 发版条目</span></div>
+          </div></div>
+          <div class="in-fold" aria-hidden="true">
+            <span>步骤</span>
+            <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14"><path d="M4 6l4 4 4-4"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══ 方向 3 ═══ -->
+      <div class="dir" id="d-q3" hidden>
+        <div class="sec-label">方向 3 · 垂直轨道 — 四种状态</div>
+
+        <div class="msg mine"><div class="who">你</div><div class="bub">帮我梳理 kernel.ts 和 UI 的现状，出个重构建议</div></div>
+
+        <div class="rl is-done" data-auto>
+          <button class="rl-head" aria-expanded="false">
+            <span class="rl-kicker">计划</span>
+            <span class="rl-title">任务计划</span>
+            <span class="rl-meta">
+              <span class="rl-count"><b>2</b>/2</span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="rl-steps"><div>
+            <div class="rl-body is-done">
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">梳理 kernel.ts 与 UI 现状（模块划分、痛点证据）</span>
+              </div>
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">产出重构建议：后端拆分方案 + UI 交互改进清单</span>
+              </div>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="msg assistant"><div class="who">assistant</div><div class="bub">已给出现状盘点与 P0/P1/P2 重构建议，用户选择先不动手。</div></div>
+
+        <div class="sec-label">进行中 · 当前步是轨道上唯一亮着的节点</div>
+        <div class="msg mine"><div class="who">你</div><div class="bub">排查 HLKCRM-1024 结算金额不一致，走一遍</div></div>
+
+        <div class="rl is-doing open">
+          <button class="rl-head" aria-expanded="true">
+            <span class="rl-kicker">计划</span>
+            <span class="rl-title">排查结算金额不一致</span>
+            <span class="rl-meta">
+              <span class="rl-count"><b>2</b>/5</span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="rl-steps"><div>
+            <div class="rl-body">
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">复现 cashier 提交单条流水</span>
+              </div>
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">对比 calc 服务本地与预发返回</span>
+              </div>
+              <div class="rl-row doing">
+                <span class="node"><i></i></span>
+                <span class="tx">定位 report 汇总口径差异</span>
+                <span class="st">进行中</span>
+              </div>
+              <div class="rl-row todo">
+                <span class="node"><i></i></span>
+                <span class="tx">修复并补回归用例</span>
+              </div>
+              <div class="rl-row todo">
+                <span class="node"><i></i></span>
+                <span class="tx">更新知识库 cashier / calc 条目</span>
+              </div>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="sec-label">有失败</div>
+        <div class="rl is-block open">
+          <button class="rl-head" aria-expanded="true">
+            <span class="rl-kicker">计划</span>
+            <span class="rl-title">重构 MemoryPanel 阅读流</span>
+            <span class="rl-meta">
+              <span class="rl-count"><b>2</b>/3</span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="rl-steps"><div>
+            <div class="rl-body">
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">盘点 20 条记忆的字段与分类</span>
+              </div>
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">出三方向设计稿</span>
+              </div>
+              <div class="rl-row fail">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 5l6 6M11 5l-6 6"/></svg></span>
+                <span class="tx">等用户选定方向后落地 web/src</span>
+                <span class="st">阻塞</span>
+              </div>
+            </div>
+          </div></div>
+        </div>
+
+        <div class="sec-label">长计划 · 默认只露当前 ±1，其余折进「还有 N 步」</div>
+        <div class="rl is-doing open">
+          <button class="rl-head" aria-expanded="true">
+            <span class="rl-kicker">计划</span>
+            <span class="rl-title">v39 发版前清账</span>
+            <span class="rl-meta">
+              <span class="rl-count"><b>4</b>/7</span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+            </span>
+          </button>
+          <div class="rl-steps"><div>
+            <div class="rl-clamp" id="clamp3a"><div>
+              <div class="rl-body">
+                <div class="rl-row done">
+                  <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                  <span class="tx">拉取云效迭代缺陷清单</span>
+                </div>
+                <div class="rl-row done">
+                  <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                  <span class="tx">核实 worktree 归属</span>
+                </div>
+                <div class="rl-row done">
+                  <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                  <span class="tx">P0 缺陷修复</span>
+                </div>
+              </div>
+            </div></div>
+            <div class="rl-body">
+              <div class="rl-row done">
+                <span class="node"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg></span>
+                <span class="tx">tsc 基线核对（11 个既有错误不扩大）</span>
+              </div>
+              <div class="rl-row doing">
+                <span class="node"><i></i></span>
+                <span class="tx">vite build 通过</span>
+                <span class="st">进行中</span>
+              </div>
+            </div>
+            <div class="rl-clamp" id="clamp3b"><div>
+              <div class="rl-body" style="padding-top:0">
+                <div class="rl-row todo">
+                  <span class="node"><i></i></span>
+                  <span class="tx">移动端 375px 过一遍</span>
+                </div>
+                <div class="rl-row todo">
+                  <span class="node"><i></i></span>
+                  <span class="tx">更新 knowledge 发版条目</span>
+                </div>
+              </div>
+            </div></div>
+            <div class="rl-more">还有 5 步未展示（3 已完成 · 2 未开始）· <button data-clamp="clamp3a,clamp3b">展开余下步骤</button></div>
+          </div></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="cmpwrap">
+    <h2>怎么选</h2>
+    <div class="cmp-scroll">
+    <table class="cmp">
+      <thead><tr><th>维度</th><th>1 缄默行内</th><th>2 工位仪表</th><th>3 垂直轨道</th></tr></thead>
+      <tbody>
+        <tr><td>和消息流的关系</td><td>长在流里，无卡片盒</td><td>流里的一块仪器，有明确边界</td><td>流里的一段轨道，边界最弱</td></tr>
+        <tr><td>进度表达</td><td>2px 细条 + 等宽 2/5</td><td>3px 进度条 + 2/5 + 40%</td><td>节点位置即进度 + 等宽 2/5</td></tr>
+        <tr><td>doing / 失败</td><td>脉冲点 / 叉，不显字</td><td>脉冲点 + 右侧状态字</td><td>当前节点脉冲 + 右侧状态字</td></tr>
+        <tr><td>完成后</td><td>8s 自动收成一行</td><td>收成标题+进度摘要，点开看步骤</td><td>整条轨道收成一行</td></tr>
+        <tr><td>长计划（7 步）</td><td>折叠救</td><td>折叠救</td><td>默认只露当前 ±1，最省</td></tr>
+        <tr><td>最像截图的地方</td><td>最不像（做减法）</td><td>IA 最接近（标题/进度/状态/折叠）</td><td>结构重画</td></tr>
+        <tr><td>实现代价</td><td>md.ts 模板 + 一段 CSS</td><td>同左，多状态 pill / 百分比</td><td>同左，多轨道节点布局</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="howto"><b>三版共同承诺</b>：去 emoji 图标（📋/≡ → SVG）；不再用删除线说「完成」；三处「已完成」收敛成一处；doing 态捡回来；SSE 实时卡与历史还原卡共用同一套 DOM 结构；375px 不横向溢出；对比度 ≥ 4.5:1。</p>
+    <p class="impl"><b>实现范围（你选定后才动手）</b>：<code>web/src/md.ts</code> 的 <code>planCardHtml</code> 模板换成选定结构、解析器把 <code>doing</code> 接住；<code>web/src/components/Chat.tsx</code> 的 live plan JSX 换成同一套类名；<code>web/src/style.css</code> 替换 L629 起的 <code>.plan-card</code> 块。不改后端、不改 API 契约。tsc 基线 11 个既有错误不扩大。</p>
+    <p class="impl"><b>可以混搭</b>：比如「方向 2 的仪表头 + 方向 3 的轨道步骤」或「方向 1 的安静 + 方向 2 的进度条」。回复里写一句混搭哪个的哪部分就行。</p>
+  </div>
+</div>
+
+<script>
+// 方向切换
+const dirBtns = document.querySelectorAll('.topbar .switch button');
+const dirs = { q1: document.getElementById('d-q1'), q2: document.getElementById('d-q2'), q3: document.getElementById('d-q3') };
+function showDir(key){
+  dirBtns.forEach(b => b.classList.toggle('on', b.dataset.dir === key || key === 'all'));
+  const all = key === 'all';
+  Object.entries(dirs).forEach(([k, el]) => el.hidden = !all && k !== key);
+}
+dirBtns.forEach(b => b.addEventListener('click', () => showDir(b.dataset.dir)));
+document.querySelectorAll('.card .go button').forEach(b => {
+  b.addEventListener('click', () => { showDir(b.dataset.dir); window.scrollTo({ top: document.querySelector('.demo').offsetTop - 60, behavior: 'smooth' }); });
+});
+
+// 视口
+const frame = document.getElementById('frame');
+document.querySelectorAll('#ws button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#ws button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  frame.className = 'frame ' + b.dataset.w;
+}));
+
+// 折叠：方向 1 / 3 点头行；方向 2 点头行或「步骤」
+document.querySelectorAll('.qc-head, .rl-head, .in-head').forEach(h => {
+  h.addEventListener('click', () => {
+    const card = h.closest('.qc, .rl, .in');
+    card.classList.toggle('open');
+    const ex = card.classList.contains('open');
+    h.setAttribute('aria-expanded', String(ex));
+  });
+});
+document.querySelectorAll('.in-fold').forEach(f => {
+  f.addEventListener('click', () => {
+    const card = f.closest('.in');
+    card.classList.toggle('open');
+  });
+});
+
+// 方向 3 长计划展开余下
+document.querySelectorAll('[data-clamp]').forEach(b => b.addEventListener('click', () => {
+  const ids = b.dataset.clamp.split(',');
+  const first = document.getElementById(ids[0]);
+  const open = first && first.style.gridTemplateRows !== '1fr';
+  ids.forEach(id => {
+    const c = document.getElementById(id);
+    if (c) c.style.gridTemplateRows = open ? '1fr' : '0fr';
+  });
+  b.textContent = open ? '收起未开始步骤' : '展开余下步骤';
+}));
+
+// 完成态 8s 自动收起演示（对齐 Chat.tsx done 后 8s 清 live 卡）
+// 手动点开过的不再自动收
+document.querySelectorAll('[data-auto]').forEach(card => {
+  let touched = false;
+  card.addEventListener('click', () => { touched = true; }, { once: true });
+  setTimeout(() => { if (!touched) card.classList.remove('open'); }, 12000);
+});
+
+// 方向 2 进度推进演示
+const liveIn = document.getElementById('liveIn');
+const playBtn = document.getElementById('play');
+const SCRIPT = [
+  { done: 3, doing: 4, label: '修复并补回归用例' },
+  { done: 4, doing: 5, label: '更新知识库 cashier / calc 条目' },
+  { done: 5, doing: -1 }
+];
+playBtn.addEventListener('click', () => {
+  playBtn.disabled = true;
+  playBtn.textContent = '⟳ 推进中…';
+  const rows = liveIn.querySelectorAll('.in-row');
+  const bar = liveIn.querySelector('.in-bar i');
+  const frac = liveIn.querySelector('.in-frac');
+  const pct = liveIn.querySelector('.in-pct');
+  let i = 0;
+  const tick = () => {
+    if (i >= SCRIPT.length) {
+      liveIn.classList.remove('is-doing');
+      liveIn.classList.add('is-done');
+      liveIn.querySelector('.in-pill').textContent = '已完成';
+      liveIn.querySelector('.in-pill').className = 'in-pill done';
+      playBtn.textContent = '已走完 · 刷新页面重看';
+      return;
+    }
+    const s = SCRIPT[i++];
+    rows.forEach((r, idx) => {
+      r.classList.remove('done', 'doing');
+      const st = r.querySelector('.st');
+      const ic = r.querySelector('.ic');
+      if (idx < s.done) {
+        r.classList.add('done');
+        if (st) st.textContent = '完成';
+        ic.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linecap="round"><path d="M3 8.5l3.5 3.5L13 5"/></svg>';
+      } else if (idx === s.doing) {
+        r.classList.add('doing');
+        if (st) st.textContent = '进行中';
+        ic.innerHTML = '<span class="pulse"></span>';
+      } else {
+        if (st) st.textContent = '';
+        ic.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="var(--t4)" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/></svg>';
+      }
+    });
+    const doneN = s.done, total = rows.length;
+    const p = Math.round(doneN / total * 100);
+    bar.style.width = p + '%';
+    frac.innerHTML = '<b>' + doneN + '</b>/' + total;
+    pct.textContent = p + '%';
+    setTimeout(tick, 1400);
+  };
+  tick();
+});
+</script>
+</body>
+</html>

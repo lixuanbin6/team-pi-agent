@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>plan-card · 方向2 工位仪表 · 落地检查</title>
+<link rel="stylesheet" href="../dist/ui/assets/index-BcpWCPp5.css">
+<style>
+  body { margin:0; background:var(--bg,#1a1a1a); color:var(--text-1,#eee); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; }
+  .wrap { max-width:640px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:16px; font-weight:600; margin:0 0 4px; }
+  .sub { font-size:14px; color:var(--text-3); margin:0 0 20px; }
+  section > .plan-card { margin-bottom:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>plan-card · 方向 2 工位仪表</h1>
+  <p class="sub">四态检查页 · 使用 dist 构建产物 CSS · 与 PlanCard.tsx 同构 DOM</p>
+
+  <section data-case="done" style="margin:0 0 20px">
+    <div class="plan-card in is-done">
+      <button class="in-head" aria-expanded="false"><span class="in-head-txt"><span class="in-kicker">PLAN</span><span class="in-title">HLKCRM-4411 修复后复测（qrpay 出码 + AI 接口回归）</span></span><span class="in-pill done">已完成</span></button>
+      <div class="in-track"><span class="in-bar"><i style="width:100%"></i></span><span class="in-frac"><b>4</b>/4</span><span class="in-pct">100%</span></div>
+      <div class="in-steps"><div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">确认测试环境部署最新修复代码</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">实测 detail/quota 基础接口</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">实测 recharge_order NATIVE 出码（验证双 0 修复）</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">回填 04 文档验证记录</span></div>
+      </div></div>
+      <div class="in-fold" aria-hidden="true"><span>步骤</span><i class="chev"></i></div>
+    </div>
+  </section>
+
+  <section data-case="doing" style="margin:0 0 20px">
+    <div class="plan-card in is-doing open">
+      <button class="in-head" aria-expanded="true"><span class="in-head-txt"><span class="in-kicker">PLAN</span><span class="in-title">排查结算金额不一致</span></span><span class="in-pill doing">进行中</span></button>
+      <div class="in-track"><span class="in-bar"><i style="width:40%"></i></span><span class="in-frac"><b>2</b>/5</span><span class="in-pct">40%</span></div>
+      <div class="in-steps"><div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">复现 cashier 提交单条流水</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">对比 calc 服务本地与预发返回</span></div>
+        <div class="in-row doing"><span class="ic" aria-hidden="true"><span class="pulse"></span></span><span class="tx">定位 report 汇总口径差异</span><span class="st">进行中</span></div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">修复并补回归用例</span></div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">更新知识库 cashier / calc 条目</span></div>
+      </div></div>
+      <div class="in-fold" aria-hidden="true"><span>步骤</span><i class="chev"></i></div>
+    </div>
+  </section>
+
+  <section data-case="pending" style="margin:0 0 20px">
+    <div class="plan-card in is-pending open">
+      <button class="in-head" aria-expanded="true"><span class="in-head-txt"><span class="in-kicker">PLAN</span><span class="in-title">知识库索引重建</span></span><span class="in-pill pending">计划</span></button>
+      <div class="in-track"><span class="in-bar"><i style="width:0%"></i></span><span class="in-frac"><b>0</b>/3</span><span class="in-pct">0%</span></div>
+      <div class="in-steps"><div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">扫描 projects/hlk-be-parent/knowledge</span></div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">重建 _index.md 分区</span></div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">抽查 5 条目与原文一致</span></div>
+      </div></div>
+      <div class="in-fold" aria-hidden="true"><span>步骤</span><i class="chev"></i></div>
+    </div>
+  </section>
+
+  <section data-case="long" style="margin:0 0 20px">
+    <div class="plan-card in is-doing open">
+      <button class="in-head" aria-expanded="true"><span class="in-head-txt"><span class="in-kicker">PLAN</span><span class="in-title">HLKCRM-4100 契约字段统一（amount / amountFen）</span></span><span class="in-pill doing">进行中</span></button>
+      <div class="in-track"><span class="in-bar"><i style="width:75%"></i></span><span class="in-frac"><b>6</b>/8</span><span class="in-pct">75%</span></div>
+      <div class="in-steps"><div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 1：核对契约第 1 处字段并回填文档</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 2：核对契约第 2 处字段并回填文档</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 3：核对契约第 3 处字段并回填文档</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 4：核对契约第 4 处字段并回填文档</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 5：核对契约第 5 处字段并回填文档</span></div>
+        <div class="in-row done"><span class="ic ok" aria-hidden="true">✓</span><span class="tx">步骤 6：核对契约第 6 处字段并回填文档</span></div>
+        <div class="in-row doing"><span class="ic" aria-hidden="true"><span class="pulse"></span></span><span class="tx">步骤 7：核对契约第 7 处字段并回填文档</span><span class="st">进行中</span></div>
+        <div class="in-row todo"><span class="ic ring" aria-hidden="true"></span><span class="tx">步骤 8：核对契约第 8 处字段并回填文档</span></div>
+      </div></div>
+      <div class="in-fold" aria-hidden="true"><span>步骤</span><i class="chev"></i></div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

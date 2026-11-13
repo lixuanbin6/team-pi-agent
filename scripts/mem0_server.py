@@ -68,7 +68,7 @@ def search(req: SearchReq):
     uid = (req.filters or {}).get("user_id")
     if not uid:
         raise HTTPException(400, "filters.user_id required")
-    r = memory.search(req.query, filters={"user_id": uid}, limit=req.limit)
+    r = memory.search(req.query, filters={"user_id": uid}, top_k=req.limit)
     items = r.get("results", r) if isinstance(r, dict) else r
     return {"results": items}
 
@@ -76,7 +76,9 @@ def search(req: SearchReq):
 def list_memories(user_id: str = "", limit: int = 50):
     if not user_id:
         raise HTTPException(400, "user_id required")
-    r = memory.get_all(filters={"user_id": user_id}, limit=limit)
+    # mem0 OSS Memory.get_all / search 的条数参数是 top_k（默认 20）；传 limit= 会落进 **kwargs 被忽略，
+    # qdrant 里几百条只回 20 就是这个原因（2026-11-13 UI 只显 20 条的根因）
+    r = memory.get_all(filters={"user_id": user_id}, top_k=limit)
     items = r.get("results", r) if isinstance(r, dict) else r
     return {"results": items}
 

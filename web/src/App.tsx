@@ -17,17 +17,17 @@ import { Ico } from "./components/icons";
 
 type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills";
 
-const NAV: { id: Tab; icon: string; label: string; desc: string }[] = [
-  { id: "board", icon: "◫", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
-  { id: "chat", icon: "⌁", label: "对话", desc: "会话钉定工单与 worktree" },
-  { id: "schedule", icon: "◷", label: "定时任务", desc: "定时触发只读智能体" },
-  { id: "mcp", icon: "◇", label: "MCP", desc: "项目级 extension 连接器" },
-  { id: "memory", icon: "◉", label: "记忆", desc: "项目级 mem0 记忆库与配置" },
-  { id: "knowledge", icon: "▣", label: "知识库", desc: "功能知识索引与文档（按项目区分）" },
-  { id: "providers", icon: "⊕", label: "供应商", desc: "AI 模型供应商与密钥" },
-  { id: "skills", icon: "✦", label: "技能", desc: "pi-workflows 团队技能库" },
-  { id: "roles", icon: "◉", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
-  { id: "wecom", icon: "⇄", label: "频道", desc: "企微智能机器人双向消息（WS 长连接，可配置）" },
+const NAV: { id: Tab; no: string; label: string; desc: string }[] = [
+  { id: "board", no: "01", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
+  { id: "chat", no: "02", label: "对话", desc: "会话钉定工单与 worktree" },
+  { id: "schedule", no: "03", label: "定时任务", desc: "定时触发只读智能体" },
+  { id: "mcp", no: "04", label: "MCP", desc: "项目级 extension 连接器" },
+  { id: "memory", no: "05", label: "记忆", desc: "项目级 mem0 记忆库与配置" },
+  { id: "knowledge", no: "06", label: "知识库", desc: "功能知识索引与文档（按项目区分）" },
+  { id: "providers", no: "07", label: "供应商", desc: "AI 模型供应商与密钥" },
+  { id: "skills", no: "08", label: "技能", desc: "pi-workflows 团队技能库" },
+  { id: "roles", no: "09", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
+  { id: "wecom", no: "--", label: "频道", desc: "企微智能机器人双向消息（WS 长连接，可配置）" },
 ];
 
 // tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
@@ -137,7 +137,7 @@ export default function App() {
   <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><Ico name={n.id}/>{n.label}{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
+      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code></div>
     </aside>
     <main>

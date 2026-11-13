@@ -70,103 +70,104 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   const [items, setItems] = useState<MemItemUi[] | null>(null);
   const [listErr, setListErr] = useState("");
   const [draft, setDraft] = useState(""); const [saving, setSaving] = useState(false);
-  const [query, setQuery] = useState(""); const [page, setPage] = useState(1); const [topic, setTopic] = useState(""); const [feat, setFeat] = useState("");
-  const [openId, setOpenId] = useState("");
-  const PER_PAGE = 20;
+  const [query, setQuery] = useState(""); const [topic, setTopic] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [openId, setOpenId] = useState(""); const [armId, setArmId] = useState("");
+  const [page, setPage] = useState(1); // 分页：后端已回全量，这里只切窗口，不加假请求
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const refresh = () => api<MemCfgUi>("/memory/config").then((c) => { setCfg(c); setUrl(c.url); setScope(c.scope); }).catch((e) => onError(e.message));
   const loadList = async () => { setListErr(""); try { const r = await api<{ items: MemItemUi[] }>("/memory/list"); setItems(r.items); } catch (e: any) { setListErr(e.message); setItems([]); } };
   useEffect(() => {
     refresh(); loadList();
-    const onWs = () => { setItems(null); setPage(1); refresh(); loadList(); }; // 工作区切换后 scope/列表要跟着换
+    const onWs = () => { setItems(null); refresh(); loadList(); }; // 工作区切换后 scope/列表要跟着换
     window.addEventListener("pi:refresh", onWs);
     return () => window.removeEventListener("pi:refresh", onWs);
   }, []);
   const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
   const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
-  const del = async (id: string) => {
-    const target = (items ?? []).find((x) => x.id === id);
-    if (!(await uiConfirm(`删除记忆「${(target?.memory ?? "").slice(0, 24)}…」？`, { danger: true }))) return;
-    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setItems((x) => (x ?? []).filter((i) => i.id !== id)); } catch (e: any) { onError(e.message); }
+  // unslop：安静两段删除——第一次点「删除」只 arm，再点「确认删除」才发请求；不再弹 uiConfirm 全屏框
+  const remove = async (id: string) => {
+    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setItems((x) => (x ?? []).filter((i) => i.id !== id)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
   };
   const add = async () => {
     if (!draft.trim() || saving) return;
     setSaving(true);
     try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(loadList, 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
-  // 自动归类：抽取端写入【分类|功能】前缀（server custom_instructions），无标签的走正则兜底
-  const TAGS = ["SQL/数据库", "流程/工单", "日志/排查", "环境/工具", "约定/其他"];
-  const topicOf = (m: string) => { const hit = TAGS.find((t) => m.startsWith(`【${t}`)); if (hit) return hit; return /SQL|Oracle|分页|ROWNUM|FETCH|数据库|索引/.test(m) ? "SQL/数据库" : /流程|工单|评审|验收|提交|MR|阶段/.test(m) ? "流程/工单" : /日志|排查|Kibana|ES/.test(m) ? "日志/排查" : /部署|环境|路径|端口|配置|脚本|工具/.test(m) ? "环境/工具" : "约定/其他"; };
-  const featureOf = (m: string) => { const f = /^【[^】]*\|([^】]+)】/.exec(m); return f ? f[1].trim() : ""; };
+  // 自动归类：抽取端写入【分类|功能】或【分类/功能】前缀；无标签的走正则兜底
+  const topicOf = (m: string) => {
+    const t = /^【([^|/】]+)[|/][^】]*】/.exec(m)?.[1]?.trim();
+    if (t) return t;
+    return /SQL|Oracle|分页|ROWNUM|FETCH|数据库|索引/.test(m) ? "其他" : /流程|工单|评审|验收|提交|MR|阶段/.test(m) ? "流程" : /日志|排查|Kibana|ES/.test(m) ? "其他" : /部署|环境|路径|端口|配置|脚本|工具/.test(m) ? "环境" : "其他";
+  };
+  const featureOf = (m: string) => /^【[^|/】]+[|/]([^】]+)】/.exec(m)?.[1]?.trim() ?? "";
   const strip = (m: string) => m.replace(/^【[^】]+】\s*/, "");
-  const filtered = (items ?? []).filter((it) => { const q = query.trim().toLowerCase(); return (!q || it.memory.toLowerCase().includes(q)) && (topic === "" || topicOf(it.memory) === topic) && (feat === "" || featureOf(it.memory) === feat || (feat !== "" && featureOf(it.memory) === "" && feat === "通用")); });
-  const pages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
-  const curPage = Math.min(page, pages);
-  const paged = filtered.slice((curPage - 1) * PER_PAGE, curPage * PER_PAGE);
+  const filtered = (items ?? []).filter((it) => { const q = query.trim().toLowerCase(); return (!q || it.memory.toLowerCase().includes(q)) && (!topic || topicOf(it.memory) === topic); });
+  // 分页窗口：50/页——300 条 6 页；搜索/分类变化回第 1 页；删到尾页空了夹回最后一页
+  const PER = 50;
+  const pages = Math.max(1, Math.ceil(filtered.length / PER));
+  const cur = Math.min(page, pages);
+  const start = (cur - 1) * PER;
+  const pageItems = filtered.slice(start, start + PER);
+  useEffect(() => { setPage(1); }, [query, topic]);
+  useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
+  const goPage = (p: number) => {
+    setPage(p);
+    requestAnimationFrame(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const topics = useMemo(() => {
     const t = new Map<string, number>();
     for (const it of items ?? []) { const k = topicOf(it.memory); t.set(k, (t.get(k) ?? 0) + 1); }
     return [...t.entries()].sort((a, b) => b[1] - a[1]);
   }, [items]);
-  const feats = useMemo(() => {
-    const t = new Map<string, number>();
-    for (const it of items ?? []) { const k = featureOf(it.memory) || "通用"; t.set(k, (t.get(k) ?? 0) + 1); }
-    return [...t.entries()].sort((a, b) => b[1] - a[1]);
-  }, [items]);
-  const open = (items ?? []).find((x) => x.id === openId);
   return <section className="page">
-    <div className="notice"><span>◉</span><div><b>项目记忆</b><p>会话冷启动注入；对话里含「记住 / 以后 / 纠正」的消息自动沉淀，也可在下方手动添加。按项目 scope 隔离。</p></div></div>
-    {open && <div className="modal-overlay" onClick={() => setOpenId("")}>
-      <div className="modal" role="dialog" aria-label="记忆详情" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head"><strong>记忆详情</strong><button className="modal-x" aria-label="关闭" onClick={() => setOpenId("")}>×</button></div>
-        <p className="mem-full">{strip(open.memory)}</p>
-        <div className="mem-detail">
-          <span>分类：{topicOf(open.memory)}</span>
-          <span>功能：{featureOf(open.memory) || "通用"}</span>
-          <span>来源：{open.attributedTo === "assistant" ? "助手沉淀" : "用户/手动"}</span>
-          {open.ticket ? <span>工单：{open.ticket}</span> : null}
-          {open.createdAt ? <span>写入：{new Date(open.createdAt).toLocaleString()}</span> : null}
-          <span>scope：{cfg?.resolvedScope}</span>
-          <span>id：{open.id}</span>
-        </div>
-        <div className="mem-add"><button className="danger-btn" onClick={() => { del(open.id); setOpenId(""); }}>删除这条记忆</button></div>
-      </div>
-    </div>}
-    <article className="row-card mem-card">
+    <div className="idx-head">
+      <h1>记忆<em>{items?.length ?? "—"}</em></h1>
+      <span className="idx-sub">{cfg ? (cfg.active ? "mem0 · 已启用" : "mem0 · 未启用") : "…"}</span>
+      <button className="gear" aria-label="记忆设置" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>配置</button>
+    </div>
+    {drawer && <div className="cfg-drawer">
       <button className={cfg?.active ? "switch on" : "switch"} aria-label="项目记忆开关" onClick={() => saveProject(!(cfg?.enabled ?? false), scope)}><i/></button>
-      <div className="row-body">
-        <div><strong>配置</strong><span className={cfg?.active ? "pill ok" : "pill warn"}>{cfg?.active ? "已启用" : "未启用"}</span></div>
-        <div className="mem-fields">
-          <label>mem0 地址（全局）<input placeholder="http://127.0.0.1:8050" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={saveGlobal}/></label>
-          <label>scope（留空 = 项目名）<input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={() => saveProject(cfg?.enabled ?? false, scope)}/></label>
-        </div>
-        <p>{cfg?.resolvedScope ? (scope ? `生效 scope：${cfg.resolvedScope}` : `生效 scope：${cfg.resolvedScope}（继承项目名，未单独配置）`) : "填写 mem0 地址并打开开关后生效"}</p>
-      </div>
-    </article>
-    <div className="list">
-      <article className="row-card mem-card">
-        <div className="row-body">
-          <div><strong>记忆库</strong><span className="pill">{filtered.length === (items?.length ?? 0) ? items?.length ?? "…" : `${filtered.length}/${items?.length ?? 0}`}</span></div>
-          <div className="mem-add">
-            <input aria-label="搜索记忆" placeholder="搜索记忆…" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} style={{ flex: 1 }}/>
-          </div>
-          <div className="mem-add">
-            <input aria-label="手动添加记忆" placeholder="手动添加：如「本项目 SQL 结论写云效工单评论」" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} disabled={!cfg?.active}/>
-            <button className="primary" disabled={!draft.trim() || saving || !cfg?.active} onClick={add}>{saving ? "写入中…" : "添加"}</button>
-          </div>
-          {topics.length > 0 && <div className="mem-topics"><button className={topic === "" ? "pill mem-topic on" : "pill mem-topic"} onClick={() => { setTopic(""); setFeat(""); setPage(1); }}>全部 {items?.length ?? 0}</button>{topics.map(([k, n]) => <button key={k} className={topic === k ? "pill mem-topic on" : "pill mem-topic"} onClick={() => { setTopic(topic === k ? "" : k); setPage(1); }}>{k} {n}</button>)}</div>}
-          {feats.length > 0 && <div className="mem-topics"><span className="mem-feat-label">功能：</span>{feats.map(([k, n]) => <button key={k} className={feat === k ? "pill mem-topic on" : "pill mem-topic"} onClick={() => { setFeat(feat === k ? "" : k); setPage(1); }}>{k} {n}</button>)}</div>}
-          {listErr && <p className="pill warn">{listErr}</p>}
-          {items !== null && !filtered.length && !listErr && <p className="mem-empty">{query ? "没有匹配的记忆" : "暂无记忆——对话里说「记住：…」或在上面手动添加"}</p>}
-          {paged.map((it) => <div className="mem-item" key={it.id} onClick={() => setOpenId(it.id)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(it.id); }}>
-            <p>{strip(it.memory)}</p><span className="pill mem-tag">{topicOf(it.memory)}</span><button className="danger-btn" onClick={(e) => { e.stopPropagation(); del(it.id); }}>删除</button>
-          </div>)}
-          {pages > 1 && <div className="mem-pager">
-            <button disabled={curPage <= 1} onClick={() => setPage(curPage - 1)}>‹ 上一页</button>
-            <span className="pill">{curPage} / {pages}</span>
-            <button disabled={curPage >= pages} onClick={() => setPage(curPage + 1)}>下一页 ›</button>
-          </div>}
-        </div>
-      </article>
+      <span className={cfg?.active ? "pill ok" : "pill warn"}>{cfg?.active ? "已启用" : "未启用"}</span>
+      <label>mem0<input placeholder="http://127.0.0.1:8050" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={saveGlobal}/></label>
+      <label>scope<input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={() => saveProject(cfg?.enabled ?? false, scope)}/></label>
+      <p className="cfg-note">{cfg?.resolvedScope ? (scope ? `生效 ${cfg.resolvedScope}` : `生效 ${cfg.resolvedScope}（继承项目名）`) : "填写 mem0 地址并打开开关后生效"}</p>
+    </div>}
+    <p className="spec-hint">会话冷启动注入；对话里含「记住 / 以后 / 纠正」的消息自动沉淀，也可在列表下方手动添加。按项目 scope 隔离。</p>
+    <div className="tool wide">
+      <input aria-label="搜索记忆" placeholder="搜索记忆…" value={query} onChange={(e) => setQuery(e.target.value)}/>
+    </div>
+    {topics.length > 0 && <div className="cats">
+      <button className={topic === "" ? "on" : ""} onClick={() => setTopic("")}>全部<i>{items?.length ?? 0}</i></button>
+      {topics.map(([k, n]) => <button key={k} className={topic === k ? "on" : ""} onClick={() => setTopic(topic === k ? "" : k)}>{k}<i>{n}</i></button>)}
+    </div>}
+    {listErr && <p className="pill warn">{listErr}</p>}
+    {items !== null && !filtered.length && !listErr && <p className="mem-empty">{query || topic ? "没有匹配的记忆" : "暂无记忆——对话里说「记住：…」或在下面手动添加"}</p>}
+    <div className="feed" ref={feedRef}>
+      {pageItems.map((it, i) => <div className={`frow${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>
+        <span className="no">{String(start + i + 1).padStart(2, "0")}</span>
+        <span className="tag">{topicOf(it.memory)}</span>
+        <p className="txt">{strip(it.memory)}</p>
+        <button className={`del${armId === it.id ? " arm" : ""}`} aria-label="删除这条记忆" onClick={(e) => { e.stopPropagation(); if (armId === it.id) { remove(it.id); setArmId(""); } else setArmId(it.id); }}>{armId === it.id ? "确认删除" : "删除"}</button>
+        {openId === it.id && <div className="meta">
+          {featureOf(it.memory) && <span>功能：{featureOf(it.memory)}</span>}
+          <span>来源：{it.attributedTo === "assistant" ? "助手沉淀" : "用户/手动"}</span>
+          {it.ticket ? <span>工单：{it.ticket}</span> : null}
+          {it.createdAt ? <span>写入：{new Date(it.createdAt).toLocaleString()}</span> : null}
+          {cfg?.resolvedScope ? <span>scope：{cfg.resolvedScope}</span> : null}
+          <span>id：{it.id}</span>
+        </div>}
+      </div>)}
+    </div>
+    {pages > 1 && <nav className="pager" aria-label="记忆列表分页">
+      <button disabled={cur <= 1} onClick={() => goPage(cur - 1)}>← 上一页</button>
+      <span className="pg-ind">{cur} / {pages}</span>
+      <button disabled={cur >= pages} onClick={() => goPage(cur + 1)}>下一页 →</button>
+      <span className="pg-range">{start + 1}–{Math.min(start + PER, filtered.length)} / {filtered.length}</span>
+    </nav>}
+    <div className="tool add-bar">
+      <input aria-label="手动添加记忆" placeholder="手动添加一条记忆，回车写入…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} disabled={!cfg?.active}/>
+      <button className="add primary" disabled={!draft.trim() || saving || !cfg?.active} onClick={add}>{saving ? "写入中…" : "添加"}</button>
     </div>
   </section>;
 }
@@ -176,20 +177,28 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
 export function KnowledgePanel({ onError }: { onError: (e: string) => void }) {
   const [scope, setScope] = useState(""); const [raw, setRaw] = useState("");
   const [files, setFiles] = useState<{ dir: string; files: string[] } | null>(null);
+  const [openPath, setOpenPath] = useState("");
+  const [activeFile, setActiveFile] = useState("");
   const [fileView, setFileView] = useState<{ path: string; content: string } | null>(null);
   const [query, setQuery] = useState("");
+  const [dom, setDom] = useState("");
   const load = () => api<{ scope: string; raw: string }>("/knowledge/index").then((d) => { setScope(d.scope); setRaw(d.raw); }).catch((e) => onError(e.message));
-  useEffect(() => { load(); window.addEventListener("pi:refresh", load); return () => window.removeEventListener("pi:refresh", load); }, []);
-  // 解析 _index.md：### 节分组 + - 条目（`- 名称 → 路径（说明）`）
+  useEffect(() => {
+    load();
+    const onWs = () => { setFiles(null); setOpenPath(""); setActiveFile(""); setFileView(null); setDom(""); load(); }; // 工作区切换后索引/文件列表要跟着换
+    window.addEventListener("pi:refresh", onWs);
+    return () => window.removeEventListener("pi:refresh", onWs);
+  }, []);
+  // 解析 _index.md：### 节分组 + `- 名称 → 路径（说明） [域:x]`；无 → 的约定 bullet 不是条目
   const sections = useMemo(() => {
-    const out: { title: string; items: { name: string; path: string; desc: string; domains: string }[] }[] = [];
-    let cur: { title: string; items: any[] } | null = null;
+    const out: { title: string; items: { name: string; path: string; desc: string; domains: string[] }[] }[] = [];
+    let cur: { title: string; items: { name: string; path: string; desc: string; domains: string[] }[] } | null = null;
     for (const l of raw.split("\n")) {
       if (l.startsWith("### ")) { cur = { title: l.replace(/^#+\s*/, ""), items: [] }; out.push(cur); }
       else if (l.startsWith("- ") && cur) {
-        // ponytail: 路径可含全角括号（如 HLKCRM-3823（新客）），desc 取最后一个（ 之后——正则会提前截断
+        // 路径可含全角括号（如 HLKCRM-3823（新客）），desc 取最后一个（ 之后——正则会提前截断
+        const domains = (/\[域:([^\]]+)\]/.exec(l)?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
         const line = l.replace(/\s*\[域:([^\]]+)\]\s*$/, "").slice(2);
-        const domains = (/\[域:([^\]]+)\]/.exec(l)?.[1]) ?? "";
         const arrow = line.indexOf(" → ");
         if (arrow < 0) continue;
         const name = line.slice(0, arrow).trim();
@@ -204,27 +213,55 @@ export function KnowledgePanel({ onError }: { onError: (e: string) => void }) {
   }, [raw]);
   const openFiles = (path: string) => {
     const dir = path.includes("*") ? path.split("*")[0].replace(/\/[^/]*$/, "") : path.endsWith(".md") ? path : path.replace(/\/$/, "");
-    api<{ files: string[] }>(`/knowledge/files?dir=${encodeURIComponent(dir)}`).then((d) => setFiles({ dir, files: d.files })).catch((e) => onError(e.message));
+    api<{ files: string[] }>(`/knowledge/files?dir=${encodeURIComponent(dir)}`).then((d) => { setFiles({ dir, files: d.files }); setOpenPath(path); setActiveFile(""); }).catch((e) => onError(e.message));
   };
+  const toggleFiles = (path: string) => { if (openPath === path) { setFiles(null); setOpenPath(""); } else openFiles(path); };
   const openFile = (dir: string, f: string) => {
-    api<{ content: string }>(`/knowledge/file?path=${encodeURIComponent(`${dir}/${f}`)}`).then((d) => setFileView({ path: `${dir}/${f}`, content: d.content })).catch((e) => onError(e.message));
+    api<{ content: string }>(`/knowledge/file?path=${encodeURIComponent(`${dir}/${f}`)}`).then((d) => { setFileView({ path: `${dir}/${f}`, content: d.content }); setActiveFile(f); }).catch((e) => onError(e.message));
   };
   const q = query.trim().toLowerCase();
-  const shownSections = sections.map((s) => ({ ...s, items: s.items.filter((e) => !q || `${e.name} ${e.path} ${e.desc}`.toLowerCase().includes(q)) })).filter((s) => s.items.length);
+  const shownSections = sections.map((s) => ({ ...s, items: s.items.filter((e) => (!q || `${e.name} ${e.path} ${e.desc}`.toLowerCase().includes(q)) && (!dom || e.domains.includes(dom))) })).filter((s) => s.items.length);
+  const total = sections.reduce((n, s) => n + s.items.length, 0);
+  const doms = useMemo(() => {
+    const t = new Map<string, number>();
+    for (const s of sections) for (const e of s.items) for (const d of e.domains) t.set(d, (t.get(d) ?? 0) + 1);
+    return [...t.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [sections]);
   return <section className="page">
-    <div className="notice"><span>▣</span><div><b>知识库 · {scope}</b><p>功能知识索引（knowledge/_index.md）→ 点条目列文档 → 点文件看全文。按项目 workspace 区分，索引随 pi-workflows MR 评审。</p></div></div>
-    {!!sections.length && <div className="create-bar"><input aria-label="搜索知识" placeholder="搜索功能/路径…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: 1, maxWidth: 420 }}/></div>}
-    {!sections.length && <div className="list"><article className="row-card"><div className="row-body"><p className="mem-empty">当前项目暂无知识索引——在 pi-workflows/projects/{scope}/knowledge/_index.md 建立后自动显示</p></div></article></div>}
-    {shownSections.map((sec) => <details className="kb-section" open={sec.title.includes("文档") || !!q} key={sec.title}>
-      <summary>{sec.title} <span className="pill">{sec.items.length}</span></summary>
-      <div className="list">{sec.items.map((e) => <article className="row-card" key={e.path}>
-        <div className="row-body" role="button" tabIndex={0} style={{ cursor: "pointer" }} onClick={() => openFiles(e.path)} onKeyDown={(ev) => { if (ev.key === "Enter") openFiles(e.path); }}>
-          <div><strong>{e.name}</strong>{e.desc && <span className="pill mem-tag">{e.desc}</span>}{e.domains && e.domains.split(",").map((dm) => <button key={dm} className="pill mem-topic" title={`过滤同域：${dm.trim()}`} onClick={(ev) => { ev.stopPropagation(); setQuery(dm.trim()); }}>{dm.trim()}</button>)}</div>
-          <code>{e.path}</code>
-          {files?.dir && e.path.startsWith(files.dir) && <div className="mem-topics">{files.files.map((f) => <button key={f} className="pill mem-topic" onClick={(ev) => { ev.stopPropagation(); openFile(files.dir, f); }}>{f}</button>)}</div>}
-        </div>
-      </article>)}</div>
-    </details>)}
+    <div className="idx-head">
+      <h1>知识库<em>{total || "—"}</em></h1>
+      <span className="idx-sub">knowledge/_index.md · {scope || "…"}</span>
+    </div>
+    {!!sections.length && <div className="tool wide"><input aria-label="搜索知识" placeholder="搜索功能 / 路径 / 说明…" value={query} onChange={(e) => setQuery(e.target.value)}/></div>}
+    {!!doms.length && <div className="cats">
+      <button className={dom === "" ? "on" : ""} onClick={() => setDom("")}>全部域<i>{total}</i></button>
+      {doms.map(([d, n]) => <button key={d} className={dom === d ? "on" : ""} onClick={() => setDom(dom === d ? "" : d)}>/{d}<i>{n}</i></button>)}
+    </div>}
+    {!sections.length && <p className="mem-empty">当前项目暂无知识索引——在 pi-workflows/projects/{scope}/knowledge/_index.md 建立后自动显示</p>}
+    {!!sections.length && !shownSections.length && <p className="mem-empty">没有匹配的知识条目</p>}
+    {shownSections.map((sec) => <div key={sec.title} className="ksec">
+      <div className="sec"><span>{sec.title}</span><span className="n">{sec.items.length}</span></div>
+      <div className="feed">
+        {sec.items.map((e, i) => {
+          const opened = openPath === e.path;
+          return <div className={`frow kb${opened ? " open" : ""}`} key={`${e.path}:${i}`} role="button" tabIndex={0} aria-expanded={opened} onClick={() => toggleFiles(e.path)} onKeyDown={(ev) => { if (ev.key === "Enter") toggleFiles(e.path); }}>
+            <span className="no">{String(i + 1).padStart(2, "0")}</span>
+            <div className="kb-main">
+              <span className="kb-name">{e.name}</span>
+              {e.desc && <p className="kb-desc">{e.desc}</p>}
+              <div className="kb-path">
+                <code>{e.path}</code>
+                {e.domains.map((d) => <button key={d} className={`dtag${dom === d ? " on" : ""}`} title={`过滤域 ${d}`} onClick={(ev) => { ev.stopPropagation(); setDom(dom === d ? "" : d); }}>/{d}</button>)}
+              </div>
+              {opened && files && !!files.files.length && <div className="kb-files">
+                {files.files.map((f) => <button key={f} className={activeFile === f ? "on" : ""} onClick={(ev) => { ev.stopPropagation(); openFile(files.dir, f); }}>{f}</button>)}
+              </div>}
+              {opened && files && !files.files.length && <p className="kb-nofiles">{e.path.includes("*") || e.path.endsWith(".java") ? "代码入口路径（无配套 .md，以 Controller 为起点读代码）" : "本地 repo 未找到该目录下的 .md 文档（可能未拉取或仅存于 worktree）"}</p>}
+            </div>
+          </div>;
+        })}
+      </div>
+    </div>)}
     {fileView && <div className="modal-overlay" onClick={() => setFileView(null)}>
       <div className="modal kb-modal" role="dialog" aria-label="文档内容" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head"><strong>{fileView.path}</strong><button className="modal-x" aria-label="关闭" onClick={() => setFileView(null)}>×</button></div>

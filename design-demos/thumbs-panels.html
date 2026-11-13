@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>thumbs — 记忆/知识库 六候选</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;600;800;900&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#0d0d0d;padding:24px;font-family:'IBM Plex Sans',-apple-system,sans-serif}
+h1{color:#eee;font-size:14px;font-weight:500;margin-bottom:4px}
+p.sub{color:#888;font-size:12px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;max-width:1520px}
+.cell{position:relative}
+.cell .tag{color:#777;font-size:11px;margin-bottom:6px;font-family:'IBM Plex Mono',monospace}
+.frame{width:100%;aspect-ratio:16/10;overflow:hidden;position:relative;border:1px solid #222}
+[data-thumb]{width:100%;height:100%}
+
+/* ---- 1 Jetset ---- */
+.t1{background:#f4f1ea;color:#111;font-family:Inter,'IBM Plex Sans',sans-serif;padding:14px 16px;display:flex;flex-direction:column}
+.t1 .kicker{font-size:9px;letter-spacing:.18em;color:#0000EE;font-weight:600;margin-bottom:2px}
+.t1 h2{font-size:34px;font-weight:900;letter-spacing:-.02em;line-height:.95;margin-bottom:8px}
+.t1 h2 em{font-style:normal;color:#E63329}
+.t1 .cols{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;border-top:2px solid #111;flex:1}
+.t1 .col{padding-top:6px}
+.t1 .sec{font-size:9px;font-weight:800;letter-spacing:.12em;margin:4px 0 3px}
+.t1 .row{display:flex;gap:6px;font-size:9px;line-height:1.5;border-bottom:1px solid #111;padding:2px 0;align-items:baseline}
+.t1 .row b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t1 .row i{font-style:normal;color:#0000EE;font-family:'IBM Plex Mono',monospace;font-size:8px;margin-left:auto}
+.t1 .no{font-family:'IBM Plex Mono',monospace;font-size:8px;color:#666;width:16px;flex:none}
+
+/* ---- 2 Boom ---- */
+.t2{background:#f6f1e7;color:#221c14;font-family:'Newsreader',Georgia,serif;display:grid;grid-template-columns:96px 1fr;min-height:100%}
+.t2 .toc{border-right:1px solid rgba(34,28,20,.18);padding:12px 10px;background:#f1ebe0}
+.t2 .toc .rt{font-size:8px;letter-spacing:.14em;color:#8a7a5c;margin-bottom:8px;font-family:'IBM Plex Sans',sans-serif}
+.t2 .toc a{display:flex;justify-content:space-between;font-size:10px;color:#4a3f2f;padding:3px 0;border-bottom:1px dotted rgba(34,28,20,.15)}
+.t2 .toc a.on{color:#9a5b12;font-weight:600}
+.t2 .main{padding:12px 14px;display:flex;flex-direction:column}
+.t2 .rh{display:flex;justify-content:space-between;font-size:8px;letter-spacing:.1em;color:#8a7a5c;border-bottom:1px solid rgba(34,28,20,.25);padding-bottom:6px;margin-bottom:6px;font-family:'IBM Plex Sans',sans-serif}
+.t2 h3{font-size:16px;font-weight:500;margin-bottom:6px}
+.t2 .entry{padding:5px 0;border-bottom:1px solid rgba(34,28,20,.12)}
+.t2 .entry .w{font-size:11px;font-family:'IBM Plex Sans',sans-serif;font-weight:500}
+.t2 .entry .m{font-size:9px;color:#6b5f4a;font-family:'IBM Plex Mono',monospace}
+.t2 .entry p{font-size:10px;line-height:1.45;color:#3d3526;margin-top:1px}
+.t2 .amber{color:#9a5b12}
+
+/* ---- 3 Are.na ---- */
+.t3{background:#fafafa;color:#171717;font-family:'Inter','IBM Plex Sans',sans-serif;padding:12px 14px;display:flex;flex-direction:column}
+.t3 .bar{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.t3 .bar .q{flex:1;border:1px solid #e4e4e4;background:#fff;border-radius:6px;padding:5px 8px;font-size:10px;color:#a3a3a3}
+.t3 .rail{display:grid;grid-template-columns:88px 1fr;gap:12px;flex:1}
+.t3 .f b{display:block;font-size:8px;letter-spacing:.1em;color:#737373;margin-bottom:4px}
+.t3 .f span{display:block;font-size:10px;padding:3px 0;color:#525252}
+.t3 .f span.on{color:#171717;font-weight:600}
+.t3 .blocks{columns:2;column-gap:8px}
+.t3 .bk{break-inside:avoid;border:1px solid #ececec;border-radius:6px;padding:7px 8px;margin-bottom:8px;background:#fff}
+.t3 .bk h4{font-size:11px;font-weight:600;margin-bottom:2px}
+.t3 .bk p{font-size:9px;color:#737373;line-height:1.4}
+.t3 .bk .d{font-size:8px;color:#a3a3a3;font-family:'IBM Plex Mono',monospace;margin-top:3px}
+.t3 .bk .d em{font-style:normal;color:#2f6b3f}
+
+/* ---- 4 Raycast ---- */
+.t4{background:#0b0d14;color:#eef0f5;font-family:'Inter','IBM Plex Sans',sans-serif;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.t4 .cmd{display:flex;align-items:center;gap:8px;border:1px solid #2a2f3d;background:#11141c;border-radius:8px;padding:8px 10px}
+.t4 .cmd .cur{color:#ffb74d;font-family:'IBM Plex Mono',monospace;font-size:11px}
+.t4 .cmd input{background:none;border:0;color:#eef0f5;font-size:12px;outline:0;flex:1;font-family:inherit}
+.t4 .cmd kbd{font-size:9px;color:#7a8296;border:1px solid #2a2f3d;border-radius:4px;padding:1px 5px;font-family:'IBM Plex Mono',monospace}
+.t4 .row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;font-size:11px}
+.t4 .row.on{background:#1a1e28}
+.t4 .row .ic{width:14px;height:14px;border-radius:4px;background:#1a1e28;flex:none}
+.t4 .row p{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#eef0f5}
+.t4 .row .meta{font-size:9px;color:#7a8296;font-family:'IBM Plex Mono',monospace}
+.t4 .row .meta em{font-style:normal;color:#ffb74d}
+.t4 .foot{margin-top:auto;display:flex;gap:10px;font-size:8px;color:#7a8296;font-family:'IBM Plex Mono',monospace}
+
+/* ---- 5 Memphis ---- */
+.t5{background:#f5edd8;font-family:'Space Grotesk','IBM Plex Sans',sans-serif;padding:12px;position:relative;overflow:hidden}
+.t5 .head{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.t5 .head h3{font-size:18px;font-weight:700;letter-spacing:-.02em}
+.t5 .head span{font-size:9px;background:#111;color:#f5edd8;padding:2px 6px;border-radius:99px}
+.t5 .wall{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.t5 .card{border-radius:10px;padding:8px;position:relative}
+.t5 .card h4{font-size:10px;font-weight:700;margin-bottom:2px}
+.t5 .card p{font-size:8px;line-height:1.35;opacity:.85}
+.t5 .c1{background:#2b4c8c;color:#fff;transform:rotate(-1.2deg)}
+.t5 .c2{background:#e6552d;color:#fff;transform:rotate(.8deg)}
+.t5 .c3{background:#1f6b4a;color:#fff;transform:rotate(-.6deg)}
+.t5 .c4{background:#e9b949;color:#3a2c07;transform:rotate(1deg)}
+.t5 .c5{background:#fff;color:#222;transform:rotate(-.9deg);border:2px solid #111}
+.t5 .c6{background:#111;color:#fff;transform:rotate(.5deg)}
+.t5 .chip{position:absolute;right:10px;top:8px;display:flex;gap:4px}
+.t5 .chip i{width:14px;height:14px;border-radius:50%;display:block}
+.t5::after{content:"";position:absolute;left:-20px;bottom:-30px;width:90px;height:90px;border-radius:50%;background:#e6552d;opacity:.18}
+
+/* ---- 6 Sato ---- */
+.t6{background:#fbfbf9;color:#1a1a1a;font-family:'IBM Plex Sans',sans-serif;padding:16px 18px;display:flex;flex-direction:column}
+.t6 .top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.t6 .top h3{font-size:20px;font-weight:600;letter-spacing:.04em}
+.t6 .top span{font-size:9px;color:#888;font-family:'IBM Plex Mono',monospace}
+.t6 .syms{display:flex;gap:14px;margin-bottom:10px}
+.t6 .sy{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:8px;color:#888}
+.t6 .sy svg{width:22px;height:22px}
+.t6 .sy.on{color:#c8102e}
+.t6 .sy.on svg *{stroke:#c8102e}
+.t6 .list{flex:1}
+.t6 .li{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid #eee;font-size:10px}
+.t6 .li svg{width:12px;height:12px;flex:none}
+.t6 .li i{font-style:normal;margin-left:auto;color:#bbb;font-family:'IBM Plex Mono',monospace;font-size:8px}
+.t6 .dot{width:6px;height:6px;border-radius:50%;background:#c8102e;display:inline-block;margin-right:6px}
+
+.cap{position:absolute;inset:auto 0 0 0;background:linear-gradient(transparent,rgba(0,0,0,.55));color:#fff;font-size:10px;padding:14px 10px 6px;opacity:0;transition:.15s}
+.cell:hover .cap{opacity:1}
+</style>
+</head>
+<body>
+<h1>六候选缩略图 — 记忆 / 知识库 / UI 壳</h1>
+<p class="sub">480×300 · 真字真色真骨架 · 主角素材=真实功能索引与记忆条目 · data-thumb 1–6</p>
+<div class="grid">
+
+<div class="cell" >
+<div class="tag">1 · Experimental Jetset · 索引即界面 · 白/黑/蓝/红</div>
+<div class="frame"><div data-thumb="1" class="t1">
+  <div class="kicker">TEAM PI · KNOWLEDGE INDEX · HLK-BE-PARENT</div>
+  <h2>功能索引<em> 45</em></h2>
+  <div class="cols">
+    <div class="col">
+      <div class="sec">A · 业绩 / 提成</div>
+      <div class="row"><span class="no">01</span><b>跨店业绩归属门店方案</b><i>/calc /cashier</i></div>
+      <div class="row"><span class="no">02</span><b>阶梯提成优化</b><i>/calc</i></div>
+      <div class="row"><span class="no">03</span><b>跨店业绩</b><i>/calc /report</i></div>
+      <div class="row"><span class="no">04</span><b>门店店长管理绩效制度</b><i>/calc /report</i></div>
+      <div class="sec">B · 客资 / 商城</div>
+      <div class="row"><span class="no">05</span><b>HLKCRM-3143 模块续费优化</b><i>/merchant /mall</i></div>
+      <div class="row"><span class="no">06</span><b>预约帮助员工</b><i>/mall</i></div>
+      <div class="row"><span class="no">07</span><b>企微好友分配记录子模块</b><i>/merchant</i></div>
+    </div>
+    <div class="col">
+      <div class="sec">C · 工单 / 流程</div>
+      <div class="row"><span class="no">08</span><b>yunxiao confirm 消费当前草稿</b><i>/flow</i></div>
+      <div class="row"><span class="no">09</span><b>本项目 SQL 结论写云效工单</b><i>/flow</i></div>
+      <div class="row"><span class="no">10</span><b>头部模块范围同步修正</b><i>/flow</i></div>
+      <div class="sec">D · 环境 / 工具</div>
+      <div class="row"><span class="no">11</span><b>worktree 手动启动服务</b><i>/env</i></div>
+      <div class="row"><span class="no">12</span><b>规范化位置确认 CustomerTask</b><i>/env</i></div>
+      <div class="row"><span class="no">13</span><b>MyBatis XML 显式列清单</b><i>/sql</i></div>
+      <div class="row"><span class="no">14</span><b>仓库落位 docs/开发手册/</b><i>/env</i></div>
+    </div>
+  </div>
+</div></div>
+<div class="cap">满幅索引表 · 字号反差当导航 · 无卡片</div>
+</div>
+
+<div class="cell" >
+<div class="tag">2 · Irma Boom · 活页档案 · 暖纸/墨/印刷琥珀</div>
+<div class="frame"><div data-thumb="2" class="t2">
+  <aside class="toc">
+    <div class="rt">目录 CONTENTS</div>
+    <a class="on"><span>约定 / 其他</span><span>11</span></a>
+    <a><span>流程 / 工单</span><span>4</span></a>
+    <a><span>环境 / 工具</span><span>3</span></a>
+    <a><span>SQL / 数据库</span><span>2</span></a>
+    <a><span>全部记忆</span><span>20</span></a>
+    <div class="rt" style="margin-top:10px">配置</div>
+    <a><span>mem0 地址</span><span>on</span></a>
+    <a><span>项目 scope</span><span>parent</span></a>
+  </aside>
+  <main class="main">
+    <div class="rh"><span>记忆 · 项目 hlk-be-parent</span><span>第 1 / 20 条</span></div>
+    <h3>约定 / 其他 <span class="amber">· 11 条</span></h3>
+    <div class="entry">
+      <div class="w">本项目 SQL 结论写云效工单评论</div>
+      <div class="m">【约定/其他】【SQL】</div>
+      <p>团队规范的仓库落位是 docs/开发手册/。</p>
+    </div>
+    <div class="entry">
+      <div class="w">头部模块范围同步修正</div>
+      <div class="m">【约定/其他】【编码】</div>
+      <p>此前标注 service-customer「非本篇契约范围」是这次漏掉的根源。</p>
+    </div>
+    <div class="entry">
+      <div class="w">规范化位置确认</div>
+      <div class="m">【约定/其他】【编码】</div>
+      <p>实体应在 hlk-common-model/../entity/customer/，范式 @Data @TableName @KeySequence extends BaseEntity。</p>
+    </div>
+  </main>
+</div></div>
+<div class="cap">书页双栏 · 词典行 · 扉页放配置</div>
+</div>
+
+<div class="cell" >
+<div class="tag">3 · Are.na · 块流 · 近白/石墨/森绿</div>
+<div class="frame"><div data-thumb="3" class="t3">
+  <div class="bar"><div class="q">Search</div></div>
+  <div class="rail">
+    <div class="f">
+      <b>域 DOMAIN</b>
+      <span class="on">全部 45</span>
+      <span>calc 12</span>
+      <span>cashier 3</span>
+      <span>merchant 8</span>
+      <span>mall 6</span>
+      <span>report 9</span>
+    </div>
+    <div class="blocks">
+      <div class="bk"><h4>跨店业绩归属门店方案</h4><p>梳理阶梯提成结算、反结算、撤单等入口及跨店归属门店计算流程</p><div class="d">docs/commission-home-store-scheme/ <em>/calc /cashier</em></div></div>
+      <div class="bk"><h4>阶梯提成优化</h4><p>优化阶梯提成配置查询及跨店业绩字段支持</p><div class="d">docs/commission-optimization/ <em>/calc</em></div></div>
+      <div class="bk"><h4>HLKCRM-3143 模块续费优化</h4><p>调整模块续费弹窗、门店周期及多门店管理员续费流程</p><div class="d">docs/HLKCRM-3143/ <em>/merchant /mall</em></div></div>
+      <div class="bk"><h4>预约帮助员工</h4><p>支援员工代履完成预约及预约的信息处理</p><div class="d">docs/v38/预约帮助员工/ <em>/mall</em></div></div>
+    </div>
+  </div>
+</div></div>
+<div class="cap">块流双列 · 文字后缀域标签 · 密度翻倍</div>
+</div>
+
+<div class="cell" >
+<div class="tag">4 · Raycast · 命令栏优先 · ink/amber</div>
+<div class="frame"><div data-thumb="4" class="t4">
+  <div class="cmd"><span class="cur">›</span><input value="sql 结论" readonly><kbd>⌘K</kbd></div>
+  <div class="row on"><span class="ic"></span><p>本项目 SQL 结论写云效工单评论</p><span class="meta">约定 <em>↵</em></span></div>
+  <div class="row"><span class="ic"></span><p>新增实体 DB 字段须同步 MyBatis XML 显式列清单</p><span class="meta">约定</span></div>
+  <div class="row"><span class="ic"></span><p>HLKCRM-3963 加「Cu…」报错案例</p><span class="meta">约定</span></div>
+  <div class="row"><span class="ic"></span><p>知识库 · 阶梯提成优化</p><span class="meta">docs /calc</span></div>
+  <div class="row"><span class="ic"></span><p>添加记忆「sql 结论写工单」…</p><span class="meta">⏎ 添加</span></div>
+  <div class="foot"><span>↵ 打开</span><span>⌘⏎ 添加记忆</span><span>mem0 :8050 · on</span><span>20 条</span></div>
+</div></div>
+<div class="cap">命令栏即过滤器+录入 · 配置折叠成一行</div>
+</div>
+
+<div class="cell" >
+<div class="tag">5 · Memphis Maximalism · 记忆色块 · 撞色</div>
+<div class="frame"><div data-thumb="5" class="t5">
+  <div class="head"><h3>记忆库</h3><span>20</span>
+    <div class="chip"><i style="background:#2b4c8c"></i><i style="background:#e6552d"></i><i style="background:#1f6b4a"></i><i style="background:#e9b949"></i></div>
+  </div>
+  <div class="wall">
+    <div class="card c1"><h4>SQL / 数据库 2</h4><p>本项目 SQL 结论写云效工单评论</p></div>
+    <div class="card c2"><h4>流程 / 工单 4</h4><p>yunxiao confirm 消费当前草稿，窗口期间写调用真实落库</p></div>
+    <div class="card c3"><h4>环境 / 工具 3</h4><p>必须从 worktree 手动启动服务，确认 hlk-restart 目录逻辑</p></div>
+    <div class="card c4"><h4>约定 / 其他 11</h4><p>仓库落位 docs/开发手册/；实体在 hlk-common-model entity/customer/</p></div>
+    <div class="card c5"><h4>+ 手动添加</h4><p>如「本项目 SQL 结论写云效工单评论」</p></div>
+    <div class="card c6"><h4>功能 chips</h4><p>其他 6 · 工单 5 · 编码 3 · 文档 2 · 通用 2 · 工具 1 · 测试 1</p></div>
+  </div>
+</div></div>
+<div class="cap">分类=色块=筛选器 · 72% 降级纯色块</div>
+</div>
+
+<div class="cell" >
+<div class="tag">6 · 佐藤可士和 · 一个符号 · 白/黑/印泥红</div>
+<div class="frame"><div data-thumb="6" class="t6">
+  <div class="top"><h3>记忆</h3><span>hlk-be-parent · 20</span></div>
+  <div class="syms">
+    <div class="sy on"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="1.5"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>全部</div>
+    <div class="sy"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="1.5"><rect x="5" y="5" width="14" height="14"/></svg>约定</div>
+    <div class="sy"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="1.5"><path d="M5 12h14M12 5v14"/></svg>流程</div>
+    <div class="sy"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="1.5"><path d="M6 18L12 6l6 12"/></svg>环境</div>
+    <div class="sy"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1a1a" stroke-width="1.5"><ellipse cx="12" cy="12" rx="8" ry="4"/></svg>SQL</div>
+  </div>
+  <div class="list">
+    <div class="li"><span class="dot"></span>本项目 SQL 结论写云效工单评论<i>约定/其他</i></div>
+    <div class="li"><svg viewBox="0 0 24 24" fill="none" stroke="#bbb" stroke-width="1.5"><rect x="5" y="5" width="14" height="14"/></svg>团队规范的仓库落位是 docs/开发手册/<i>约定/其他</i></div>
+    <div class="li"><svg viewBox="0 0 24 24" fill="none" stroke="#bbb" stroke-width="1.5"><rect x="5" y="5" width="14" height="14"/></svg>头部模块范围同步修正<i>约定/其他</i></div>
+    <div class="li"><svg viewBox="0 0 24 24" fill="none" stroke="#bbb" stroke-width="1.5"><path d="M5 12h14M12 5v14"/></svg>必须从 worktree 手动启动服务<i>环境/工具</i></div>
+    <div class="li"><svg viewBox="0 0 24 24" fill="none" stroke="#bbb" stroke-width="1.5"><ellipse cx="12" cy="12" rx="8" ry="4"/></svg>MyBatis XML 显式列清单<i>约定/其他</i></div>
+  </div>
+</div></div>
+<div class="cap">符号系统 · 唯一红点=选中 · 留白</div>
+</div>
+
+</div>
+</body>
+</html>

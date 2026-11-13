@@ -443,8 +443,11 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         if (text) {
           lastReplyOf.set(key, text); appendHist(key, "assistant", text);
           // 计划卡：assistant 回复里解析 PLAN:/STEP n done 行 → SSE 推 UI 渲染 PlanCard（生命周期=本回合）
-          const planLines = text.split("\n").filter((l) => /^\s*(PLAN:|STEP \d+\b)/i.test(l));
-          if (planLines.length) emit({ key: ekeyLine, type: "plan", lines: planLines.map((l) => l.trim()) });
+          // 兼容 markdown 加粗（**PLAN:** / **STEP 1**）——行首是 * 旧正则漏网，STEP 原文流进 live 正文（9800 实测）
+          const planLines = text.split("\n")
+            .filter((l) => /^\s*(?:\*\*)?\s*(PLAN[:：]|STEP \d+\b)/i.test(l))
+            .map((l) => l.replace(/\*\*/g, "").trim());
+          if (planLines.length) emit({ key: ekeyLine, type: "plan", lines: planLines });
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
           const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
           if (mc) {

@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>team-pi-agent WebUI 重构建议 · huashu-design</title>
+<style>
+:root{
+  --bg:#141414;--bg2:#1c1c1c;--card:#202020;--line:#2e2e2e;--line2:#3a3a3a;
+  --t1:#f2f2f2;--t2:#d4d4d4;--t3:#a8a8a8;--t4:#7a7a7a;
+  --amber:#ffb74d;--amber-d:#c98a2b;--info:#6ba3d6;--ok:#66bb6a;--err:#ef5350;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:-apple-system,'PingFang SC','IBM Plex Sans',system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--t2);font-family:var(--sans);font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased}
+a{color:var(--info);text-decoration:none}
+a:hover{text-decoration:underline}
+code,kbd{font-family:var(--mono);font-size:.9em}
+kbd{background:#262626;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;color:var(--t1)}
+.wrap{max-width:980px;margin:0 auto;padding:48px 28px 80px}
+header.hero{border-bottom:1px solid var(--line);padding-bottom:32px;margin-bottom:36px}
+.eyebrow{font-family:var(--mono);font-size:12px;color:var(--amber);letter-spacing:.08em;margin-bottom:12px}
+h1{font-size:32px;font-weight:700;color:var(--t1);letter-spacing:-.02em;line-height:1.25;margin-bottom:10px}
+.hero p.lede{font-size:16px;color:var(--t3);max-width:640px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:18px;font-size:12.5px;color:var(--t4);font-family:var(--mono)}
+.meta b{color:var(--t2);font-weight:500}
+nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 8px}
+nav.toc a{font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;color:var(--t3)}
+nav.toc a:hover{color:var(--t1);border-color:var(--line2);text-decoration:none}
+section{margin-bottom:48px}
+h2{font-size:20px;font-weight:600;color:var(--t1);letter-spacing:-.01em;margin-bottom:14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h2 .no{font-family:var(--mono);font-size:13px;color:var(--amber);margin-right:10px;font-weight:500}
+h3{font-size:16px;font-weight:600;color:var(--t1);margin:20px 0 8px}
+p{margin-bottom:10px}
+ul,ol{padding-left:22px;margin-bottom:12px}
+li{margin-bottom:5px}
+li::marker{color:var(--t4)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:12px 0 16px}
+th{font-weight:500;color:var(--t4);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line2);font-size:12.5px}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{color:var(--t1)}
+tr:last-child td{border-bottom:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:12px 0}
+.card.amber{border-left:3px solid var(--amber)}
+.card.info{border-left:3px solid var(--info)}
+.card.err{border-left:3px solid var(--err)}
+.card.ok{border-left:3px solid var(--ok)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:760px){.grid2,.grid3{grid-template-columns:1fr}}
+.score-big{display:flex;align-items:baseline;gap:12px;margin:8px 0 16px}
+.score-big b{font-size:42px;font-weight:700;color:var(--t1);font-family:var(--mono);letter-spacing:-.03em}
+.score-big span{font-size:13px;color:var(--t4)}
+.dim{display:grid;gap:8px;margin:14px 0}
+.dim-row{display:grid;grid-template-columns:180px 1fr 56px;gap:12px;align-items:center;font-size:13.5px}
+.dim-row .bar{height:6px;background:#262626;border-radius:3px;overflow:hidden}
+.dim-row .bar i{display:block;height:100%;background:var(--amber);border-radius:3px}
+.dim-row .n{font-family:var(--mono);color:var(--t1);text-align:right}
+.pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:4px;font-family:var(--mono)}
+.pill.a{background:rgba(255,183,77,.12);color:var(--amber)}
+.pill.i{background:rgba(107,163,214,.12);color:var(--info)}
+.pill.o{background:rgba(102,187,106,.12);color:var(--ok)}
+.pill.e{background:rgba(239,83,80,.12);color:var(--err)}
+.pill.m{background:#2a2a2a;color:var(--t3)}
+.keep li::marker{color:var(--ok)}
+.fix li::marker{color:var(--amber)}
+quote,.q{border-left:2px solid var(--line2);padding:2px 0 2px 14px;color:var(--t3);font-size:14px;margin:10px 0}
+.dir-card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:14px 0}
+.dir-card h3{margin-top:0;display:flex;align-items:center;gap:10px}
+.dir-card h3 .badge{font-size:11px;font-weight:500;padding:3px 8px;border-radius:4px;font-family:var(--mono)}
+.dir-card.a h3 .badge{background:rgba(255,183,77,.15);color:var(--amber)}
+.dir-card.b h3 .badge{background:rgba(107,163,214,.15);color:var(--info)}
+.dir-card.c h3 .badge{background:rgba(102,187,106,.15);color:var(--ok)}
+.dir-card dl{display:grid;grid-template-columns:96px 1fr;gap:6px 12px;font-size:13.5px;margin-top:10px}
+.dir-card dt{color:var(--t4)}
+.dir-card dd{color:var(--t2)}
+.thumb-link{display:inline-flex;align-items:center;gap:8px;background:var(--amber);color:#1a1a1a;font-weight:600;font-size:14px;padding:10px 18px;border-radius:8px;margin:6px 0}
+.thumb-link:hover{text-decoration:none;filter:brightness(1.05)}
+footer{border-top:1px solid var(--line);margin-top:24px;padding-top:20px;font-size:12.5px;color:var(--t4)}
+.footer-links{display:flex;flex-wrap:wrap;gap:14px;margin-top:8px}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.sw{width:36px;height:36px;border-radius:6px;border:1px solid var(--line2);position:relative}
+.sw span{position:absolute;top:100%;left:0;font-size:9px;font-family:var(--mono);color:var(--t4);white-space:nowrap;margin-top:3px}
+.steps{counter-reset:s;display:grid;gap:10px}
+.step{display:grid;grid-template-columns:32px 1fr;gap:12px;align-items:start}
+.step::before{counter-increment:s;content:counter(s);font-family:var(--mono);font-size:13px;color:var(--amber);border:1px solid var(--line2);border-radius:6px;width:28px;height:28px;display:grid;place-items:center;background:var(--card)}
+.step b{color:var(--t1);font-weight:600}
+.step p{margin:2px 0 0;font-size:13.5px;color:var(--t3)}
+hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+.small{font-size:12.5px;color:var(--t4)}
+.mono{font-family:var(--mono)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">HUASHU-DESIGN 3.3.0 · REFACTOR BRIEF</div>
+  <h1>team-pi-agent WebUI 重构建议</h1>
+  <p class="lede">用花叔 huashu-design 的设计上下文、六维评审与三方向门，给工单状态机驱动的团队智能体平台一份能落地的界面重构方案。评审对象是 <code>web/src/</code> 现状（2026-11-13 本地 9800 实跑截图），不是概念稿。</p>
+  <div class="meta">
+    <span>日期 <b>2026-11-13</b></span>
+    <span>视口 <b>1440×900</b></span>
+    <span>内核 <b>Kernel :9800</b></span>
+    <span>总评 <b>5.5 / 10</b></span>
+    <span>技能 <b>花叔 huashu-design 3.3.0 · MIT</b></span>
+  </div>
+  <nav class="toc">
+    <a href="#install">① 安装</a>
+    <a href="#restate">② 重述</a>
+    <a href="#context">③ 设计上下文</a>
+    <a href="#critique">④ 六维评审</a>
+    <a href="#breaks">⑤ 断点清单</a>
+    <a href="#directions">⑥ 三方向</a>
+    <a href="#roadmap">⑦ 实施路线</a>
+    <a href="#tokens">⑧ Tokens</a>
+    <a href="#next">⑨ 下一步</a>
+  </nav>
+</header>
+
+<!-- ═══════════ 1 安装 ═══════════ -->
+<section id="install">
+  <h2><span class="no">01</span>安装确认</h2>
+  <p><a href="https://github.com/alchaincyf/huashu-design">huashu-design</a>（花叔，v3.3.0，MIT，2026-05-14 起）已安装到两个位置，四个必备子目录齐全：</p>
+  <table>
+    <tr><th>位置</th><th>路径</th><th>用途</th></tr>
+    <tr><td>用户级</td><td class="mono">~/.claude/skills/huashu-design/</td><td>跨项目可用；learn.py / design_lint.py 从这里跑</td></tr>
+    <tr><td>项目级</td><td class="mono">.agents/skills/huashu-design/</td><td>随 team-pi-agent 走，团队/机器迁移不丢</td></tr>
+  </table>
+  <p>安装方式为 curl tarball（git clone --depth 1 超时，SIGTERM）。解压源在 <code>/tmp/huashu-extract/huashu-design-master/</code>，tarball 在 <code>/tmp/huashu-design.tar.gz</code>。开工三件事已跑：</p>
+  <ul>
+    <li><code>learn.py</code>：用户偏好为空；8 条过去项目经验已加载（S1 三版别挤同外观家族、S2 骨架要不同、S3 留白别过头）。</li>
+    <li><code>design_lint.py ledger</code>：外观账本为空（首次交付，无撞车）。</li>
+    <li><code>capabilities.py</code>：<b>T0 档</b>；playwright(py) ✓、node ✓、npx ✓、ffmpeg ✗、无生图 skill。</li>
+  </ul>
+  <p class="small">本项目无 <code>.codegraph/</code>，本次评审走人工读码 + 实跑截图，未用 codegraph。另一套 <code>impeccable</code> skill 在 <code>.agents/skills/impeccable/</code>，本次未混用。</p>
+</section>
+
+<!-- ═══════════ 2 重述 ═══════════ -->
+<section id="restate">
+  <h2><span class="no">02</span>顾问式重述</h2>
+  <p>team-pi-agent 不是又一个聊天壳。<code>docs/DESIGN.md</code> 的 D1 / D5 已经把话说死了：<b>工作流中心，不是角色中心；kernel 是产品，WebUI 是壳。</b>七阶段状态机（picked → confirmed → developing → done → cased → testing → deployed）加两道人工闸门（confirmed / deployed），才是这个产品的脊椎。</p>
+  <p>那么界面的第一件事不是「好看」，是<b>让状态机的位置和闸门的等待，在一眼里</b>。3809 实跑记下的三个断点——按钮无反馈、闸门不显眼、产物看不到——全是这一件事没做完。后来补了轮询、uiConfirm、<code>/artifacts</code>、verdict 徽章，功能在，视觉上仍然要靠用户记得去哪看。</p>
+  <p>高频动线是：<b>扫看板 → 点进对话 → 处理闸门 → 回看板推进</b>。低频是配供应商、技能、角色、记忆。当前 10 个 NAV tab 把高低频摊平在同一条侧栏，快捷键 1-9+? 已经在补偿这个摊平——这是信息架构在喊救命。</p>
+  <p>用户是谁：lixb，长时间暗色环境的开发者，单人指挥多智能体。情感基调该是<b>克制的专业工具</b>，不是营销站，也不是消费 App。参照气质：Linear 的密度 + 终端的确证感。</p>
+  <p>本次交付的是<b>重构建议 + 三方向卡 + 六格缩略图</b>，不是三版完整 HTML 初稿。按 directions.md 的「摆出来就停」：你选定方向后，再做完整版。</p>
+</section>
+
+<!-- ═══════════ 3 设计上下文 ═══════════ -->
+<section id="context">
+  <h2><span class="no">03</span>设计上下文 · exact values</h2>
+  <p>以下数值来自 <code>web/src/style.css</code>（674 行）与实跑截图，是三个方向的共同输入。</p>
+
+  <h3>色彩</h3>
+  <div class="swatches">
+    <div class="sw" style="background:#1a1a1a"><span>bg</span></div>
+    <div class="sw" style="background:#252525"><span>bg-2</span></div>
+    <div class="sw" style="background:#2a2a2a"><span>card</span></div>
+    <div class="sw" style="background:#3a3a3a"><span>border</span></div>
+    <div class="sw" style="background:#ffb74d"><span>amber</span></div>
+    <div class="sw" style="background:#6ba3d6"><span>info</span></div>
+    <div class="sw" style="background:#66bb6a"><span>ok</span></div>
+    <div class="sw" style="background:#ef5350"><span>err</span></div>
+    <div class="sw" style="background:#f5f5f5"><span>text-1</span></div>
+    <div class="sw" style="background:#e0e0e0"><span>text-2</span></div>
+    <div class="sw" style="background:#969696"><span>text-4</span></div>
+    <div class="sw" style="background:#242526"><span>conv</span></div>
+  </div>
+  <table>
+    <tr><th>Token</th><th>值</th><th>备注</th></tr>
+    <tr><td>--bg</td><td class="mono">#1a1a1a</td><td>中性暖灰黑，不是 GitHub 蓝 Black，未踩禁区</td></tr>
+    <tr><td>--bg-card / --bg-input</td><td class="mono">#2a2a2a</td><td>与 bg 仅 0x10 差，卡片浮起弱</td></tr>
+    <tr><td>--amber / --warn</td><td class="mono">#ffb74d</td><td>品牌级强调：active 导航、focus ring、闸门、选中行</td></tr>
+    <tr><td>--info</td><td class="mono">#6ba3d6</td><td>云效蓝链、todo 状态</td></tr>
+    <tr><td>--success / --error</td><td class="mono">#66bb6a / #ef5350</td><td>Material 系，与琥珀同屏时饱和度不齐</td></tr>
+    <tr><td>conv-panel</td><td class="mono">#242526</td><td>ZCode 化残留，与主 bg 不同温</td></tr>
+    <tr><td>focus ring</td><td class="mono">2px rgba(255,183,77,.6)</td><td>按钮/ select，文本输入除外（设计决定，可议）</td></tr>
+  </table>
+
+  <h3>字体与字号（可读性硬伤集中地）</h3>
+  <table>
+    <tr><th>用途</th><th>现值</th><th>huashu 底线</th><th>判</th></tr>
+    <tr><td>字体栈</td><td class="mono">IBM Plex Sans + Mono，Google Fonts import</td><td>—</td><td>好品味，保留或本地化</td></tr>
+    <tr><td>header h1</td><td class="mono">20px / 600</td><td>—</td><td>合格</td></tr>
+    <tr><td>nav 按钮</td><td class="mono">13px</td><td>标签 ≥12</td><td>合格</td></tr>
+    <tr><td>工单 ID .tl-id</td><td class="mono">12.5px Mono</td><td>—</td><td>偏小，ID 是主角应 ≥13</td></tr>
+    <tr><td>状态胶囊 .tl-status</td><td class="mono">11.5px</td><td>标签 ≥12</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>操作按钮 .tl-ops</td><td class="mono">11px / padding 3px 8px</td><td>标签 ≥12；可点 ≥36px</td><td><b class="mono" style="color:var(--err)">双不达标</b></td></tr>
+    <tr><td>时间 .tl-time</td><td class="mono">11px</td><td>标签 ≥12</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>看板卡标题 ticket p</td><td class="mono">12px</td><td>正文 ≥14</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>verdict 徽章</td><td class="mono">10.5px</td><td>标签 ≥12</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>闸门浮层 body</td><td class="mono">12px</td><td>正文 ≥14</td><td><b class="mono" style="color:var(--err)">不达标（关键路径！）</b></td></tr>
+    <tr><td>ask 选项</td><td class="mono">12px</td><td>正文 ≥14</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>看板卡 small</td><td class="mono">10.5px</td><td>标签 ≥12</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+    <tr><td>nav kbd 角标</td><td class="mono">10px</td><td>标签 ≥12</td><td><b class="mono" style="color:var(--err)">不达标</b></td></tr>
+  </table>
+
+  <h3>布局骨架（现状）</h3>
+  <ul>
+    <li>Shell：<code>aside 225px + main</code>，sidebar 可折叠。</li>
+    <li>Header 固定 <code>82px</code>，页标题 + 项目选择器。</li>
+    <li>Chat 三栏：<code>280px / 1fr / 240px</code>（代码 <code>var(--conv-w,300px) 1fr 240px</code>，截图实测 280），900px 以下折叠除 conv/role。</li>
+    <li>看板视图：<code>grid-template-columns:repeat(7,minmax(190px,1fr))</code>；列表视图 9 列 grid，操作列 <code>auto</code>。</li>
+    <li>Page padding：<code>22px 28px</code>。</li>
+    <li>NAV 图标：Unicode（◫ ⌁ ◷ ◇ ◉ ▣ ⊕ ✦ ⇄）+ <code>filter:grayscale(1)</code>。</li>
+  </ul>
+
+  <h3>风格库命中（当前像什么）</h3>
+  <p>当前外观最接近 huashu 风格库的三样东西混在一起：</p>
+  <ul>
+    <li><b>云效风列表</b>（TicketList 近期有意选择）——表格、状态胶囊、行内即改。</li>
+    <li><b>ZCode 化对话</b>（conv-panel #242526）——三栏 IM。</li>
+    <li><b>Hermes 风 queue-card</b> + 终端灰黑 + 琥珀 focus。</li>
+  </ul>
+  <p>三种家族同屏，谁也不是主语言。这不是「有个性」，是<b>没做完的合并</b>。</p>
+</section>
+
+<!-- ═══════════ 4 六维评审 ═══════════ -->
+<section id="critique">
+  <h2><span class="no">04</span>六维评审</h2>
+  <p>按 <code>critique-guide.md</code>。场景是 <b>App UI / 专业工具</b>，侧重功能性 + 细节执行；哲学一致性放宽。概念 ≤5 时总评封顶 6.0。</p>
+
+  <div class="score-big">
+    <b>5.5</b>
+    <span>/ 10 · 及格线挣扎<br>概念 5.5 → 封顶 6.0 生效<br>不是不能看，是没说完产品是什么</span>
+  </div>
+
+  <div class="dim">
+    <div class="dim-row"><span>0 概念 / 立意</span><div class="bar"><i style="width:55%"></i></div><span class="n">5.5</span></div>
+    <div class="dim-row"><span>1 哲学一致性</span><div class="bar"><i style="width:60%"></i></div><span class="n">6.0</span></div>
+    <div class="dim-row"><span>2 视觉层级</span><div class="bar"><i style="width:50%"></i></div><span class="n">5.0</span></div>
+    <div class="dim-row"><span>3 细节执行</span><div class="bar"><i style="width:48%"></i></div><span class="n">4.8</span></div>
+    <div class="dim-row"><span>4 功能性</span><div class="bar"><i style="width:62%"></i></div><span class="n">6.2</span></div>
+    <div class="dim-row"><span>5 创新性</span><div class="bar"><i style="width:45%"></i></div><span class="n">4.5</span></div>
+  </div>
+
+  <h3>0 · 概念 5.5 — 只有风格没有概念</h3>
+  <p><b>一句话讲不出 idea。</b>盖住文字，认不出「这是一个七阶段状态机的指挥台」。换个工单系统名还成立 = 模板。<b>一票否决触发，总评封顶 6.0。</b></p>
+  <p>产品明明有一个不可替换的母题：<b>七段轨道 + 两道人守的闸门</b>。这个母题在界面里的存在感，是一列 11.5px 的状态胶囊，和一个 82px 头部下的副标题「工单是主角，角色是阶段执行器」。文字说了，视觉没做。</p>
+
+  <h3>1 · 哲学一致性 6.0 — 三种家族打架</h3>
+  <p>D1 说工作流中心。实际首屏是云效表格，工作流语义退化为表头「状态」一列。D5 说 WebUI 是壳——壳应该退，现在壳的 10 个 tab 比状态机还抢戏。对话页又是 ZCode 三栏。琥珀是唯一贯穿的强调色，算是仅存的哲学一致。</p>
+
+  <h3>2 · 视觉层级 5.0 — 眯眼测试不过</h3>
+  <ul class="fix">
+    <li><b>看板页</b>：4 行工单 + 一大片空。信息只占上半 40%，下半是黑。不是留白，是内容缺席（S3 教训）。</li>
+    <li><b>标题 20px vs 工单 ID 12.5px</b>，比例 1.6 倍，不到 2.5 倍的层级差。真正该当主角的工单号是灰底表格里的一粒。</li>
+    <li><b>闸门</b>：gate-float 在右下 340px，12px 字。生命线住在角落，还要 12px 去读。呼吸点 9px 是好的，文本不是。</li>
+    <li><b>七阶段微图 StageTrack</b>在代码里有，列表视图首屏看不见——被表格吃掉了。</li>
+    <li><b>角色页</b>：一个下拉 + 一个按钮，整页 95% 空。空态没有引导。</li>
+  </ul>
+
+  <h3>3 · 细节执行 4.8 — 密度与可读性双杀</h3>
+  <ul class="fix">
+    <li><b>操作列图标化</b>：<code>← ⌗ ▤ ×</code> 加竖排「对话 / 提交审查 / 确认需求」。符号语义弱，44px 目标没到（截图量感约 24–28px）。新用户猜不出 ⌗ 是 worktree。</li>
+    <li><b>行内 date input</b> 并排两个 <code>mm/dd/yyyy</code>，原生控件在深色里是两个亮洞，还互相挤（4100 行开始重叠）。</li>
+    <li><b>grayscale 图标</b>：侧栏 10 个 Unicode 符号全部去色，active 才琥珀。结果 10 个灰符号 + 10 个 10px kbd 角标，侧栏变成密码本。</li>
+    <li><b>对齐</b>：展开行 worktree 路径长串 <code>word-break:break-all</code>，把父子观感拉散。表格 9 列在 1440 下已经局促，列头「工 单」还竖排两字。</li>
+    <li><b>供应商页</b>：三卡不等高，gpt 卡模型 chips 20+ 个堆成卖场；「设为默认 Provider」是裸文字按钮。zai 卡琥珀描边是好的（当前默认），其余两卡层级塌。</li>
+    <li><b>定时任务页</b>：统计三卡（3/0/1）与列表重复计数；行内又塞 date+select+播放+编辑+删，右侧再竖排三个大按钮——同一行三套操作杆。</li>
+    <li><b>对比度</b>：#8a8a8a faint on #1a1a1a ≈ 3.4:1，低于 4.5:1。时间、kbd、占位符都在这条线上。</li>
+    <li><b>圆角语系乱</b>：按钮 6px、卡 9px、胶囊 4px、通道 10px、tool-chip 12px。</li>
+  </ul>
+
+  <h3>4 · 功能性 6.2 — 功能在，反馈与可达性欠</h3>
+  <ul class="keep">
+    <li>hash 路由 + 数字快捷键 1-9 + ? 速查卡：好。</li>
+    <li>409/非法流转的人话 toast + 行动按钮：好，这是 3809 断点一的修复，保留。</li>
+    <li>uiConfirm 闸门浮层 + 呼吸点 / live 绿点：机制对，存在感不够。</li>
+    <li>verdict 徽章 PASS/FAIL/doc：功能对，10.5px 太谦虚。</li>
+    <li>SSE 防串台 cancelled 标记、草稿 localStorage、恢复选中态：工程好品味。</li>
+    <li>列表/看板双视图、sprint 过滤、云效子项嵌套：功能密度是真实的，不是花架子。</li>
+  </ul>
+  <ul class="fix">
+    <li>advance 后自动跳对话：好用，但看板行上没有「已跳」的来时路，回来会迷路。</li>
+    <li>cmd-K 不存在。10 个 tab 靠 1-9+? 已经是命令面板的前言，没把话说完。</li>
+    <li>键盘焦点 ring 不含文本输入（设计决定），但行内 date/select 的 Tab 序在 9 列里是迷宫。</li>
+    <li>窄屏 900px 折叠三栏 chat——Electron 壳规划中，桌面 1280 也会挤。</li>
+  </ul>
+
+  <h3>5 · 创新性 4.5 — 云效皮肤 + 通用 IM</h3>
+  <p>抄云效列表不是罪（那是用户熟悉的工单语言），抄完没把<b>自己独有的七段状态机</b>画进去，才是丢分。全行业 DevTools 都是暗灰 + 表格 + 侧栏，缺一个「只有这个产品才长这样」的记号。<b>π 符号 + 琥珀 + 七段</b>是现成的记号，没用足。</p>
+
+  <div class="card amber">
+    <b>优点（Keep）</b>
+    <ul class="keep" style="margin:8px 0 0">
+      <li>琥珀单强调 + IBM Plex 双字族：品味在线，别换。</li>
+      <li>focus-visible ring、细滚动条、tabular-nums：细节意识在。</li>
+      <li>人话 toast、uiConfirm、verdict、云效子项：3809 断点的修复是真的。</li>
+      <li>键盘文化（1-9、?、Shift+Enter）：方向对，没走完。</li>
+      <li>信息密度敢做（子项、日期即改、worktree 浏览器）：工具的诚实。</li>
+    </ul>
+  </div>
+
+  <h3>快速修复清单（5 分钟版 / 如果今天只改三处）</h3>
+  <div class="steps">
+    <div class="step"><div><b>字号过线</b><p>全局把 10–12.5px 的正文/标签提到 12 / 14px 底线。重点：<code>.tl-status</code>、<code>.tl-ops</code>、<code>.tl-time</code>、<code>.ticket p</code>、<code>.verdict-badge</code>、<code>.gate-float-body</code>、<code>.ask-opt</code>、<code>nav kbd</code>。这是不换骨架也能涨 0.8 分的事。</p></div></div>
+    <div class="step"><div><b>闸门升格</b><p>gate-float 从 340px/12px 提到 400px/14px，标题 15px；同时看板页顶部加一条常驻闸门条（琥珀左线 + 倒计时 + 跳转），别让生命线只住角落。</p></div></div>
+    <div class="step"><div><b>操作列给人话</b><p>图标按钮换文字：<code>对话</code><code>审查</code><code>worktree</code><code>删</code>，或图标+title 至少 32px 命中。删掉 grayscale，Unicode 图标要么换 SVG 要么给 active 态以形。</p></div></div>
+  </div>
+</section>
+
+<!-- ═══════════ 5 断点 ═══════════ -->
+<section id="breaks">
+  <h2><span class="no">05</span>断点清单</h2>
+  <p>3809 三断点是历史；下表是 2026-11-13 实跑（7 张截图 + 读码）的复查与新断点。</p>
+  <table>
+    <tr><th>#</th><th>断点</th><th>3809 判</th><th>今日判</th><th>证据</th></tr>
+    <tr>
+      <td>1</td>
+      <td><b>按钮无反馈</b></td>
+      <td><span class="pill e">致命</span></td>
+      <td><span class="pill o">已修大半</span> hover/disabled/active 有了；但操作列图标仍无 title 保障，行内 date/select 即改无 dirty 态</td>
+      <td>TicketList 行内控件、Board.tsx advance</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><b>闸门不显眼</b></td>
+      <td><span class="pill e">致命</span></td>
+      <td><span class="pill a">半修</span> uiConfirm+呼吸点在，但 12px/右下角/列表首屏无闸门列。看板页 4 单里 2 单该是琥珀灯，截图里只有状态胶囊 11.5px</td>
+      <td>board.png 右下无浮层时，闸门隐形</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><b>产物看不到</b></td>
+      <td><span class="pill e">致命</span></td>
+      <td><span class="pill a">半修</span> /artifacts + verdict 徽章在；看板卡上 10.5px 徽章要 Hover 才懂，对话页产物混在 markdown 里无独立面板</td>
+      <td>chat.png 右栏被工具 chips 占满，产物无位</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td><b>可读性过线</b></td>
+      <td>—</td>
+      <td><span class="pill e">新·致命</span> 12 处字号低于 huashu 底线，含闸门正文与 ask 选项</td>
+      <td>style.css 全文 + 截图</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><b>操作语义</b></td>
+      <td>—</td>
+      <td><span class="pill a">新·重要</span> ← ⌗ ▤ × 无文字；竖排「提交审查」在 1440 下仍局促</td>
+      <td>board.png 操作列</td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td><b>空态缺席</b></td>
+      <td>—</td>
+      <td><span class="pill i">新·优化</span> 角色页 95% 空黑；看板下半空；无 empty-state 引导</td>
+      <td>roles.png</td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td><b>信息架构摊平</b></td>
+      <td>—</td>
+      <td><span class="pill a">新·重要</span> 10 tab 无主次；高频（工作流/对话）与低频（MCP/技能/角色）同级</td>
+      <td>App.tsx NAV</td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td><b>供应商卖场</b></td>
+      <td>—</td>
+      <td><span class="pill i">新·优化</span> 模型 chips 20+ 无折叠/搜索；三卡不等高</td>
+      <td>providers.png</td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td><b>定时任务三套杆</b></td>
+      <td>—</td>
+      <td><span class="pill i">新·优化</span> 行内 date+select+播放 vs 右侧立即运行/编辑/删，同任务三处操作</td>
+      <td>schedule.png</td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td><b>记忆页尚可</b></td>
+      <td>—</td>
+      <td><span class="pill o">相对最好</span> 分类 chips + 删除有路；但「删除」红字 12px 密排，误触风险</td>
+      <td>memory.png</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ═══════════ 6 三方向 ═══════════ -->
+<section id="directions">
+  <h2><span class="no">06</span>三方向门</h2>
+  <p>任何新视觉设计 100% 过三方向门。六候选 → 六格缩略图 → 挑三张骨架互不相同、不挤同一家族的。</p>
+  <p><b>轮盘记录</b>：<code>date +%S</code> = 16。网页分区抽 Editorial Brutalism；App 分区抽 Hardware Panel；east 分区抽吕敬人。外观账本为空，无顺延。</p>
+  <p><a class="thumb-link" href="../design-demos/thumbs.html">打开六格缩略图 →</a>　<span class="small">金色描边 = 入选三版；灰标 = 备选。缩略图为 16:10 等比，真标题真配色真骨架。</span></p>
+
+  <div class="dir-card a">
+    <h3><span class="badge">A · 最佳设计师</span> Tufte 数据墨水</h3>
+    <dl>
+      <dt>来源</dt><dd>Edward Tufte，data-ink ratio 与 sparkline。ref_board 未跑，规则从著作拆（已在卡上标注未亲眼看到当轮截图）。</dd>
+      <dt>借什么</dt><dd>非数据墨水能删则删；每行一条七段 sparkline；small multiples 代替七列等宽看板；文字即界面。</dd>
+      <dt>主角素材</dt><dd>真实工单表 + 每行七段 sparkline + 闸门倒计时数字。</dd>
+      <dt>骨架</dt><dd><b>列表优先</b>：单栏高密度 + 右滑详情抽屉。无三栏 chat。</dd>
+      <dt>胆量</dt><dd>敢把表头灰底、卡圆角、图标底色全删，只留数据与一条琥珀闸门线。</dd>
+      <dt>form 来自哪</dt><dd>七阶段本来就是序列数据，sparkline 是它唯一的诚实形状。</dd>
+      <dt>风险</dt><dd>亮色纸面与既有暗色习惯冲突（可出暗色变体）；过度去装饰会冷。</dd>
+      <dt>适合</dt><dd>如果你觉得现在「表格是对的，只是太脏」，选 A。</dd>
+    </dl>
+  </div>
+
+  <div class="dir-card b">
+    <h3><span class="badge">B · 最佳设计师</span> Otl Aicher 七段轨道</h3>
+    <dl>
+      <dt>来源</dt><dd>Otl Aicher，1972 慕尼黑 isotype + 功能色 + 8pt 网格。</dd>
+      <dt>借什么</dt><dd>每阶段一个几何 isotype；色彩只作功能；图形与说明等权；严格网格。</dd>
+      <dt>主角素材</dt><dd>横贯全宽 SVG 七段轨道，工单挂节点下，闸门节点放大呼吸。</dd>
+      <dt>骨架</dt><dd><b>轨道优先</b>：顶部 64px 阶段轨道是第一视觉，下方才是列表/看板。</dd>
+      <dt>胆量</dt><dd>把「阶段」从表格一列升格为界面脊柱。</dd>
+      <dt>form 来自哪</dt><dd>D1 工作流中心——状态机本身就是产品，轨道是它的肖像。</dd>
+      <dt>风险</dt><dd>轨道占 vertical 空间，1440×900 下列表可见行数减少；isotype 画不好会像幼儿园。</dd>
+      <dt>适合</dt><dd>如果你想让产品「一眼就是七段状态机」，选 B。这是概念分最高的方向。</dd>
+    </dl>
+  </div>
+
+  <div class="dir-card c">
+    <h3><span class="badge">C · 现实参照</span> Linear 暗色进化</h3>
+    <dl>
+      <dt>来源</dt><dd>Linear issue tracker（同媒介桌面工具）。ref_board 未跑，规则从公开界面与 The Linear Look 拆。</dd>
+      <dt>借什么</dt><dd>行高 36–40px；状态图标着色不铺块；cmd-K 承载导航；master-detail 同屏；字重 500 做层级。</dd>
+      <dt>主角素材</dt><dd>真实工单列表 + 右侧常驻详情（产物 / verdict / 闸门按钮）。</dd>
+      <dt>骨架</dt><dd><b>master-detail</b>：列表 + 常驻右详情，cmd-K 为第二导航。保留暗色。</dd>
+      <dt>胆量</dt><dd>把 10 个 NAV tab 砍成 4 个 + cmd-K，敢动信息架构。</dd>
+      <dt>form 来自哪</dt><dd>单人指挥多智能体的快进快出，键盘优先是诚实。</dd>
+      <dt>风险</dt><dd>最像「又一个 Linear 抄袭」；概念分不如 A/B，但落地阻力最小。</dd>
+      <dt>适合</dt><dd>如果你想「先把它变好用，别大动骨架」，选 C。这是最稳的演进。</dd>
+    </dl>
+  </div>
+
+  <h3>备选三张（为什么没上）</h3>
+  <table>
+    <tr><th>候选</th><th>逻辑</th><th>不上理由</th></tr>
+    <tr><td>4 Editorial Brutalism</td><td>秒数轮盘</td><td>与 A 同属高密度列表家族，S1 撞车；工单号当 headline 有趣但日常扫状态会累</td></tr>
+    <tr><td>5 Hardware Panel</td><td>秒数轮盘 App</td><td>用力过头（整页做成设备）；与「克制专业」基调冲突。闸门实体键的点子可以偷给 B/C</td></tr>
+    <tr><td>6 吕敬人版心</td><td>秒数轮盘 east</td><td>阅读流与「扫状态」冲突；朱砂一处很美但七阶段需要七个语义色。可做迭代复盘次级页</td></tr>
+  </table>
+
+  <h3>三方向横比（选型卡）</h3>
+  <table>
+    <tr><th></th><th>A Tufte</th><th>B Aicher</th><th>C Linear</th></tr>
+    <tr><td>骨架</td><td>列表 + 抽屉</td><td>轨道 + 挂卡</td><td>master-detail + cmd-K</td></tr>
+    <tr><td>明暗</td><td>亮纸（可暗变体）</td><td>中明度暖灰</td><td>近黑 #08090A</td></tr>
+    <tr><td>概念潜力</td><td>7.5</td><td><b>8.5</b></td><td>6.5</td></tr>
+    <tr><td>落地阻力</td><td>中（要写 sparkline 组件）</td><td>中高（要画 isotype）</td><td><b>低</b>（现有列表改造）</td></tr>
+    <tr><td>暗色习惯</td><td>破</td><td>半破</td><td>续</td></tr>
+    <tr><td>3809 断点</td><td>闸门=数字最显</td><td>闸门=轨道节点最显</td><td>闸门=详情栏常驻最稳</td></tr>
+    <tr><td>一句话</td><td>把界面当图表画</td><td>把状态机当肖像画</td><td>把工具当 Linear 用</td></tr>
+  </table>
+  <p class="small">S2 检查：三个骨架互不相同（列表 / 轨道 / master-detail）。S1 检查：亮纸 / 暖灰工业 / 近黑单点缀，不同家族。S5 检查：没有强制隐喻道具化。</p>
+</section>
+
+<!-- ═══════════ 7 路线 ═══════════ -->
+<section id="roadmap">
+  <h2><span class="no">07</span>分阶段实施路线</h2>
+  <p>不管选哪个方向，P0 都该先做——那是还债，不是风格。</p>
+
+  <h3>P0 · 可读性与闸门还债（不改骨架，1–2 天）</h3>
+  <ul>
+    <li>字号过线：正文 14px、标签 12px、工单 ID 13px Mono、闸门正文 14px。</li>
+    <li>对比度：faint 从 <code>#8a8a8a</code> 提到 <code>#9a9a9a</code>（≈4.5:1 on #1a1a1a）。</li>
+    <li>操作列文字化 + 最小命中 32px。</li>
+    <li>看板/列表顶部常驻闸门条：琥珀左线 + 单号 + 倒计时 + <code>去处理</code>。</li>
+    <li>verdict 徽章 12.5px，PASS/FAIL 用图标+字，不只描边。</li>
+    <li>圆角收敛为 3 档：4 / 8 / 12。</li>
+    <li>去 grayscale；Unicode 图标换 16px SVG 线性图标（同一描边宽度）。</li>
+  </ul>
+
+  <h3>P1 · 断点收尾（跟随所选方向）</h3>
+  <ul>
+    <li>产物面板：对话页右栏从「工具 chips 墙」改为 <b>产物 / 工具 / 边界</b> 三段 tab，产物默认展开。</li>
+    <li>行内 date/select 加 dirty 态（琥珀点）与 undo；两个日期之间加「→」。</li>
+    <li>供应商模型 chips 折叠（显示 8 + 更多），搜索框置顶。</li>
+    <li>定时任务操作收敛为一处（行尾胶囊菜单）。</li>
+    <li>角色/知识库等空态给引导卡（下一步该点什么）。</li>
+  </ul>
+
+  <h3>P2 · 方向落地（选型后 3–5 天）</h3>
+  <ul>
+    <li><b>选 A</b>：新建 <code>Sparkline.tsx</code> 七段组件；TicketList 去 9 列改 5 列 + sparkline 列；详情改右抽屉（<code>position:sticky</code>）。</li>
+    <li><b>选 B</b>：新建 <code>StageRail.tsx</code> SVG 轨道；isotype 7 枚（方形/三角/圆/菱/六边/方/实方）；闸门节点 40px 呼吸；列表挂在轨道下。</li>
+    <li><b>选 C</b>：NAV 收 4 项（工作流 / 对话 / 定时 / 设置）；其余进 cmd-K；列表+详情同屏（复用 Board selected 态）；引入 <code>cmdk</code> 或自写 200 行面板。</li>
+  </ul>
+
+  <h3>P3 · 信息架构与 Electron（v6.3+）</h3>
+  <ul>
+    <li>高频/低频分栏：上组工作流·对话·定时，下组配置（供应商·技能·角色·MCP·记忆·知识库·频道）。</li>
+    <li>Electron 壳：标题栏融入 header 82px，窗口 1280 起步，chat 三栏在 1280 改两栏+抽屉。</li>
+    <li>迭代复盘页可偷吕敬人版心（候选 6 不浪费）。</li>
+  </ul>
+
+  <div class="card info">
+    <b>工程侧配套（非视觉但影响视觉）</b>
+    <ul style="margin:8px 0 0">
+      <li><code>style.css</code> 674 行单文件该拆：<code>tokens.css</code> / <code>shell.css</code> / <code>board.css</code> / <code>chat.css</code> / <code>form.css</code>。P0 先抽 tokens。</li>
+      <li>Google Fonts import 改本地 woff2（Electron 离线 + 首屏闪烁）。</li>
+      <li>TODO-v6.2 的 loadWorkflow 深合并 / related / cased 合并，是产物可见的数据前提，别只改皮。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ═══════════ 8 tokens ═══════════ -->
+<section id="tokens">
+  <h2><span class="no">08</span>设计 Tokens 建议</h2>
+  <p>三方向共用一套<b>语义层</b>，方向只换<b>值层</b>。P0 先把语义层立起来。</p>
+
+  <h3>语义层（现在就该有的变量）</h3>
+  <table>
+    <tr><th>语义</th><th>现名</th><th>建议名</th></tr>
+    <tr><td>画布 / 浮起 / 输入</td><td class="mono">--bg --bg-card --bg-input</td><td class="mono">--surface-0/1/2</td></tr>
+    <tr><td>正文 / 次要 / 弱</td><td class="mono">--text-1/2/3/4</td><td class="mono">--fg / --fg-2 / --fg-3（fg-3 ≥4.5:1）</td></tr>
+    <tr><td>强调（唯一品牌色）</td><td class="mono">--amber --warn 混用</td><td class="mono">--accent（闸门/选中/focus 专用）；--warn 只给警告</td></tr>
+    <tr><td>阶段语义</td><td>散落 .tl-status.developing 等</td><td class="mono">--stage-picked … --stage-deployed（7 个）</td></tr>
+    <tr><td>闸门</td><td class="mono">--amber + .gate-*</td><td class="mono">--gate / --gate-live（琥珀 / 绿）</td></tr>
+    <tr><td>字号阶</td><td>12 / 12.5 / 13 / 11 / 10.5 无阶</td><td class="mono">--fs-1 12 / --fs-2 13 / --fs-3 14 / --fs-4 16 / --fs-5 20</td></tr>
+    <tr><td>间距阶</td><td>4/6/8/10/12/14/16/18/22/28</td><td>4 的倍数：4/8/12/16/24/32</td></tr>
+    <tr><td>圆角阶</td><td>4/6/8/9/10/12</td><td class="mono">--r-1 4 / --r-2 8 / --r-3 12</td></tr>
+    <tr><td>命中目标</td><td>无变量</td><td class="mono">--hit 36px（桌面），行内 32px 须配 title</td></tr>
+  </table>
+
+  <h3>值层 · 三方向各一版 accent 与底色</h3>
+  <table>
+    <tr><th>方向</th><th>surface-0</th><th>accent</th><th>阶段色思路</th></tr>
+    <tr>
+      <td>A Tufte</td>
+      <td class="mono">#FBFBF8</td>
+      <td class="mono">#B3541E</td>
+      <td>灰阶 + 唯一赭橙给「当前阶段/闸门」，其余阶段用位置不用品</td>
+    </tr>
+    <tr>
+      <td>B Aicher</td>
+      <td class="mono">#E8E6E1</td>
+      <td class="mono">#D97B00</td>
+      <td>picked 灰 / confirmed 琥珀 / developing 橙 / done 绿 / cased 蓝 / testing 青 / deployed 墨</td>
+    </tr>
+    <tr>
+      <td>C Linear</td>
+      <td class="mono">#08090A</td>
+      <td class="mono">#5E6AD2</td>
+      <td>状态图标着色（不铺块）；闸门仍可用琥珀 #FFB74D 延续品牌记忆</td>
+    </tr>
+  </table>
+  <p class="small">色彩推导协议：以上是从现有琥珀 #FFB74D 与工单实拍（云效蓝链、PASS 绿）采样收敛，不是凭空 palette。C 方向若嫌紫蓝撞 GitHub-dark 禁区，可换 <code>#5E6AD2 → #4A9FF2</code> 或保留琥珀作 accent（更连续）。</p>
+
+  <h3>反 AI slop 自检</h3>
+  <ul>
+    <li>✅ 未用 GitHub-dark 均匀蓝黑 + 青紫霓虹 glow。</li>
+    <li>✅ 未用紫渐变万能公式、emoji 当图标、左彩条圆角卡。</li>
+    <li>✅ 未用暖奶油底 + 陶土色当默认（A 方向的亮纸是 Tufte 纸面，不是 Claude 暖纸家族的滑入——账本为空，选它是因为数据墨水）。</li>
+    <li>⚠️ 全大写小标签 / 01 02 03 编号：本建议文档自身用了 01–09 章节号，是导航不是装饰序列；方向卡里不要在产品 UI 上犯。</li>
+    <li>⚠️ 内容不是序列却用 01/02/03：现 UI 的 nav kbd 1-9 是真快捷键，合法。</li>
+  </ul>
+</section>
+
+<!-- ═══════════ 9 下一步 ═══════════ -->
+<section id="next">
+  <h2><span class="no">09</span>下一步 · 摆出来就停</h2>
+  <p>按 huashu-design 三方向门：摆出来，等你选。<b>选完我再做完整版初稿</b>（每方向一屏工作流页，放 <code>design-demos/</code>，过一轮打磨环再给你）。</p>
+
+  <div class="grid3">
+    <div class="card amber">
+      <b>选 A · Tufte</b>
+      <p style="font-size:13.5px;color:var(--t3);margin-top:6px">表格是对的，把它画成图表。亮纸或暗色变体。适合想要「数据 monograph」的手感。</p>
+    </div>
+    <div class="card info">
+      <b>选 B · Aicher</b>
+      <p style="font-size:13.5px;color:var(--t3);margin-top:6px">概念最高。七段轨道当肖像。适合想让产品「一眼认出状态机」。</p>
+    </div>
+    <div class="card ok">
+      <b>选 C · Linear</b>
+      <p style="font-size:13.5px;color:var(--t3);margin-top:6px">最稳。暗色延续，cmd-K + master-detail。适合先还可用性的债。</p>
+    </div>
+  </div>
+
+  <p style="margin-top:16px">也可以说：<b>「A 的骨架 + C 的暗色」</b>或<b>「B 的轨道 + C 的 cmd-K」</b>——方向可以杂交，但杂交要在卡上写清借谁的两条规则，不偷偷混。</p>
+  <p>P0 还债（字号/闸门条/操作列/tokens）不依赖选型，你说「先做 P0」我就开工。</p>
+
+  <h3>本次产物清单</h3>
+  <table>
+    <tr><th>文件</th><th>是什么</th></tr>
+    <tr><td class="mono">design-demos/spec.md</td><td>设计 spec（共同输入，只说内容不说样子）</td></tr>
+    <tr><td class="mono">design-demos/directions.md</td><td>六张方向卡 + 挑三张的记录</td></tr>
+    <tr><td class="mono">design-demos/thumbs.html</td><td>六格缩略图（16:10，真标题真配色）</td></tr>
+    <tr><td class="mono">本文件</td><td>重构建议正稿（评审 + 断点 + 路线 + tokens）</td></tr>
+    <tr><td class="mono">/tmp/pi-shots/*.png</td><td>7 张 1440×900 实跑截图（评审证据）</td></tr>
+  </table>
+
+  <h3>引用</h3>
+  <ul class="small">
+    <li><a href="https://github.com/alchaincyf/huashu-design">alchaincyf/huashu-design</a> · SKILL.md 3.3.0 · critique-guide.md · directions.md · design-styles.md · design-context.md</li>
+    <li>项目内：<code>docs/DESIGN.md</code> · <code>docs/UI-FLOW-DESIGN.md</code> · <code>docs/TODO-v6.2.md</code> · <code>web/src/App.tsx</code> · <code>web/src/style.css</code> · <code>web/src/components/{Board,Chat,TicketList,StageTrack}.tsx</code></li>
+  </ul>
+</section>
+
+<footer>
+  <div>team-pi-agent WebUI 重构建议 · huashu-design 3.3.0 · 2026-11-13 · 总评 5.5/10（概念封顶 6.0）</div>
+  <div class="footer-links">
+    <span>Kernel :9800 实跑</span>
+    <span>·</span>
+    <span>7 张截图</span>
+    <span>·</span>
+    <span>style.css 674 行</span>
+    <span>·</span>
+    <span>外观账本空</span>
+    <span>·</span>
+    <span>T0 档</span>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>
