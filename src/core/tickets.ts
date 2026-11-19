@@ -3,15 +3,17 @@ import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, STATE_FILE } from "./paths";
 
-interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string }
+export interface FileChange { path: string; st: string; add?: number; del?: number }
+export interface RunStat { model?: string; inTok?: number; outTok?: number; ms?: number }
+interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string; changes?: FileChange[]; changesTruncated?: boolean; run?: RunStat }
 export interface Ticket {
   id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
-  yxStatus?: string; yxAssignee?: string; related?: string[];
+  yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }
 export type { Artifact };
-interface State { tickets: Record<string, Ticket> }
+interface State { tickets: Record<string, Ticket>; retros?: Record<string, string> }
 
 export const loadState = (): State => {
   if (!existsSync(STATE_FILE)) return { tickets: {} };

@@ -6,8 +6,8 @@ import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg } from "./workflow";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
-import { loadState, saveState, upsert, pinWorktree, setTicketArtifact, type Ticket, type Artifact } from "./tickets";
-import { cronMatches } from "./scheduler";
+import { loadState, saveState, upsert, pinWorktree, setTicketArtifact, type Ticket, type Artifact, type FileChange } from "./tickets";
+import { cronMatches, loadSched, saveSched } from "./scheduler";
 import { loadSkillsList } from "./skills";
 import { getCurrentWorkspace } from "./workspace";
 import { refreshProviderModels } from "./provider-store";
@@ -20,6 +20,7 @@ import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../mem
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
 export const lastErrorOf = new Map<string, string>();
+export const lastUsageOf = new Map<string, { model?: string; inTok?: number; outTok?: number; ms?: number }>(); // v7-O3 单轮成本
 
 
 // ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
@@ -227,11 +228,16 @@ export const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = 
   else { agentWaiters.push({ provider, key, run }); if (key) emit({ key: ekey(key), type: "queue", position: agentWaiters.length }); }
 });
 export const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
+// v7-O4 全局并发仪表快照
+export function agentsSnapshot() {
+  const used = [...providerInFlight.values()].reduce((a, b) => a + b, 0);
+  return { slots: { used, max: MAX_CONCURRENT }, waiters: agentWaiters.length, busy: [...busyTickets] };
+}
 // ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
 export function disposeSession(key: string) {
   const s = sessions.get(key);
   if (s?.agent.state.isStreaming) void s.abort().catch(() => {});
-  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key);
+  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key);
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
@@ -442,6 +448,17 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) {
           lastReplyOf.set(key, text); appendHist(key, "assistant", text);
+          // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容）
+          const u: any = (e.message as any)?.usage;
+          if (u) {
+            const prev = lastUsageOf.get(key) ?? {};
+            lastUsageOf.set(key, {
+              model: `${e.message.provider ?? ""}/${e.message.model ?? ""}`.replace(/^\//, "") || prev.model,
+              inTok: Number(u.input ?? u.inputTokens ?? u.promptTokens ?? prev.inTok ?? 0) || 0,
+              outTok: Number(u.output ?? u.outputTokens ?? u.completionTokens ?? prev.outTok ?? 0) || 0,
+              ms: prev.ms ?? 0,
+            });
+          }
           // 计划卡：assistant 回复里解析 PLAN:/STEP n done 行 → SSE 推 UI 渲染 PlanCard（生命周期=本回合）
           // 兼容 markdown 加粗（**PLAN:** / **STEP 1**）——行首是 * 旧正则漏网，STEP 原文流进 live 正文（9800 实测）
           const planLines = text.split("\n")
@@ -475,6 +492,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       else if (e?.type === "agent_end" || e?.type === "agent_settled") {
       const w = watchMap.get(key);
       if (w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
+      const usage = lastUsageOf.get(key);
+      if (usage) lastUsageOf.set(key, { ...usage, ms: w?.accum ?? 0 });
       emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
       watchStop(key); emit({ key: ekeyLine, type: "done" });
     }
@@ -546,16 +565,34 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
   const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
   writeFileSync(ref, reply);
-  // N5: worktree 改动文件清单追加（developer 改了什么一目了然）
-  let changes = "";
+  // v7-O2：结构化改动清单（替代 N5 的文本拼接；上限 200 文件）
+  let changes: FileChange[] = [];
+  let changesTruncated = false;
   if (t.worktree && existsSync(t.worktree)) {
     try {
       const { execSync } = await import("node:child_process");
-      changes = execSync(`git status --short && git diff --stat | tail -1`, { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
+      const porcelain = execSync("git status --porcelain", { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
+      const numstat = execSync("git diff --numstat", { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
+      const addDel = new Map<string, { add?: number; del?: number }>();
+      for (const line of numstat.split("\n")) {
+        const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(line);
+        if (m) addDel.set(m[3], { add: m[1] === "-" ? undefined : Number(m[1]), del: m[2] === "-" ? undefined : Number(m[2]) });
+      }
+      for (const line of porcelain.split("\n")) {
+        if (!line) continue;
+        const st = line.slice(0, 2).trim() || "?";
+        const path = line.slice(3).replace(/^"|"$/g, "");
+        const n = addDel.get(path);
+        changes.push({ path, st, ...(n ?? {}) });
+      }
+      if (changes.length > 200) { changes = changes.slice(0, 200); changesTruncated = true; }
     } catch {}
   }
-  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) + (changes ? `\n\n📁 改动文件：\n${changes.slice(0, 1500)}` : "") };
+  const run = lastUsageOf.get(key);
+  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) };
+  if (changes.length) { artifact.changes = changes; artifact.changesTruncated = changesTruncated; }
   if (verdict) artifact.verdict = verdict;
+  if (run && (run.inTok || run.outTok || run.model)) artifact.run = run;
 
   const s = loadState();
   s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
@@ -655,6 +692,28 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     const v = st.tickets[id]!.artifacts?.[to]?.verdict;
     fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] ${id} → ${to}${v ? ` (${v})` : ""}` } }) }).catch(() => {});
   }
+  // v7-F6：云效状态同步（复用既有单字段直写；失败不回滚本地，emit 供看板黄点）
+  const YX_FLOW: Partial<Record<Stage, string>> = { confirmed: "进行中", done: "已完成", deployed: "已完成" };
+  const yxTo = YX_FLOW[to];
+  if (yxTo && /^HLKCRM-/.test(id)) {
+    syncYunxiaoStatus(id, yxTo).then((r) => {
+      emit({ key: `${id}:system`, type: "yunxiao-sync", ok: r.ok, to, status: yxTo, message: r.message });
+      if (r.ok) { const s3 = loadState(); if (s3.tickets[id]) { s3.tickets[id]!.yxStatus = yxTo; saveState(s3); } }
+    }).catch(() => {});
+  }
+  // v7-F7：deployed 清回修计数
+  if (to === "deployed") st.tickets[id]!.fixAttempts = 0;
+  // v7-F8：迭代全 deployed → 一次性复盘任务
+  if (to === "deployed") maybeRetro(st);
+  // v7-F9：deployed 后知识回写 mem0（克制：只写完成摘要，不改 _index.md）
+  if (to === "deployed") {
+    const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(st.tickets[id]!.project ?? getCurrentWorkspace())); } catch { return null; } })();
+    if (mc) {
+      const digest = Object.entries(st.tickets[id]!.artifacts ?? {}).map(([k, v]: [string, any]) => `${k}: ${(v?.reply ?? "").slice(0, 400)}`).join("\n").slice(0, 2000);
+      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st.tickets[id]!.project ?? getCurrentWorkspace()).catch(() => {});
+    }
+  }
+  if (to === "deployed") saveState(st);
   // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）
   if (to === "developing") {
     const tk = st.tickets[id]!;
@@ -665,6 +724,65 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   }
   return { ...st.tickets[id]!, ...(cfg?.auto ? { artifact: st.tickets[id]!.artifacts?.[to] } : {}) };
   } finally { busyTickets.delete(id); }
+}
+
+// v7-F8：同 sprint 全部 deployed → 写一次性复盘任务并立即跑（state.retros 防重）
+function firstCompletedSprint(s: { tickets: Record<string, Ticket> }): string | null {
+  const map: Record<string, { total: number; done: number }> = {};
+  for (const t of Object.values(s.tickets)) {
+    if (!t.sprint || t.archived || t.id.startsWith("sched:") || t.id === "__global__" || t.id.startsWith("wecom:")) continue;
+    const e = map[t.sprint] ??= { total: 0, done: 0 };
+    e.total++;
+    if (t.stage === "deployed") e.done++;
+  }
+  for (const [sp, e] of Object.entries(map)) if (e.total > 0 && e.done === e.total) return sp;
+  return null;
+}
+export function maybeRetro(s: { tickets: Record<string, Ticket>; retros?: Record<string, string> }): string | null {
+  const sp = firstCompletedSprint(s);
+  if (!sp) return null;
+  s.retros ??= {};
+  if (s.retros[sp]) return null;
+  s.retros[sp] = new Date().toISOString();
+  try { saveState(s as any); } catch {}
+  try {
+    const tasks = loadSched();
+    const name = `retro:${sp}`;
+    if (!tasks[name]) {
+      tasks[name] = { name, cron: "0 0 1 1 *", role: "analyst", prompt: `迭代 ${sp} 已全部 deployed。请基于看板工单产物做一次迭代复盘：做了什么、卡在哪、下一迭代建议。不写代码，不推进工单。`, enabled: true };
+      saveSched(tasks);
+      // runTask 在 channels.ts，这里不 import（防环）——调度器下一分钟会扫到 enabled 任务
+    }
+  } catch {}
+  return sp;
+}
+
+// v7-F7：一键回修——机器装弹药，人扣扳机（不做无监督循环）
+export async function repairTicket(id: string): Promise<{ ok: boolean; attempts: number; message: string }> {
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t) throw new Error(`工单 ${id} 不存在`);
+  const fails = Object.entries(t.artifacts ?? {}).filter(([, a]: [string, any]) => a?.verdict === "FAIL");
+  if (!fails.length) throw new Error("无 FAIL 产物，无需回修");
+  const attempts = t.fixAttempts ?? 0;
+  if (attempts >= 2) throw new Error("回修次数已用完（2/2），请人工处理");
+  if (t.stage !== "developing") {
+    if (PREV[t.stage]?.includes("developing")) await advance(id, "developing", true);
+    else if (t.stage === "cased") { await advance(id, "done", true); await advance(id, "developing", true); }
+    else throw new Error(`当前阶段 ${t.stage} 不支持一键回修`);
+  }
+  const s2 = loadState();
+  s2.tickets[id]!.fixAttempts = attempts + 1;
+  s2.tickets[id]!.updatedAt = new Date().toISOString();
+  saveState(s2);
+  const failSummary = fails.map(([st, a]: [string, any]) => `【${st} FAIL】${(a?.reply ?? "").slice(-600)}`).join("\n\n");
+  await runRole(id, "developer");
+  const key = `${id}:developer`;
+  const session = sessions.get(key);
+  if (!session) throw new Error("developer 会话未建立");
+  emit({ key: ekey(key), type: "model", source: "accepted", provider: session.agent.state.model.provider, model: session.agent.state.model.id, thinking: "" });
+  void withAgentSlot(session.agent.state.model.provider, () => runPromptSafe(key, session, `上一轮审查/测试 FAIL，请修复后重新走 done。\n\n失败摘要：\n${failSummary}`), key);
+  return { ok: true, attempts: attempts + 1, message: `已回修 ${attempts + 1}/2，developer 正在处理` };
 }
 
 // ---------- 自检（内嵌，跑 kernel 前先过）----------

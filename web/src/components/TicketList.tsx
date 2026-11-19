@@ -8,12 +8,13 @@ import { Ico } from "./icons";
 import { useApp } from "../state/AppContext";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
-export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan }: {
+export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan, repair, hasFail, yxDrift }: {
   tickets: Record<string, Ticket>; busy: string[];
   onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void; goBack: (t: Ticket) => void;
   pickerFor: (t: Ticket) => void; removeTicket: (t: Ticket) => void; doArchive: (t: Ticket, on: boolean) => void;
   showArtifacts: (t: Ticket) => void;
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
+  repair: (t: Ticket) => void; hasFail: (t: Ticket) => boolean; yxDrift: (t: Ticket) => boolean;
 }) {
   const { selected, onSelect, onError } = useApp();
   const [stageFilter, setStageFilter] = useState<Stage | "">("");
@@ -40,6 +41,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}${t.sprint ? " · 迭代 " + t.sprint : ""}`}>
             <span className="tl-name">
               {t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎ 待确认</span>}
+              {yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}
               <span className="tl-title">{t.alias ?? t.id}</span>
               {(() => { const lb = Object.values(tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return lb.length ? <span className="gate-badge" title={`被关联：${lb.join("、")}`}>⛓ {lb.length}</span> : ""; })()}
             </span>
@@ -63,6 +65,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => onChat(t.id)}>对话</button>
             {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "执行中" : action.label}</button>}
+            {hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={() => repair(t)}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}
             <button className="ws-add" title="回退" onClick={() => goBack(t)}><Ico name="back"/></button>
             <button className="ws-add" title="改 worktree" onClick={() => pickerFor(t)}><Ico name="wt"/></button>
             {t.stage === "deployed" && <button className="ws-add" title="归档" onClick={() => doArchive(t, true)}><Ico name="archive"/></button>}

@@ -71,6 +71,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       busyList: agent.busyList,
       pendingQueue: agent.pendingQueue,
       currentWorkspace: () => getCurrentWorkspace(),
+      agentsSnapshot: agent.agentsSnapshot,
     }),
     ...ticketsRoutes({
       sessions: agent.sessions, busyTickets: agent.busyTickets,
@@ -80,6 +81,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       emit, setTicketMeta,
       currentWorkspace: () => getCurrentWorkspace(),
       workspaceFile,
+      repairTicket: agent.repairTicket,
     }),
     ...adminRoutes({
       currentWorkspace: () => getCurrentWorkspace(),

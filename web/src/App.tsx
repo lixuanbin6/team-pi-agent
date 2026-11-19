@@ -15,7 +15,7 @@ import { Chat } from "./components/Chat";
 import { useToasts, Toasts } from "./components/Toasts";
 import { Ico } from "./components/icons";
 
-type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills";
+type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills" | "roles" | "wecom";
 
 const NAV: { id: Tab; no: string; label: string; desc: string }[] = [
   { id: "board", no: "01", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
@@ -82,6 +82,12 @@ export default function App() {
   // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
   const [needSetup, setNeedSetup] = useState(false);
   const [projModal, setProjModal] = useState(false);
+  // v7-O4 并发仪表
+  const [agents, setAgents] = useState<{ slots: { used: number; max: number }; waiters: number } | null>(null);
+  useEffect(() => {
+    const pull = () => apiSafe<{ slots: { used: number; max: number }; waiters: number }>("/agents", undefined, { silent: true }).then(setAgents);
+    pull(); const iv = setInterval(pull, 5000); return () => clearInterval(iv);
+  }, []);
   useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, []);
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
   const [kbdHelp, setKbdHelp] = useState(false);
@@ -138,7 +144,7 @@ export default function App() {
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
       <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
-      <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code></div>
+      <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
     <main>
       <header>

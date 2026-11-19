@@ -6,6 +6,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { STATE_FILE, HIST_DIR, MODELS_FILE } from "../core/paths";
 import { loadHist, readHistFile } from "../core/history";
 import { loadState } from "../core/tickets";
+import { queryEvents } from "../core/events";
 import { ROLES } from "../core/workflow";
 import { loadStore } from "../models";
 import type { RouteTable } from "./types";
@@ -15,9 +16,21 @@ export interface HistoryDeps {
   busyList: () => string[];                                  // busy 工单 id 列表（含流式中会话）
   pendingQueue: (key: string) => { id: string; text: string }[]; // busy 会话的 pending 插话队列
   currentWorkspace: () => string;
+  agentsSnapshot?: () => { slots: { used: number; max: number }; waiters: number; busy: string[] };
 }
 
 export const historyRoutes = (d: HistoryDeps): RouteTable => ({
+    "GET /agents": () => Response.json(d.agentsSnapshot?.() ?? { slots: { used: 0, max: 0 }, waiters: 0, busy: d.busyList() }),
+    "GET /activity": (req) => {
+      const u = new URL(req.url);
+      return Response.json(queryEvents({
+        ticket: u.searchParams.get("ticket") ?? undefined,
+        role: u.searchParams.get("role") ?? undefined,
+        since: Number(u.searchParams.get("since") ?? "0") || undefined,
+        limit: Number(u.searchParams.get("limit") ?? "0") || undefined,
+        type: u.searchParams.get("type") ?? undefined,
+      }));
+    },
     "GET /history": (req) => {
       const url = new URL(req.url);
       const id = url.searchParams.get("id") ?? "";

@@ -23,6 +23,7 @@ export interface TicketDeps {
   setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string }) => unknown;
   currentWorkspace: () => string;
   workspaceFile: () => string;
+  repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
 }
 
 export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
@@ -240,6 +241,27 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const { id, to, confirm } = await req.json();
       try { return Response.json(await d.advance(id, to, confirm)); }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // v7-F7 一键回修
+    "POST /repair": async (req) => {
+      const { id } = await req.json();
+      if (!d.repairTicket) return Response.json({ error: "repairTicket 未注入" }, { status: 500 });
+      try { return Response.json(await d.repairTicket(id)); }
+      catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // v7-O2 单文件 diff（只读 git diff -- path；path 由 execFileSync 传参不经 shell）
+    "GET /worktree/diff": (req) => {
+      const u = new URL(req.url);
+      const id = u.searchParams.get("id") ?? "";
+      const path = u.searchParams.get("path") ?? "";
+      if (!id || !path || path.includes("..") || path.startsWith("/")) return Response.json({ error: "id 与相对 path 必填，禁止越界" }, { status: 400 });
+      const t = loadState().tickets[id];
+      if (!t?.worktree || !existsSync(t.worktree)) return Response.json({ error: "工单未钉 worktree" }, { status: 400 });
+      try {
+        const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
+        const diff = execFileSync("git", ["diff", "--", path], { cwd: t.worktree, encoding: "utf8", timeout: 10_000, maxBuffer: 512 * 1024 });
+        return Response.json({ path, diff });
+      } catch (e: any) { return Response.json({ error: String(e.message ?? e).slice(0, 200) }, { status: 400 }); }
     },
     "POST /stop": async (req) => {
       const { id, role } = await req.json();

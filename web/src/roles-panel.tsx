@@ -2,7 +2,8 @@
 // 编辑 displayName/tools/cwd/model/systemPrompt/bashDenylist，保存即热生效（kernel ROLES 原位替换）。
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { uiConfirm } from "./ui";
+import { uiConfirm, type ModelGroup } from "./ui";
+import type { ToastLevel } from "./lib";
 
 type RoleCfg = { displayName: string; description?: string; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
@@ -15,7 +16,7 @@ const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 	"testlog_search", "testlog_search_trace", "testlog_aggregate", "testlog_list_indices",
 	"dbx_call", "dbx_tools"];
 
-export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string, RoleCfg>; onError: (e: string) => void; onRefresh: () => void }) {
+export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string, RoleCfg>; onError: (e: string, level?: ToastLevel) => void; onRefresh: () => void }) {
 	const [groups, setGroups] = useState<ModelGroup[]>([]);
 	useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
 	const [name, setName] = useState<string>("");
