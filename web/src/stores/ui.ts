@@ -5,7 +5,7 @@ import { NAV, type Tab } from "../nav";
 const TAB_IDS = NAV.map((n) => n.id);
 // ponytail: 初始 tab 从 URL hash 恢复——否则刷新 #/chat 会先落回 board（“刷新乱跳”之一）
 const tabFromHash = (): Tab => {
-  const h = location.hash.replace(/^#\/?/, "") as Tab;
+  const h = location.hash.replace(/^#\/?/, "").split("?")[0] as Tab; // 剥 query（#/convs?open=… 深链）
   return TAB_IDS.includes(h) ? h : "board";
 };
 

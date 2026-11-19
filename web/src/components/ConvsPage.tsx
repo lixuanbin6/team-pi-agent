@@ -50,8 +50,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   useEffect(() => {
     refreshConvs();
     api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
-    const last = localStorage.getItem(LAST_CONV)
-      ?? (() => { const q = new URLSearchParams(location.hash.split("?")[1] ?? "").get("open"); return q ? decodeURIComponent(q) : null; })(); // 深链 #/convs?open=id:role
+    // 显式意图优先：深链 ?open= → 上次会话（localStorage）
+    const qOpen = (() => { const q = new URLSearchParams(location.hash.split("?")[1] ?? "").get("open"); return q ? decodeURIComponent(q) : null; })();
+    const last = qOpen ?? localStorage.getItem(LAST_CONV);
     if (last) { const [id, role] = last.split(":"); if (id && role) openConv(id, role); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
