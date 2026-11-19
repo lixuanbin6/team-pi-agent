@@ -80,6 +80,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       lastReplyOf: agent.lastReplyOf, lastErrorOf: agent.lastErrorOf,
       pendingQueue: agent.pendingQueue, watchStop: agent.watchStop, disposeSession: agent.disposeSession,
       removeQueued: agent.removeQueued,
+      clearQueued: agent.clearQueued, pauseQueue: agent.pauseQueue, resumeQueue: agent.resumeQueue, drainQueue: agent.drainQueue,
       advance: agent.advance, runRole: agent.runRole, autoPairRelated: agent.autoPairRelated,
       emit, setTicketMeta,
       currentWorkspace: () => getCurrentWorkspace(),
@@ -91,6 +92,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       setCurrentWorkspace,
       workspaceFile,
       reloadSessions: agent.reloadSessions, testMcp: agent.testMcp,
+      disposeSessionsOfRole: agent.disposeSessionsOfRole,
       refreshProviderModelsAndReload: agent.refreshProviderModelsAndReload,
       runTask, memCfgCurrent,
     }),
@@ -137,6 +139,8 @@ if (import.meta.main) {
   console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
   setCurrentWorkspace(initialWorkspace());
   agent.restorePendingFromWal(); // v11：排队消息 WAL 回灌（kernel 重启不丢插话）
+  // v11 M2：空闲会话回收（默认 10min，AGENT_IDLE_REAP_MS 可调；每分钟扫一次）
+  setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);
   await startChannels();
   startScheduler();
 }

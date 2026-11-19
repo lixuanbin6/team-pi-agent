@@ -24,6 +24,7 @@ export interface AdminDeps {
   refreshProviderModelsAndReload: (name: string) => Promise<{ endpoint: string; models: string[] }>;
   runTask: (name: string) => Promise<unknown>;
   memCfgCurrent: () => MemCfg | null;
+  disposeSessionsOfRole: (roleName: string) => number; // markAgentDirty（v11 M2）
 }
 
 export const adminRoutes = (d: AdminDeps): RouteTable => ({
@@ -40,6 +41,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);
+      d.disposeSessionsOfRole(name); // markAgentDirty：旧会话仍握旧 systemPrompt/工具，按角色重建
       return Response.json({ ok: true, roles: Object.keys(ROLES) });
     },
     "POST /roles/delete": async (req) => {
@@ -50,6 +52,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       if (!store[name]) return Response.json({ error: `角色 ${name} 不存在` }, { status: 404 });
       delete store[name]; delete ROLES[name];
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      d.disposeSessionsOfRole(name); // 被删角色的会话一并回收
       return Response.json({ ok: true });
     },
     "POST /apitest": async (req) => {

@@ -9,6 +9,7 @@ import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
 import { relativeAge } from "../lib";
+import { exportChatMd } from "./chat/export-md";
 
 type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; count: number; updatedAt: string };
 type Cur = { id: string; role: string; seq: number };
@@ -49,17 +50,21 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   useEffect(() => {
     refreshConvs();
     api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
-    const last = localStorage.getItem(LAST_CONV);
+    const last = localStorage.getItem(LAST_CONV)
+      ?? (() => { const q = new URLSearchParams(location.hash.split("?")[1] ?? "").get("open"); return q ? decodeURIComponent(q) : null; })(); // 深链 #/convs?open=id:role
     if (last) { const [id, role] = last.split(":"); if (id && role) openConv(id, role); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (atBottom && history.length) msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight }); }, [history.length, atBottom]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
 
+  // 默认角色链（对齐 Wa pickDefaultAgent）：当前会话角色 → lastRole → 第一个 general 角色 → pi
   const defaultRole = () => {
+    if (curRef.current?.role && roles[curRef.current.role]) return curRef.current.role;
+    const saved = localStorage.getItem("pi:chatRole");
     const entries = Object.entries(roles);
     const general = entries.find(([, r]) => r.general);
-    return general?.[0] ?? localStorage.getItem("pi:chatRole") ?? "pi";
+    return (saved && roles[saved] ? saved : general?.[0]) ?? "pi";
   };
 
   const loadHistory = async (id: string, role: string) => {
@@ -83,7 +88,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
 
   const newConv = async () => {
     try {
-      const c = await api<{ id: string; role: string }>("/convs", { role: defaultRole() });
+      const role = defaultRole();
+      localStorage.setItem("pi:chatRole", role); // lastRole 沉淀
+      const c = await api<{ id: string; role: string }>("/convs", { role });
       await openConv(c.id, c.role);
     } catch (e: any) { onError(e.message); }
   };
@@ -172,6 +179,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const onSteer = (text: string, msgId: string) => { if (!cur) return; api("/prompt", { id: cur.id, role: cur.role, message: text, steer: true, msgId }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueMove = (i: number, msgId: string) => { if (!cur) return; api("/queue/move", { id: cur.id, role: cur.role, msgId }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message)); };
   const onQueueRemove = (msgId: string) => { if (!cur) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, role: cur.role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+  const onQueueRun = (msgId: string) => { if (!cur) return; api("/queue/run", { id: cur.id, role: cur.role, msgId }).then(() => setBusy(true)).catch((e: any) => onError(e.message)); };
+  const onQueueClear = () => { if (!cur) return; api("/queue/clear", { id: cur.id, role: cur.role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
   const ticketish = cur ? ({ id: cur.id, stage: "picked", updatedAt: "" } as any) : undefined;
@@ -212,6 +221,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         <code>{cur ? (curRow?.title ?? cur.id) : "未选择会话"}</code>
         {cur && <span>{roles[cur.role]?.displayName ?? cur.role}</span>}
         {activeModel && <span>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
+        <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(curRow?.title ?? cur?.id ?? "会话", history)}>导出 md</button>
         {!cur && <small className="wt-link">左侧选会话，或点「+ 新会话」开新话题</small>}
       </div>
       <MessageList
@@ -220,6 +230,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         turnStartRef={turnStartRef} processLog={processLog} msgsRef={msgsRef} setAtBottom={setAtBottom}
         queue={queue} setQueue={setQueue} role={cur?.role ?? ""} onError={onError}
         onSteer={onSteer} onQueueMove={onQueueMove} onQueueRemove={onQueueRemove}
+        onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
       <Composer

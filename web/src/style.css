@@ -884,3 +884,18 @@ button.repair:hover{background:rgba(232,192,125,.12)}
 .run-stat{color:var(--muted);font-family:'IBM Plex Mono',monospace;font-size:10.5px}
 /* ---- v7-O1 本轮过程 ---- */
 .proc-box pre{max-height:220px;overflow:auto;white-space:pre-wrap;font-size:11px}
+
+/* ---------- v11 M2/M3：队列三段语义按钮 + 本轮时间线 + 过程输出折叠 ---------- */
+.queue-head{display:flex;align-items:center;gap:8px}
+.queue-clear{margin-left:auto;background:none;border:1px solid var(--border-light);border-radius:6px;color:var(--text-secondary);font-size:11px;padding:2px 8px;cursor:pointer}
+.queue-clear:hover{color:var(--danger,#e5484d);border-color:var(--danger,#e5484d)}
+.tl{display:flex;flex-direction:column;gap:2px;max-height:320px;overflow:auto}
+.tl-row{display:flex;align-items:baseline;gap:8px;font-size:12px;padding:2px 4px;border-radius:4px}
+.tl-row:nth-child(odd){background:rgba(255,255,255,.03)}
+.tl-row em{color:var(--text-tertiary,#888);font-style:normal;font-family:var(--font-mono,"IBM Plex Mono",monospace);flex:0 0 auto}
+.tl-row b{flex:0 0 auto;font-weight:600;color:var(--accent);min-width:34px}
+.tl-row span{color:var(--text-secondary,#ccc);word-break:break-all}
+details.turn-extra{margin:6px 0}
+details.turn-extra summary{cursor:pointer;color:var(--text-secondary,#999);font-size:12px;padding:4px 8px;border:1px dashed var(--border-light);border-radius:8px}
+details.turn-extra[open] summary{border-bottom:0;border-radius:8px 8px 0 0}
+details.turn-extra .message{margin:0 8px 8px}

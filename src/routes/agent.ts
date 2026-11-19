@@ -103,6 +103,13 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         }
         // ⚡立即插入：统一走 removeQueued（内存 + WAL 同步删，避免 drain 双发）
         if (steer && msgId) ag.removeQueued(key, msgId);
+        // 三段语义：队列非空或已暂停 → 一律入队（不夺跳队首）；未暂停且队列有货 → 顺带恢复 drain
+        if (!steer && (ag.pendingQueue(key).length || ag.isQueuePaused(key))) {
+          ag.enqueueQueued(key, message, image);
+          if (!ag.isQueuePaused(key)) ag.drainQueue(key, session);
+          const q = ag.pendingQueue(key);
+          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+        }
         if (session.agent.state.isStreaming) {
           // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
           if (steer) {

@@ -225,10 +225,35 @@ interface QueuedMsg { id: string; text: string; image?: string }
 export const toImages = (image?: string) => image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
 const queues = new Map<string, QueuedMsg[]>();
 const draining = new Set<string>();
+// ---------- 空闲会话回收（对齐 Wa IDLE_REAP_THRESHOLD_MS；我们 in-process 无保温窗，默认放宽到 10min，AGENT_IDLE_REAP_MS 可调）----------
+export const lastActiveAt = new Map<string, number>();
+export function reapIdleSessions(): string[] {
+  const reapMs = Number(process.env.AGENT_IDLE_REAP_MS ?? 600_000);
+  const out: string[] = [];
+  const now = Date.now();
+  for (const [key, s] of [...sessions]) {
+    if (s.agent.state.isStreaming) continue;
+    if (pendingQueue(key).length) continue; // 队列有活儿不回收
+    const last = lastActiveAt.get(key) ?? 0;
+    if (last && now - last > reapMs) { disposeSession(key); out.push(key); }
+  }
+  return out;
+}
+// ---------- markAgentDirty（对齐 Wa）：roles.json 保存后旧会话仍握旧 systemPrompt/工具——按角色重建 ----------
+export function disposeSessionsOfRole(roleName: string): number {
+  let n = 0;
+  for (const key of [...sessions.keys()]) if (key.endsWith(`:${roleName}`)) { disposeSession(key); n++; }
+  return n;
+}
 export function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
+// ---------- 队列三段语义（对齐 Wa 2026-11-18）：停止=中断当前轮且队列暂停不续跑；立即=steerImmediate 单入口；清空=唯一下队入口 ----------
+const pausedDrains = new Set<string>();
+export const pauseQueue = (key: string) => { pausedDrains.add(key); }; // POST /stop 调
+export const resumeQueue = (key: string) => { pausedDrains.delete(key); }; // POST /queue/run 调
+export const isQueuePaused = (key: string) => pausedDrains.has(key);
 // ---------- pending WAL：排队消息落盘（对齐 Wa pending-messages，防 kernel 重启静默丢消息）----------
 // 只覆盖「排队等待」窗口：交付（appendHist 进历史）即删——历史已有文本，不自动重发防双回复。
-import { appendFileSync } from "node:fs";
+import { appendFileSync, rmSync } from "node:fs";
 const PENDING_DIR = join(WF_ROOT, "pending");
 const pendingFileOf = (key: string) => join(PENDING_DIR, `${key.replace(/[^a-zA-Z0-9_\-]/g, "_")}.jsonl`);
 function walAppend(key: string, entry: QueuedMsg) {
@@ -248,6 +273,11 @@ export function removeQueued(key: string, id: string) {
   const i = q.findIndex((x) => x.id === id);
   if (i >= 0) q.splice(i, 1);
   walRemove(key, id);
+}
+// 「清空」=唯一下队入口：内存 + WAL 整文件清（对齐 Wa：同步清 pending WAL）
+export function clearQueued(key: string) {
+  queues.set(key, []);
+  try { rmSync(pendingFileOf(key), { force: true }); } catch { }
 }
 // kernel 启动回灌：pending/*.jsonl → queues Map（Wa：进程重启后由 agent-manager 自动重投，同语义）
 export function restorePendingFromWal() {
@@ -270,10 +300,12 @@ export function drainQueue(key: string, session: AgentSession) {
   (async () => {
     try { await session.waitForIdle(); } catch { draining.delete(key); return; }
     for (;;) {
+      if (pausedDrains.has(key)) { draining.delete(key); return; } // 停止=暂停：剩余队列原地保留，等「立即」恢复
       const next = pendingQueue(key).shift();
       if (!next) break;
       appendHist(key, "user", next.text, next.image);
       walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
+      lastActiveAt.set(key, Date.now());
       try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
     }
     draining.delete(key);
@@ -603,6 +635,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。${planDiscipline}`));
     }
   }
+  lastActiveAt.set(key, Date.now()); // idle reap 活性
   return { reply: lastReplyOf.get(key) ?? "" };
 }
 

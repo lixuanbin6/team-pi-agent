@@ -14,6 +14,7 @@ import { ConvPanel } from "./chat/ConvPanel";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
+import { exportChatMd } from "./chat/export-md";
 
 export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; aliasMap: Record<string, string>; initialRole?: string }) {
   const { project, tickets: stateTickets, roles, busyList, onSelectTicket, onRefresh, onError } = useApp();
@@ -350,6 +351,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const onSteer = (text: string, msgId: string) => { if (!ticket) return; api("/prompt", { id: ticket.id, role, message: text, steer: true, msgId }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueMove = (i: number, msgId: string) => { if (!ticket) return; api("/queue/move", { id: ticket.id, role, msgId }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message)); };
   const onQueueRemove = (msgId: string) => { if (!ticket) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket.id, role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+  const onQueueRun = (msgId: string) => { if (!ticket) return; api("/queue/run", { id: ticket.id, role, msgId }).then(() => setBusy(true)).catch((e: any) => onError(e.message)); };
+  const onQueueClear = () => { if (!ticket) return; api("/queue/clear", { id: ticket.id, role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
   return <section className="page chat-layout">
     <ConvPanel
@@ -379,6 +382,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
           } catch (e: any) { onError(e.message); }
         }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
         <small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small>
+        <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(aliasMap[ticket?.id ?? ""] ?? ticket?.id ?? "会话", history)}>导出 md</button>
       </div>
       <MessageList
         history={history} stageArts={stageArts} artExpanded={artExpanded} setArtExpanded={setArtExpanded}
@@ -386,6 +390,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         turnStartRef={turnStartRef} processLog={processLog} msgsRef={msgsRef} setAtBottom={setAtBottom}
         queue={queue} setQueue={setQueue} role={role} onError={onError}
         onSteer={onSteer} onQueueMove={onQueueMove} onQueueRemove={onQueueRemove}
+        onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => scrollToBottom()}>↓</button>}
       <Composer

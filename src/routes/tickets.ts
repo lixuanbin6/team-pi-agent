@@ -16,6 +16,10 @@ export interface TicketDeps {
   lastErrorOf: Map<string, string>;
   pendingQueue: (key: string) => { id: string; text: string; image?: string }[];
   removeQueued: (key: string, msgId: string) => void; // v11 WAL 同步删
+  clearQueued: (key: string) => void;
+  pauseQueue: (key: string) => void;
+  resumeQueue: (key: string) => void;
+  drainQueue: (key: string, session: AgentSession) => void;
   watchStop: (key: string) => void;
   disposeSession: (key: string) => void;
   advance: (id: string, to: any, confirm?: boolean) => Promise<any>;
@@ -124,6 +128,26 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
     "DELETE /queue": async (req) => {
       const { id, role, msgId } = await req.json();
       d.removeQueued(`${id}:${role}`, msgId); // 内存 + WAL 同步删
+      return Response.json({ ok: true });
+    },
+    // 三段语义「立即」：中断当前轮，该条马上执行，其余排队消息保留、这轮跑完继续按序发出（Wa steerImmediate 单入口）
+    "POST /queue/run": async (req) => {
+      const { id, role, msgId } = await req.json();
+      const key = `${id}:${role}`;
+      d.resumeQueue(key);
+      const q = d.pendingQueue(key);
+      const i = q.findIndex((x) => x.id === msgId);
+      if (i < 0) return Response.json({ error: "消息不在队列" }, { status: 404 });
+      const [m] = q.splice(i, 1); q.unshift(m);
+      const session = d.sessions.get(key);
+      if (session?.agent.state.isStreaming) session.abort().catch(() => {});
+      if (session) d.drainQueue(key, session);
+      return Response.json({ ok: true, running: m.text.slice(0, 60) });
+    },
+    // 三段语义「清空」：唯一下队入口（内存 + pending WAL 同步清）
+    "POST /queue/clear": async (req) => {
+      const { id, role } = await req.json();
+      d.clearQueued(`${id}:${role}`);
       return Response.json({ ok: true });
     },
     "POST /pin": async (req) => {
@@ -242,13 +266,14 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const session = d.sessions.get(key);
       if (!session) return Response.json({ error: "无活跃会话" }, { status: 404 });
       d.watchStop(key);
-      if (!session.agent.state.isStreaming) return Response.json({ ok: true, stopped: false });
+      if (!session.agent.state.isStreaming) { d.pauseQueue(key); return Response.json({ ok: true, stopped: false }); }
       // ponytail: abort 等 idle 可能永等（provider 连接挂死不回包也不断开）——5s 竞速，超时强杀会话兜底
       const aborted = Promise.race([
         session.abort().then(() => true),
         new Promise<false>((r) => setTimeout(() => r(false), 5_000)),
       ]).then((ok) => { if (!ok) d.disposeSession(key); return ok; });
       await aborted;
-      return Response.json({ ok: true, stopped: true });
+      d.pauseQueue(key); // 三段语义：停止=中断当前轮，队列保留但暂停（不自动续跑，等「立即」/新插话）
+      return Response.json({ ok: true, stopped: true, queuePaused: d.pendingQueue(key).length > 0 });
     },
 });

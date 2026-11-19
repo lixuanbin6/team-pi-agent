@@ -28,6 +28,8 @@ export interface MessageListProps {
   onSteer: (text: string, msgId: string) => void;
   onQueueMove: (i: number, msgId: string) => void;
   onQueueRemove: (msgId: string) => void;
+  onQueueRun: (msgId: string) => void;
+  onQueueClear: () => void;
 }
 
 export function MessageList(p: MessageListProps) {
@@ -41,8 +43,25 @@ export function MessageList(p: MessageListProps) {
       <pre>{p.artExpanded[sa.stage] ? (sa.reply ?? "") : (sa.reply ?? "").slice(0, 1500)}{(sa.reply ?? "").length > 1500 && <button className="art-expand" onClick={(e) => { e.stopPropagation(); p.setArtExpanded((m) => ({ ...m, [sa.stage]: !m[sa.stage] })); }}>{p.artExpanded[sa.stage] ? "收起" : "展开全文"}</button>}</pre>
     </details>)}</div>}
     {(() => {
-      // 只留一张任务卡：实时/恢复的计划卡在展示时，所有 assistant 消息里的 PLAN 块不重复渲染
-      return p.history.map((m, i) => <Bubble key={i} m={m} hidePlan={!!p.plan && m.who !== "你" && m.who !== "user" && m.who !== "system"}/>);
+      // v11 M3 TurnSummary（对齐 Wa）：本轮（最后一条 user 之后）多段正文只显示最后一条，其余折进「过程输出 · N 条」
+      let lastU = -1;
+      for (let i = p.history.length - 1; i >= 0; i--) { const w = p.history[i]?.who; if (w === "你" || w === "user") { lastU = i; break; } }
+      const tailIdx: number[] = [];
+      for (let i = lastU + 1; i < p.history.length; i++) { const w = p.history[i]?.who; if (w && w !== "system") tailIdx.push(i); }
+      const extras = tailIdx.slice(0, -1);
+      const hide = (m: any) => !!p.plan && m.who !== "你" && m.who !== "user" && m.who !== "system";
+      const out: any[] = [];
+      p.history.forEach((m, i) => {
+        if (extras.includes(i)) return;
+        if (i === tailIdx[tailIdx.length - 1] && extras.length) {
+          out.push(<details className="proc-box turn-extra" key={`extra-${i}`}>
+            <summary>过程输出 · {extras.length} 条（早前正文）</summary>
+            {extras.map((j) => <Bubble key={j} m={p.history[j]} hidePlan={hide(p.history[j])}/>)}
+          </details>);
+        }
+        out.push(<Bubble key={i} m={m} hidePlan={hide(m)}/>);
+      });
+      return out;
     })()}
     {p.plan && <PlanCard title={p.plan.title || "执行计划"} steps={p.plan.steps}/>}
     {p.busy && <div className="live-block">
@@ -54,14 +73,24 @@ export function MessageList(p: MessageListProps) {
         return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor(s % 3600 / 60)} 分`;
       })()}</span>}
     </div>}
-    {!p.busy && p.processLog.length > 0 && <details className="think-box proc-box" open><summary>本轮过程（{p.processLog.length}）</summary><pre>{p.processLog.map((r) => `[${new Date(r.ts).toLocaleTimeString()}] ${r.type} ${r.text}`).join("\n")}</pre></details>}
+    {!p.busy && p.processLog.length > 0 && (() => {
+      // v11 M3 本轮时间线：按原始顺序 THINK→工具→正文；默认收起（精简），展开全时间线
+      const TL: Record<string, string> = { tool: "工具", model: "模型", error: "错误", retry: "重试", plan: "计划", "yunxiao-sync": "云效", turn: "耗时" };
+      const rows = [...p.processLog].sort((a, b) => a.ts - b.ts);
+      return <details className="think-box proc-box"><summary>本轮过程 · {rows.length} 条（展开时间线）</summary>
+        <div className="tl">
+          {rows.map((r, i) => <div className="tl-row" key={i}><em>{new Date(r.ts).toLocaleTimeString()}</em><b>{TL[r.type] ?? r.type}</b><span>{r.text}</span></div>)}
+        </div>
+      </details>;
+    })()}
     {p.queue.length > 0 && <div className="queue-card">
-      <div className="queue-head"><span>⏳ 消息队列</span><em>{p.queue.length}</em></div>
+      <div className="queue-head"><span>⏳ 消息队列</span><em>{p.queue.length}</em><button className="queue-clear" title="清空队列（唯一下队入口，同步清 WAL）" onClick={() => p.onQueueClear()}>清空</button></div>
       <div className="queue-list">{p.queue.map((qm, i) => <div className="queue-row" key={qm.id}>
         <i>{i + 1}</i>
         <span>{qm.text.slice(0, 40)}</span>
         <div className="queue-ops">
-          <button className="steer-btn" title="立即插入当前对话（当前轮工具调用结束即送达，不等整个任务完成）" onClick={() => p.onSteer(qm.text, qm.id)}>⇥</button>
+          <button className="steer-btn" title="立即：中断当前轮，先执行这条，其余队列保留续跑" onClick={() => p.onQueueRun(qm.id)}>⚡</button>
+          <button className="steer-btn" title="插话：当前轮工具调用结束即送达，不等整轮完成" onClick={() => p.onSteer(qm.text, qm.id)}>⇥</button>
           <button title="移到最前" disabled={i === 0} onClick={() => p.onQueueMove(i, qm.id)}>↑</button>
           <button title="移除" aria-label={`移除排队消息 ${qm.id}`} onClick={() => p.onQueueRemove(qm.id)}>×</button>
         </div>

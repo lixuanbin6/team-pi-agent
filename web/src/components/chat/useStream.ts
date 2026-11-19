@@ -90,13 +90,15 @@ export function useStream(d: StreamDeps) {
           api<any[]>(`/activity?ticket=${encodeURIComponent(aid || "")}&role=${arole || ""}&since=${cur.turnStartRef.current}&limit=80`)
             .then((rows) => {
               if (cur.activeKey.current !== wantKey) return; // 已换线
-              cur.setProcessLog((rows ?? []).filter((r: any) => ["tool", "model", "error", "retry", "plan", "yunxiao-sync"].includes(r.type)).map((r: any) => ({
+              const pick = (r: any) => ({
                 type: r.type, ts: r.ts,
                 text: r.type === "tool" ? `${r.name} ${String(JSON.stringify(r.args ?? {})).slice(0, 100)}`
                   : r.type === "error" ? String(r.message ?? "")
                   : r.type === "yunxiao-sync" ? `${r.status ?? ""} ${r.ok ? "OK" : r.message ?? ""}`
                   : r.model ? `${r.provider ?? ""}/${r.model}` : "",
-              })));
+              });
+              const timeline = (rows ?? []).filter((r: any) => ["tool", "model", "error", "retry", "plan", "yunxiao-sync"].includes(r.type)).map(pick).sort((a: any, b: any) => a.ts - b.ts); // M3 时间线按原始顺序
+              cur.setProcessLog(timeline);
             })
             .catch(() => {});
           if (!wantKey) return;
