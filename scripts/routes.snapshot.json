@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-19T03:34",
-  "routeCount": 75,
+  "generatedAt": "2026-11-19T06:59",
+  "routeCount": 77,
   "routes": [
     "DELETE /conversations",
     "DELETE /memory/item",
@@ -14,6 +14,7 @@
     "GET /context",
     "GET /conversations",
     "GET /events",
+    "GET /fanout",
     "GET /history",
     "GET /knowledge/file",
     "GET /knowledge/files",
@@ -44,6 +45,7 @@
     "POST /conversations/new",
     "POST /conversations/rename",
     "POST /conversations/select",
+    "POST /fanout",
     "POST /mcp/reload",
     "POST /mcp/test",
     "POST /mcp/toggle",

@@ -1,11 +1,12 @@
 // tickets.ts — P0-b 写路由·工单/会话/队列域（conversations×4/trash-restore/queue×2/pin/worktree×2/meta/tickets/advance/stop）
 // 纯移动自 kernel.ts routes 表；agent 状态与 kernel 函数（advance/runRole/autoPair/setTicketMeta…）经 deps 注入，不 import kernel
-import { mkdirSync, renameSync, existsSync, readFileSync, writeFileSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, renameSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { WF_ROOT, HIST_DIR, PI_SESSION_DIR, projectConfigFile } from "../core/paths";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, writeHist } from "../core/history";
 import { loadState, saveState, upsert, pinWorktree } from "../core/tickets";
+import { ensureWorktree } from "../core/worktree";
 import type { RouteTable } from "./types";
 
 export interface TicketDeps {
@@ -153,44 +154,16 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       }
       return Response.json(pinned);
     },
-    // 一键建独立 worktree + feature 分支（并行开发隔离；幂等）
+    // 一键建独立 worktree + feature 分支（并行开发隔离；幂等）——逻辑在 core/worktree，fanout 共用
     "POST /worktree": async (req) => {
       const { id } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      const t = upsert(id);
-      if (t.stage === "deployed") return Response.json({ error: "已部署工单不再创建工作区" }, { status: 409 });
-      const pname = t.project ?? d.currentWorkspace();
-      const repoDir = join(WF_ROOT, "projects", pname, "repo");
-      if (!existsSync(join(repoDir, ".git"))) return Response.json({ error: `项目 ${pname} 无 repo（${repoDir}）` }, { status: 400 });
-      const wtDir = join(WF_ROOT, "projects", pname, "worktrees", id);
-      // ponytail: 分支名对齐团队规范（参照远程 feature/v39_*_lixb）：sprint 存在时 {sprint}_{工单号}_lixb，否则 feature/wip_<工单号>
-      const branch = t.sprint ? `feature/${t.sprint}_${id}_lixb` : `feature/wip_${id}`;
-      const { execFileSync } = await import("node:child_process");
-      const git = (args: string[], check = true): string => {
-        try { return execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }); }
-        catch (e: any) { if (check) throw new Error(`git ${args[0]} 失败: ${(e.stderr ?? e.message ?? "").slice(0, 200)}`); return ""; }
-      };
-      // 幂等：已有该工单的 worktree 直接返回（git 会把路径规范化为 /private/...，用 pathResolve 对齐）
-      const list = git(["worktree", "list", "--porcelain"], false);
-      let wanted = wtDir; try { wanted = realpathSync(wtDir); } catch {}
-      if (list.split("\n").some((l) => l.startsWith("worktree ") && (() => { try { return realpathSync(l.slice(9)) === wanted; } catch { return false; } })())) return Response.json(pinWorktree(id, wtDir, pname));
-      // 幂等：分支已存在（上次删了目录没删分支）→ 复用，否则新建
-      const hasBranch = git(["branch", "--list", branch], false).trim();
-      if (!hasBranch) {
-        const wsCfg = (() => { try { return JSON.parse(readFileSync(d.workspaceFile(), "utf8")); } catch { return {}; } })();
-        const base = wsCfg.worktreeBaseBranch ?? "main";
-        git(["fetch", "origin", base], false);
-        const hasRemote = git(["branch", "--list", "-r", `origin/${base}`], false).trim();
-        git(hasRemote ? ["worktree", "add", "-b", branch, wtDir, `origin/${base}`] : ["worktree", "add", "-b", branch, wtDir]);
-      } else {
-        let r = git(["worktree", "add", wtDir, branch], false);
-        if (!existsSync(wtDir)) { git(["worktree", "prune"]); r = git(["worktree", "add", wtDir, branch]); }
+      try { return Response.json(ensureWorktree(id)); }
+      catch (e: any) {
+        const msg = String(e.message ?? e);
+        const status = /已部署/.test(msg) ? 409 : /创建失败/.test(msg) ? 500 : 400;
+        return Response.json({ error: msg }, { status });
       }
-      if (!existsSync(wtDir)) return Response.json({ error: "worktree 创建失败（见 kernel 日志）" }, { status: 500 });
-      // codegraph 共享主索引：symlink 主 repo 的 .codegraph（只读查询够用，agent 不重建索引）
-      const mainGraph = join(repoDir, ".codegraph");
-      if (existsSync(mainGraph)) { try { symlinkSync(mainGraph, join(wtDir, ".codegraph"), "dir"); } catch {} }
-      return Response.json({ ...pinWorktree(id, wtDir, pname), branch });
     },
     // 清理 worktree（MR 合并后）：remove 目录 + 删分支，confirm 防误触
     "POST /worktree/cleanup": async (req) => {

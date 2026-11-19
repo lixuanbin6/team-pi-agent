@@ -10,6 +10,7 @@ export interface Ticket {
   id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
   yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
+  fanParent?: string; fanRole?: string; // fanout 拆出的并行子任务标记（GET /fanout 列进度用）
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }
 export type { Artifact };

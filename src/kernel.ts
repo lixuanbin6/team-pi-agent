@@ -19,6 +19,7 @@ import { ticketsRoutes } from "./routes/tickets";
 import { adminRoutes } from "./routes/admin";
 import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
+import { fanoutRoutes } from "./routes/fanout";
 
 // 兼容面保持：kernel-exports.test / 桌面壳仍从 kernel 取这些名字
 export { normalizeHistory } from "./core/history";
@@ -97,6 +98,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       syncYunxiaoStatus: agent.syncYunxiaoStatus,
     }),
     ...agentRoutes({ ag: agent }),
+    ...fanoutRoutes(),
     "POST /wecom-channels/save": (req) => saveWecomChannels(req),
 };
 
