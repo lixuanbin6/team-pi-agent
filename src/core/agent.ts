@@ -21,6 +21,30 @@ export const sessions = new Map<string, AgentSession>();     // key: `${ticketId
 export const lastReplyOf = new Map<string, string>();
 export const lastErrorOf = new Map<string, string>();
 export const lastUsageOf = new Map<string, { model?: string; inTok?: number; outTok?: number; ms?: number }>(); // v7-O3 单轮成本
+// 计划卡会话态：message_end 合并（泛化 1 步完成卡不覆盖多步主计划）；agent_end 全勾。UI 只画一张卡
+export interface PlanStepK { n: number; text: string; done?: boolean; doing?: boolean }
+export const lastPlanOf = new Map<string, { title: string; steps: PlanStepK[] }>();
+export function parsePlanText(text: string): { title: string; steps: PlanStepK[] } | null {
+  const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => /^\s*(?:\*\*)?\s*(?:PLAN[:：]|STEP \d+\b)/i.test(l));
+  if (!lines.some((l) => /PLAN[:：]/i.test(l))) return null;
+  const title = (lines.find((l) => /PLAN[:：]/i.test(l)) ?? "").replace(/^\s*(?:\*\*)?\s*PLAN[:：]\s*/i, "").replace(/\*\*/g, "").trim() || "执行计划";
+  const steps = lines.filter((l) => /STEP \d+/i.test(l)).map((l) => {
+    const bare = l.replace(/\*\*/g, "").trim();
+    const m = /^STEP (\d+)\s*(done|doing)?\s*[\/／:：—-]*\s*(.*)$/i.exec(bare);
+    return { n: Number(m?.[1] ?? 0), text: m?.[3] ?? bare, done: /done/i.test(m?.[2] ?? ""), doing: /doing/i.test(m?.[2] ?? "") };
+  });
+  return steps.length ? { title, steps } : null;
+}
+export function mergePlanK(prev: { title: string; steps: PlanStepK[] } | null, next: { title: string; steps: PlanStepK[] }): { title: string; steps: PlanStepK[] } {
+  if (!prev) return next;
+  if (prev.title === next.title && prev.steps.length === next.steps.length) return next;
+  if (next.steps.length === 1 && prev.steps.length > 1) return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
+  return next;
+}
+export const planToLines = (p: { title: string; steps: PlanStepK[] }) => [
+  `PLAN: ${p.title}`,
+  ...p.steps.map((s) => `STEP ${s.n}${s.done ? " done" : s.doing ? " doing" : ""} ${s.text}`.replace(/\s+/g, " ").trim()),
+];
 
 
 // ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
@@ -459,12 +483,14 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
               ms: prev.ms ?? 0,
             });
           }
-          // 计划卡：assistant 回复里解析 PLAN:/STEP n done 行 → SSE 推 UI 渲染 PlanCard（生命周期=本回合）
-          // 兼容 markdown 加粗（**PLAN:** / **STEP 1**）——行首是 * 旧正则漏网，STEP 原文流进 live 正文（9800 实测）
-          const planLines = text.split("\n")
-            .filter((l) => /^\s*(?:\*\*)?\s*(PLAN[:：]|STEP \d+\b)/i.test(l))
-            .map((l) => l.replace(/\*\*/g, "").trim());
-          if (planLines.length) emit({ key: ekeyLine, type: "plan", lines: planLines });
+          // 计划卡：message_end 全量解析 → 与 lastPlanOf 合并 → emit 合并后的完整步骤（UI 只画一张卡）
+          // 兼容 markdown 加粗；泛化 1 步完成卡不覆盖多步主计划
+          const parsed = parsePlanText(text);
+          if (parsed) {
+            const merged = mergePlanK(lastPlanOf.get(key) ?? null, parsed);
+            lastPlanOf.set(key, merged);
+            emit({ key: ekeyLine, type: "plan", lines: planToLines(merged) });
+          }
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
           const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
           if (mc) {
@@ -495,6 +521,13 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       const usage = lastUsageOf.get(key);
       if (usage) lastUsageOf.set(key, { ...usage, ms: w?.accum ?? 0 });
       emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
+      // 本轮结束：计划卡全勾（子任务完成要能体现）——模型没逐步标 done 也兜底
+      const lp = lastPlanOf.get(key);
+      if (lp && !lp.steps.every((s) => s.done)) {
+        const doneAll = { title: lp.title, steps: lp.steps.map((s) => ({ ...s, done: true, doing: false })) };
+        lastPlanOf.set(key, doneAll);
+        emit({ key: ekeyLine, type: "plan", lines: planToLines(doneAll) });
+      }
       watchStop(key); emit({ key: ekeyLine, type: "done" });
     }
     });

@@ -41,13 +41,8 @@ export function MessageList(p: MessageListProps) {
       <pre>{p.artExpanded[sa.stage] ? (sa.reply ?? "") : (sa.reply ?? "").slice(0, 1500)}{(sa.reply ?? "").length > 1500 && <button className="art-expand" onClick={(e) => { e.stopPropagation(); p.setArtExpanded((m) => ({ ...m, [sa.stage]: !m[sa.stage] })); }}>{p.artExpanded[sa.stage] ? "收起" : "展开全文"}</button>}</pre>
     </details>)}</div>}
     {(() => {
-      // 双卡去重：实时/恢复的计划卡在展示时，最后一条 assistant 消息里的 PLAN 块不再重复渲染成第二张卡
-      let lastA = -1;
-      for (let i = p.history.length - 1; i >= 0; i--) {
-        const w = p.history[i]?.who;
-        if (w !== "你" && w !== "user" && w !== "system") { lastA = i; break; }
-      }
-      return p.history.map((m, i) => <Bubble key={i} m={m} hidePlan={!!p.plan && i === lastA}/>);
+      // 只留一张任务卡：实时/恢复的计划卡在展示时，所有 assistant 消息里的 PLAN 块不重复渲染
+      return p.history.map((m, i) => <Bubble key={i} m={m} hidePlan={!!p.plan && m.who !== "你" && m.who !== "user" && m.who !== "system"}/>);
     })()}
     {p.plan && <PlanCard title={p.plan.title || "执行计划"} steps={p.plan.steps}/>}
     {p.busy && <div className="live-block">

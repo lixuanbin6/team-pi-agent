@@ -78,8 +78,12 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "error") cur.onError(ev.message);
         if (ev.type === "done") {
           cur.setBusy(false); cur.setLiveTool(""); cur.setThinkBuf(() => ""); cur.setLiveText(""); cur.deltaBuf.current = "";
-          // plan 不再 12s 后清——完成态卡保留（如 4/4 已完成），直到换线/新 PLAN 覆盖。
-          // 旧 setTimeout(setPlan(null), 12000) 是双卡帮凶：实时卡消失后只剩消息里另一张没推进度的卡。
+          // 本轮结束：子任务完成要能体现——没被模型标 done 的步骤全部勾上（一张卡 4/4，不再停 0/4）
+          cur.setPlan((prev: any) => {
+            if (!prev?.steps?.length) return prev;
+            if (prev.steps.every((s: any) => s.done)) return prev;
+            return { ...prev, steps: prev.steps.map((s: any) => ({ ...s, done: true, doing: false })) };
+          });
           const wantKey = cur.activeKey.current;
           const [aid, arest] = wantKey.split(":");
           const [arole] = (arest ?? "").split("#"); // 原实现把 #seq 一起当 role 传给 /activity，seq>1 查不到过程
@@ -104,7 +108,11 @@ export function useStream(d: StreamDeps) {
               cur.setHistory(() => r.msgs ?? []);
               // 刷新/重进恢复：优先多步主计划；末尾泛化 1 步完成卡只用来标全 done
               const restored = planFromHistory(r.msgs ?? []);
-              if (restored) cur.setPlan((prev: any) => mergePlan(prev, restored));
+              if (restored) cur.setPlan((prev: any) => {
+                const merged = mergePlan(prev, restored);
+                // 本轮已 done：历史里没标 done 的步骤也全勾（与上面 done 勾全一致）
+                return merged.steps.every((s: any) => s.done) ? merged : { ...merged, steps: merged.steps.map((s: any) => ({ ...s, done: true, doing: false })) };
+              });
             })
             .catch((e: any) => { if (cur.activeKey.current === wantKey) cur.onError(e.message); });
         }

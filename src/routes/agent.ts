@@ -135,9 +135,13 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         // （同步等待会在 Bun idleTimeout 255s 时掐断连接——"对话莫名中断"的根因）
         // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
         // ponytail: watchdog 在排队期间计时会误杀未启动的会话（并发>2 时第 3 个工单等槽 >2min 即被 abort）——获槽后重置计时
+        // 已有计划卡的会话：每轮都提醒同标题重发（首条纪律只进新会话，老会话吃不到）
+        const planHint = ag.lastPlanOf.has(key)
+          ? "[计划卡] 本任务已有 PLAN 计划：每完成一步重发同一标题的完整 PLAN 块并标 STEP n done/doing；收尾把全部步骤标 done。不要另起新标题的计划。\n"
+          : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
           ag.watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
-          return session.prompt(`${injectPrefix}${memPrefix}${message}`, images ? { images } : undefined).catch((e: any) => {
+          return session.prompt(`${injectPrefix}${memPrefix}${planHint}${message}`, images ? { images } : undefined).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             ag.lastErrorOf.set(key, msg);
             emit({ key: ag.ekey(key), type: "error", message: msg });
