@@ -1,0 +1,243 @@
+// ConvsPage.tsx — v11 独立会话页：c-* 会话域 UI（工单层零依赖；复用 MessageList/Composer/useStream/SSE 单例）
+import { useEffect, useRef, useState } from "react";
+import { api, base } from "../api";
+import { uiConfirm } from "../ui";
+import type { ModelGroup } from "../ui";
+import type { PlanStep } from "./PlanCard";
+import { planFromHistory } from "./PlanCard";
+import { MessageList } from "./chat/MessageList";
+import { Composer } from "./chat/Composer";
+import { useStream } from "./chat/useStream";
+import { relativeAge } from "../lib";
+
+type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; count: number; updatedAt: string };
+type Cur = { id: string; role: string; seq: number };
+
+const LAST_CONV = "pi:lastConvC";
+
+export function ConvsPage({ onError }: { onError: (m: string, level?: any) => void }) {
+  const [convs, setConvs] = useState<ConvRow[]>([]);
+  const [cur, setCur] = useState<Cur | null>(null);
+  const [roles, setRoles] = useState<Record<string, { displayName: string; description?: string; general?: boolean }>>({});
+  const [history, setHistory] = useState<{ who: string; text: string; image?: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [liveText, setLiveText] = useState("");
+  const [thinkBuf, setThinkBuf] = useState("");
+  const [liveTool, setLiveTool] = useState("");
+  const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
+  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean } | null>(null);
+  const [askText, setAskText] = useState("");
+  const [, setAskTick] = useState(0);
+  const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
+  const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
+  const [message, setMessage] = useState("");
+  const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
+  const [groups, setGroups] = useState<ModelGroup[]>([]);
+  const [modelRef, setModelRef] = useState("");
+  const [activeModel, setActiveModel] = useState("");
+  const [thinking, setThinking] = useState("high");
+  const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
+  const [imgPreview, setImgPreview] = useState("");
+  const [sseDown] = useState(false);
+  const msgsRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const activeKey = useRef(""); const turnStartRef = useRef(Date.now()); const deltaBuf = useRef(""); const sendingRef = useRef(false);
+  const curRef = useRef<Cur | null>(null); curRef.current = cur;
+
+  useEffect(() => { api<Record<string, any>>("/roles").then(setRoles).catch(() => {}); }, []);
+  const refreshConvs = () => api<ConvRow[]>("/convs").then(setConvs).catch((e: any) => onError(e.message));
+  useEffect(() => {
+    refreshConvs();
+    api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
+    const last = localStorage.getItem(LAST_CONV);
+    if (last) { const [id, role] = last.split(":"); if (id && role) openConv(id, role); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { if (atBottom && history.length) msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight }); }, [history.length, atBottom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
+
+  const defaultRole = () => {
+    const entries = Object.entries(roles);
+    const general = entries.find(([, r]) => r.general);
+    return general?.[0] ?? localStorage.getItem("pi:chatRole") ?? "pi";
+  };
+
+  const loadHistory = async (id: string, role: string) => {
+    try {
+      const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(id)}&role=${role}`);
+      setHistory(h.msgs ?? []);
+      if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text ?? ""); }
+      const restored = planFromHistory(h.msgs ?? []);
+      setPlan(restored);
+    } catch (e: any) { onError(e.message); }
+  };
+
+  const openConv = async (id: string, role: string) => {
+    setBusy(false); setLiveText(""); setLiveTool(""); setThinkBuf(""); deltaBuf.current = ""; setQueue([]); setImgPreview("");
+    setCur({ id, role, seq: 1 });
+    localStorage.setItem(LAST_CONV, `${id}:${role}`);
+    activeKey.current = `${id}:${role}`;
+    await loadHistory(id, role);
+    refreshConvs();
+  };
+
+  const newConv = async () => {
+    try {
+      const c = await api<{ id: string; role: string }>("/convs", { role: defaultRole() });
+      await openConv(c.id, c.role);
+    } catch (e: any) { onError(e.message); }
+  };
+
+  const togglePin = async (c: ConvRow) => {
+    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, pinned: !c.pinned }) }); } catch (e: any) { return onError(e.message); }
+    refreshConvs();
+  };
+  const renameConv = async (c: ConvRow) => {
+    const title = prompt("会话标题", c.title ?? "");
+    if (!title?.trim()) return;
+    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, title }) }); } catch (e: any) { return onError(e.message); }
+    refreshConvs();
+  };
+  const deleteConv = async (c: ConvRow) => {
+    if (!(await uiConfirm(`删除会话「${c.title ?? c.id}」？（移入回收站，可恢复）`, { danger: true }))) return;
+    try { await fetch(base + "/convs", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id }) }); } catch (e: any) { return onError(e.message); }
+    if (cur?.id === c.id) { setCur(null); setHistory([]); setPlan(null); localStorage.removeItem(LAST_CONV); }
+    refreshConvs();
+  };
+
+  // 模型：会话偏好 > 设置默认 > 角色默认（Wa composer-prefs 语义：不覆盖手选）
+  useEffect(() => {
+    if (!groups.length) return;
+    const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
+    api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
+      const [wantedId, wantedLevel = "high"] = saved
+        ? [saved.split("/")[1] ?? saved, saved.includes(":") ? saved.split(":")[1] : "high"]
+        : s.defaultModel ? [s.defaultModel, s.defaultThinkingLevel || "high"] : ["", "high"];
+      const provHint = saved ? saved.split("/")[0] : s.defaultProvider;
+      const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
+      const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint)) ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`) ?? { ...all[0], provider: groups[0].provider };
+      setModelRef(`${hit.provider}/${hit.id}`);
+      setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
+    }).catch(() => {});
+  }, [groups, cur?.id, cur?.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cur && modelRef) localStorage.setItem(`pi:convpref:${cur.id}:${cur.role}`, `${modelRef}:${thinking}`); }, [modelRef, thinking, cur?.id, cur?.role]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 统一轮询：busy 3s / idle 10s（换线丢旧响应）
+  const viewKey = cur ? `${cur.id}:${cur.role}:${cur.seq}` : "";
+  useEffect(() => {
+    if (!cur) return;
+    let alive = true;
+    const want = `${cur.id}:${cur.role}:${cur.seq}`;
+    const base0 = `id=${encodeURIComponent(cur.id)}&role=${cur.role}`;
+    const tick = async () => {
+      try {
+        const d = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?${base0}`);
+        if (!alive || viewKey !== want) return;
+        setHistory(d.msgs ?? []);
+        if (d.streaming) setBusy(true); else if (!sendingRef.current) setBusy(false);
+      } catch { }
+      if (!alive || viewKey !== want) return;
+      if (busy) api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {});
+    };
+    tick();
+    const iv = setInterval(tick, busy ? 3000 : 10000);
+    return () => { alive = false; clearInterval(iv); };
+  }, [cur?.id, cur?.role, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!cur) return;
+    api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(cur.id)}&role=${cur.role}`).then(setCtxUsage).catch(() => {});
+  }, [cur?.id, cur?.role, history.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useStream({
+    activeKey, turnStartRef, deltaBuf, sendingRef,
+    setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
+    setPlan, setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError,
+  });
+
+  const send = async () => {
+    if (!cur || (!message.trim() && !imgPreview)) return;
+    const q = message;
+    setMessage(""); setImgPreview(""); setBusy(true);
+    setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
+    try {
+      sendingRef.current = true;
+      turnStartRef.current = Date.now();
+      const r = await api<{ reply?: string; cleared?: boolean; seq?: number }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
+      if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); setPlan(null); }
+    } catch (e: any) { onError(e.message); setBusy(false); }
+    finally { sendingRef.current = false; refreshConvs(); }
+  };
+  const stop = async () => { if (!cur) return; try { await api("/stop", { id: cur.id, role: cur.role }); setBusy(false); } catch (e: any) { onError(e.message); } };
+  const refreshCtx = () => { if (!cur) return; api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(cur.id)}&role=${cur.role}`).then(setCtxUsage).catch(() => {}); };
+  const onSteer = (text: string, msgId: string) => { if (!cur) return; api("/prompt", { id: cur.id, role: cur.role, message: text, steer: true, msgId }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+  const onQueueMove = (i: number, msgId: string) => { if (!cur) return; api("/queue/move", { id: cur.id, role: cur.role, msgId }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message)); };
+  const onQueueRemove = (msgId: string) => { if (!cur) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, role: cur.role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+
+  const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
+  const ticketish = cur ? ({ id: cur.id, stage: "picked", updatedAt: "" } as any) : undefined;
+  const curRow = convs.find((c) => c.id === cur?.id);
+
+  return <section className="page chat-layout">
+    <aside className="conv-panel">
+      <div className="conv-head">
+        <button className="primary" onClick={newConv}>+ 新会话</button>
+      </div>
+      <div className="conv-list">
+        <details className="conv-group" open>
+          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {convs.length}</strong><em>{convs.filter((c) => busyMap[`${c.id}:${c.role}`]).length ? "运行中" : relativeAge(convs[0]?.updatedAt)}</em></summary>
+          <div className="conv-group-items">
+            {convs.map((c) => {
+              const active = cur?.id === c.id;
+              const busyNow = busyMap[`${c.id}:${c.role}`];
+              return <div className="conv-row" key={c.id}>
+                {busyNow && <u className="busy-dot" title="生成中"/>}
+                <button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c.id, c.role)}
+                  onDoubleClick={() => renameConv(c)}
+                  title={`${c.title ?? c.id}（双击重命名）`}>
+                  <span className="conv-copy"><strong>{c.title ?? c.id}</strong>{c.count > 0 && <em className="conv-age"> · {c.count} 条</em>}</span>
+                  <em className="conv-age">{relativeAge(c.updatedAt)}</em>
+                </button>
+                <button className="conv-pin" aria-label={`置顶 ${c.id}`} onClick={() => togglePin(c)}>{c.pinned ? "★" : "☆"}</button>
+                <button className="conv-delete" aria-label={`删除 ${c.id}`} onClick={() => deleteConv(c)}>×</button>
+              </div>;
+            })}
+            {!convs.length && <p className="empty" style={{ padding: 12 }}>还没有会话，点上方「+ 新会话」</p>}
+          </div>
+        </details>
+      </div>
+    </aside>
+    <div className="chat-main">
+      {sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…</div>}
+      <div className="chat-meta">
+        <code>{cur ? (curRow?.title ?? cur.id) : "未选择会话"}</code>
+        {cur && <span>{roles[cur.role]?.displayName ?? cur.role}</span>}
+        {activeModel && <span>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
+        {!cur && <small className="wt-link">左侧选会话，或点「+ 新会话」开新话题</small>}
+      </div>
+      <MessageList
+        history={history} stageArts={[]} artExpanded={{}} setArtExpanded={() => {}}
+        ticket={ticketish} plan={plan} busy={busy} liveText={liveText} thinkBuf={thinkBuf} liveTool={liveTool}
+        turnStartRef={turnStartRef} processLog={processLog} msgsRef={msgsRef} setAtBottom={setAtBottom}
+        queue={queue} setQueue={setQueue} role={cur?.role ?? ""} onError={onError}
+        onSteer={onSteer} onQueueMove={onQueueMove} onQueueRemove={onQueueRemove}
+      />
+      {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
+      <Composer
+        message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
+        imgPreview={imgPreview} setImgPreview={setImgPreview} ctxUsage={ctxUsage} curModel={curModel}
+        activeModel={activeModel} modelRef={modelRef} setModelRef={setModelRef}
+        thinking={thinking} setThinking={setThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
+        onError={onError} stop={stop} onCtxRefresh={refreshCtx}
+      />
+      {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
+        <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>
+        <div className="gate-float-body" style={{ color: "var(--accent)", whiteSpace: "pre-wrap" }}>{ask.question}</div>
+        {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
+        {!ask.expired && ask.expiresAt && (() => { const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000)); const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100))); return <div className="ask-countdown"><i style={{ width: pct + "%", background: "var(--accent)" }}/>剩 {remain}s 自动拒绝</div>; })()}
+        {ask.options.length > 0 && <div className="ask-opts">{ask.options.map((o) => <button key={o} className="ask-opt" disabled={ask.expired} onClick={() => { api("/ask", { id: ask.id, answer: o }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}>{o}</button>)}</div>}
+        {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
+      </div>}
+    </div>
+    <aside className="role-panel"><h3>会话角色</h3><p className="path" style={{ whiteSpace: "pre-wrap" }}>{cur ? (roles[cur.role]?.displayName ?? cur.role) : "—"}</p>{cur && <><label>说明</label><p className="path" style={{ whiteSpace: "pre-wrap" }}>{roles[cur.role]?.description ?? "独立会话：不关联工单，阶段门控不生效。"}</p></>}</aside>
+  </section>;
+}

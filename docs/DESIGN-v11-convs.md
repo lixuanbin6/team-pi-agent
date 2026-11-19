@@ -95,3 +95,9 @@ pendingRole（看板带角色跳转等显式意图）
 ## 7. 不做
 
 见 §1「不借」清单；另加：不做会话文件夹/话题树（扁平 + pinned + 搜索够用）、不做会话内 subagent（v9 fanout 覆盖）、不做全局记忆按会话隔离（通用对话共享 workspace 记忆是特性不是缺陷）。
+
+## 8. 实施记录（M1，2026-11-19）
+
+- 落地：conv-store + 5 路由 + c- 分支（runRole//prompt 跳 upsert，不落 state.json）+ **pending WAL**（enqueueQueued/removeQueued/restorePendingFromWal）+ 「会话」tab（ConvsPage 复用 MessageList/Composer/useStream）+ 会话级模型偏好
+- **auto-compact 未自建**：核实 pi SDK 已内置自动压缩（`_checkCompaction`/`_runAutoCompaction`/`DEFAULT_COMPACTION_SETTINGS`），自建会双重压缩——Wa 那套判定函数仅在旧版 pi 上需要
+- 9802 实测：建会话 → explorer 回合 → 自动标题进列表；state.json 与 /conversations 零 c- 污染；busy 插话 WAL 落盘 → 交付 ack 清空；**kill kernel 重启 → WAL 回灌 1 条进 /queue**；PATCH 置顶/标题；DELETE 入回收站

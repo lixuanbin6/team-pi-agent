@@ -16,6 +16,7 @@ import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { commandAllowed, createSafeBash, createSafeWrite } from "../security";
 import { levelsFor, splitModelRef, loadStore } from "../models";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
+import { isConvId, getConv } from "./conv-store";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
@@ -225,6 +226,44 @@ export const toImages = (image?: string) => image ? [{ type: "image" as const, d
 const queues = new Map<string, QueuedMsg[]>();
 const draining = new Set<string>();
 export function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
+// ---------- pending WAL：排队消息落盘（对齐 Wa pending-messages，防 kernel 重启静默丢消息）----------
+// 只覆盖「排队等待」窗口：交付（appendHist 进历史）即删——历史已有文本，不自动重发防双回复。
+import { appendFileSync } from "node:fs";
+const PENDING_DIR = join(WF_ROOT, "pending");
+const pendingFileOf = (key: string) => join(PENDING_DIR, `${key.replace(/[^a-zA-Z0-9_\-]/g, "_")}.jsonl`);
+function walAppend(key: string, entry: QueuedMsg) {
+  try { mkdirSync(PENDING_DIR, { recursive: true }); appendFileSync(pendingFileOf(key), JSON.stringify({ ...entry, key }) + "\n"); } catch { /* WAL 失败不阻塞投递 */ }
+}
+function walRemove(key: string, id: string) {
+  try {
+    const f = pendingFileOf(key);
+    if (!existsSync(f)) return;
+    const lines = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as QueuedMsg; } catch { return null; } }).filter((x): x is QueuedMsg => !!x && x.id !== id);
+    const tmp = f + ".tmp"; writeFileSync(tmp, lines.map((x) => JSON.stringify({ ...x, key })).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f);
+  } catch { }
+}
+// 队列卡「移除」与 steer 摘除共用：内存 + WAL 同步删
+export function removeQueued(key: string, id: string) {
+  const q = pendingQueue(key);
+  const i = q.findIndex((x) => x.id === id);
+  if (i >= 0) q.splice(i, 1);
+  walRemove(key, id);
+}
+// kernel 启动回灌：pending/*.jsonl → queues Map（Wa：进程重启后由 agent-manager 自动重投，同语义）
+export function restorePendingFromWal() {
+  if (!existsSync(PENDING_DIR)) return;
+  let n = 0;
+  try {
+    for (const f of readdirSync(PENDING_DIR)) {
+      if (!f.endsWith(".jsonl")) continue;
+      for (const line of readFileSync(join(PENDING_DIR, f), "utf8").split("\n")) {
+        if (!line.trim()) continue;
+        try { const e = JSON.parse(line) as QueuedMsg & { key?: string }; if (e?.key && e.id && e.text) { pendingQueue(e.key).push({ id: e.id, text: e.text, ...(e.image ? { image: e.image } : {}) }); n++; } } catch { }
+      }
+    }
+  } catch { }
+  if (n) console.log(`[wal] pending 队列已回灌 ${n} 条`);
+}
 export function drainQueue(key: string, session: AgentSession) {
   if (draining.has(key)) return;
   draining.add(key);
@@ -234,10 +273,18 @@ export function drainQueue(key: string, session: AgentSession) {
       const next = pendingQueue(key).shift();
       if (!next) break;
       appendHist(key, "user", next.text, next.image);
+      walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
       try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
     }
     draining.delete(key);
   })();
+}
+// 入队唯一入口：内存 + WAL 同步（/prompt busy 插话用）
+export function enqueueQueued(key: string, text: string, image?: string) {
+  const entry: QueuedMsg = { id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text, image };
+  pendingQueue(key).push(entry);
+  walAppend(key, entry);
+  return entry.id;
 }
 
 const providerInFlight = new Map<string, number>();
@@ -279,18 +326,21 @@ export async function runPromptSafe(key: string, session: AgentSession, text: st
 export async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
   if (!role) throw new Error(`未知角色 ${roleName}（roles.json）`);
-  const t = upsert(ticketId);
+  // v11 独立会话（c- 前缀）：不进 state.json——极简工单形状，stage 门控/cwd 走 isGlobal 分支
+  const t = isConvId(ticketId)
+    ? { id: ticketId, stage: "picked" as Stage, project: getConv(ticketId)?.project, updatedAt: "" }
+    : upsert(ticketId);
 
   // 阶段门控：写角色只在 workflow 绑定阶段可召唤；只读角色全阶段可用
   // ponytail: __global__（不关联工单的对话）无阶段语义 → 跳过阶段门控；cwd 固定当前项目目录
-  const isGlobal = ticketId === "__global__" || ticketId.startsWith("wecom:");
+  const isGlobal = isConvId(ticketId) || ticketId === "__global__" || ticketId.startsWith("wecom:");
   const boundStage = (Object.keys(WORKFLOW) as Stage[]).find((st) => WORKFLOW[st].role === roleName);
   if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
   }
 
   const cwd = isGlobal
-    ? ((): string => { if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", getCurrentWorkspace(), "repo"); })()
+    ? ((): string => { if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(t.project ?? getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo"); })()
     : resolveCwd(role, t);
   const key = `${ticketId}:${roleName}`;
   let session = sessions.get(key);

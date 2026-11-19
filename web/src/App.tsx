@@ -12,6 +12,7 @@ import { Board } from "./components/Board";
 import { ProjectModal } from "./components/ProjectModal";
 import { AppContext, type AppCtx } from "./state/AppContext";
 import { Chat } from "./components/Chat";
+import { ConvsPage } from "./components/ConvsPage";
 import { useToasts, Toasts } from "./components/Toasts";
 import { Ico } from "./components/icons";
 import { startSSE, onSSE, onSseDown } from "./lib/sse";
@@ -191,6 +192,7 @@ export default function App() {
       {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTabAndHash("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
       {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); setRoleHack(chatRole ?? ""); setTabAndHash("chat"); }}/>}
       {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
+      {tab === "convs" && <ConvsPage onError={onError}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={onError}/>}
       {tab === "mcp" && <McpPanel onError={onError}/>}
       {tab === "memory" && <MemoryPanel onError={onError}/>}

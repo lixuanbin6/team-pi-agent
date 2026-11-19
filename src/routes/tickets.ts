@@ -15,6 +15,7 @@ export interface TicketDeps {
   lastReplyOf: Map<string, string>;
   lastErrorOf: Map<string, string>;
   pendingQueue: (key: string) => { id: string; text: string; image?: string }[];
+  removeQueued: (key: string, msgId: string) => void; // v11 WAL 同步删
   watchStop: (key: string) => void;
   disposeSession: (key: string) => void;
   advance: (id: string, to: any, confirm?: boolean) => Promise<any>;
@@ -122,9 +123,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
     },
     "DELETE /queue": async (req) => {
       const { id, role, msgId } = await req.json();
-      const q = d.pendingQueue(`${id}:${role}`);
-      const i = q.findIndex((x) => x.id === msgId);
-      if (i >= 0) q.splice(i, 1);
+      d.removeQueued(`${id}:${role}`, msgId); // 内存 + WAL 同步删
       return Response.json({ ok: true });
     },
     "POST /pin": async (req) => {

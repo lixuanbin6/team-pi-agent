@@ -5,6 +5,7 @@ import { mkdirSync, renameSync, existsSync } from "node:fs";
 import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../core/paths";
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { upsert } from "../core/tickets";
+import { isConvId, convTicket, touchConv } from "../core/conv-store";
 import { WORKFLOW } from "../core/workflow";
 import { memCfgOf, memSearch, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
@@ -51,7 +52,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
       try {
         const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
-        const t = upsert(id);
+        const t = isConvId(id) ? convTicket(id) : upsert(id); // v11：c- 会话不落 state.json
         const roleName = role ?? WORKFLOW[t.stage]?.role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
         // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
@@ -100,12 +101,8 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           }
           return Response.json({ reply: "", cleared: true, seq: next });
         }
-        // ⚡立即插入：先按 msgId 从等待队列摘除原条目（无论后续走 steer 还是竞态兑底，都避免 drain 双发）
-        if (steer && msgId) {
-          const q = ag.pendingQueue(key);
-          const qi = q.findIndex((x) => x.id === msgId);
-          if (qi >= 0) q.splice(qi, 1);
-        }
+        // ⚡立即插入：统一走 removeQueued（内存 + WAL 同步删，避免 drain 双发）
+        if (steer && msgId) ag.removeQueued(key, msgId);
         if (session.agent.state.isStreaming) {
           // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
           if (steer) {
@@ -114,11 +111,12 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
             return Response.json({ reply: "", steered: true });
           }
           const q = ag.pendingQueue(key);
-          q.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text: message, image });
+          ag.enqueueQueued(key, message, image); // 入队即落盘（pending WAL），kernel 重启不丢
           ag.drainQueue(key, session); // 挂后台：idle 后自动按序发
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
         }
         appendHist(key, "user", message, image);
+        if (isConvId(id)) touchConv(id); // 会话列表 updatedAt
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
         // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）
