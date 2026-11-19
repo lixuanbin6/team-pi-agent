@@ -39,7 +39,8 @@ export function useStream(d: StreamDeps) {
           if (ev.type === "done" || ev.type === "error") cur.setBusyMap((m) => ({ ...m, [ev.key]: false }));
         }
         const mine = cur.activeKey.current;
-        if (ev.key && mine && ev.key !== mine && !(ev.key === mine.split("#")[0] && !mine.includes("#"))) return;
+        // ponytail: 未选中会话时不吃 keyed 直播帧——否则后台会话的 delta/thinking 画进空对话（串台）
+        if (ev.key && (!mine || (ev.key !== mine && !(ev.key === mine.split("#")[0] && !mine.includes("#"))))) return;
         if (LIVE_TYPES.includes(ev.type)) cur.setBusy(true);
         if (ev.type === "model") cur.setActiveModel(`${ev.provider}/${ev.model}${ev.thinking ? ` · ${ev.thinking}` : ""}`);
         if (ev.type === "tool") cur.setLiveTool(`${ev.name} ${String(JSON.stringify(ev.args ?? {})).slice(0, 90)}`);
@@ -57,21 +58,27 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "done") {
           cur.setBusy(false); cur.setLiveTool(""); cur.setThinkBuf(() => ""); cur.setLiveText(""); cur.deltaBuf.current = "";
           setTimeout(() => cur.setPlan(null), 12000); // plan/done 同毫秒批处理——延迟 12s 保留完成态摘要
-          const [aid, arole] = (ev.key ?? cur.activeKey.current ?? "").split(":");
+          const wantKey = cur.activeKey.current;
+          const [aid, arest] = wantKey.split(":");
+          const [arole] = (arest ?? "").split("#"); // 原实现把 #seq 一起当 role 传给 /activity，seq>1 查不到过程
           api<any[]>(`/activity?ticket=${encodeURIComponent(aid || "")}&role=${arole || ""}&since=${cur.turnStartRef.current}&limit=80`)
-            .then((rows) => cur.setProcessLog((rows ?? []).filter((r: any) => ["tool", "model", "error", "retry", "plan", "yunxiao-sync"].includes(r.type)).map((r: any) => ({
-              type: r.type, ts: r.ts,
-              text: r.type === "tool" ? `${r.name} ${String(JSON.stringify(r.args ?? {})).slice(0, 100)}`
-                : r.type === "error" ? String(r.message ?? "")
-                : r.type === "yunxiao-sync" ? `${r.status ?? ""} ${r.ok ? "OK" : r.message ?? ""}`
-                : r.model ? `${r.provider ?? ""}/${r.model}` : "",
-            }))))
+            .then((rows) => {
+              if (cur.activeKey.current !== wantKey) return; // 已换线
+              cur.setProcessLog((rows ?? []).filter((r: any) => ["tool", "model", "error", "retry", "plan", "yunxiao-sync"].includes(r.type)).map((r: any) => ({
+                type: r.type, ts: r.ts,
+                text: r.type === "tool" ? `${r.name} ${String(JSON.stringify(r.args ?? {})).slice(0, 100)}`
+                  : r.type === "error" ? String(r.message ?? "")
+                  : r.type === "yunxiao-sync" ? `${r.status ?? ""} ${r.ok ? "OK" : r.message ?? ""}`
+                  : r.model ? `${r.provider ?? ""}/${r.model}` : "",
+              })));
+            })
             .catch(() => {});
-          const [hid, hrest] = cur.activeKey.current.split(":");
+          if (!wantKey) return;
+          const [hid, hrest] = wantKey.split(":");
           const [hrole, hseq] = hrest.split("#");
           api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}${hseq ? `&seq=${hseq}` : ""}`)
-            .then((r) => cur.setHistory(() => r.msgs ?? []))
-            .catch((e: any) => cur.onError(e.message));
+            .then((r) => { if (cur.activeKey.current === wantKey) cur.setHistory(() => r.msgs ?? []); }) // 换线后旧 done 的 history 不覆盖
+            .catch((e: any) => { if (cur.activeKey.current === wantKey) cur.onError(e.message); });
         }
       } catch { /* 坏帧跳过 */ }
     });

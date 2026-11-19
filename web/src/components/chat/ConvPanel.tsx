@@ -34,7 +34,7 @@ export function ConvPanel(p: ConvPanelProps) {
     <div className="conv-list">
       {!p.convsReady && !p.convGroups.length ? <p className="empty" style={{ padding: 12 }}>加载中…</p>
         : !p.convGroups.length ? <p className="empty" style={{ padding: 12 }}>暂无会话，点上方「+ 新对话」</p>
-        : p.convGroups.map((grp, gi) => <details className="conv-group" key={grp.id} open={gi === 0}>
+        : p.convGroups.map((grp, gi) => <details className="conv-group" key={grp.id} open={gi === 0 || grp.items.some((c) => p.ticket?.id === c.id && p.role === c.role && p.curSeq === c.seq)}>
           <summary className="conv-group-head">
             <span className="conv-folder" aria-hidden="true"/>
             <strong>{grp.label}</strong>

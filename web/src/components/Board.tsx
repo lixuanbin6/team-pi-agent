@@ -66,8 +66,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       if (a.to === "done") onChat(t.id, "reviewer"); // 跳到审查者对话（base 线=阶段执行同槽）
       if (a.to === "cased") onChat(t.id, "analyst"); // 跳到 analyst 对话看 Case 生成进度
       if (a.to === "confirmed") {
-        onChat(t.id, "developer"); // 只切到开发对话备好；prompt 等 developing 阶段（developer 门控只在 developing 放行，confirmed 发必被拒）
-        await api("/conversations/new", { id: t.id, role: "developer" });
+        onChat(t.id, "developer"); // 只切到开发对话备好（Chat 自动对到最新线）；prompt 等 developing 阶段（developer 门控只在 developing 放行，confirmed 发必被拒）
       }
       if (a.to === "developing") {
         // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码

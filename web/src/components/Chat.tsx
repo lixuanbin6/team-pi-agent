@@ -16,8 +16,9 @@ import { useStream } from "./chat/useStream";
 
 export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; aliasMap: Record<string, string>; initialRole?: string }) {
   const { project, tickets: stateTickets, roles, busyList, onSelectTicket, onRefresh, onError } = useApp();
-  const [role, setRole] = useState(initialRole || "analyst");
+  const [role, setRole] = useState(initialRole || localStorage.getItem("pi:chatRole") || "analyst");
   useEffect(() => { if (initialRole) setRole(initialRole); }, [initialRole]); // 看板跳转带角色
+  useEffect(() => { localStorage.setItem("pi:chatRole", role); }, [role]); // 记住上次角色；重进对话页不再被残留 roleHack 拽走
   const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
   const draftKey = useRef("");
   const msgsRef = useRef<HTMLDivElement>(null);
@@ -36,6 +37,11 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const [curSeq, setCurSeq] = useState(0);
   const [query, setQuery] = useState("");
   const activeKey = useRef("");
+  // ponytail: 换线守卫——viewKey 是当前视图线（id:role:seq），旧线的 /history 响应与 SSE 直播帧对不上就丢（串台根治）
+  const viewKey = useRef("");
+  const openedTicket = useRef(""); // 最近一次由 openConv 打开的工单：外部 selected 变化才自动对线，不抢恢复/点列表
+  const lastJumpTicket = useRef("");
+  const didRestore = useRef(false);
   const refreshConvs = () => api<Conv[]>("/conversations").then((d) => { setConvs(d); setConvsReady(true); }).catch((e: any) => onError(e.message));
   useEffect(() => { refreshConvs(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (atBottom && history.length) scrollToBottom(false); }, [history.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,56 +61,97 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     root.addEventListener("click", onClk);
     return () => root.removeEventListener("click", onClk);
   }, []);
-  useEffect(() => { activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1 ? `#${curSeq}` : ""}` : ""; }, [ticket?.id, role, curSeq]);
-  useEffect(() => { if (ticket?.id) loadDraft(`${ticket.id}:${role}:auto`); }, [ticket?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    setHistory([]); setCurSeq(0); if (!ticket?.id) return;
-    // 防串台：快速切换会话时，过期响应（旧会话的 /history）不得覆盖新会话的消息
-    let cancelled = false;
-    api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string }; busy?: boolean }>(`/history?id=${encodeURIComponent(ticket.id)}&role=${role}`).then((d) => {
-      if (cancelled) return;
-      setHistory((() => {
-        const msgs = d.msgs ?? [];
-        const pu = pendingUserRef.current;
-        if (!pu) return msgs;
-        if (msgs.some((m) => m.who === "你" && m.text === pu.text)) { pendingUserRef.current = null; return msgs; }
-        return [...msgs, { who: "你", text: pu.text } as any];
-      })());
-      if (d.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(d.streaming.text))); if (d.streaming.model) setActiveModel(d.streaming.model); }
-      else setBusy(false);
-    }).catch((e: any) => { if (!cancelled) onError(e.message); });
-    return () => { cancelled = true; };
+    activeKey.current = ticket ? `${ticket.id}:${role}${curSeq > 1 ? `#${curSeq}` : ""}` : "";
+    // viewKey 不在这里写：openConv 已占坑到目标 seq；用 stale curSeq 覆写会把 :2 打回 :1（lastConv 记错线、高亮丢失）
+  }, [ticket?.id, role, curSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 草稿由 openConv 按 `${id}:${role}:${seq}` 存取；这里不再用 :auto 抢 draftKey（会丢正在输入的草稿）
+  // 换工单/角色：立即清视图。历史由 openConv 带 seq 拉——这里不再无 seq 抢跑（与 openConv 竞速=串台/错 seq）
+  useEffect(() => {
+    pendingUserRef.current = null;
+    setHistory([]); setCurSeq(0); setBusy(false);
+    setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = "";
+    if (!ticket?.id) { viewKey.current = ""; activeKey.current = ""; }
   }, [ticket?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
-  const openConv = (() => { let seqStamp = 0; return async (c: Conv) => { const my = ++seqStamp; saveDraft(); // 切线先清上一条的流式残留，防串显示
-    setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = ""; loadDraft(`${c.id}:${c.role}:${c.seq}`); try { await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }).catch((e: any) => { if (String(e.message).includes("会话不存在")) { refreshConvs(); throw new Error("该会话已删除，列表已刷新"); } throw e; }); localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt); onSelectTicket(c.id); setRole(c.role); const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`); if (my !== seqStamp) return; setHistory(h.msgs ?? []); setCurSeq(c.seq);
-          if (h.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(h.streaming.text))); } } catch (e: any) { onError(e.message); } };})();
-  // ponytail: 会话选中态持久化（id+role+seq），刷新后精确恢复到原对话线，不再乱跳
-  const restoreKey = `pi:lastConv:${project}`;
-  const jumpTarget = ticket?.id ? `${ticket.id}:${role}` : "";
+  // ponytail: 打开会话线——seqStamp 保证最后一次点击赢；onSelectTicket/setRole 也吃守卫（否则旧 select 迟到会把工单拽回去）
+  const openConv = (() => {
+    let seqStamp = 0;
+    return async (c: Conv) => {
+      const my = ++seqStamp;
+      // 已停在这条线上就不重拉（双击/恢复重复触发）
+      if (ticket?.id === c.id && role === c.role && curSeq === c.seq && viewKey.current === `${c.id}:${c.role}:${c.seq}`) return;
+      openedTicket.current = c.id;
+      viewKey.current = `${c.id}:${c.role}:${c.seq}`; // 先占坑：后到的旧 select/旧 history 一律作废
+      activeKey.current = `${c.id}:${c.role}${c.seq > 1 ? `#${c.seq}` : ""}`;
+      saveDraft();
+      setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = "";
+      loadDraft(`${c.id}:${c.role}:${c.seq}`);
+      try {
+        await api("/conversations/select", { id: c.id, role: c.role, seq: c.seq }).catch((e: any) => {
+          if (String(e.message).includes("会话不存在")) { refreshConvs(); throw new Error("该会话已删除，列表已刷新"); }
+          throw e;
+        });
+        if (my !== seqStamp) return; // 用户已点别的线
+        if (viewKey.current !== `${c.id}:${c.role}:${c.seq}`) return; // 跨渲染竞速：新点击已覆盖 viewKey
+        localStorage.setItem(`pi:seen:${c.id}:${c.role}:${c.seq}`, c.updatedAt);
+        onSelectTicket(c.id);
+        setRole(c.role);
+        const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(c.id)}&role=${c.role}&seq=${c.seq}`);
+        if (my !== seqStamp) return;
+        if (viewKey.current !== `${c.id}:${c.role}:${c.seq}`) return;
+        setHistory(h.msgs ?? []);
+        setCurSeq(c.seq);
+        if (h.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(h.streaming.text))); }
+        else setBusy(false);
+      } catch (e: any) { if (my === seqStamp && viewKey.current === `${c.id}:${c.role}:${c.seq}`) onError(e.message); }
+    };
+  })();
+  // ponytail: 刷新恢复——lastConv 记 id:role:seq；lastTicket 的工单优先（看板选 B 不能被 lastConv 拽回 A）。
+  // 等 workspace 名到位再查 restoreKey；等工单快照到位再定目标，不再 openConv(convs[0]) 抢跑（乱跳根源）。
   useEffect(() => {
-    if (!convsReady) return;
-    const jump = jumpTarget ? convs.find((c) => `${c.id}:${c.role}` === jumpTarget) : undefined;
-    const saved = localStorage.getItem(restoreKey);
-    const mine = saved ? convs.find((c) => `${c.id}:${c.role}:${c.seq}` === saved) : undefined;
-    const fallback = convs.filter((c) => !c.channel)[0];
-    const target = jump ?? mine ?? fallback;
-    if (target) openConv(target);
-    else if (saved) localStorage.removeItem(restoreKey);
-  }, [convsReady]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (ticket?.id && convsReady) localStorage.setItem(restoreKey, `${ticket.id}:${role}:${curSeq || 1}`); }, [ticket?.id, role, curSeq, convsReady]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!ticket && convs.length) { openConv(convs[0]); return; }
-    if (!ticket || busy) return;
-    const mine = convs.filter((c) => c.id === ticket.id && c.role === role);
-    if (!mine.length) return;
-    const cur = mine.find((c) => c.seq === curSeq);
-    if (cur && !cur.count && localStorage.getItem("pi:lastConvClear") === `${ticket.id}:${role}`) return;
-    if ((curSeq === 0 || (cur && cur.count === 0)) && mine.some((c) => c.count > 0)) {
-      const best = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-      openConv(best);
+    if (didRestore.current || !convsReady || !project) return;
+    const last = localStorage.getItem("pi:lastTicket") ?? "";
+    if (last && !Object.keys(stateTickets).length) return; // 等工单表
+    didRestore.current = true;
+    const saved = localStorage.getItem(`pi:lastConv:${project}`) ?? "";
+    const savedConv = saved ? convs.find((c) => `${c.id}:${c.role}:${c.seq}` === saved) : undefined;
+    const tid = ticket?.id;
+    if (savedConv && tid && savedConv.id !== tid) {
+      // lastTicket 与 lastConv 不同票：跟 lastTicket；这张票没线就空着，不拽回旧票
+      const pool = convs.filter((c) => c.id === tid && !c.channel);
+      const best = pool.slice().sort((a, b) => (Number(b.count > 0) - Number(a.count > 0)) || b.updatedAt.localeCompare(a.updatedAt))[0];
+      if (best) openConv(best);
+      return;
     }
-  }, [convs, ticket?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
-  const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？（移入回收站，可在会话面板底部「回收站」恢复）`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok && r.status !== 404) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { setHistory([]); setCurSeq(0); } await refreshConvs(); await refreshTrash(); } catch (e: any) { onError(e.message); } };
+    if (savedConv) { openConv(savedConv); return; }
+    const pool = (tid ? convs.filter((c) => c.id === tid) : convs).filter((c) => !c.channel);
+    const best = pool.slice().sort((a, b) => (Number(b.count > 0) - Number(a.count > 0)) || b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (best) openConv(best);
+    else if (saved) localStorage.removeItem(`pi:lastConv:${project}`);
+  }, [convsReady, project, ticket?.id, convs, stateTickets]); // eslint-disable-line react-hooks/exhaustive-deps
+  // lastConv 直接写 viewKey（id:role:seq）——不用可能还是旧值的 curSeq 拼串（刷新恢复乱跳）
+  useEffect(() => {
+    if (!project || !ticket?.id) return;
+    const k = viewKey.current;
+    if (!k || !k.startsWith(`${ticket.id}:`)) return;
+    localStorage.setItem(`pi:lastConv:${project}`, k);
+  }, [ticket?.id, role, curSeq, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 外部换工单（看板/闸门/刷新 lastTicket）→ 对到该工单当前角色最新的非空线。
+  // openConv 自己打开的票不抢；恢复完成前不抢。
+  useEffect(() => {
+    if (!didRestore.current || !convsReady) return;
+    const tid = ticket?.id ?? "";
+    if (lastJumpTicket.current === tid) return;
+    lastJumpTicket.current = tid;
+    if (!tid) { openedTicket.current = ""; return; }
+    if (openedTicket.current === tid) return;
+    const mine = convs.filter((c) => c.id === tid && c.role === role && !c.channel);
+    if (!mine.length) return;
+    const nonEmpty = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const target = nonEmpty ?? mine[0];
+    if (target) openConv(target);
+  }, [convsReady, ticket?.id, convs, role]); // eslint-disable-line react-hooks/exhaustive-deps
+  const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？（移入回收站，可在会话面板底部「回收站」恢复）`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok && r.status !== 404) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { const rest = convs.filter((x) => x.id === c.id && x.role === role && x.seq !== c.seq && !x.channel); const next = rest.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; if (next) openConv(next); else { setHistory([]); setCurSeq(0); } } await refreshConvs(); await refreshTrash(); } catch (e: any) { onError(e.message); } };
   const deleteConvGroup = async (label: string, items: Conv[]) => { if (!(await uiConfirm(`删除分组「${label}」下全部 ${items.length} 个会话？（移入回收站，可恢复）`, { danger: true }))) return; let ok = 0; for (const c of items) { try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); if (r.ok || r.status === 404) ok++; } catch {} } if (ticket && items.some((c) => c.id === ticket.id && c.role === role)) { setHistory([]); setCurSeq(0); } await refreshConvs(); await refreshTrash(); onError(`已删除 ${ok}/${items.length} 条`, "info"); };
   const [trash, setTrash] = useState<{ file: string; id: string; role: string; seq: number }[]>([]);
   const refreshTrash = () => api<{ file: string; id: string; role: string; seq: number }[]>("/trash").then(setTrash).catch((e: any) => onError(e.message));
@@ -121,7 +168,17 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     const roleId = await uiPick("用哪个角色？", Object.entries(roles).map(([k, r]) => ({ value: k, label: r.displayName })));
     if (roleId === null) return;
     if (v !== "__global__") { try { await api("/pin", { id: v, project }); await onRefresh(); } catch (e: any) { return onError(e.message); } }
-    try { const r = await api<{ seq: number }>("/conversations/new", { id: v, role: roleId }); setHistory([]); setThinkBuf(""); setLiveText(""); setLiveTool(""); setCurSeq(r.seq); refreshConvs(); onSelectTicket(v); setRole(roleId); } catch (e: any) { onError(e.message); }
+    try { const r = await api<{ seq: number }>("/conversations/new", { id: v, role: roleId }); refreshConvs(); await openConv({ id: v, role: roleId, seq: r.seq, count: 0, updatedAt: new Date().toISOString(), preview: "新对话" }); } catch (e: any) { onError(e.message); }
+  };
+  // 角色下拉：同票换角色 → 打开该角色最新非空线；没有就留空，不靠 auto-jump（会用旧 curSeq 误判“已停在这条线”）
+  const switchRole = (r: string) => {
+    setRole(r);
+    if (!ticket?.id || r === role) return;
+    openedTicket.current = ticket.id;
+    const mine = convs.filter((c) => c.id === ticket.id && c.role === r && !c.channel);
+    const nonEmpty = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const target = nonEmpty ?? mine[0];
+    if (target) openConv(target);
   };
   const renameConversation = async (c: Conv) => { const title = await uiPrompt("会话标题", c.title ?? `${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`); if (!title?.trim()) return; try { await api("/conversations/rename", { id: c.id, role: c.role, seq: c.seq, title }); refreshConvs(); } catch (e: any) { onError(e.message); } };
   const stop = async () => { if (!ticket) return; try { await api("/stop", { id: ticket.id, role, seq: curSeq || undefined }); setBusy(false); } catch (e: any) { onError(e.message); } };
@@ -186,22 +243,27 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const sendingRef = useRef(false);
   const sseDown = useChatStore((s) => s.sseDown);
   const setSseDown = useChatStore((s) => s.setSseDown);
-  // ponytail: 统一轮询——busy 3s 拉 history+queue+ctx，idle 10s 只拉 history
+  // ponytail: 统一轮询——busy 3s / idle 10s；响应回来先对 viewKey，换线后的旧响应直接丢（串台根治）
+  const mergePending = (msgs: { who: string; text: string }[]) => {
+    const pu = pendingUserRef.current;
+    if (!pu) return msgs;
+    if (msgs.some((m) => m.who === "你" && m.text === pu.text)) { pendingUserRef.current = null; return msgs; }
+    return [...msgs, { who: "你", text: pu.text } as any];
+  };
   useEffect(() => {
     if (!ticket?.id) { setQueue([]); return; }
+    let alive = true;
+    const want = `${ticket.id}:${role}:${curSeq || 1}`;
+    const base0 = `id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`;
     const tick = async () => {
-      const base0 = `id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`;
-      api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string } }>(`/history?${base0}`).then((d) => {
-        setHistory((() => {
-          const msgs = d.msgs ?? [];
-          const pu = pendingUserRef.current;
-          if (!pu) return msgs;
-          if (msgs.some((m) => m.who === "你" && m.text === pu.text)) { pendingUserRef.current = null; return msgs; }
-          return [...msgs, { who: "你", text: pu.text } as any];
-        })());
+      try {
+        const d = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string; model?: string } }>(`/history?${base0}`);
+        if (!alive || viewKey.current !== want) return; // 已换线：旧响应不覆盖新线
+        setHistory(mergePending(d.msgs ?? []));
         if (d.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(d.streaming.text))); if (d.streaming.model) setActiveModel(d.streaming.model); }
         else if (!sendingRef.current) setBusy(false);
-      }).catch(() => {});
+      } catch { }
+      if (!alive || viewKey.current !== want) return;
       if (busy) {
         api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {});
         api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
@@ -209,7 +271,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     };
     tick();
     const iv = setInterval(tick, busy ? 3000 : 10000);
-    return () => clearInterval(iv);
+    return () => { alive = false; clearInterval(iv); };
   }, [ticket?.id, role, busy, curSeq]); // eslint-disable-line react-hooks/exhaustive-deps
   // v8-P4：SSE 订阅迁 useStream（连接仍在 lib/sse 单例）
   useStream({
@@ -257,7 +319,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       sendingRef.current = true;
       await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined, seq: curSeq || undefined });
     } catch (e: any) { onError(e.message); setBusy(false); }
-    finally { sendingRef.current = false; refreshConvs(); }
+    finally { sendingRef.current = false; refreshConvs(); if (ticket && !curSeq) { setCurSeq(1); viewKey.current = `${ticket.id}:${role}:1`; } }
   };
   const cfg = roles[role];
   const renameWorktree = async () => {
@@ -328,6 +390,6 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => setRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
+    <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }

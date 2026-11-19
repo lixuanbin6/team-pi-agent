@@ -105,6 +105,9 @@ export default function App() {
   }, [setAgents]);
   useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, [setNeedSetup]);
 
+  // 离开对话页清掉看板跳转角色：否则下次进对话还被残留 roleHack 拽回旧角色（选中乱跳之一）
+  useEffect(() => { if (tab !== "chat" && roleHack) setRoleHack(""); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -186,8 +189,7 @@ export default function App() {
         {gate.src && <button className="ws-add gate-go" title="跳到来源对话" onClick={() => { const id = gate.src!.split(":")[0]; if (id && state.tickets[id]) setSelected(id); setTabAndHash("chat"); }}>去处理</button>}
       </div>}
       {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTabAndHash("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
-      {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
-        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTabAndHash("chat")); }}/>}
+      {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); setRoleHack(chatRole ?? ""); setTabAndHash("chat"); }}/>}
       {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={onError}/>}
       {tab === "mcp" && <McpPanel onError={onError}/>}
