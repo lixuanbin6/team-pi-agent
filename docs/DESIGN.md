@@ -2,7 +2,7 @@
 
 > 团队智能体平台：工单状态机驱动的 pi-agent 编排层 + WebUI。
 > 事实源三件套：pi SDK（引擎）、pi-workflows 仓库（规范，MR 评审）、本 kernel（编排）。
-> 系列文档：[DESIGN-v2.md](DESIGN-v2.md)（会话控制层）· [DESIGN-v3.md](DESIGN-v3.md)（迭代中心化/云效统一视图）· [DESIGN-v4.md](DESIGN-v4.md)（Harness 补强）· [DESIGN-v5.md](DESIGN-v5.md)（多工单并行 worktree）· [DESIGN-v5.1.md](DESIGN-v5.1.md)（顺畅度改进）· [DESIGN-v6.md](DESIGN-v6.md)（操作流畅度 N1-N7）· [DESIGN-v7.md](DESIGN-v7.md)（可观测性与自动闭环）· [DESIGN-v8-shell.md](DESIGN-v8-shell.md)（壳重构：SSE 单例/四店/Chat 拆件）· [DESIGN-v9-fanout.md](DESIGN-v9-fanout.md)（复杂任务拆分并发 fan-out）· [DESIGN-v10-conv.md](DESIGN-v10-conv.md)（通用对话：多线/自动标题/通用角色）
+> 系列文档：[DESIGN-v2.md](DESIGN-v2.md)（会话控制层）· [DESIGN-v3.md](DESIGN-v3.md)（迭代中心化/云效统一视图）· [DESIGN-v4.md](DESIGN-v4.md)（Harness 补强）· [DESIGN-v5.md](DESIGN-v5.md)（多工单并行 worktree）· [DESIGN-v5.1.md](DESIGN-v5.1.md)（顺畅度改进）· [DESIGN-v6.md](DESIGN-v6.md)（操作流畅度 N1-N7）· [DESIGN-v7.md](DESIGN-v7.md)（可观测性与自动闭环）· [DESIGN-v8-shell.md](DESIGN-v8-shell.md)（壳重构：SSE 单例/四店/Chat 拆件）· [DESIGN-v9-fanout.md](DESIGN-v9-fanout.md)（复杂任务拆分并发 fan-out）· [DESIGN-v10-conv.md](DESIGN-v10-conv.md)（通用对话：多线/自动标题/通用角色）· [DESIGN-v11-convs.md](DESIGN-v11-convs.md)（独立会话域，对齐 Wa-PiAgent）
 
 ## 1. 问题与定位
 
