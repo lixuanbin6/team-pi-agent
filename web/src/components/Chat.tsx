@@ -163,6 +163,16 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const purgeConv = async (f: string) => { if (!(await uiConfirm("从回收站彻底删除？（不可恢复）", { danger: true }))) return; try { await fetch(base + "/trash", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: f }) }); await refreshTrash(); } catch (e: any) { onError(e.message); } };
   const restoreConv = async (f: string) => { try { const r = await api<{ id: string; role: string; seq: number }>("/trash/restore", { file: f }); await refreshConvs(); await refreshTrash(); await openConv({ id: r.id, role: r.role, seq: r.seq, count: 0, updatedAt: "", preview: "" }); } catch (e: any) { onError(e.message); } };
   const newConversation = async () => {
+    // v10 通用对话零摩擦：未选工单 / 已在全局 → 直接开新话题线，不弹两层框；角色沿用当前
+    if (!ticket?.id || ticket.id === "__global__") {
+      const roleId = role || localStorage.getItem("pi:chatRole") || "pi";
+      try {
+        const r = await api<{ seq: number }>("/conversations/new", { id: "__global__", role: roleId });
+        refreshConvs();
+        await openConv({ id: "__global__", role: roleId, seq: r.seq, count: 0, updatedAt: new Date().toISOString(), preview: "新对话" });
+      } catch (e: any) { onError(e.message); }
+      return;
+    }
     const opts = [
       { value: "__global__", label: "全局对话（不关联工单）" },
       ...Object.values(stateTickets).filter((t) => !t.id.startsWith("sched:") && !t.archived && t.id !== "__global__" && (t.project ?? project) === project).map((t) => ({ value: t.id, label: `${t.alias ?? t.id} · ${STAGE_NAME[t.stage]}` })),
@@ -394,6 +404,11 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{Object.entries(roles).map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>)}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
+    <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{(() => {
+      // v10：全局对话只显示通用角色（general:true）；没配就回退全量，行为不变
+      const entries = Object.entries(roles);
+      const shown = ticket?.id === "__global__" && entries.some(([, r]) => r.general) ? entries.filter(([, r]) => r.general) : entries;
+      return shown.map(([k, v]) => <option value={k} key={k}>{v.displayName}</option>);
+    })()}</select>{cfg && <><label>边界</label><div className="chips">{cfg.tools.map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div><label>工作目录</label><p className="path">{cfg.cwd}</p><label>模式</label><p>{cfg.readOnly ? "只读" : "可写（受阶段门控）"}</p></>}</aside>
   </section>;
 }

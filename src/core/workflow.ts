@@ -7,6 +7,7 @@ export type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "
 export interface StageCfg { role?: string; auto?: boolean; gate?: "human" | "review-pass" | "test-pass" }
 export interface RoleCfg {
   displayName: string; description?: string;
+  general?: boolean; // v10 通用角色（无工单语义）：全局对话角色下拉只显示这些；不绑 WORKFLOW 阶段即天然无门控
   tools: (string | { name: string; ask?: boolean })[]; cwd: "$repo" | "$worktree";
   readOnly: boolean; model: string; systemPrompt: string;
   bashAllowlist?: string[]; bashDenylist?: string[];

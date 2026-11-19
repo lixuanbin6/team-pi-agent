@@ -1,7 +1,7 @@
 // 共享类型 + 弹层原语（App 与 panels 共用）
 import { api, base } from "./api";
 import type { Ticket } from "./model";
-export type Role = { displayName: string; description?: string; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
+export type Role = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
 export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean } };
 

@@ -53,8 +53,12 @@ export function appendHist(key: string, who: string, text: string, image?: strin
   const file = histFile(key, seq);
   let hf: HistFile = { msgs: [] };
   try { hf = readHistFile(file); } catch {}
-  // ponytail: dataURL 直存瘦 JSON（~30KB/图），独立于 pi jsonl，刷新可回显
+  // v10 自动标题：首条用户消息前 24 字（已有标题/重命名/斜杠命令不覆盖；系统注入不算）
+  const isFirstUser = who === "user" && !hf.msgs.some((m) => m.who === "user");
   hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
+  if (isFirstUser && !hf.title && !text.trim().startsWith("/")) {
+    hf.title = text.replace(/\s+/g, " ").trim().slice(0, 24) || undefined;
+  }
   // ponytail: 纠偏即记录——user 纠偏消息时在瘦 JSON 头部累积「口径决议」，超长会话 /clear 后新会话首条 system 注入，防口径遗忘
   if (who === "user" && /(口径|不对|应该是|改成|保持一致|你对比的|其实|别用|换.*分支)/.test(text) && !text.startsWith("/")) {
     hf.decisions ??= [];
