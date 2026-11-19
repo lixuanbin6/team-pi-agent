@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { uiConfirm, uiPrompt, uiPick } from "./ui";
+import { uiConfirm } from "./ui";
 import type { State, Role, Workspace, Provider } from "./ui";
 import { apiSafe, type ToastAction, type ToastLevel } from "./lib";
 import "./style.css";
@@ -14,21 +14,12 @@ import { AppContext, type AppCtx } from "./state/AppContext";
 import { Chat } from "./components/Chat";
 import { useToasts, Toasts } from "./components/Toasts";
 import { Ico } from "./components/icons";
-
-type Tab = "board" | "chat" | "schedule" | "mcp" | "memory" | "knowledge" | "providers" | "skills" | "roles" | "wecom";
-
-const NAV: { id: Tab; no: string; label: string; desc: string }[] = [
-  { id: "board", no: "01", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
-  { id: "chat", no: "02", label: "对话", desc: "会话钉定工单与 worktree" },
-  { id: "schedule", no: "03", label: "定时任务", desc: "定时触发只读智能体" },
-  { id: "mcp", no: "04", label: "MCP", desc: "项目级 extension 连接器" },
-  { id: "memory", no: "05", label: "记忆", desc: "项目级 mem0 记忆库与配置" },
-  { id: "knowledge", no: "06", label: "知识库", desc: "功能知识索引与文档（按项目区分）" },
-  { id: "providers", no: "07", label: "供应商", desc: "AI 模型供应商与密钥" },
-  { id: "skills", no: "08", label: "技能", desc: "pi-workflows 团队技能库" },
-  { id: "roles", no: "09", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
-  { id: "wecom", no: "--", label: "频道", desc: "企微智能机器人双向消息（WS 长连接，可配置）" },
-];
+import { startSSE, onSSE, onSseDown } from "./lib/sse";
+import { useUi } from "./stores/ui";
+import { useTicketStore } from "./stores/ticket";
+import { useConfigStore } from "./stores/config";
+import { useChatStore } from "./stores/chat";
+import { NAV, type Tab } from "./nav";
 
 // tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
 const TAB_IDS = NAV.map((n) => n.id);
@@ -38,21 +29,33 @@ const tabFromHash = (): Tab => {
 };
 
 export default function App() {
-  const [tab, setTabState] = useState<Tab>(tabFromHash);
+  // —— v8-P3 四店（ui / ticket / config / chat）——
+  const { tab, setTab, sidebarCollapsed, setSidebarCollapsed, kbdHelp, setKbdHelp } = useUi();
+  const state = useTicketStore((s) => s.state);
+  const selected = useTicketStore((s) => s.selected);
+  const setSelected = useTicketStore((s) => s.setSelected);
+  const agents = useTicketStore((s) => s.agents);
+  const setAgents = useTicketStore((s) => s.setAgents);
+  const pullState = useTicketStore((s) => s.pullState);
+  const roles = useConfigStore((s) => s.roles);
+  const setRoles = useConfigStore((s) => s.setRoles);
+  const ws = useConfigStore((s) => s.ws);
+  const setWs = useConfigStore((s) => s.setWs);
+  const needSetup = useConfigStore((s) => s.needSetup);
+  const setNeedSetup = useConfigStore((s) => s.setNeedSetup);
+  const setSseDown = useChatStore((s) => s.setSseDown);
+
   const [roleHack, setRoleHack] = useState(""); // 看板跳对话时指定角色（提交审查→reviewer）
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("pi:sidebar-collapsed") === "1");
-  const setTab = (t: Tab) => { if (t !== tabFromHash()) location.hash = `/${t}`; setTabState(t); };
+  const [projModal, setProjModal] = useState(false);
+  const { toasts, notify, dismiss, toggle } = useToasts();
+  const setTabAndHash = (t: Tab) => { if (t !== tabFromHash()) location.hash = `/${t}`; setTab(t); };
+
   useEffect(() => {
-    const onHash = () => setTabState(tabFromHash());
+    const onHash = () => setTab(tabFromHash());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  const [state, setState] = useState<State>({ tickets: {} });
-  const [roles, setRoles] = useState<Record<string, Role>>({});
-  const [ws, setWs] = useState<Workspace>({ current: "", list: [] });
-  const [selected, setSelected] = useState<string>("");
-  const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
-  const { toasts, notify, dismiss, toggle } = useToasts();
+  }, [setTab]);
+
   // 复制委托挂 App 根组件（常驻）：此前错放 Board 组件——对话 tab 下 Board 未挂载，点击永远无响应
   useEffect(() => {
     const onClick = async (e: MouseEvent) => {
@@ -67,30 +70,42 @@ export default function App() {
     };
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
-  }, []);
-  const onError = (m: string, level: ToastLevel = "error", action?: ToastAction) => notify(m, level, action); // 兼容原 onError 形参；可带级别与行动按钮（C6）
+  }, [notify]);
+  const onError = (m: string, level: ToastLevel = "error", action?: ToastAction) => notify(m, level, action);
+
   const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => {
-    setState(s); setRoles(r); setWs(w);
+    useTicketStore.getState().setState(s);
+    setRoles(r); setWs(w);
     // 记住用户上次操作的工单（localStorage），刷新后恢复；仅在无记录/reset 时取第一个
     const last = localStorage.getItem("pi:lastTicket") ?? "";
     const candidates = Object.keys(s.tickets).filter((k) => !k.startsWith("sched:") && (s.tickets[k].project ?? w.current) === w.current);
-    if (reset || (!selected && !(last && s.tickets[last]))) setSelected(candidates[0] ?? "");
+    const cur = useTicketStore.getState().selected;
+    if (reset || (!cur && !(last && s.tickets[last]))) setSelected(candidates[0] ?? "");
     else if (last && s.tickets[last] && candidates.includes(last)) setSelected(last);
   }).catch((e) => onError(e.message));
+
   useEffect(() => { if (selected) localStorage.setItem("pi:lastTicket", selected); }, [selected]);
-  useEffect(() => { refresh(); }, []);
-  // 首次使用引导：一个供应商密钥都没有 → 顶栏横幅指到供应商页（配好即消失）
-  const [needSetup, setNeedSetup] = useState(false);
-  const [projModal, setProjModal] = useState(false);
-  // v7-O4 并发仪表
-  const [agents, setAgents] = useState<{ slots: { used: number; max: number }; waiters: number } | null>(null);
+  useEffect(() => { refresh(); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
+  // v8-P1 + P3：全局 SSE 单例——done/推进/云效回流轻拉 /state（getState 直写，不吃闭包 selected）
+  useEffect(() => {
+    startSSE();
+    const off = onSSE((d) => {
+      if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState();
+      if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
+    });
+    const offDown = onSseDown(setSseDown);
+    return () => { off(); offDown(); };
+  }, [pullState, setSseDown]);
+
+  // v7-O4 并发仪表（5s 兜底轮询；SSE 不覆盖 /agents）
   useEffect(() => {
     const pull = () => apiSafe<{ slots: { used: number; max: number }; waiters: number }>("/agents", undefined, { silent: true }).then(setAgents);
     pull(); const iv = setInterval(pull, 5000); return () => clearInterval(iv);
-  }, []);
-  useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, []);
+  }, [setAgents]);
+  useEffect(() => { api<Provider[]>("/providers").then((ps) => setNeedSetup(Array.isArray(ps) && !ps.some((p) => p.hasKey))).catch((e: any) => onError(e.message)); }, [setNeedSetup]);
+
   // ponytail: 全局快捷键——数字 1-9 切页、? 呼出速查卡（输入框/弹层聚焦时不抢）
-  const [kbdHelp, setKbdHelp] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement;
@@ -99,15 +114,16 @@ export default function App() {
       if (e.key === "?" || (e.shiftKey && e.key === "/")) { setKbdHelp((v) => !v); return; }
       if (e.key === "Escape") { setKbdHelp(false); return; }
       const n = Number(e.key);
-      if (n >= 1 && n <= Math.min(9, NAV.length)) setTab(NAV[n - 1].id);
+      if (n >= 1 && n <= Math.min(9, NAV.length)) setTabAndHash(NAV[n - 1].id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }); // 每次渲染重挂——setTabAndHash 闭包吃最新 tab
+
   // 云效写闸门：轮询状态 + SSE 触发即时拉取（pi:yunxiao 事件由 Chat 的 SSE onmessage 派发）
   const [gate, setGate] = useState<{ pending: boolean; tool: string | null; subject: string | null; until: number; src?: string }>({ pending: false, tool: null, subject: null, until: 0 });
   useEffect(() => {
-    const pull = () => apiSafe<{ pending: boolean; tool: string | null; subject: string | null; until: number; src?: string }>("/yunxiao/state", undefined, { silent: true }).then((g) => { if (g) setGate(g); }); // C3: 10s 轮询静默——断连由 C8 横幅提示
+    const pull = () => apiSafe<{ pending: boolean; tool: string | null; subject: string | null; until: number; src?: string }>("/yunxiao/state", undefined, { silent: true }).then((g) => { if (g) setGate(g); });
     pull();
     const iv = setInterval(pull, 10000);
     window.addEventListener("pi:yunxiao", pull);
@@ -118,8 +134,6 @@ export default function App() {
       await api(`/yunxiao/${ok ? "confirm" : "discard"}`, { ok });
       setGate((g) => ({ ...g, pending: false, until: ok ? Date.now() + 600_000 : 0 }));
       notify(ok ? "云效写窗口已放行 10 分钟，已通知 agent 继续执行" : "云效草稿已丢弃", "info");
-      // ponytail: 确认后自动续跑 developer（建云效任务的角色），agent 停轮等人点击→点击即继续，不用回「好」
-      // ponytail: 续跑路由到草稿来源会话（gate.src），不是当前选中——弹窗是全局的，你在别的对话里点确认也回对对话
       const [srcId, srcRole] = (ok ? gate.src || "" : "").split(":");
       const target = srcId || selected;
       const devBusy = (state.busy ?? []).includes(target);
@@ -137,13 +151,15 @@ export default function App() {
     } catch (e: any) { onError(e.message); }
   };
   const ticket = state.tickets[selected];
+  const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
+  // v8-P3：AppContext 仍是唯一 useApp() 出口——内部值来自四店 + toasts，签名不变
   const ctx: AppCtx = { state, roles, project: ws.current, selected, onSelect: setSelected, busyList: state.busy ?? [], onRefresh: refresh, tickets: state.tickets, onSelectTicket: setSelected, refresh, onError };
 
   return <AppContext.Provider value={ctx}>
   <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
-      <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => { const next = !sidebarCollapsed; setSidebarCollapsed(next); localStorage.setItem("pi:sidebar-collapsed", next ? "1" : "0"); }}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTab(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
+      <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? "›" : "‹"}</button></div>
+      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
     <main>
@@ -160,7 +176,6 @@ export default function App() {
           </label>
         </div>
       </header>
-      {/* P0：闸门条从右下浮层改为 main 顶部常驻（琥珀左线 + 单号 + 倒计时 + 去处理），ask 卡仍用 gate-float */}
       {(gate.pending || gate.until > Date.now()) && <div className={`gate-bar${gate.pending ? "" : " open"}`} role="status">
         <span className={`gate-dot${gate.pending ? "" : " ok"}`} aria-hidden="true"/>
         <strong>{gate.pending ? "云效写入待确认" : "云效写窗口开放中"}</strong>
@@ -168,11 +183,11 @@ export default function App() {
         {gate.pending
           ? <span className="gate-bar-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></span>
           : <span className="gate-bar-count">剩 {Math.max(1, Math.ceil((gate.until - Date.now()) / 60000))} 分钟</span>}
-        {gate.src && <button className="ws-add gate-go" title="跳到来源对话" onClick={() => { const id = gate.src!.split(":")[0]; if (id && state.tickets[id]) setSelected(id); setTab("chat"); }}>去处理</button>}
+        {gate.src && <button className="ws-add gate-go" title="跳到来源对话" onClick={() => { const id = gate.src!.split(":")[0]; if (id && state.tickets[id]) setSelected(id); setTabAndHash("chat"); }}>去处理</button>}
       </div>}
-      {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTab("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
+      {needSetup && tab !== "providers" && <div className="setup-banner" role="button" onClick={() => setTabAndHash("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「供应商」页添加（模型 Key + Base URL）</div>}
       {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); if (chatRole) setRoleHack(chatRole); // ponytail: 等空会话建好再进对话页，Chat 挂载拉的列表才会含新线
-        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTab("chat")); }}/>}
+        const roleId = chatRole ?? "analyst"; api<{ seq: number }>("/conversations/new", { id, role: roleId }).catch(() => null).then(() => setTabAndHash("chat")); }}/>}
       {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
       {tab === "schedule" && <Schedule roles={roles} onError={onError}/>}
       {tab === "mcp" && <McpPanel onError={onError}/>}

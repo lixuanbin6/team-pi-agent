@@ -164,3 +164,44 @@ Playwright 一条冒烟：建单 → picked → confirmed → 对话发 PLAN/STE
 v7 O1 事件台账、O2 DiffCard 是**壳重构的受益者**，不是前置。顺序建议：P0–P2 先行（不动 Chat），v7 O 线落在新结构上；P4 拆 Chat 时顺手把 v7 的「本轮过程」挂进 MessageList。
 
 壳重构的价值排序：**SSE 全局化 > panels 拆分 > Chat 拆分 > zustand > 样式**。前三项不做重构也值得单独做。
+
+## 12. 实施记录（feat/v7-v8，2026-11）
+
+> 绞杀者不是 rewrite：本节记录实际落了什么、和第 2 节目标结构的偏差、以及为什么。
+
+### 12.1 已落
+
+| 阶段 | 实际产物 | 验证 |
+|---|---|---|
+| P0 | v7 commit 已清 11 个 TS 基线 | `tsc --noEmit` 0 |
+| P1 | `web/src/lib/sse.ts` 单例（startSSE / onSSE / onSseDown，3s 重连）；App 挂载即连；Chat 只订阅；Board done/yunxiao-sync 轻拉 `/state` | 9802 浏览器无断线横幅；Board 不再只能 5s 轮询听 done |
+| P2 | `panels.tsx` 六页拆 `web/src/features/{schedule,memory,knowledge,mcp,providers,skills}.tsx`；`panels.tsx` 只剩 re-export（App 导入面不变）；`_renderMd.ts` 归 knowledge | tsc 0；记忆 6/6 页、知识库弹层照旧 |
+| P3 | `bun add zustand@5.1`；`stores/{ui,ticket,config,chat}.ts` 四店；App.tsx 吃店；`AppContext` 仍是唯一 `useApp()` 出口，签名不变 | Board/Chat/roles-panel 零改动兼容 |
+| P4 | `Chat.tsx` 变容器；`components/chat/{ConvPanel,MessageList,Composer,Bubble,useStream,stream-shared}`；`Bubble = memo(...)` 包 renderMd | 对话页历史/plan-card/队列/ask/角色栏全在；9802 实测 8 泡 6 计划卡 |
+| P5 | `styles/tokens.css` 唯一变量源；`style.css` `@import` 引入；暗色 `#1a1a1a` / amber / IBM Plex 不变 | 产物 CSS 67.26 kB，移动 375 未回归溢出 |
+
+`tsc 0 / bun test 31 绿 / build:web ✓`（`index-CpK7UAbK.js` / `index-srESAEYY.css`）。9802 内核直读 `dist/ui`，改产物不需重启。
+
+### 12.2 与第 2 节目标结构的偏差（有意为之）
+
+| 设计原文 | 实施 | 为什么 |
+|---|---|---|
+| `app/App.tsx ≤80 行` | `App.tsx` ~210 行（闸门条/快捷键/工作区选择仍在） | 这三块是「装配」不是「切页」；硬拆会把胶水搬进 store，反而难读 |
+| `app/sse.ts` | `lib/sse.ts` | 与 `api.ts` 同层；没有额外 `app/` 目录 |
+| `features/board/` `features/chat/` 按域夹 | Board 留 `components/`；六页平铺 `features/*.tsx` | 绞杀者：panels 拆文件即可，不重建目录树 |
+| chat store 存 history/plan/live | chat store 只存 `busyMap`/`sseDown`；流式态仍在 Chat 容器 | 把 history 搬进 zustand 等于 rewrite Chat；P4 的收益在拆组件不在换状态容器 |
+| `ChatPage.tsx` | `Chat.tsx` 原名保留为容器 | 对外导出名不变，App/测试不用改 |
+| style.css 拆 base.css + 按域 | 只抽 `tokens.css` | 868 行 CSS 一次拆完风险大于收益；变量唯一源已达成 |
+| vitest 锁 SSE 收敛 / 记忆分页 | 沿用 bun test 31 | 本轮不加测试栈；9802 浏览器回归覆盖同路径 |
+
+### 12.3 Board 轮询
+
+保留 5s `/state` 兑底 + SSE done/yunxiao-sync 即时轻拉。设计第 4 节「去掉 setInterval」没做绝——SSE 断线期间（C8 横幅）看板不能瞎。后续若要再减轮询，把 interval 拉长到 15s 即可，不必现在。
+
+### 12.4 后续（未做，不阻塞合并）
+
+- `roles-panel.tsx` / `wecom-channel-panel.tsx` 收进 `features/`（纯搬家）
+- style.css 按域拆文件
+- virtuoso 开关（>100 条 history 再开）
+- vitest SSE 乱序用例
+- 合 main 后 `launchctl kickstart -k gui/$(id -u)/com.team-pi-agent.kernel` 上 9800（用户决定时机）

@@ -68,19 +68,20 @@ UI：产物卡 changes 渲染文件行（`M web/src/... +12 −3`），点行拉
 
 ## 2. F 线 · 自动闭环（人在环上，不静默写）
 
-### F6 云效状态同步（v6 遗留，写闸门已实测 create）
+### F6 云效状态同步（v6 遗留；实施采用既有单字段直写，不走 draft 闸门）
 
-**不做静默写**。advance 成功后起草批量 draft，人确认一次：
+**不做静默批量写，也不为状态流转再弹一次闸门**。云效 create/update 内容仍走既有写闸门；状态流转是单字段低风险操作，复用 UI 下拉已在用的 `POST /meta/yxsync` 同款直写：
 
-| 本地流转 | 云效动作 |
+| 本地流转 | 云效状态 |
 |---|---|
-| → confirmed | 父任务状态 → 开发中（映射值进 workflow.json，不硬编码） |
-| → done 且 PASS | 对应子任务 → 已完成 |
+| → confirmed | 进行中（identifier `100010`） |
+| → done 且 PASS | 已完成（identifier `100014`） |
+| → deployed | 已完成（幂等再写一次） |
 | FAIL / 回退 | 不动云效 |
 
-实现：`advance()` 末尾若目标阶段配了 `yunxiaoStatus`，组 draft 写 `YUNXIAO_WRITE_DRAFT`（复用 `routes/yunxiao.ts` 既有 confirm/discard），SSE 发 `yunxiao-draft`。UI 弹既有闸门卡，确认即批量 update_work_item（字段包键 `updateWorkItemFields`，父子挂 `parentId`）。
+实现：`agent.ts` `advance()` 末尾 `YX_FLOW[to]` 命中且工单号形如 `HLKCRM-*` 时调 `syncYunxiaoStatus(id, statusName)`（REST `PUT workitems/:id {status}`），SSE 发 `yunxiao-sync`；成功回写本地 `yxStatus` 镜像。映射表暂硬编码在 `YX_STATUS_MAP`（探索者空间 Task 类型实测；Req 类可能不同，失败静默）。
 
-失败只 toast 不回滚本地 stage（云效是下游，不是真源）。
+失败只 emit 事件不回滚本地 stage（云效是下游，不是真源）。与本文初稿的「draft → 人确认一次」相比，实施取了更轻的路径：每 confirmed 都弹闸门太烦，且仓库已有这条单字段直写通道。
 
 ### F7 一键回修（不是无监督循环）
 

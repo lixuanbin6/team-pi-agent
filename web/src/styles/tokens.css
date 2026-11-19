@@ -1,0 +1,40 @@
+/* v8-P5 设计令牌：暗色 #1a1a1a / amber / IBM Plex Mono——只此一份，style.css @import 引入 */
+:root {
+  --bg: #1a1a1a;
+  --bg-secondary: #252525;
+  --bg-sidebar: #202020;
+  --bg-card: #2a2a2a;
+  --bg-hover: #333;
+  --bg-input: #2a2a2a;
+  --code-bg: #1e1e1e;
+  --border: #3a3a3a;
+  --border-light: #333;
+  --muted: #a0a0a0;
+  --faint: #9a9a9a;
+  --accent: var(--text-2);
+  --accent-hover: var(--text-1);
+  --text-on-accent: var(--bg);
+  --info: #6ba3d6;
+  --success: #66bb6a;
+  --error: #ef5350;
+  --warning: var(--warn);
+  --amber: var(--warn);
+  --msg-bg: #292929;
+  --msg-mine: #2e2a23;
+  --text-1: #f5f5f5;
+  --text-2: #e0e0e0;
+  --text-3: #bdbdbd;
+  --text-4: #969696;
+  --text-dim: #9a9a9a;
+  --text-bright: #fff;
+  --border-strong: #4a4a4a;
+  --danger: #ef9a9a;
+  --danger-deep: #e06c75;
+  --danger-bg: #5c1a1a;
+  --warn: #ffb74d;
+  --hover-overlay: rgba(255, 255, 255, 0.08);
+  --info-soft: rgba(107, 163, 214, 0.12);
+  --warn-soft: rgba(255, 183, 77, 0.08);
+  --success-soft: rgba(102, 187, 106, 0.12);
+  --dur: 120ms;
+}
