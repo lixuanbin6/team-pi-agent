@@ -83,6 +83,52 @@ export function planCardHtml(title: string, steps: PlanStep[]): string {
   return `<div class="${planCardClass(steps, open)}">${cardInner(title, steps)}</div>`;
 }
 
+const PLAN_LINE_RE = /^\s*(?:\*\*)?\s*(?:PLAN[:：]|STEP \d+\b)/i;
+
+// 从一条消息全文提取计划（无 PLAN 行 → null）。历史恢复 / delta 流式解析共用。
+export function extractPlanFromText(text: string): { title: string; steps: PlanStep[] } | null {
+  const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => PLAN_LINE_RE.test(l));
+  if (!lines.some((l) => /PLAN[:：]/i.test(l))) return null;
+  const p = parsePlanLines(lines);
+  return p.steps.length ? p : null;
+}
+
+// 剥掉 PLAN/STEP 行（双卡去重：实时卡已在，消息体不再重复渲染计划）
+export function stripPlanFromText(text: string): string {
+  const out = String(text ?? "").split("\n").filter((l) => !PLAN_LINE_RE.test(l));
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// 进度合并：同一计划推进度；泛化完成卡（执行计划 1 步）不覆盖多步主计划，而是把主计划全勾。
+// 根因：模型收尾常另发 “PLAN: 执行计划 / STEP 1 done”，直接 setPlan 会把 4 步 0% 顶成 1/1 或留着两张卡。
+export function mergePlan(
+  prev: { title: string; steps: PlanStep[] } | null,
+  next: { title: string; steps: PlanStep[] },
+): { title: string; steps: PlanStep[] } {
+  if (!prev) return next;
+  const samePlan = prev.title === next.title && prev.steps.length === next.steps.length;
+  if (samePlan) return next; // 同计划：新的带 done/doing，直接用
+  if (next.steps.length === 1 && prev.steps.length > 1) {
+    return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
+  }
+  if (prev.steps.length === 1 && next.steps.length > 1) return next; // 泛化 → 具体计划：换
+  return next; // 新一轮计划
+}
+
+// 历史恢复：从后往前找主计划；末尾 1 步泛化完成卡只用来把主计划标全 done。
+export function planFromHistory(msgs: { who: string; text: string }[]): { title: string; steps: PlanStep[] } | null {
+  let generic: { title: string; steps: PlanStep[] } | null = null;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.who === "你" || m.who === "user" || m.who === "system") continue;
+    const p = extractPlanFromText(m.text ?? "");
+    if (!p) continue;
+    if (p.steps.length > 1) return generic ? mergePlan(p, generic) : p;
+    if (!generic) generic = p;
+  }
+  return generic;
+}
+
 // Chat.tsx 用：SSE 实时卡。完成即收成摘要；点头部 / 折角展开。data-live 供 Chat 折叠委托跳过（自管 open）
 export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] }) {
   const ph = planPhase(steps);

@@ -2,7 +2,7 @@
 // 依赖 setters 由 Chat 传入；本 hook 不持有 EventSource（连接归 lib/sse）
 import { useEffect, useRef } from "react";
 import { api } from "../../api";
-import { parsePlanLines } from "../PlanCard";
+import { parsePlanLines, extractPlanFromText, mergePlan, planFromHistory } from "../PlanCard";
 import { onSSE, onSseDown } from "../../lib/sse";
 import { stripMemoryBlock } from "../../lib";
 import { stripPlanLiveShared } from "./stream-shared";
@@ -29,6 +29,8 @@ export interface StreamDeps {
 export function useStream(d: StreamDeps) {
   const ref = useRef(d);
   ref.current = d; // 每次渲染换最新 setter，订阅本身只挂一次
+  const planBuf = useRef(""); // 本回合 delta 累积（PLAN 可能被 liveText 的 slice(-2000) 戚掉）
+  const planSig = useRef(""); // 上次上卡签名（标题|步数|done 数），变了才 setPlan
   useEffect(() => {
     const LIVE_TYPES = ["model", "tool", "thinking", "delta", "retry"];
     const off = onSSE((ev) => {
@@ -42,12 +44,31 @@ export function useStream(d: StreamDeps) {
         // ponytail: 未选中会话时不吃 keyed 直播帧——否则后台会话的 delta/thinking 画进空对话（串台）
         if (ev.key && (!mine || (ev.key !== mine && !(ev.key === mine.split("#")[0] && !mine.includes("#"))))) return;
         if (LIVE_TYPES.includes(ev.type)) cur.setBusy(true);
-        if (ev.type === "model") cur.setActiveModel(`${ev.provider}/${ev.model}${ev.thinking ? ` · ${ev.thinking}` : ""}`);
+        if (ev.type === "model") {
+          cur.setActiveModel(`${ev.provider}/${ev.model}${ev.thinking ? ` · ${ev.thinking}` : ""}`);
+          if (ev.source === "response") { planBuf.current = ""; planSig.current = ""; } // 新回合重开计划缓冲
+        }
         if (ev.type === "tool") cur.setLiveTool(`${ev.name} ${String(JSON.stringify(ev.args ?? {})).slice(0, 90)}`);
         if (ev.type === "thinking") { cur.setThinkBuf((b) => stripMemoryBlock(b + ev.text).slice(-600)); cur.setLiveText(""); }
-        if (ev.type === "delta") { cur.deltaBuf.current += ev.text; cur.setLiveText(stripPlanLiveShared(stripMemoryBlock(cur.deltaBuf.current.slice(-2000)))); }
+        if (ev.type === "delta") {
+          cur.deltaBuf.current += ev.text;
+          planBuf.current += ev.text;
+          cur.setLiveText(stripPlanLiveShared(stripMemoryBlock(cur.deltaBuf.current.slice(-2000))));
+          // 流式解析 PLAN：不等 message_end，STEP n done/doing 一出现立即推进度
+          const p = extractPlanFromText(planBuf.current);
+          if (p) {
+            const sig = `${p.title}|${p.steps.length}|${p.steps.filter((s) => s.done).length}|${p.steps.some((s) => s.doing)}`;
+            if (sig !== planSig.current) {
+              planSig.current = sig;
+              cur.setPlan((prev: any) => mergePlan(prev, p));
+            }
+          }
+        }
         if (ev.type === "retry") cur.setLiveTool(`重试 ${ev.attempt}/${ev.maxAttempts} · ${Math.round((ev.delayMs ?? 0) / 1000)}s · ${String(ev.message).slice(0, 60)}`);
-        if (ev.type === "plan") cur.setPlan(parsePlanLines(ev.lines as string[]));
+        if (ev.type === "plan") {
+          const p = parsePlanLines(ev.lines as string[]);
+          if (p.steps.length) cur.setPlan((prev: any) => mergePlan(prev, p)); // message_end 全量也走合并：泛化完成卡不覆盖多步主计划
+        }
         if (ev.type === "queue") { cur.setBusy(true); cur.setLiveTool(`⏳ 模型并发已满，排队中（第 ${ev.position} 位）——前序任务完成后自动开始`); }
         if (ev.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
         if (ev.type === "ask") {
@@ -57,7 +78,8 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "error") cur.onError(ev.message);
         if (ev.type === "done") {
           cur.setBusy(false); cur.setLiveTool(""); cur.setThinkBuf(() => ""); cur.setLiveText(""); cur.deltaBuf.current = "";
-          setTimeout(() => cur.setPlan(null), 12000); // plan/done 同毫秒批处理——延迟 12s 保留完成态摘要
+          // plan 不再 12s 后清——完成态卡保留（如 4/4 已完成），直到换线/新 PLAN 覆盖。
+          // 旧 setTimeout(setPlan(null), 12000) 是双卡帮凶：实时卡消失后只剩消息里另一张没推进度的卡。
           const wantKey = cur.activeKey.current;
           const [aid, arest] = wantKey.split(":");
           const [arole] = (arest ?? "").split("#"); // 原实现把 #seq 一起当 role 传给 /activity，seq>1 查不到过程
@@ -77,7 +99,13 @@ export function useStream(d: StreamDeps) {
           const [hid, hrest] = wantKey.split(":");
           const [hrole, hseq] = hrest.split("#");
           api<{ msgs: { who: string; text: string }[] }>(`/history?id=${encodeURIComponent(hid)}&role=${hrole}${hseq ? `&seq=${hseq}` : ""}`)
-            .then((r) => { if (cur.activeKey.current === wantKey) cur.setHistory(() => r.msgs ?? []); }) // 换线后旧 done 的 history 不覆盖
+            .then((r) => {
+              if (cur.activeKey.current !== wantKey) return; // 换线后旧 done 的 history 不覆盖
+              cur.setHistory(() => r.msgs ?? []);
+              // 刷新/重进恢复：优先多步主计划；末尾泛化 1 步完成卡只用来标全 done
+              const restored = planFromHistory(r.msgs ?? []);
+              if (restored) cur.setPlan((prev: any) => mergePlan(prev, restored));
+            })
             .catch((e: any) => { if (cur.activeKey.current === wantKey) cur.onError(e.message); });
         }
       } catch { /* 坏帧跳过 */ }

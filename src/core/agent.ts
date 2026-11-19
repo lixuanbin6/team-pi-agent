@@ -513,9 +513,11 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 功能知识索引：knowledge/_index.md 指向 repo 文档，agent 按条 read（渐进披露）
       const kIdx = join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "knowledge", "_index.md");
       const kBlock = existsSync(kIdx) ? `<knowledge-index>\n${readFileSync(kIdx, "utf8")}\n</knowledge-index>\n\n` : "";
+      // 计划纪律：模型收尾爱另发“PLAN: 执行计划 / STEP 1 done”，把多步主计划顶成 1/1 或留两张卡——同标题重发才能推进度
+      const planDiscipline = "\n计划纪律：如果回复里用了 PLAN:/STEP 计划块，执行中每完成一步必须重发同一标题的完整 PLAN 块，已完成的步骤写 STEP n done，进行中写 STEP n doing；不要另起新标题的计划；收尾把全部步骤标 done。";
       await withAgentSlot(mProvider, () => session!.prompt(isGlobal
-        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${role.tools.join("、")}。` : ""}`
-        : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。`));
+        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${role.tools.join("、")}。` : ""}${planDiscipline}`
+        : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。${planDiscipline}`));
     }
   }
   return { reply: lastReplyOf.get(key) ?? "" };

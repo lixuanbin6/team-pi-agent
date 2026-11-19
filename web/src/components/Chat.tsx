@@ -5,6 +5,7 @@ import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
 import type { PlanStep } from "./PlanCard";
+import { planFromHistory } from "./PlanCard";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
@@ -71,6 +72,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     pendingUserRef.current = null;
     setHistory([]); setCurSeq(0); setBusy(false);
     setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = "";
+    setPlan(null); // 换线清上一条计划；openConv 拉 history 后再恢复
     if (!ticket?.id) { viewKey.current = ""; activeKey.current = ""; }
   }, [ticket?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
   // ponytail: 打开会话线——seqStamp 保证最后一次点击赢；onSelectTicket/setRole 也吃守卫（否则旧 select 迟到会把工单拽回去）
@@ -101,6 +103,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         if (viewKey.current !== `${c.id}:${c.role}:${c.seq}`) return;
         setHistory(h.msgs ?? []);
         setCurSeq(c.seq);
+        const restored = planFromHistory(h.msgs ?? []); // 刷新/切线恢复：末尾泛化 1 步完成卡不覆盖多步主计划
+        if (restored) setPlan(restored);
         if (h.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(h.streaming.text))); }
         else setBusy(false);
       } catch (e: any) { if (my === seqStamp && viewKey.current === `${c.id}:${c.role}:${c.seq}`) onError(e.message); }
