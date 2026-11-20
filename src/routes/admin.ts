@@ -37,7 +37,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const p = join(WF_ROOT, "roles.json");
       const all = JSON.parse(readFileSync(p, "utf8"));
       const store = all.roles ?? all;
-      store[name] = { displayName: role.displayName, ...(role.description ? { description: role.description } : {}), tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}) };
+      store[name] = { displayName: role.displayName, ...(role.description ? { description: role.description } : {}), tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}), ...(role.general !== undefined ? { general: Boolean(role.general) } : {}) };
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);

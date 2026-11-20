@@ -87,10 +87,21 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     refreshConvs();
   };
 
+  // v11：新会话角色——显式下拉（默认按角色链算），选中后新会话用它并沉淀 lastRole
+  const [newRole, setNewRole] = useState("");
+  useEffect(() => {
+    if (!Object.keys(roles).length || newRole) return;
+    const saved = localStorage.getItem("pi:convRole");
+    const entries = Object.entries(roles);
+    const general = entries.find(([, r]) => r.general);
+    const savedRole = saved && roles[saved] ? saved : general?.[0];
+    setNewRole(savedRole ?? "pi");
+  }, [roles, newRole]); // eslint-disable-line react-hooks/exhaustive-deps
   const newConv = async () => {
     try {
-      const role = defaultRole();
+      const role = newRole || defaultRole();
       localStorage.setItem("pi:chatRole", role); // lastRole 沉淀
+      localStorage.setItem("pi:convRole", role);
       const c = await api<{ id: string; role: string }>("/convs", { role });
       await openConv(c.id, c.role);
     } catch (e: any) { onError(e.message); }
@@ -191,6 +202,19 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     <aside className="conv-panel">
       <div className="conv-head">
         <button className="primary" onClick={newConv}>+ 新会话</button>
+        <select aria-label="新会话角色" value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} style={{ maxWidth: 110 }} title="新会话使用的角色（通用角色排在前）">
+          {(() => {
+            const entries = Object.entries(roles);
+            const general = entries.filter(([, r]) => r.general);
+            const rest = entries.filter(([, r]) => !r.general);
+            const opts: any[] = [];
+            if (general.length) opts.push({ key: "__g", label: "— 通用 —", disabled: true });
+            general.forEach(([k, r]) => opts.push({ key: k, label: `${r.displayName ?? k} ★`, value: k }));
+            if (rest.length) opts.push({ key: "__r", label: "— 工单 —", disabled: true });
+            rest.forEach(([k, r]) => opts.push({ key: k, label: r.displayName ?? k, value: k }));
+            return opts.map((o) => o.disabled ? <option key={o.key} disabled>{o.label}</option> : <option key={o.key} value={o.value}>{o.label}</option>);
+          })()}
+        </select>
       </div>
       <div className="conv-list">
         <details className="conv-group" open>

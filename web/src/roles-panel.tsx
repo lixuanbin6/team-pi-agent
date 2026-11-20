@@ -5,7 +5,7 @@ import { api } from "./api";
 import { uiConfirm, type ModelGroup } from "./ui";
 import type { ToastLevel } from "./lib";
 
-type RoleCfg = { displayName: string; description?: string; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
+type RoleCfg = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
 const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 	"api_call", "api_login",
@@ -58,7 +58,7 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 				{Object.keys(roles).map((k) => <option key={k} value={k}>{k} · {roles[k].displayName}</option>)}
 			</select>
 			{!roles[name] && name && <em style={{ alignSelf: "center", fontSize: 12, color: "var(--info)" }}>新建：{name}</em>}
-			<button className="ws-add" title="新建自定义角色" onClick={() => { setName("my-role"); setDraft({ displayName: "自定义角色", tools: ["read", "grep", "find", "ls"], cwd: "$repo", readOnly: false, model: "glm-5.2:high", systemPrompt: "" }); }}>＋ 新建角色</button>
+			<button className="ws-add" title="新建自定义角色" onClick={() => { setName("my-role"); setDraft({ displayName: "自定义角色", general: false, tools: ["read", "grep", "find", "ls"], cwd: "$repo", readOnly: false, model: "glm-5.2:high", systemPrompt: "" }); }}>＋ 新建角色</button>
 			{name && roles[name] && <button className="ws-add" title="复制当前角色配置" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
 			{name && roles[name] && draft && <button className="ws-add" title="删除角色" onClick={del}>×</button>}
 		</div>
@@ -79,6 +79,7 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 			</label>
 			<label>工作目录<input value={draft.cwd} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} placeholder="$repo 或 $worktree 或绝对路径" /></label>
 			<label className="chk"><input type="checkbox" checked={draft.readOnly} onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })} />只读角色（不参与阶段门控）</label>
+			<label className="chk"><input type="checkbox" checked={!!draft.general} onChange={(e) => setDraft({ ...draft, general: e.target.checked })} />通用对话角色（不关联工单；会话页「+ 新会话」优先使用）</label>
 			<label>工具边界（点选启停；再点一次 = 每次调用前需确认）</label>
 			<div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools.map((x) => typeof x === "string" ? x : x.name)])].map((t) => { const st = toolState(t); return <button key={t} className={`tool-chip${st !== "off" ? " on" : ""}${st === "ask" ? " ask" : ""}`} title={st === "ask" ? "每次调用前弹卡确认" : st === "on" ? "已启用（点击改为需确认）" : "未启用"} onClick={() => cycleTool(t)}>{t}{st === "ask" && <em>?</em>}</button>; })}</div>
 			<label>systemPrompt<textarea rows={8} value={draft.systemPrompt ?? ""} onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })} /></label>
