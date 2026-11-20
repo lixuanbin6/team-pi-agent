@@ -211,19 +211,6 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     <aside className="conv-panel" style={{ width: "var(--convwc-w, 260px)" }}>
       <div className="conv-head">
         <button className="primary" onClick={newConv}>+ 新会话</button>
-        <select aria-label="新会话角色" value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} title="新会话使用的角色（通用角色 ★ 排在前）">
-          {(() => {
-            const entries = Object.entries(roles);
-            const general = entries.filter(([, r]) => r.general);
-            const rest = entries.filter(([, r]) => !r.general);
-            const opts: any[] = [];
-            if (general.length) opts.push({ key: "__g", label: "— 通用 —", disabled: true });
-            general.forEach(([k, r]) => opts.push({ key: k, label: `${r.displayName ?? k} ★`, value: k }));
-            if (rest.length) opts.push({ key: "__r", label: "— 工单 —", disabled: true });
-            rest.forEach(([k, r]) => opts.push({ key: k, label: r.displayName ?? k, value: k }));
-            return opts.map((o) => o.disabled ? <option key={o.key} disabled>{o.label}</option> : <option key={o.key} value={o.value}>{o.label}</option>);
-          })()}
-        </select>
         <input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…" />
       </div>
       <div className="conv-list">
@@ -295,7 +282,20 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>会话角色</h3>
+    <aside className="role-panel"><h3>执行角色</h3>
+      <select value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} title="「+ 新会话」使用的角色（通用角色 ★ 排在前）">
+        {(() => {
+          const entries = Object.entries(roles);
+          const general = entries.filter(([, r]) => r.general);
+          const rest = entries.filter(([, r]) => !r.general);
+          const opts: any[] = [];
+          if (general.length) opts.push({ key: "__g", label: "— 通用 —", disabled: true });
+          general.forEach(([k, r]) => opts.push({ key: k, label: `${r.displayName ?? k} ★`, value: k }));
+          if (rest.length) opts.push({ key: "__r", label: "— 工单 —", disabled: true });
+          rest.forEach(([k, r]) => opts.push({ key: k, label: r.displayName ?? k, value: k }));
+          return opts.map((o) => o.disabled ? <option key={o.key} disabled>{o.label}</option> : <option key={o.key} value={o.value}>{o.label}</option>);
+        })()}
+      </select>
       {cur && cfg ? <>
         <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-bright)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--amber)", marginLeft: 6 }}>★ 通用</span>}</p>
         {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
