@@ -50,8 +50,11 @@ export function MessageList(p: MessageListProps) {
       for (let i = lastU + 1; i < p.history.length; i++) { const w = p.history[i]?.who; if (w && w !== "system") tailIdx.push(i); }
       const extras = tailIdx.slice(0, -1);
       const hide = (m: any) => !!p.plan && m.who !== "你" && m.who !== "user" && m.who !== "system";
+      // plan 卡锚定在发起任务的用户消息之后（声明位置），不再固定在消息流最底部——长对话不用滚到底看进度
+      const anchor = p.plan ? lastU + 1 : -1;
       const out: any[] = [];
       p.history.forEach((m, i) => {
+        if (p.plan && i === anchor) out.push(<PlanCard key={`plan-${i}`} title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
         if (extras.includes(i)) return;
         if (i === tailIdx[tailIdx.length - 1] && extras.length) {
           out.push(<details className="proc-box turn-extra" key={`extra-${i}`}>
@@ -61,9 +64,9 @@ export function MessageList(p: MessageListProps) {
         }
         out.push(<Bubble key={i} m={m} hidePlan={hide(m)}/>);
       });
+      if (p.plan && anchor >= p.history.length) out.push(<PlanCard key="plan-end" title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
       return out;
     })()}
-    {p.plan && <PlanCard title={p.plan.title || "执行计划"} steps={p.plan.steps}/>}
     {p.busy && <div className="live-block">
       {p.liveText && <div className="message"><strong>assistant</strong><pre>{p.liveText}▍</pre></div>}
       {(p.thinkBuf || p.liveTool) && <details open={!!p.liveText} className="think-box"><summary>{p.liveTool ? `工具 ${p.liveTool.split(" ")[0]}` : "思考中…"}</summary>{p.thinkBuf && <pre>{p.thinkBuf}</pre>}</details>}
