@@ -342,7 +342,6 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       </div>}
     </div>
     <aside className="role-panel">
-      {cur && <div className="proj-tag" title="会话所属项目：可在下方更新；空 = 跟随当前工作区">项目 · {curRow?.project ?? (wsCurrent || "默认")}</div>}
       <label>项目（新会话默认；空 = 跟随工作区）</label>
       <select value={cur ? (curRow?.project ?? "") : newProject} onChange={(e) => {
         const v = e.target.value;

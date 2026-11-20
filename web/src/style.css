@@ -912,4 +912,3 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .role-panel strong{font-size:13px}
 .queue-paused{margin-left:8px;color:var(--warning);font-size:11px;font-weight:600}
 /* v11：角色面板项目标记——对话/会话各自钉定项目，非全局共享 */
-.proj-tag{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);background:var(--bg);border:1px solid var(--border-light);border-radius:6px;padding:3px 8px;margin-bottom:8px;align-self:flex-start}
