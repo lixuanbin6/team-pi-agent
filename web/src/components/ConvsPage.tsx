@@ -41,6 +41,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [thinking, setThinking] = useState("high");
   const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
   const [imgPreview, setImgPreview] = useState("");
+  const [wsCurrent, setWsCurrent] = useState("");
   const [sseDown] = useState(false);
   const msgsRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -48,6 +49,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const curRef = useRef<Cur | null>(null); curRef.current = cur;
 
   useEffect(() => { api<Record<string, any>>("/roles").then(setRoles).catch(() => {}); }, []);
+  useEffect(() => { api<{ current: string }>("/workspaces").then((w) => setWsCurrent(w.current)).catch(() => {}); }, []);
   const refreshConvs = () => api<ConvRow[]>("/convs").then(setConvs).catch((e: any) => onError(e.message));
   useEffect(() => {
     refreshConvs();
@@ -109,7 +111,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       const role = newRole || defaultRole();
       localStorage.setItem("pi:chatRole", role); // lastRole 沉淀
       localStorage.setItem("pi:convRole", role);
-      const c = await api<{ id: string; role: string }>("/convs", { role });
+      // 创建时钉 project：cwd 从此跟会话走，不随工作区切换漂移
+      const c = await api<{ id: string; role: string }>("/convs", { role, project: wsCurrent || undefined });
       await openConv(c.id, c.role);
       setNewRole(c.role);
     } catch (e: any) { onError(e.message); }
@@ -335,7 +338,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>执行角色</h3>
+    <aside className="role-panel">
+      {cur && <div className="proj-tag" title="会话所属项目：创建时落定，不随工作区切换变化">项目 · {curRow?.project ?? (wsCurrent || "默认")}</div>}
+      <h3>执行角色</h3>
       <select value={cur?.role ?? newRole} onChange={(e) => handleRoleSelect(e.target.value)} title="当前会话的角色；切换：空会话原地生效，有内容的会话开新线">
         {(() => {
           const entries = Object.entries(roles);

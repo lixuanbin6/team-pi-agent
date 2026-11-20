@@ -414,7 +414,9 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{(() => {
+    <aside className="role-panel">
+      {ticket && <div className="proj-tag" title="对话所属项目：跟随工单钉定的 project，不随工作区切换变化">项目 · {ticket.project ?? project}</div>}
+      <h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{(() => {
       // v10：全局对话只显示通用角色（general:true）；没配就回退全量，行为不变
       const entries = Object.entries(roles);
       const shown = ticket?.id === "__global__" && entries.some(([, r]) => r.general) ? entries.filter(([, r]) => r.general) : entries;
