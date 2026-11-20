@@ -13,6 +13,6 @@ export const NAV: { id: Tab; no: string; label: string; desc: string }[] = [
   { id: "knowledge", no: "07", label: "知识库", desc: "功能知识索引与文档（按项目区分）" },
   { id: "providers", no: "08", label: "供应商", desc: "AI 模型供应商与密钥" },
   { id: "skills", no: "09", label: "技能", desc: "pi-workflows 团队技能库" },
-  { id: "roles", no: "--", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
-  { id: "wecom", no: "--", label: "频道", desc: "企微智能机器人双向消息（WS 长连接，可配置）" },
+  { id: "roles", no: "10", label: "角色", desc: "指定角色与边界（工具/模型/人设，可配置）" },
+  { id: "wecom", no: "11", label: "频道", desc: "企微智能机器人双向消息（WS 长连接，可配置）" },
 ];
