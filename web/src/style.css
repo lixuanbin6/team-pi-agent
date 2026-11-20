@@ -899,3 +899,14 @@ details.turn-extra{margin:6px 0}
 details.turn-extra summary{cursor:pointer;color:var(--text-secondary,#999);font-size:12px;padding:4px 8px;border:1px dashed var(--border-light);border-radius:8px}
 details.turn-extra[open] summary{border-bottom:0;border-radius:8px 8px 0 0}
 details.turn-extra .message{margin:0 8px 8px}
+
+/* ---------- v11 polish：侧栏节奏/键盘焦点 + 会话页与对话页样式对齐 ---------- */
+nav button{transition:background .15s ease,color .15s ease}
+nav button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px;border-radius:8px}
+nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.75}
+.sidebar-collapsed nav .nav-sep{margin:6px 6px}
+.conv-head select{width:100%;font-size:11px;padding:7px 9px;background:var(--bg);border:1px solid var(--border-light);border-radius:7px;color:var(--text-2)}
+.conv-head select:focus{outline:none;border-color:var(--info)}
+.conv-item .conv-copy em{font-style:normal;color:var(--faint);font-size:11px}
+.conv-row .new-dot{flex:0 0 7px;margin:0 2px;background:var(--info);border-radius:50%}
+.role-panel strong{font-size:13px}

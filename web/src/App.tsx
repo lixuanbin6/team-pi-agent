@@ -163,7 +163,8 @@ export default function App() {
   <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n, i) => <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>)}</nav>
+      <nav>{NAV.map((n, i) => [(n.id === "schedule" ? <div className="nav-sep" key="sep-sched" role="presentation"/> : null),
+        <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}${i < 9 ? `（快捷键 ${i + 1}）` : ""}`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span>{i < 9 && <kbd>{i + 1}</kbd>}</button>])}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
     <main>

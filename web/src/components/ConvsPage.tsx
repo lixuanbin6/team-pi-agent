@@ -1,8 +1,8 @@
 // ConvsPage.tsx — v11 独立会话页：c-* 会话域 UI（工单层零依赖；复用 MessageList/Composer/useStream/SSE 单例）
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base } from "../api";
 import { uiConfirm } from "../ui";
-import type { ModelGroup } from "../ui";
+import type { ModelGroup, Role } from "../ui";
 import type { PlanStep } from "./PlanCard";
 import { planFromHistory } from "./PlanCard";
 import { MessageList } from "./chat/MessageList";
@@ -18,8 +18,9 @@ const LAST_CONV = "pi:lastConvC";
 
 export function ConvsPage({ onError }: { onError: (m: string, level?: any) => void }) {
   const [convs, setConvs] = useState<ConvRow[]>([]);
+  const [query, setQuery] = useState("");
   const [cur, setCur] = useState<Cur | null>(null);
-  const [roles, setRoles] = useState<Record<string, { displayName: string; description?: string; general?: boolean }>>({});
+  const [roles, setRoles] = useState<Record<string, Role>>({});
   const [history, setHistory] = useState<{ who: string; text: string; image?: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState("");
@@ -83,6 +84,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     setCur({ id, role, seq: 1 });
     localStorage.setItem(LAST_CONV, `${id}:${role}`);
     activeKey.current = `${id}:${role}`;
+    const row = convs.find((c) => c.id === id);
+    if (row) localStorage.setItem(`pi:seenC:${id}`, row.updatedAt); // 未读锚点（与对话页 pi:seen 同语义）
     await loadHistory(id, role);
     refreshConvs();
   };
@@ -195,14 +198,20 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const onQueueClear = () => { if (!cur) return; api("/queue/clear", { id: cur.id, role: cur.role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
+  const cfg = cur ? roles[cur.role] : undefined;
   const ticketish = cur ? ({ id: cur.id, stage: "picked", updatedAt: "" } as any) : undefined;
   const curRow = convs.find((c) => c.id === cur?.id);
 
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? convs.filter((c) => `${c.title ?? ""} ${c.id}`.toLowerCase().includes(q)) : convs;
+  }, [convs, query]);
+
   return <section className="page chat-layout">
-    <aside className="conv-panel">
+    <aside className="conv-panel" style={{ width: "var(--convwc-w, 260px)" }}>
       <div className="conv-head">
         <button className="primary" onClick={newConv}>+ 新会话</button>
-        <select aria-label="新会话角色" value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} style={{ maxWidth: 110 }} title="新会话使用的角色（通用角色排在前）">
+        <select aria-label="新会话角色" value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} title="新会话使用的角色（通用角色 ★ 排在前）">
           {(() => {
             const entries = Object.entries(roles);
             const general = entries.filter(([, r]) => r.general);
@@ -215,15 +224,19 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
             return opts.map((o) => o.disabled ? <option key={o.key} disabled>{o.label}</option> : <option key={o.key} value={o.value}>{o.label}</option>);
           })()}
         </select>
+        <input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…" />
       </div>
       <div className="conv-list">
         <details className="conv-group" open>
-          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {convs.length}</strong><em>{convs.filter((c) => busyMap[`${c.id}:${c.role}`]).length ? "运行中" : relativeAge(convs[0]?.updatedAt)}</em></summary>
+          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {shown.length}</strong><em>{shown.some((c) => busyMap[`${c.id}:${c.role}`]) ? "运行中" : relativeAge(shown[0]?.updatedAt)}</em></summary>
           <div className="conv-group-items">
-            {convs.map((c) => {
+            {shown.map((c) => {
               const active = cur?.id === c.id;
-              const busyNow = busyMap[`${c.id}:${c.role}`];
+              const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${cur?.seq}`];
+              const seen = localStorage.getItem(`pi:seenC:${c.id}`);
+              const isNew = (!seen || c.updatedAt > seen) && c.count > 0;
               return <div className="conv-row" key={c.id}>
+                {isNew && <u className="new-dot" title="有新回复"/>}
                 {busyNow && <u className="busy-dot" title="生成中"/>}
                 <button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c.id, c.role)}
                   onDoubleClick={() => renameConv(c)}
@@ -235,15 +248,23 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
                 <button className="conv-delete" aria-label={`删除 ${c.id}`} onClick={() => deleteConv(c)}>×</button>
               </div>;
             })}
-            {!convs.length && <p className="empty" style={{ padding: 12 }}>还没有会话，点上方「+ 新会话」</p>}
+            {!shown.length && <p className="empty" style={{ padding: 12 }}>{convs.length ? "无匹配会话" : "还没有会话，点上方「+ 新会话」"}</p>}
           </div>
         </details>
       </div>
+      <div className="conv-resizer" onPointerDown={(e) => {
+        const panel = document.querySelector(".conv-panel") as HTMLElement;
+        const startX = e.clientX; const startW = panel.getBoundingClientRect().width;
+        const move = (ev: PointerEvent) => { const w = Math.min(560, Math.max(220, startW + ev.clientX - startX)); panel.style.setProperty("--convwc-w", `${w}px`); localStorage.setItem("pi:convwc-w", String(w)); };
+        const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      }}/>
     </aside>
     <div className="chat-main">
       {sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…</div>}
       <div className="chat-meta">
         <code>{cur ? (curRow?.title ?? cur.id) : "未选择会话"}</code>
+        {cur && (busyMap[`${cur.id}:${cur.role}`] || busyMap[`${cur.id}:${cur.role}#${cur.seq}`]) && <span className="pill warn" title="该会话正在生成">⟳ 执行中</span>}
         {cur && <span>{roles[cur.role]?.displayName ?? cur.role}</span>}
         {activeModel && <span>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
         <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(curRow?.title ?? cur?.id ?? "会话", history)}>导出 md</button>
@@ -274,6 +295,15 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
       </div>}
     </div>
-    <aside className="role-panel"><h3>会话角色</h3><p className="path" style={{ whiteSpace: "pre-wrap" }}>{cur ? (roles[cur.role]?.displayName ?? cur.role) : "—"}</p>{cur && <><label>说明</label><p className="path" style={{ whiteSpace: "pre-wrap" }}>{roles[cur.role]?.description ?? "独立会话：不关联工单，阶段门控不生效。"}</p></>}</aside>
+    <aside className="role-panel"><h3>会话角色</h3>
+      {cur && cfg ? <>
+        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-bright)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--amber)", marginLeft: 6 }}>★ 通用</span>}</p>
+        {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
+        <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div>
+        <label>模型</label><p className="path">{cfg.model}</p>
+        <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
+        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>角色在创建时确定；换角色请在左上角下拉后开新会话</p>
+      </> : <p className="path">左侧选择会话后展示角色边界</p>}
+    </aside>
   </section>;
 }
