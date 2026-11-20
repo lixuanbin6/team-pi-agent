@@ -144,7 +144,7 @@ export default function App() {
       if (ok && target && !devBusy) api("/prompt", { id: target, role: srcRole || "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch((e: any) => onError(e.message));
     } catch (e: any) { onError(e.message); }
   };
-  const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(true); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
+  const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
   const deleteWs = async () => {
     const name = ws.current;
     if (!(await uiConfirm(`删除项目 ${name}？\nrepo 托管模式：pi 的全量克隆与 worktrees 一并删除；path 模式（本机目录引用）：只摘除引用，源目录不动。工单历史保留在 artifacts。`, { danger: true }))) return;

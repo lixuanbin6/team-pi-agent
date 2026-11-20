@@ -203,9 +203,9 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const shownConvs = convs.filter((c) => {
     const t = stateTickets[c.id];
     if (t?.archived) return false;
+    // v11：对话跟具体对话走——不再按当前项目过滤（kernel 侧 cwd 钉在工单自己的 project/worktree，切工作区不影响）
     const q = query.trim().toLowerCase();
-    const matchQ = `${c.title ?? ""} ${c.id} ${c.role} ${c.preview}`.toLowerCase().includes(q);
-    return q ? matchQ : c.project === project;
+    return q ? `${c.title ?? ""} ${c.id} ${c.role} ${c.preview}`.toLowerCase().includes(q) : true;
   });
   const convGroups = useMemo(() => {
     const g = new Map<string, { label: string; items: Conv[] }>();
@@ -215,7 +215,10 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       g.get(label)!.items.push(c);
     }
     for (const c of shownConvs.filter((x) => !x.channel)) {
-      const label = c.id === "__global__" ? (aliasMap[c.id] ?? "全局对话") : (aliasMap[c.id] ?? c.id);
+      const pj = stateTickets[c.id]?.project;
+      const base = c.id === "__global__" ? (aliasMap[c.id] ?? "全局对话") : (aliasMap[c.id] ?? c.id);
+      // 跨项目会话在分组名上带项目标记，一眼识别归属
+      const label = pj && pj !== project ? `${base} · ${pj}` : base;
       if (!g.has(c.id)) g.set(c.id, { label, items: [] });
       g.get(c.id)!.items.push(c);
     }
