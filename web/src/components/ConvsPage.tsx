@@ -31,6 +31,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [askText, setAskText] = useState("");
   const [, setAskTick] = useState(0);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
   const [message, setMessage] = useState("");
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
@@ -186,7 +187,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         if (d.streaming) setBusy(true); else if (!sendingRef.current) setBusy(false);
       } catch { }
       if (!alive || viewKey !== want) return;
-      if (busy) api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {});
+      api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
     };
     tick();
     const iv = setInterval(tick, busy ? 3000 : 10000);
@@ -211,8 +212,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     try {
       sendingRef.current = true;
       turnStartRef.current = Date.now();
-      const r = await api<{ reply?: string; cleared?: boolean; seq?: number }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
+      const r = await api<{ reply?: string; cleared?: boolean; seq?: number; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
       if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); setPlan(null); }
+      if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
     } catch (e: any) { onError(e.message); setBusy(false); }
     finally { sendingRef.current = false; refreshConvs(); }
   };
@@ -312,7 +314,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         history={history} stageArts={[]} artExpanded={{}} setArtExpanded={() => {}}
         ticket={ticketish} plan={plan} busy={busy} liveText={liveText} thinkBuf={thinkBuf} liveTool={liveTool}
         turnStartRef={turnStartRef} processLog={processLog} msgsRef={msgsRef} setAtBottom={setAtBottom}
-        queue={queue} setQueue={setQueue} role={cur?.role ?? ""} onError={onError}
+        queue={queue} setQueue={setQueue} queuePaused={queuePaused} role={cur?.role ?? ""} onError={onError}
         onSteer={onSteer} onQueueMove={onQueueMove} onQueueRemove={onQueueRemove}
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />

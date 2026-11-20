@@ -910,3 +910,4 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .conv-item .conv-copy em{font-style:normal;color:var(--faint);font-size:11px}
 .conv-row .new-dot{flex:0 0 7px;margin:0 2px;background:var(--info);border-radius:50%}
 .role-panel strong{font-size:13px}
+.queue-paused{margin-left:8px;color:var(--warning);font-size:11px;font-weight:600}

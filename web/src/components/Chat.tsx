@@ -245,6 +245,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const deltaBuf = useRef("");
   const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
   const [imgPreview, setImgPreview] = useState<string>("");
   const [stageArts, setStageArts] = useState<{ stage: string; verdict?: string; reply?: string; at: string }[]>([]);
   const [artExpanded, setArtExpanded] = useState<Record<string, boolean>>({});
@@ -279,10 +280,10 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         else if (!sendingRef.current) setBusy(false);
       } catch { }
       if (!alive || viewKey.current !== want) return;
+      api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
       if (busy) {
-        api<{ id: string; text: string }[]>(`/queue?${base0}`).then(setQueue).catch(() => {});
         api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
-      } else setQueue([]);
+      }
     };
     tick();
     const iv = setInterval(tick, busy ? 3000 : 10000);
@@ -332,7 +333,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
     try {
       sendingRef.current = true;
-      await api<{ reply: string; queued?: boolean }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined, seq: curSeq || undefined });
+      const r = await api<{ reply: string; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined, seq: curSeq || undefined });
+      if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
     } catch (e: any) { onError(e.message); setBusy(false); }
     finally { sendingRef.current = false; refreshConvs(); if (ticket && !curSeq) { setCurSeq(1); viewKey.current = `${ticket.id}:${role}:1`; } }
   };
@@ -388,7 +390,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         history={history} stageArts={stageArts} artExpanded={artExpanded} setArtExpanded={setArtExpanded}
         ticket={ticket} plan={plan} busy={busy} liveText={liveText} thinkBuf={thinkBuf} liveTool={liveTool}
         turnStartRef={turnStartRef} processLog={processLog} msgsRef={msgsRef} setAtBottom={setAtBottom}
-        queue={queue} setQueue={setQueue} role={role} onError={onError}
+        queue={queue} setQueue={setQueue} queuePaused={queuePaused} role={role} onError={onError}
         onSteer={onSteer} onQueueMove={onQueueMove} onQueueRemove={onQueueRemove}
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />

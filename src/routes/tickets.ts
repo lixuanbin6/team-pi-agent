@@ -266,14 +266,14 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const session = d.sessions.get(key);
       if (!session) return Response.json({ error: "无活跃会话" }, { status: 404 });
       d.watchStop(key);
-      if (!session.agent.state.isStreaming) { d.pauseQueue(key); return Response.json({ ok: true, stopped: false }); }
+      if (!session.agent.state.isStreaming) { if (d.pendingQueue(key).length) d.pauseQueue(key); return Response.json({ ok: true, stopped: false }); }
       // ponytail: abort 等 idle 可能永等（provider 连接挂死不回包也不断开）——5s 竞速，超时强杀会话兜底
       const aborted = Promise.race([
         session.abort().then(() => true),
         new Promise<false>((r) => setTimeout(() => r(false), 5_000)),
       ]).then((ok) => { if (!ok) d.disposeSession(key); return ok; });
       await aborted;
-      d.pauseQueue(key); // 三段语义：停止=中断当前轮，队列保留但暂停（不自动续跑，等「立即」/新插话）
+      if (d.pendingQueue(key).length) d.pauseQueue(key); // 停止=中断当前轮；有排队才暂停（空队列的暂停会让后续消息静默滞留）
       return Response.json({ ok: true, stopped: true, queuePaused: d.pendingQueue(key).length > 0 });
     },
 });

@@ -23,6 +23,7 @@ export interface MessageListProps {
   setAtBottom: (v: boolean) => void;
   queue: { id: string; text: string }[];
   setQueue: (fn: (q: { id: string; text: string }[]) => { id: string; text: string }[]) => void;
+  queuePaused?: boolean;
   role: string;
   onError: (m: string) => void;
   onSteer: (text: string, msgId: string) => void;
@@ -87,7 +88,7 @@ export function MessageList(p: MessageListProps) {
       </details>;
     })()}
     {p.queue.length > 0 && <div className="queue-card">
-      <div className="queue-head"><span>⏳ 消息队列</span><em>{p.queue.length}</em><button className="queue-clear" title="清空队列（唯一下队入口，同步清 WAL）" onClick={() => p.onQueueClear()}>清空</button></div>
+      <div className="queue-head"><span>⏳ 消息队列{p.queuePaused && <b className="queue-paused">已暂停——点 ⚡ 恢复</b>}</span><em>{p.queue.length}</em><button className="queue-clear" title="清空队列（唯一下队入口，同步清 WAL）" onClick={() => p.onQueueClear()}>清空</button></div>
       <div className="queue-list">{p.queue.map((qm, i) => <div className="queue-row" key={qm.id}>
         <i>{i + 1}</i>
         <span>{qm.text.slice(0, 40)}</span>

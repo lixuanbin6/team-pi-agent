@@ -72,6 +72,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       sessions: agent.sessions,
       busyList: agent.busyList,
       pendingQueue: agent.pendingQueue,
+      isQueuePaused: agent.isQueuePaused,
       currentWorkspace: () => getCurrentWorkspace(),
       agentsSnapshot: agent.agentsSnapshot,
     }),

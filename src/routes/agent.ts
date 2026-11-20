@@ -104,6 +104,8 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         // ⚡立即插入：统一走 removeQueued（内存 + WAL 同步删，避免 drain 双发）
         if (steer && msgId) ag.removeQueued(key, msgId);
         // 三段语义：队列非空或已暂停 → 一律入队（不夺跳队首）；未暂停且队列有货 → 顺带恢复 drain
+        // 空队列的暂停无意义（暂停只为了扣住已排队消息）——直接解除并直发，防「停止一次后所有消息静默滞留」
+        if (!ag.pendingQueue(key).length && ag.isQueuePaused(key)) ag.resumeQueue(key);
         if (!steer && (ag.pendingQueue(key).length || ag.isQueuePaused(key))) {
           ag.enqueueQueued(key, message, image);
           if (!ag.isQueuePaused(key)) ag.drainQueue(key, session);

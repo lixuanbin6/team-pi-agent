@@ -15,6 +15,7 @@ export interface HistoryDeps {
   sessions: Map<string, AgentSession>;                       // 活跃会话表（P0-c 后由 core/agent 持有）
   busyList: () => string[];                                  // busy 工单 id 列表（含流式中会话）
   pendingQueue: (key: string) => { id: string; text: string }[]; // busy 会话的 pending 插话队列
+  isQueuePaused: (key: string) => boolean; // v11 M2：停止后队列暂停标志（UI 显「已暂停」）
   currentWorkspace: () => string;
   agentsSnapshot?: () => { slots: { used: number; max: number }; waiters: number; busy: string[] };
 }
@@ -119,11 +120,12 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
         return { file: f, id: m?.[1] ?? f, role: m?.[2] ?? "", seq: Number(m?.[3] ?? 0), at: Number(m?.[4] ?? 0), title };
       }));
     },
-    // 消息队列卡片：查看/上移/删除 busy 会话的 pending 插话
+    // 消息队列卡片：查看/上移/删除 busy 会话的 pending 插话；paused=停止后扣住中（UI 显已暂停徽章）
     "GET /queue": (req) => {
       const id = new URL(req.url).searchParams.get("id");
       const role = new URL(req.url).searchParams.get("role");
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
-      return Response.json(d.pendingQueue(`${id}:${role}`).map((x) => ({ id: x.id, text: x.text.slice(0, 120) })));
+      const key = `${id}:${role}`;
+      return Response.json({ paused: d.isQueuePaused(key), queue: d.pendingQueue(key).map((x) => ({ id: x.id, text: x.text.slice(0, 120) })) });
     },
 });
