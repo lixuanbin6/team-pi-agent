@@ -80,6 +80,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   };
 
   const openConv = async (id: string, role: string) => {
+    roleNow.current = role; // newRole 初始化 effect 以此为准（防覆盖深链/列表打开的角色）
+    setNewRole(role);
     setBusy(false); setLiveText(""); setLiveTool(""); setThinkBuf(""); deltaBuf.current = ""; setQueue([]); setImgPreview("");
     setCur({ id, role, seq: 1 });
     localStorage.setItem(LAST_CONV, `${id}:${role}`);
@@ -91,9 +93,10 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   };
 
   // v11：新会话角色——显式下拉（默认按角色链算），选中后新会话用它并沉淀 lastRole
+  const roleNow = useRef("");
   const [newRole, setNewRole] = useState("");
   useEffect(() => {
-    if (!Object.keys(roles).length || newRole) return;
+    if (!Object.keys(roles).length || newRole || roleNow.current) return;
     const saved = localStorage.getItem("pi:convRole");
     const entries = Object.entries(roles);
     const general = entries.find(([, r]) => r.general);
@@ -107,6 +110,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       localStorage.setItem("pi:convRole", role);
       const c = await api<{ id: string; role: string }>("/convs", { role });
       await openConv(c.id, c.role);
+      setNewRole(c.role);
     } catch (e: any) { onError(e.message); }
   };
 
@@ -127,22 +131,45 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     refreshConvs();
   };
 
-  // 模型：会话偏好 > 设置默认 > 角色默认（Wa composer-prefs 语义：不覆盖手选）
+  // 模型选择链（对齐对话页）：会话偏好 → 全局上次选择 → 角色默认 → kernel 默认 → 列表首个；解析带思考档的 "prov/model:level"
+  const parseModelRef = (v: string): { id: string; level: string; prov?: string } => {
+    const slash = v.indexOf("/");
+    const prov = slash > 0 ? v.slice(0, slash) : undefined;
+    const rest = slash > 0 ? v.slice(slash + 1) : v;
+    const [id, level = "high"] = rest.split(":");
+    return { id, level, prov };
+  };
   useEffect(() => {
     if (!groups.length) return;
     const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
+    const globalLast = localStorage.getItem("pi:model");
+    const roleModel = roles[cur?.role ?? newRole]?.model;
+    const src = saved ?? globalLast ?? roleModel ?? "";
+    const fromSettings = !src;
     api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
-      const [wantedId, wantedLevel = "high"] = saved
-        ? [saved.split("/")[1] ?? saved, saved.includes(":") ? saved.split(":")[1] : "high"]
-        : s.defaultModel ? [s.defaultModel, s.defaultThinkingLevel || "high"] : ["", "high"];
-      const provHint = saved ? saved.split("/")[0] : s.defaultProvider;
+      const [wantedId, wantedLevel = "high"] = fromSettings
+        ? [s.defaultModel ?? "", s.defaultThinkingLevel || "high"]
+        : (() => { const p = parseModelRef(src); return [p.id, p.level]; })();
+      const provHint = fromSettings ? s.defaultProvider : parseModelRef(src).prov;
       const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
-      const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint)) ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`) ?? { ...all[0], provider: groups[0].provider };
+      const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint))
+        ?? all.find((m) => m.id === wantedId)
+        ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`)
+        ?? { ...all[0], provider: groups[0].provider };
       setModelRef(`${hit.provider}/${hit.id}`);
       setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
     }).catch(() => {});
-  }, [groups, cur?.id, cur?.role]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (cur && modelRef) localStorage.setItem(`pi:convpref:${cur.id}:${cur.role}`, `${modelRef}:${thinking}`); }, [modelRef, thinking, cur?.id, cur?.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [groups, cur?.id, cur?.role, newRole]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 偏好只在用户显式改动时写入（挂载/切线的 setModelRef 不写，防旧值污染新会话）
+  const handleSetModel = (v: string) => {
+    setModelRef(v);
+    localStorage.setItem("pi:model", v);
+    if (cur) localStorage.setItem(`pi:convpref:${cur.id}:${cur.role}`, `${v}:${thinking}`);
+  };
+  const handleSetThinking = (v: string) => {
+    setThinking(v);
+    if (cur && modelRef) localStorage.setItem(`pi:convpref:${cur.id}:${cur.role}`, `${modelRef}:${v}`);
+  };
 
   // 统一轮询：busy 3s / idle 10s（换线丢旧响应）
   const viewKey = cur ? `${cur.id}:${cur.role}:${cur.seq}` : "";
@@ -198,7 +225,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const onQueueClear = () => { if (!cur) return; api("/queue/clear", { id: cur.id, role: cur.role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
-  const cfg = cur ? roles[cur.role] : undefined;
+  // 角色面板：有会话显示当前会话角色；没开会话显示下拉选中角色（选了就能看到边界/模式）
+  const cfg = roles[(cur?.role) ?? newRole] ?? (cur ? undefined : roles[newRole]);
   const ticketish = cur ? ({ id: cur.id, stage: "picked", updatedAt: "" } as any) : undefined;
   const curRow = convs.find((c) => c.id === cur?.id);
 
@@ -206,6 +234,29 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const q = query.trim().toLowerCase();
     return q ? convs.filter((c) => `${c.title ?? ""} ${c.id}`.toLowerCase().includes(q)) : convs;
   }, [convs, query]);
+
+  // 执行角色下拉（对齐对话页 switchRole 语义）：反映当前会话角色；切换 =
+  // 空会话原地换角色 / 有内容的会话开新线（该角色）；未开会话时预设下一个新会话的角色
+  const handleRoleSelect = (r: string) => {
+    setNewRole(r);
+    localStorage.setItem("pi:convRole", r);
+    localStorage.setItem("pi:chatRole", r);
+    if (!cur) return;
+    const row = convs.find((c) => c.id === cur.id);
+    if (row && row.count === 0) {
+      // 空会话：原地换角色（历史为空，换键无代价）
+      fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, role: r }) }).then(() => {
+        setCur({ ...cur, role: r });
+        localStorage.setItem(LAST_CONV, `${cur.id}:${r}`);
+        activeKey.current = `${cur.id}:${r}`;
+        loadHistory(cur.id, r);
+        refreshConvs();
+      }).catch((e: any) => onError(e.message));
+      return;
+    }
+    // 有内容：切到该角色 = 开新线（对齐对话页 switchRole）
+    api<{ id: string; role: string }>("/convs", { role: r, project: row?.project }).then((c) => openConv(c.id, c.role)).catch((e: any) => onError(e.message));
+  };
 
   return <section className="page chat-layout">
     <aside className="conv-panel" style={{ width: "var(--convwc-w, 260px)" }}>
@@ -269,8 +320,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       <Composer
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
         imgPreview={imgPreview} setImgPreview={setImgPreview} ctxUsage={ctxUsage} curModel={curModel}
-        activeModel={activeModel} modelRef={modelRef} setModelRef={setModelRef}
-        thinking={thinking} setThinking={setThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
+        activeModel={activeModel} modelRef={modelRef} setModelRef={handleSetModel}
+        thinking={thinking} setThinking={handleSetThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
         onError={onError} stop={stop} onCtxRefresh={refreshCtx}
       />
       {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
@@ -283,7 +334,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       </div>}
     </div>
     <aside className="role-panel"><h3>执行角色</h3>
-      <select value={newRole} onChange={(e) => { setNewRole(e.target.value); localStorage.setItem("pi:convRole", e.target.value); }} title="「+ 新会话」使用的角色（通用角色 ★ 排在前）">
+      <select value={cur?.role ?? newRole} onChange={(e) => handleRoleSelect(e.target.value)} title="当前会话的角色；切换：空会话原地生效，有内容的会话开新线">
         {(() => {
           const entries = Object.entries(roles);
           const general = entries.filter(([, r]) => r.general);
@@ -302,7 +353,14 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div>
         <label>模型</label><p className="path">{cfg.model}</p>
         <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
-        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>角色在创建时确定；换角色请在左上角下拉后开新会话</p>
+        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>切换角色：空会话原地生效；已有内容的会话会以新角色开新线</p>
+      </> : cfg ? <>
+        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-bright)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--amber)", marginLeft: 6 }}>★ 通用</span>}</p>
+        {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
+        <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; return <code key={nm}>{nm}</code>; })}</div>
+        <label>模型</label><p className="path">{cfg.model}</p>
+        <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
+        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>「+ 新会话」将使用上方下拉选中的角色</p>
       </> : <p className="path">左侧选择会话后展示角色边界</p>}
     </aside>
   </section>;

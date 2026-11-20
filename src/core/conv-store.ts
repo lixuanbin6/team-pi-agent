@@ -51,12 +51,13 @@ export function listConvs(): (Conv & { count: number })[] {
   return out.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function patchConv(id: string, patch: { title?: string; pinned?: boolean }): Conv {
+export function patchConv(id: string, patch: { title?: string; pinned?: boolean; role?: string }): Conv {
   const c = load();
   const v = c[id];
   if (!v) throw new Error(`会话 ${id} 不存在`);
   if (patch.title !== undefined) v.title = String(patch.title).trim().slice(0, 60) || undefined;
   if (patch.pinned !== undefined) v.pinned = patch.pinned || undefined;
+  if (patch.role !== undefined) v.role = String(patch.role); // 空会话原地换角色（有内容的会话由前端另开新线）
   v.updatedAt = new Date().toISOString();
   save(c);
   return v;
