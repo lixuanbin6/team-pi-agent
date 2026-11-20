@@ -78,8 +78,8 @@ export function MessageList(p: MessageListProps) {
       const TL: Record<string, string> = { tool: "工具", model: "模型", error: "错误", retry: "重试", plan: "计划", "yunxiao-sync": "云效", turn: "耗时" };
       const rows = [...p.processLog].sort((a, b) => a.ts - b.ts);
       return <details className="think-box proc-box"><summary>本轮过程 · {rows.length} 条（展开时间线）</summary>
-        <div className="tl">
-          {rows.map((r, i) => <div className="tl-row" key={i}><em>{new Date(r.ts).toLocaleTimeString()}</em><b>{TL[r.type] ?? r.type}</b><span>{r.text}</span></div>)}
+        <div className="ptl">
+          {rows.map((r, i) => <div className="ptl-row" key={i}><em>{new Date(r.ts).toLocaleTimeString()}</em><b>{TL[r.type] ?? r.type}</b><span>{r.text}</span></div>)}
         </div>
       </details>;
     })()}
