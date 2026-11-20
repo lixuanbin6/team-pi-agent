@@ -42,6 +42,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
   const [imgPreview, setImgPreview] = useState("");
   const [wsCurrent, setWsCurrent] = useState("");
+  const [wsProjects, setWsProjects] = useState<string[]>([]);
+  const [newProject, setNewProject] = useState(""); // 下一个新会话的项目（空=跟随工作区）
   const [sseDown] = useState(false);
   const msgsRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -49,7 +51,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const curRef = useRef<Cur | null>(null); curRef.current = cur;
 
   useEffect(() => { api<Record<string, any>>("/roles").then(setRoles).catch(() => {}); }, []);
-  useEffect(() => { api<{ current: string }>("/workspaces").then((w) => setWsCurrent(w.current)).catch(() => {}); }, []);
+  useEffect(() => { api<{ current: string; list: { name: string; kind: string }[] }>("/workspaces").then((w) => { setWsCurrent(w.current); setWsProjects(w.list.filter((x) => x.kind === "project").map((x) => x.name)); }).catch(() => {}); }, []);
   const refreshConvs = () => api<ConvRow[]>("/convs").then(setConvs).catch((e: any) => onError(e.message));
   useEffect(() => {
     refreshConvs();
@@ -112,7 +114,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       localStorage.setItem("pi:chatRole", role); // lastRole 沉淀
       localStorage.setItem("pi:convRole", role);
       // 创建时钉 project：cwd 从此跟会话走，不随工作区切换漂移
-      const c = await api<{ id: string; role: string }>("/convs", { role, project: wsCurrent || undefined });
+      // 项目：右侧下拉选中值（空 = 不选，跟随工作区）
+      const c = await api<{ id: string; role: string }>("/convs", { role, project: newProject || undefined });
       await openConv(c.id, c.role);
       setNewRole(c.role);
     } catch (e: any) { onError(e.message); }
@@ -339,7 +342,16 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       </div>}
     </div>
     <aside className="role-panel">
-      {cur && <div className="proj-tag" title="会话所属项目：创建时落定，不随工作区切换变化">项目 · {curRow?.project ?? (wsCurrent || "默认")}</div>}
+      {cur && <div className="proj-tag" title="会话所属项目：可在下方更新；空 = 跟随当前工作区">项目 · {curRow?.project ?? (wsCurrent || "默认")}</div>}
+      <label>项目（新会话默认；空 = 跟随工作区）</label>
+      <select value={cur ? (curRow?.project ?? "") : newProject} onChange={(e) => {
+        const v = e.target.value;
+        setNewProject(v);
+        if (cur) fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, project: v || null }) }).then(() => refreshConvs()).catch((e2: any) => onError(e2.message));
+      }}>
+        <option value="">默认（跟随当前工作区）</option>
+        {wsProjects.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
       <h3>执行角色</h3>
       <select value={cur?.role ?? newRole} onChange={(e) => handleRoleSelect(e.target.value)} title="当前会话的角色；切换：空会话原地生效，有内容的会话开新线">
         {(() => {

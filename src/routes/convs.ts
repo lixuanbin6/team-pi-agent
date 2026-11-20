@@ -22,12 +22,13 @@ export const convsRoutes = (): RouteTable => ({
   },
   "PATCH /convs": async (req) => {
     try {
-      const { id, title, pinned, role } = await req.json();
+      const { id, title, pinned, role, project } = await req.json();
       if (!isConvId(id)) return Response.json({ error: "id 必填（c- 前缀）" }, { status: 400 });
       return Response.json(patchConv(id, {
         ...(title !== undefined ? { title: String(title) } : {}),
         ...(pinned !== undefined ? { pinned: Boolean(pinned) } : {}),
         ...(role !== undefined ? { role: String(role) } : {}),
+        ...(project !== undefined ? { project: String(project) } : {}), // ""=清除，跟随当前工作区
       }));
     } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
   },
