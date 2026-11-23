@@ -304,6 +304,7 @@ export function drainQueue(key: string, session: AgentSession) {
       const next = pendingQueue(key).shift();
       if (!next) break;
       appendHist(key, "user", next.text, next.image);
+      lastPlanOf.delete(key); // 排队消息下队 = 新回合，不复用上一张计划
       walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
       lastActiveAt.set(key, Date.now());
       try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }

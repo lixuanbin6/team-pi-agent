@@ -115,12 +115,18 @@ export function mergePlan(
   return next; // 新一轮计划
 }
 
-// 历史恢复：从后往前找主计划；末尾 1 步泛化完成卡只用来把主计划标全 done。
+// 历史恢复：只看当前回合（最后一条 user 之后）；更早的计划不拖到新回合（新消息不复用旧卡）。
+// 末尾 1 步泛化完成卡只用来把主计划标全 done。
 export function planFromHistory(msgs: { who: string; text: string }[]): { title: string; steps: PlanStep[] } | null {
-  let generic: { title: string; steps: PlanStep[] } | null = null;
+  let lastU = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
+    const w = msgs[i]?.who;
+    if (w === "你" || w === "user") { lastU = i; break; }
+  }
+  let generic: { title: string; steps: PlanStep[] } | null = null;
+  for (let i = msgs.length - 1; i > lastU; i--) {
     const m = msgs[i];
-    if (!m || m.who === "你" || m.who === "user" || m.who === "system") continue;
+    if (!m || m.who === "system") continue;
     const p = extractPlanFromText(m.text ?? "");
     if (!p) continue;
     if (p.steps.length > 1) return generic ? mergePlan(p, generic) : p;

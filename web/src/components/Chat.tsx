@@ -281,9 +281,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         setHistory(mergePending(d.msgs ?? []));
         if (d.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(d.streaming.text))); if (d.streaming.model) setActiveModel(d.streaming.model); }
         else if (!sendingRef.current) setBusy(false);
-        // 轮询补抽计划：SSE 漂移/刷新后 planBuf 已空时，从 history+streaming 恢复（不覆盖已有实时卡）
-        const p = planFromHistoryStream(d.msgs ?? [], d.streaming?.text);
-        if (p) setPlan((prev: any) => prev ?? p);
+        // 轮询不捞历史计划：新回合发消息后服务器 history 可能还是上一回合的 PLAN，捞回来会把旧卡拉到新消息前面
       } catch { }
       if (!alive || viewKey.current !== want) return;
       api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
@@ -337,6 +335,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       return;
     }
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
+    setPlan(null); // 新回合不复用上一张计划卡：旧计划留在原地，新 PLAN 由本回合 SSE 重新上卡
     try {
       sendingRef.current = true;
       const r = await api<{ reply: string; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined, seq: curSeq || undefined });

@@ -65,6 +65,28 @@ describe("PlanCard 解析", () => {
 });
 
 describe("PlanCard 恢复", () => {
+  test("planFromHistory 只看当前回合：最后一条 user 之后的计划才上卡", () => {
+    const msgs = [
+      { who: "你", text: "第一个任务" },
+      { who: "assistant", text: "PLAN: 旧计划\nSTEP 1 done a\nSTEP 2 done b" },
+      { who: "你", text: "换个新话题" },
+      { who: "assistant", text: "这回合没有 PLAN，只有正文" },
+    ];
+    expect(planFromHistory(msgs)).toBeNull();
+  });
+
+  test("planFromHistory 当前回合有多步计划时取它", () => {
+    const msgs = [
+      { who: "你", text: "第一个任务" },
+      { who: "assistant", text: "PLAN: 旧计划\nSTEP 1 a\nSTEP 2 b" },
+      { who: "你", text: "新任务" },
+      { who: "assistant", text: "PLAN: 新计划\nSTEP 1 doing x\nSTEP 2 y" },
+    ];
+    const p = planFromHistory(msgs);
+    expect(p!.title).toBe("新计划");
+    expect(p!.steps).toHaveLength(2);
+  });
+
   test("planFromHistory 取最后一条多步计划", () => {
     const msgs = [
       { who: "你", text: "开始" },

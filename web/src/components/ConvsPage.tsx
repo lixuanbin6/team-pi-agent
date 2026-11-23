@@ -191,9 +191,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         if (!alive || viewKey !== want) return;
         setHistory(d.msgs ?? []);
         if (d.streaming) setBusy(true); else if (!sendingRef.current) setBusy(false);
-        // 轮询补抽计划：不覆盖 SSE 已在推进的实时卡
-        const p = planFromHistoryStream(d.msgs ?? [], d.streaming?.text);
-        if (p) setPlan((prev: any) => prev ?? p);
+        // 轮询不捞历史计划：避免旧回合 PLAN 被拖到新消息前面
       } catch { }
       if (!alive || viewKey !== want) return;
       api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
@@ -218,6 +216,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const q = message;
     setMessage(""); setImgPreview(""); setBusy(true);
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
+    setPlan(null); // 新回合不复用上一张计划卡
     try {
       sendingRef.current = true;
       turnStartRef.current = Date.now();

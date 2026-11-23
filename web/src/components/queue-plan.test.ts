@@ -40,6 +40,28 @@ test("计划卡不 sticky 不钉屏：本体随流滚动，无顶部 dock", () =
   expect(ml).toContain("<PlanCard");
 });
 
+test("新回合不复用旧计划卡：send 清 plan、轮询不捞历史、hide 只藏当前回合", () => {
+  const chat = read("./Chat.tsx");
+  const convs = read("./ConvsPage.tsx");
+  const ml = read("./chat/MessageList.tsx");
+  const pc = read("./PlanCard.tsx");
+  // send 时清 plan
+  expect(chat).toMatch(/setPlan\(null\).*新回合不复用/);
+  expect(convs).toMatch(/setPlan\(null\).*新回合不复用/);
+  // 轮询不再捞历史计划
+  expect(chat).not.toMatch(/planFromHistoryStream\(d\.msgs/);
+  expect(convs).not.toMatch(/planFromHistoryStream\(d\.msgs/);
+  // hide 只藏 lastU 之后的 assistant PLAN
+  expect(ml).toContain("i > lastU");
+  // planFromHistory 只看最后一条 user 之后
+  expect(pc).toMatch(/i > lastU/);
+  // 内核新回合删 lastPlanOf
+  const agentRoute = repo("src/routes/agent.ts");
+  const agentCore = repo("src/core/agent.ts");
+  expect(agentRoute).toContain("lastPlanOf.delete(key)");
+  expect(agentCore).toMatch(/lastPlanOf\.delete\(key\).*排队消息下队/);
+});
+
 test("刷新恢复：Chat/ConvsPage 从 streaming 正文补抽计划", () => {
   const chat = read("./Chat.tsx");
   const convs = read("./ConvsPage.tsx");

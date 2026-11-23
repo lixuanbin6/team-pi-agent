@@ -52,7 +52,8 @@ export function MessageList(p: MessageListProps) {
       const tailIdx: number[] = [];
       for (let i = lastU + 1; i < p.history.length; i++) { const w = p.history[i]?.who; if (w && w !== "system") tailIdx.push(i); }
       const extras = tailIdx.slice(0, -1);
-      const hide = (m: any) => !!p.plan && m.who !== "你" && m.who !== "user" && m.who !== "system";
+      // 只藏当前回合（lastU 之后）assistant 里的 PLAN 行：旧回合的计划留在原地当历史卡，不拖到新消息前面
+      const hide = (m: any, i: number) => !!p.plan && i > lastU && m.who !== "你" && m.who !== "user" && m.who !== "system";
       // plan 卡锚定在发起任务的用户消息之后（声明位置），不再固定在消息流最底部——长对话不用滚到底看进度
       const anchor = p.plan ? lastU + 1 : -1;
       const out: any[] = [];
@@ -62,10 +63,10 @@ export function MessageList(p: MessageListProps) {
         if (i === tailIdx[tailIdx.length - 1] && extras.length) {
           out.push(<details className="proc-box turn-extra" key={`extra-${i}`}>
             <summary>过程输出 · {extras.length} 条（早前正文）</summary>
-            {extras.map((j) => <Bubble key={j} m={p.history[j]} hidePlan={hide(p.history[j])}/>)}
+            {extras.map((j) => <Bubble key={j} m={p.history[j]} hidePlan={hide(p.history[j], j)}/>)}
           </details>);
         }
-        out.push(<Bubble key={i} m={m} hidePlan={hide(m)}/>);
+        out.push(<Bubble key={i} m={m} hidePlan={hide(m, i)}/>);
       });
       if (p.plan && anchor >= p.history.length) out.push(<PlanCard key="plan-end" title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
       return out;
