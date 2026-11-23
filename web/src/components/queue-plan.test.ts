@@ -26,19 +26,18 @@ test("队列卡 UI 不再前端截断，且插话用原文", () => {
   expect(ml).toContain("queue-txt");
 });
 
-test("计划卡本体不 sticky 钉屏；顶部紧凑 dock 接管进度可见性", () => {
+test("计划卡不 sticky 不钉屏：本体随流滚动，无顶部 dock", () => {
   const pc = read("./PlanCard.tsx");
   expect(pc).toContain('data-live="1"');
-  expect(pc).toContain("PlanDock");
   expect(pc).toContain('aria-live="polite"');
+  expect(pc).not.toContain("PlanDock");
   const css = read("../style.css");
-  // 旧根因：大卡 sticky 钉在可视区中间，滚动下拉盖住正文
   expect(css).not.toMatch(/\.messages > \.plan-card\[data-live\]\{position:sticky/);
+  expect(css).not.toContain(".plan-dock");
   expect(css).not.toContain("top:calc(50% - 64px)");
-  expect(css).toMatch(/\.plan-dock\{[^}]*position:sticky/);
   const ml = read("./chat/MessageList.tsx");
-  expect(ml).toContain("PlanDock");
-  expect(ml).toContain("plan-anchor");
+  expect(ml).not.toContain("PlanDock");
+  expect(ml).toContain("<PlanCard");
 });
 
 test("刷新恢复：Chat/ConvsPage 从 streaming 正文补抽计划", () => {

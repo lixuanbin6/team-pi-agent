@@ -183,20 +183,3 @@ export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] })
     </div>
   );
 }
-
-// 顶部紧凑进度条：计划卡本体随流滚动后，滚动时仍能看到 n/m / 百分比。
-// 常驻不跳布局；点击跳回声明位置的卡。不做大卡 sticky（会盖住对话中部）。
-export function PlanDock({ title, steps, onJump }: { title: string; steps: PlanStep[]; onJump: () => void }) {
-  const ph = planPhase(steps);
-  const pill = ph.key === "done" ? "已完成" : ph.key === "doing" ? "进行中" : "计划";
-  return (
-    <button className={`plan-dock${ph.key === "done" ? " is-done" : ""}`} onClick={onJump} title="回到计划卡" type="button">
-      <span className="pd-kicker">PLAN</span>
-      <span className="pd-title">{title}</span>
-      <span className="pd-bar" aria-live="polite"><i style={{ width: `${ph.pct}%` }} /></span>
-      <span className="pd-frac"><b>{ph.done}</b>/{steps.length}</span>
-      <span className="pd-pct">{ph.pct}%</span>
-      <span className="pd-pill">{pill}</span>
-    </button>
-  );
-}
