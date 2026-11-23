@@ -110,7 +110,8 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           ag.enqueueQueued(key, message, image);
           if (!ag.isQueuePaused(key)) ag.drainQueue(key, session);
           const q = ag.pendingQueue(key);
-          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+          // 队列卡全文返回：UI 展示/插话都用原文，后端不再 slice 截断（截断会让「插话」把半截话发进模型）
+          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text })) });
         }
         if (session.agent.state.isStreaming) {
           // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
@@ -122,7 +123,8 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           const q = ag.pendingQueue(key);
           ag.enqueueQueued(key, message, image); // 入队即落盘（pending WAL），kernel 重启不丢
           ag.drainQueue(key, session); // 挂后台：idle 后自动按序发
-          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text.slice(0, 60) })) });
+          // 队列卡全文返回（与上方入队分支同口径）
+          return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text })) });
         }
         appendHist(key, "user", message, image);
         if (isConvId(id)) touchConv(id); // 会话列表 updatedAt

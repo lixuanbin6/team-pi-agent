@@ -126,6 +126,7 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
       const role = new URL(req.url).searchParams.get("role");
       if (!id || !role) return Response.json({ error: "id 和 role 必填" }, { status: 400 });
       const key = `${id}:${role}`;
-      return Response.json({ paused: d.isQueuePaused(key), queue: d.pendingQueue(key).map((x) => ({ id: x.id, text: x.text.slice(0, 120) })) });
+      // 队列卡全文返回：UI 展示与插话/立即都用原文，不再 slice(0,120) 截断
+      return Response.json({ paused: d.isQueuePaused(key), queue: d.pendingQueue(key).map((x) => ({ id: x.id, text: x.text })) });
     },
 });

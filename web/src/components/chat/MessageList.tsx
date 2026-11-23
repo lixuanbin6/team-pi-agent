@@ -1,5 +1,5 @@
 // v8-P4 MessageList：消息流 + 阶段产物 + 计划卡 + live 区 + 本轮过程 + 队列卡
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { Ticket, Stage } from "../../model";
 import type { PlanStep } from "../PlanCard";
 import { PlanCard } from "../PlanCard";
@@ -34,6 +34,8 @@ export interface MessageListProps {
 }
 
 export function MessageList(p: MessageListProps) {
+  // 队列卡全文：默认夹两行，点文本展开/收起；插话/立即始终用原文（后端已不截断）
+  const [qx, setQx] = useState<Record<string, boolean>>({});
   return <div className="messages" ref={p.msgsRef} onScroll={(e) => {
     const el = e.currentTarget;
     p.setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
@@ -91,7 +93,11 @@ export function MessageList(p: MessageListProps) {
       <div className="queue-head"><span>⏳ 消息队列{p.queuePaused && <b className="queue-paused">已暂停——点 ⚡ 恢复</b>}</span><em>{p.queue.length}</em><button className="queue-clear" title="清空队列（唯一下队入口，同步清 WAL）" onClick={() => p.onQueueClear()}>清空</button></div>
       <div className="queue-list">{p.queue.map((qm, i) => <div className="queue-row" key={qm.id}>
         <i>{i + 1}</i>
-        <span>{qm.text.slice(0, 40)}</span>
+        <span
+          className={`queue-txt${qx[qm.id] ? " open" : ""}`}
+          title={qm.text}
+          onClick={() => setQx((m) => ({ ...m, [qm.id]: !m[qm.id] }))}
+        >{qm.text}</span>
         <div className="queue-ops">
           <button className="steer-btn" title="立即：中断当前轮，先执行这条，其余队列保留续跑" onClick={() => p.onQueueRun(qm.id)}>⚡</button>
           <button className="steer-btn" title="插话：当前轮工具调用结束即送达，不等整轮完成" onClick={() => p.onSteer(qm.text, qm.id)}>⇥</button>

@@ -142,7 +142,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const session = d.sessions.get(key);
       if (session?.agent.state.isStreaming) session.abort().catch(() => {});
       if (session) d.drainQueue(key, session);
-      return Response.json({ ok: true, running: m.text.slice(0, 60) });
+      return Response.json({ ok: true, running: m.text });
     },
     // 三段语义「清空」：唯一下队入口（内存 + pending WAL 同步清）
     "POST /queue/clear": async (req) => {

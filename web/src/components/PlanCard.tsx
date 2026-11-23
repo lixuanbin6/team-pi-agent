@@ -129,6 +129,18 @@ export function planFromHistory(msgs: { who: string; text: string }[]): { title:
   return generic;
 }
 
+// 刷新/切线恢复：优先历史消息里的主计划；历史没有（PLAN 还在 streaming 缓冲）再从 streaming 正文抽。
+// SSE planBuf 只累积本次连接的 delta——刷新后不补抽 streaming，计划卡会一直空到模型重发 PLAN 块。
+export function planFromHistoryStream(
+  msgs: { who: string; text: string }[],
+  streamingText?: string,
+): { title: string; steps: PlanStep[] } | null {
+  const fromHist = planFromHistory(msgs);
+  if (fromHist) return fromHist;
+  if (!streamingText) return null;
+  return extractPlanFromText(streamingText);
+}
+
 // Chat.tsx 用：SSE 实时卡。完成即收成摘要；点头部 / 折角展开。data-live 供 Chat 折叠委托跳过（自管 open）
 export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] }) {
   const ph = planPhase(steps);
@@ -145,7 +157,7 @@ export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] })
           : ph.key === "doing" ? <span className="in-pill doing">进行中</span>
           : <span className="in-pill pending">计划</span>}
       </button>
-      <div className="in-track">
+      <div className="in-track" aria-live="polite">
         <span className="in-bar"><i style={{ width: `${ph.pct}%` }} /></span>
         <span className="in-frac"><b>{ph.done}</b>/{steps.length}</span>
         <span className="in-pct">{ph.pct}%</span>

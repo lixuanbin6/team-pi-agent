@@ -4,7 +4,7 @@ import { api, base } from "../api";
 import { uiConfirm } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import type { PlanStep } from "./PlanCard";
-import { planFromHistory } from "./PlanCard";
+import { planFromHistoryStream } from "./PlanCard";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
@@ -79,7 +79,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(id)}&role=${role}`);
       setHistory(h.msgs ?? []);
       if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text ?? ""); }
-      const restored = planFromHistory(h.msgs ?? []);
+      const restored = planFromHistoryStream(h.msgs ?? [], h.streaming?.text);
       setPlan(restored);
     } catch (e: any) { onError(e.message); }
   };
@@ -191,6 +191,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         if (!alive || viewKey !== want) return;
         setHistory(d.msgs ?? []);
         if (d.streaming) setBusy(true); else if (!sendingRef.current) setBusy(false);
+        // 轮询补抽计划：不覆盖 SSE 已在推进的实时卡
+        const p = planFromHistoryStream(d.msgs ?? [], d.streaming?.text);
+        if (p) setPlan((prev: any) => prev ?? p);
       } catch { }
       if (!alive || viewKey !== want) return;
       api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});

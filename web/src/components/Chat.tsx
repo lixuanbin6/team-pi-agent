@@ -5,7 +5,7 @@ import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
 import type { PlanStep } from "./PlanCard";
-import { planFromHistory } from "./PlanCard";
+import { planFromHistoryStream } from "./PlanCard";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
@@ -104,7 +104,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         if (viewKey.current !== `${c.id}:${c.role}:${c.seq}`) return;
         setHistory(h.msgs ?? []);
         setCurSeq(c.seq);
-        const restored = planFromHistory(h.msgs ?? []); // 刷新/切线恢复：末尾泛化 1 步完成卡不覆盖多步主计划
+        const restored = planFromHistoryStream(h.msgs ?? [], h.streaming?.text); // 刷新/切线恢复：历史没有再抽 streaming（SSE planBuf 已空）
         if (restored) setPlan(restored);
         if (h.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(h.streaming.text))); }
         else setBusy(false);
@@ -281,6 +281,9 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         setHistory(mergePending(d.msgs ?? []));
         if (d.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(d.streaming.text))); if (d.streaming.model) setActiveModel(d.streaming.model); }
         else if (!sendingRef.current) setBusy(false);
+        // 轮询补抽计划：SSE 漂移/刷新后 planBuf 已空时，从 history+streaming 恢复（不覆盖已有实时卡）
+        const p = planFromHistoryStream(d.msgs ?? [], d.streaming?.text);
+        if (p) setPlan((prev: any) => prev ?? p);
       } catch { }
       if (!alive || viewKey.current !== want) return;
       api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
