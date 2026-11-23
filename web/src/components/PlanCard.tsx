@@ -105,14 +105,75 @@ export function mergePlan(
   prev: { title: string; steps: PlanStep[] } | null,
   next: { title: string; steps: PlanStep[] },
 ): { title: string; steps: PlanStep[] } {
-  if (!prev) return next;
+  if (!prev) return { ...next, steps: seqAdvance(next.steps) };
   const samePlan = prev.title === next.title && prev.steps.length === next.steps.length;
-  if (samePlan) return next; // 同计划：新的带 done/doing，直接用
+  if (samePlan) return { ...next, steps: seqAdvance(next.steps) }; // 同计划：新的带 done/doing，直接用
   if (next.steps.length === 1 && prev.steps.length > 1) {
     return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
   }
-  if (prev.steps.length === 1 && next.steps.length > 1) return next; // 泛化 → 具体计划：换
-  return next; // 新一轮计划
+  if (prev.steps.length === 1 && next.steps.length > 1) return { ...next, steps: seqAdvance(next.steps) }; // 泛化 → 具体计划：换
+  return { ...next, steps: seqAdvance(next.steps) }; // 新一轮计划
+}
+
+// 序贯推进：最后一个 doing 是当前步，前面未标 done 的步骤视为已完成（模型常不回标，两步同时 doing 也能勾前一步）
+export function seqAdvance<T extends PlanStep[]>(steps: T): T {
+  let doingIdx = -1;
+  steps.forEach((s, i) => { if (s.doing && !s.done) doingIdx = i; });
+  if (doingIdx <= 0) return steps;
+  let changed = false;
+  const out = steps.map((s, i) => {
+    if (i < doingIdx && !s.done) { changed = true; return { ...s, done: true, doing: false }; }
+    return s;
+  });
+  return (changed ? out : steps) as T;
+}
+
+const cleanKey = (s: string) =>
+  s.replace(/（.*$/, "").replace(/\(.*$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
+
+// 已有卡时从正文推进度（模型不再重发 PLAN 头也能走）。
+// ① 裸 STEP n done/doing 行 ② 步骤关键词命中（取最后一个命中为 doing）③ 序贯勾完前面的步骤。
+// 含 PLAN:/STEP 块的声明正文不参与关键词（避免首卡把自己跳到最后一步）。
+export function advancePlan<T extends { title: string; steps: PlanStep[] }>(prev: T | null, text: string): T | null {
+  if (!prev?.steps?.length) return prev;
+  const raw = String(text ?? "");
+  if (!raw.trim()) return prev;
+  const steps = prev.steps.map((s) => ({ ...s }));
+  let changed = false;
+
+  for (const line of raw.split("\n")) {
+    const m = /^\s*(?:\*\*)?\s*STEP\s*(\d+)\s*(done|doing|完成|进行中)?/i.exec(line);
+    if (!m) continue;
+    const idx = steps.findIndex((s) => s.n === Number(m[1]));
+    if (idx < 0) continue;
+    const mark = (m[2] ?? "").toLowerCase();
+    if (mark === "done" || mark === "完成") {
+      if (!steps[idx].done) { steps[idx] = { ...steps[idx], done: true, doing: false }; changed = true; }
+    } else if (mark === "doing" || mark === "进行中") {
+      if (!steps[idx].doing) { steps[idx] = { ...steps[idx], doing: true, done: false }; changed = true; }
+    }
+  }
+
+  if (!/STEP\s*\d+/i.test(raw) && !/PLAN[:：]/i.test(raw)) {
+    let hit = -1;
+    for (let i = 0; i < steps.length; i++) {
+      const key = cleanKey(steps[i].text);
+      if (key.length >= 4 && raw.includes(key)) hit = i;
+    }
+    if (hit >= 0 && !steps[hit].doing) {
+      steps[hit] = { ...steps[hit], doing: true, done: false };
+      changed = true;
+    }
+  }
+
+  const doingIdx = steps.reduce((acc, s, i) => (s.doing && !s.done ? i : acc), -1);
+  if (doingIdx > 0) {
+    for (let i = 0; i < doingIdx; i++) {
+      if (!steps[i].done) { steps[i] = { ...steps[i], done: true, doing: false }; changed = true; }
+    }
+  }
+
+  return changed ? { ...prev, steps } : prev;
 }
 
 // 历史恢复：只看当前回合（最后一条 user 之后）；更早的计划不拖到新回合（新消息不复用旧卡）。

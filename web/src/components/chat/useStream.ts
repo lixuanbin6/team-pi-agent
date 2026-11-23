@@ -2,7 +2,7 @@
 // 依赖 setters 由 Chat 传入；本 hook 不持有 EventSource（连接归 lib/sse）
 import { useEffect, useRef } from "react";
 import { api } from "../../api";
-import { parsePlanLines, extractPlanFromText, mergePlan, planFromHistory } from "../PlanCard";
+import { parsePlanLines, extractPlanFromText, mergePlan, planFromHistory, advancePlan } from "../PlanCard";
 import { onSSE, onSseDown } from "../../lib/sse";
 import { stripMemoryBlock } from "../../lib";
 import { stripPlanLiveShared } from "./stream-shared";
@@ -63,6 +63,8 @@ export function useStream(d: StreamDeps) {
               cur.setPlan((prev: any) => mergePlan(prev, p));
             }
           }
+          // 模型常不重发 PLAN 块：裸 STEP 行 / 步骤关键词（如正文提到「实施改动」）也推进度
+          cur.setPlan((prev: any) => advancePlan(prev, ev.text) ?? prev);
         }
         if (ev.type === "retry") cur.setLiveTool(`重试 ${ev.attempt}/${ev.maxAttempts} · ${Math.round((ev.delayMs ?? 0) / 1000)}s · ${String(ev.message).slice(0, 60)}`);
         if (ev.type === "plan") {
