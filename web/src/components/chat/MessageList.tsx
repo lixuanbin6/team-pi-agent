@@ -1,8 +1,8 @@
 // v8-P4 MessageList：消息流 + 阶段产物 + 计划卡 + live 区 + 本轮过程 + 队列卡
-import { useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import type { Ticket, Stage } from "../../model";
 import type { PlanStep } from "../PlanCard";
-import { PlanCard } from "../PlanCard";
+import { PlanCard, PlanDock } from "../PlanCard";
 import { STAGE_NAME } from "../../lib";
 import { Bubble } from "./Bubble";
 
@@ -36,11 +36,15 @@ export interface MessageListProps {
 export function MessageList(p: MessageListProps) {
   // 队列卡全文：默认夹两行，点文本展开/收起；插话/立即始终用原文（后端已不截断）
   const [qx, setQx] = useState<Record<string, boolean>>({});
+  // 计划卡本体随流滚动；顶部 dock 常驻显示进度，点击跳回声明位置的卡
+  const planBox = useRef<HTMLDivElement | null>(null);
+  const jumpToPlan = () => planBox.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   return <div className="messages" ref={p.msgsRef} onScroll={(e) => {
     const el = e.currentTarget;
     p.setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
   }}>
     {!p.history.length && <div className="hero-empty"><b>从当前阶段继续</b><span>角色只能使用右侧列出的工具，cwd 已钉定。</span></div>}
+    {p.plan && <PlanDock title={p.plan.title || "执行计划"} steps={p.plan.steps} onJump={jumpToPlan}/>}
     {p.stageArts.length > 0 && <div className="stage-arts">{p.stageArts.map((sa) => <details className="stage-art" key={sa.stage} open={sa.stage === p.ticket?.stage}>
       <summary>{sa.verdict ? <span className={`verdict-badge ${sa.verdict === "PASS" ? "pass" : "fail"}`}>{sa.verdict}</span> : "❏"} {STAGE_NAME[sa.stage as Stage] ?? sa.stage} 产物 <em>{new Date(sa.at).toLocaleString()}</em></summary>
       <pre>{p.artExpanded[sa.stage] ? (sa.reply ?? "") : (sa.reply ?? "").slice(0, 1500)}{(sa.reply ?? "").length > 1500 && <button className="art-expand" onClick={(e) => { e.stopPropagation(); p.setArtExpanded((m) => ({ ...m, [sa.stage]: !m[sa.stage] })); }}>{p.artExpanded[sa.stage] ? "收起" : "展开全文"}</button>}</pre>
@@ -57,7 +61,11 @@ export function MessageList(p: MessageListProps) {
       const anchor = p.plan ? lastU + 1 : -1;
       const out: any[] = [];
       p.history.forEach((m, i) => {
-        if (p.plan && i === anchor) out.push(<PlanCard key={`plan-${i}`} title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
+        if (p.plan && i === anchor) out.push(
+          <div className="plan-anchor" key={`plan-${i}`} ref={planBox}>
+            <PlanCard title={p.plan.title || "执行计划"} steps={p.plan.steps}/>
+          </div>
+        );
         if (extras.includes(i)) return;
         if (i === tailIdx[tailIdx.length - 1] && extras.length) {
           out.push(<details className="proc-box turn-extra" key={`extra-${i}`}>
@@ -67,7 +75,11 @@ export function MessageList(p: MessageListProps) {
         }
         out.push(<Bubble key={i} m={m} hidePlan={hide(m)}/>);
       });
-      if (p.plan && anchor >= p.history.length) out.push(<PlanCard key="plan-end" title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
+      if (p.plan && anchor >= p.history.length) out.push(
+        <div className="plan-anchor" key="plan-end" ref={planBox}>
+          <PlanCard title={p.plan.title || "执行计划"} steps={p.plan.steps}/>
+        </div>
+      );
       return out;
     })()}
     {p.busy && <div className="live-block">

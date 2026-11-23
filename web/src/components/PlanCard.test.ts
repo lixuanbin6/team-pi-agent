@@ -100,4 +100,13 @@ describe("PlanCard 恢复", () => {
   test("parsePlanLines 空 STEP 返回空数组", () => {
     expect(parsePlanLines(["PLAN: 只有标题"]).steps).toHaveLength(0);
   });
+
+  test("planPhase / PlanDock 完成态 100%", () => {
+    const all: PlanStep[] = [
+      { n: 1, text: "a", done: true },
+      { n: 2, text: "b", done: true },
+    ];
+    expect(planPhase(all).pct).toBe(100);
+    expect(planCardClass(all, false)).toContain("is-done");
+  });
 });

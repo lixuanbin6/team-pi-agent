@@ -668,13 +668,33 @@ header{padding-left:14px;padding-right:14px}
 .plan-card:not(.open) .in-fold{display:none}
 .plan-card .chev{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--text-4);transition:transform .18s ease}
 .plan-card.open .chev{transform:rotate(180deg)}
-/* 实时计划卡固定在对话内容中间：长回复滚动时进度始终可见。
-   仅 messages 直子卡（SSE 实时卡 data-live）sticky；历史 HTML 卡在气泡内不参与。
-   展开（进行中）贴上方不吞当前输出；收起/已完成摘要垂直居中钉住。 */
-.messages > .plan-card[data-live]{position:sticky;z-index:6;box-shadow:0 12px 32px rgba(0,0,0,.32)}
-.messages > .plan-card[data-live].open{top:14px}
-.messages > .plan-card[data-live]:not(.open){top:calc(50% - 64px)}
-@media (max-width:700px){.messages > .plan-card[data-live].open{top:8px}.messages > .plan-card[data-live]:not(.open){top:calc(50% - 56px)}}
+/* 计划卡本体随流滚动，不再 sticky 钉屏（滚动下拉会把大卡钉在可视区中间、盖住正文）。
+   进度可见性交给顶部紧凑 .plan-dock：常驻不跳布局，点击跳回声明位置的卡。 */
+.plan-anchor{margin:0 0 14px}
+.plan-anchor .plan-card{margin-bottom:0}
+.plan-dock{
+  position:sticky;top:8px;z-index:6;
+  display:flex;align-items:center;gap:8px;
+  width:100%;margin:0 0 10px;
+  padding:7px 11px;
+  background:var(--bg-card);
+  border:1px solid var(--border);
+  border-radius:9px;
+  box-shadow:0 8px 22px rgba(0,0,0,.24);
+  cursor:pointer;font:inherit;text-align:left;
+}
+.plan-dock .pd-kicker{flex:none;font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.06em;color:var(--text-3)}
+.plan-dock .pd-title{flex:0 1 auto;min-width:0;font-size:12.5px;font-weight:600;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plan-dock .pd-bar{flex:1 1 72px;min-width:44px;height:3px;border-radius:3px;background:var(--hover-overlay);overflow:hidden}
+.plan-dock .pd-bar i{display:block;height:100%;border-radius:3px;background:var(--amber);transition:width .45s cubic-bezier(.22,1,.36,1)}
+.plan-dock.is-done .pd-bar i{background:var(--success)}
+.plan-dock .pd-frac{flex:none;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--text-3)}
+.plan-dock .pd-frac b{color:var(--text-1);font-weight:500}
+.plan-dock .pd-pct{flex:none;min-width:32px;text-align:right;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--amber)}
+.plan-dock.is-done .pd-pct{color:var(--success)}
+.plan-dock .pd-pill{flex:none;font-size:11px;padding:2px 8px;border-radius:99px}
+.plan-dock:not(.is-done) .pd-pill{color:var(--amber);background:var(--warn-soft)}
+.plan-dock.is-done .pd-pill{color:var(--success);background:var(--success-soft)}
 .md-body blockquote{border-left:3px solid rgba(138,176,255,.4);margin:6px 0;padding:2px 10px;color:#a8a8a8}
 .md-body table{border-collapse:collapse;margin:6px 0;font-size:11.5px}
 .md-body th,.md-body td{border:1px solid rgba(255,255,255,.14);padding:4px 8px;text-align:left}
