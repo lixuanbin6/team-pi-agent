@@ -20,7 +20,8 @@ class StdioMcp {
 	private ensureChild(): ChildProcess {
 		if (this.child && this.child.exitCode === null) return this.child;
 		// 有头模式（界面可见，复用本机 Chrome 用户态不易被反爬）；无显示环境时加 --headless
-		const child = spawn("npx", ["-y", "@playwright/mcp@latest", "--browser", "chromium"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+		// @playwright/mcp 钉版（勿回 @latest）：@latest 每次建会话都可能拉新版，新版要求新浏览器 revision，会反复出现「浏览器突然不可用 → 重下 150MB」（2026-11-24 案例：0.0.86 起 chromium 默认走 chrome-for-testing 构建）
+		const child = spawn("npx", ["-y", "@playwright/mcp@0.0.86", "--browser", "chromium"], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
 		child.stdout!.on("data", (chunk: Buffer) => {
 			this.buffer += chunk.toString();
 			let idx: number;
@@ -87,7 +88,28 @@ export default function browserMcp(pi: ExtensionAPI) {
 		label: "浏览器打开页面",
 		description: "用真实浏览器打开 URL（执行 JS 渲染），返回页面可交互快照。适合菜单点击后加载的 SPA 页面。",
 		parameters: Type.Object({ url: Type.String({ description: "页面 URL" }) }),
-		execute: call("browser_open"),
+		execute: async (_id: string, params: Record<string, unknown>) => {
+			// 0.0.86 起 browser_open 改名 browser_navigate，且快照不再内联（落盘 .playwright-mcp/*.yml 链接）；
+			// 旧版仍是 browser_open + 内联快照。对外工具名保持 browser_open（角色边界/UI 都认它），内部双版本兼容。
+			const url = String(params.url ?? "");
+			try {
+				let text: string;
+				let legacy = false;
+				try {
+					text = await mcp.callTool("browser_navigate", { url });
+				} catch (e: any) {
+					if (!/not found/i.test(String(e.message ?? ""))) throw e;
+					legacy = true;
+					text = await mcp.callTool("browser_open", { url });
+				}
+				if (!legacy) {
+					try { text += "\n\n### Page Snapshot\n" + await mcp.callTool("browser_snapshot", {}); } catch { /* 快照失败不阻塞导航结果 */ }
+				}
+				return { content: [{ type: "text" as const, text: text.slice(0, 60_000) }], details: {} };
+			} catch (e: any) {
+				return { content: [{ type: "text" as const, text: `BROWSER_ERROR: ${e.message}` }], details: {}, isError: true as const };
+			}
+		},
 	});
 
 	pi.registerTool({

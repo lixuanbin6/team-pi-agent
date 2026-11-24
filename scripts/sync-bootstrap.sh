@@ -15,17 +15,19 @@ for pair in "${PAIRS[@]}"; do
   if [ -d "$BOOT/$b" ]; then
     while IFS= read -r f; do
       rel="${f#"$BOOT/$b"/}"
-      if ! diff -q "$f" "$RUN/$r/$rel" >/dev/null 2>&1; then
+      run="$RUN/$r/$rel"
+      if ! diff -q "$f" "$run" >/dev/null 2>&1; then
         echo "DIFF: $b/$rel"
         diffs=$((diffs + 1))
-        [ "${1:-}" = "--fix" ] && cp "$f" "$RUN/$r/$rel" && echo "  → copied to runtime"
+        # --fix 方向 = 运行时 → bootstrap（运行时是权威；曾因方向写反把运行时新角色/补丁覆盖回旧版）
+        [ "${1:-}" = "--fix" ] && cp "$run" "$f" && echo "  → copied to bootstrap"
       fi
     done < <(find "$BOOT/$b" -type f -not -path "*/node_modules/*")
   else
     if ! diff -q "$BOOT/$b" "$RUN/$r" >/dev/null 2>&1; then
       echo "DIFF: $b"
       diffs=$((diffs + 1))
-      [ "${1:-}" = "--fix" ] && cp "$BOOT/$b" "$RUN/$r" && echo "  → copied to runtime"
+      [ "${1:-}" = "--fix" ] && cp "$RUN/$r" "$BOOT/$b" && echo "  → copied to bootstrap"
     fi
   fi
 done
