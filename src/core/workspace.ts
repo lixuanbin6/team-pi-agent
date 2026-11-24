@@ -4,12 +4,13 @@ import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT, WS_CURRENT_FILE } from "./paths";
 
-export function listWorkspaces(): { name: string; kind: "project" | "agent" }[] {
+export function listWorkspaces(root: string = WF_ROOT): { name: string; kind: "project" | "agent" }[] {
   const out: { name: string; kind: "project" | "agent" }[] = [];
   for (const kind of ["projects", "agents"] as const) {
-    const dir = join(WF_ROOT, kind);
+    const dir = join(root, kind);
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
+      if (name.startsWith(".")) continue; // .DS_Store 等隐藏文件不是工作区（曾冒充「智能体 · .DS_Store」出现在列表里）
       if (existsSync(join(dir, name, "workspace.json")) || kind === "agents") out.push({ name, kind: kind === "projects" ? "project" : "agent" });
     }
   }

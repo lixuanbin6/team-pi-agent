@@ -100,6 +100,20 @@ export const planToLines = (p: { title: string; steps: PlanStepK[] }) => [
   ...p.steps.map((s) => `STEP ${s.n}${s.done ? " done" : s.doing ? " doing" : ""} ${s.text}`.replace(/\s+/g, " ").trim()),
 ];
 
+// ---------- 工具声明 vs 实际注册对齐（防呆） ----------
+// 角色 role.tools 是声明（进 prompt + allowedToolNames 白名单），实际能不能用取决于 workspace.json mcp[] 是否启用对应扩展。
+// 工作区没启用时 pi 不会注册那些工具，模型看到 prompt 许诺却调不到 → 只能 curl 撒 SPA。把两边对齐：prompt 只列实际可用的，缺的显式告知。
+export function alignToolDecls(roleTools: (string | { name: string; ask?: boolean })[], actual: string[]): { available: string[]; missing: string[] } {
+  const declared = [...new Set(roleTools.map((x) => (typeof x === "string" ? x : x.name)).map((x) => (x === "bash" ? "safe_bash" : x)))];
+  const actualSet = new Set(actual);
+  return { available: declared.filter((t) => actualSet.has(t)), missing: declared.filter((t) => !actualSet.has(t)) };
+}
+export function unavailableToolsNote(missing: string[]): string {
+  return missing.length
+    ? `\n\n注意：以下工具在本工作区不可用（对应扩展/MCP 未启用），调用会报错，不要尝试：${missing.join("、")}。相关需求改用替代方案并向用户说明限制。`
+    : "";
+}
+
 
 // ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
 // 每会话记录最后进展时间与是否在工具执行中；setInterval 探活，无进展超档 → abort + error/done 终态帧
@@ -677,6 +691,9 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     // 角色边界写进首条消息（prompt 层；工具白名单是进程级，双层）。
     // 原生 SessionManager 已恢复上下文时不重复发系统提示
     if (!hadContext) {
+      // 工具防呆：角色声明但本工作区没 provider（workspace.json mcp 未启用）→ prompt 只许诺实际可用的，缺的显式告知、日志可查
+      const aligned = alignToolDecls(role.tools, session!.getActiveToolNames());
+      if (aligned.missing.length) console.log(`[tools] ${key}（${roleName}）声明但本工作区未提供: ${aligned.missing.join("、")}——检查 workspace.json 的 mcp 配置`);
       // 项目记忆：冷启动检索一次注入（每会话一次）；mem0 不可达静默跳过
       const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
       let memBlock = "";
@@ -692,8 +709,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 计划纪律：模型收尾爱另发“PLAN: 执行计划 / STEP 1 done”，把多步主计划顶成 1/1 或留两张卡——同标题重发才能推进度
       const planDiscipline = "\n计划纪律：如果回复里用了 PLAN:/STEP 计划块，执行中每完成一步必须重发同一标题的完整 PLAN 块，已完成的步骤写 STEP n done，进行中写 STEP n doing；不要另起新标题的计划；收尾把全部步骤标 done。";
       await withAgentSlot(mProvider, () => session!.prompt(isGlobal
-        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${role.tools.join("、")}。` : ""}${planDiscipline}`
-        : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。${planDiscipline}`));
+        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${aligned.available.join("、")}。${unavailableToolsNote(aligned.missing)}` : ""}${planDiscipline}`
+        : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。${unavailableToolsNote(aligned.missing)}${planDiscipline}`));
     }
   }
   lastActiveAt.set(key, Date.now()); // idle reap 活性
