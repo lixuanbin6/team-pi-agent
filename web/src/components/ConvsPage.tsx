@@ -148,12 +148,13 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   };
   useEffect(() => {
     if (!groups.length) return;
-    const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
-    const globalLast = localStorage.getItem("pi:model");
-    const roleModel = roles[cur?.role ?? newRole]?.model;
-    const src = saved ?? globalLast ?? roleModel ?? "";
-    const fromSettings = !src;
     api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
+      // 偏好链在响应回来时才读 localStorage：等期间用户改选不会被过期快照覆盖（与对话页同一竞态）
+      const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
+      const globalLast = localStorage.getItem("pi:model");
+      const roleModel = roles[cur?.role ?? newRole]?.model;
+      const src = saved ?? globalLast ?? roleModel ?? "";
+      const fromSettings = !src;
       const [wantedId, wantedLevel = "high"] = fromSettings
         ? [s.defaultModel ?? "", s.defaultThinkingLevel || "high"]
         : (() => { const p = parseModelRef(src); return [p.id, p.level]; })();

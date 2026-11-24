@@ -1,0 +1,29 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+test("模型选择不被自动解析覆盖（选了又弹回旧值的根因）", () => {
+  const chat = read("./components/Chat.tsx");
+  const convs = read("./components/ConvsPage.tsx");
+  const composer = read("./components/chat/Composer.tsx");
+
+  // Chat：显式选择置位守卫，后续 effect 重跑直接跳过
+  expect(chat).toContain("modelPickedRef");
+  expect(chat).toContain("if (modelPickedRef.current) return;");
+  expect(chat).toContain("setModelRef={pickModelRef}");
+  // localStorage 在 /settings 响应回来时才读（修过期闭包覆盖刚选的新模型）
+  expect(chat).toMatch(/api<\{ defaultProvider[\s\S]*?then\(\(s\) => \{\s*\n\s*\/\/ localStorage 在响应回来时才读/);
+  expect(chat.split("const userPick = localStorage.getItem").length - 1).toBe(1);
+  const chatThen = chat.slice(chat.indexOf('then((s) => {'), chat.indexOf("}, [groups, role, roles]"));
+  expect(chatThen).toContain('localStorage.getItem("pi:model")');
+
+  // ConvsPage：偏好链同样在响应回调里读
+  const convsThen = convs.slice(convs.indexOf("then((s) => {"), convs.indexOf("}, [groups, cur?.id, cur?.role, newRole]"));
+  expect(convsThen).toContain("pi:convpref");
+  expect(convsThen).toContain('localStorage.getItem("pi:model")');
+  expect(convs).toContain("偏好链在响应回来时才读");
+
+  // Composer：onChange 仍持久化 pi:model
+  expect(composer).toContain('localStorage.setItem("pi:model", e.target.value)');
+});

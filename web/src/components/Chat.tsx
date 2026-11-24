@@ -31,6 +31,10 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const [thinking, setThinking] = useState("high");
   const [thinkBuf, setThinkBuf] = useState("");
   const [modelRef, setModelRef] = useState("");
+  // 用户显式选过模型后，本页实例不再自动重解析（旧实现每次 role/groups 变化都按 pi:model 重设，
+  // 且 /settings 异步返回时用过期闭包里的旧值覆盖刚选的新模型 —— 「选了又弹回 5.4」的根因）
+  const modelPickedRef = useRef(false);
+  const pickModelRef = (v: string) => { modelPickedRef.current = true; setModelRef(v); };
   const [activeModel, setActiveModel] = useState("");
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   const [history, setHistory] = useState<{ who: string; text: string; image?: string }[]>([]);
@@ -307,8 +311,10 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!groups.length) return;
-    const userPick = localStorage.getItem("pi:model");
+    if (modelPickedRef.current) return; // 显式选择优先，不补一次全局默认覆盖它
     api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
+      // localStorage 在响应回来时才读：等待期间用户改选的话，拿到的已经是新值（不再用过期闭包踩踏）
+      const userPick = localStorage.getItem("pi:model");
       const [wantedId, wantedLevel = "high"] = userPick
         ? [userPick.split("/")[1] ?? userPick, "high"]
         : s.defaultModel ? [s.defaultModel, s.defaultThinkingLevel || "high"] : (roles[role]?.model ?? "glm-5.2:high").split(":");
@@ -403,7 +409,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       <Composer
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticket}
         imgPreview={imgPreview} setImgPreview={setImgPreview} ctxUsage={ctxUsage} curModel={curModel}
-        activeModel={activeModel} modelRef={modelRef} setModelRef={setModelRef}
+        activeModel={activeModel} modelRef={modelRef} setModelRef={pickModelRef}
         thinking={thinking} setThinking={setThinking} groups={groups} role={role} curSeq={curSeq}
         onError={onError} stop={stop} onCtxRefresh={refreshCtx}
       />
