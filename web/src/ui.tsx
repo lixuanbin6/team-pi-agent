@@ -7,7 +7,7 @@ export type Task = { name: string; cron: string; role: string; prompt: string; e
 
 export type Mcp = { name: string; path: string; enabled: boolean; env?: string; envReady: boolean };
 
-export type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; models: { id: string; name: string; reasoning: boolean; contextWindow?: number; maxTokens?: number }[] };
+export type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; custom?: boolean; models: { id: string; name: string; reasoning: boolean; contextWindow?: number; maxTokens?: number }[] };
 
 export type ModelGroup = { provider: string; models: { id: string; name: string; reasoning: boolean; levels: string[]; contextWindow?: number; maxTokens?: number }[] };
 

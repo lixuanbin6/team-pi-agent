@@ -5,7 +5,7 @@ import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched } from "../core/scheduler";
-import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels } from "../core/provider-store";
+import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
@@ -261,6 +261,18 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         }
         d.reloadSessions();
         return Response.json({ ok: true });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // 删除自定义供应商：目录/密钥/自定义配置三处一起摘；被角色或内核默认引用时拦下（409）
+    "DELETE /providers": async (req) => {
+      try {
+        const { name } = await req.json();
+        if (!name) return Response.json({ error: "供应商名称必填" }, { status: 400 });
+        const usages = providerUsages(String(name));
+        if (usages.length) return Response.json({ error: `供应商 ${name} 正在被引用，先改掉：${usages.map((u) => `${u.where} ${u.detail}`).join("；")}` }, { status: 409 });
+        const r = deleteProvider(String(name));
+        d.reloadSessions();
+        return Response.json({ ok: true, removed: r.removed });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /providers/models": async (req) => {

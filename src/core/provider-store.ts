@@ -2,11 +2,11 @@
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE } from "./paths";
+import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, WF_ROOT } from "./paths";
 import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 
-export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; models: { id: string; name: string; reasoning: boolean }[] }
+export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; custom: boolean; models: { id: string; name: string; reasoning: boolean }[] }
 
 export function listProviders(): ProviderInfo[] {
   const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
@@ -18,6 +18,7 @@ export function listProviders(): ProviderInfo[] {
     hasKey: Boolean(auth[name]?.key),
     baseUrl: config.providers?.[name]?.baseUrl ?? store[name]?.models?.[0]?.baseUrl,
     api: (config.providers?.[name]?.api ?? store[name]?.models?.[0]?.api ?? "openai-completions") as ProviderApi,
+    custom: Boolean(config.providers?.[name]),
     models: (store[name]?.models ?? config.providers?.[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
   }));
 }
@@ -62,6 +63,61 @@ export async function discoverProviderModels(baseUrl: string, apiKey: string, ap
     } catch (e: any) { errors.push(`${endpoint}: ${e.message}`); }
   }
   throw new Error(`获取模型失败：${errors.join("；")}`);
+}
+
+// ---------- 供应商删除 ----------
+const stripLevel = (entry: string) => entry.includes(":") ? entry.slice(0, entry.indexOf(":")) : entry;
+
+// 引用检查：删除前拦——①角色模型链前缀引用 ②无前缀但「仅该供应商提供」的模型 id ③内核默认 defaultProvider/defaultModel。
+// roles/settings/catalog 可注入（测试用）；缺省读真源（roles.json / settings.json / listProviders 合并目录）。
+export function providerUsages(
+  name: string,
+  opts?: { roles?: Record<string, { model?: string }>; settings?: { defaultProvider?: string; defaultModel?: string }; catalog?: Record<string, { models?: { id: string }[] }> },
+): { where: string; detail: string }[] {
+  const roles = opts?.roles ?? (() => { try { return JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8")); } catch { return {}; } })();
+  const settings = opts?.settings ?? (() => { try { return existsSync(join(AGENT_DIR, "settings.json")) ? JSON.parse(readFileSync(join(AGENT_DIR, "settings.json"), "utf8")) : {}; } catch { return {}; } })();
+  const catalog: Record<string, { models?: { id: string }[] }> = opts?.catalog ?? Object.fromEntries(listProviders().map((p) => [p.name, { models: p.models }]));
+  const out: { where: string; detail: string }[] = [];
+  const idsOf = (prov: string) => new Set((catalog[prov]?.models ?? []).map((m) => m.id));
+  const offeredElsewhere = (id: string) => Object.keys(catalog).some((p) => p !== name && p !== "schemaVersion" && idsOf(p).has(id));
+  for (const [roleName, role] of Object.entries(roles ?? {})) {
+    const chain = String((role as any)?.model ?? "");
+    if (!chain) continue;
+    for (const entry of chain.split(",").map((x) => x.trim()).filter(Boolean)) {
+      const mid = stripLevel(entry);
+      const slash = mid.indexOf("/");
+      if (slash > 0 && mid.slice(0, slash) === name) { out.push({ where: "角色", detail: `${roleName} → ${entry}` }); break; }
+      if (slash < 0 && idsOf(name).has(mid) && !offeredElsewhere(mid)) { out.push({ where: "角色", detail: `${roleName} → ${entry}（仅本供应商提供）` }); break; }
+    }
+  }
+  if (settings?.defaultProvider === name) out.push({ where: "内核默认", detail: `defaultProvider=${name}` });
+  const dm = String(settings?.defaultModel ?? "");
+  if (dm) {
+    const slash = dm.indexOf("/");
+    if (slash > 0 && dm.slice(0, slash) === name) out.push({ where: "内核默认", detail: `defaultModel=${dm}` });
+    else if (slash < 0 && idsOf(name).has(dm) && !offeredElsewhere(dm)) out.push({ where: "内核默认", detail: `defaultModel=${dm}（仅本供应商提供）` });
+  }
+  return out;
+}
+
+// 删除自定义供应商：目录（models-store）+ 密钥（auth）+ 自定义配置（models.json providers 节）一起摘。
+// 内置供应商（pi 注册表定义，无自定义配置节）拒删；未知供应商拒删。
+export function deleteProvider(name: string): { removed: string[] } {
+  if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
+  if (!listProviders().some((x) => x.name === name)) throw new Error(`未知供应商 ${name}`);
+  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  if (!config.providers?.[name]) throw new Error(`${name} 是内置供应商（由 pi 注册表定义），不可删除`);
+  const removed: string[] = [];
+  const store = loadStore(MODELS_FILE);
+  if (store[name]) { delete store[name]; writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2)); removed.push("模型目录"); }
+  if (existsSync(AUTH_FILE)) {
+    const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+    if (auth[name]) { delete auth[name]; writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2)); removed.push("密钥"); }
+  }
+  delete config.providers[name];
+  writeFileSync(MODELS_CONFIG_FILE, JSON.stringify(config, null, 2));
+  removed.push("自定义配置");
+  return { removed };
 }
 
 export async function refreshProviderModels(name: string): Promise<{ endpoint: string; models: string[] }> {

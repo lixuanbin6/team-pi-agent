@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
-export function Providers({ onError }: { onError: (e: string) => void }) {
+export function Providers({ onError }: { onError: (e: string, level?: any) => void }) {
   const [items, setItems] = useState<Provider[]>([]);
   const [def, setDef] = useState<{ defaultProvider: string; defaultModel: string }>({ defaultProvider: "", defaultModel: "" });
   const [status, setStatus] = useState<Record<string, string>>({});
@@ -20,6 +20,17 @@ export function Providers({ onError }: { onError: (e: string) => void }) {
   const fetchModels = async (name: string) => { setStatus((x) => ({ ...x, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((x) => ({ ...x, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { setStatus((x) => ({ ...x, [name]: `! ${e.message}` })); } };
   const addManualModel = () => { const id = modelDraft.trim(); if (id && form && !form.models.some((m) => m.id === id)) patchForm({ models: [...form.models, { id }] }); setModelDraft(""); };
   const discover = async () => { if (!form) return; setDiscovering(true); try { const r = await api<{ baseUrl: string; models: string[] }>("/providers/discover", { baseUrl: form.url, apiKey: form.key, api: form.api }); patchForm({ url: r.baseUrl, models: r.models.map((id) => ({ id })) }); } catch (e: any) { onError(e.message); } finally { setDiscovering(false); } };
+  const del = async (name: string) => {
+    if (!(await uiConfirm(`删除供应商 ${name}？（模型目录、密钥与自定义配置一并移除，不可恢复）`, { danger: true }))) return;
+    try {
+      const r = await fetch(base + "/providers", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+      const d = await r.json().catch(() => ({}) as any);
+      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+      onError(`${name} 已删除${Array.isArray(d.removed) && d.removed.length ? `（${d.removed.join("、")}）` : ""}`, "info");
+      window.dispatchEvent(new Event("pi:refresh"));
+      await refresh();
+    } catch (e: any) { onError(e.message); }
+  };
   const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const setDefaultProvider = async (provider: string) => { const first = items.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const save = async () => {
@@ -66,6 +77,7 @@ export function Providers({ onError }: { onError: (e: string) => void }) {
         <button className="plink" onClick={() => test(p.name)}>连接测试</button>
         <button className="plink" onClick={() => fetchModels(p.name)}>获取模型</button>
         <button className="plink" onClick={() => openEdit(p)}>编辑</button>
+        {p.custom ? <button className="plink del" onClick={() => del(p.name)}>删除</button> : null}
       </div>
     </article>)}</div>
   </section>;

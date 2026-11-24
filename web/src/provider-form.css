@@ -28,6 +28,11 @@
 .plink { border: 0; background: transparent; color: var(--muted, #a0a0a0); font-size: 11px; padding: 3px 6px; cursor: pointer; }
 .plink:hover { color: #e0e0e0; }
 .plink.disabled { cursor: default; color: var(--faint, #777); }
+/* 删除：安静行内操作（hover 显，对齐 .frow .del 语言）；触屏与键盘可达 */
+.plink.del { color: var(--danger-deep, #e06e75); opacity: 0; }
+.provider-card:hover .plink.del, .plink.del:focus-visible { opacity: 1; }
+.plink.del:hover { color: var(--danger, #e5484d); }
+@media (max-width: 700px) { .plink.del { opacity: 1; } }
 .chips code.is-default { border-color: rgba(232,167,53,.5); color: #e8a735; }
 .chips code .default-tag { font-style: normal; font-size: 9px; color: #e8a735; margin-left: 3px; }
 
