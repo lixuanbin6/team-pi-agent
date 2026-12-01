@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-24T08:05",
-  "routeCount": 84,
+  "generatedAt": "2026-12-01T07:51",
+  "routeCount": 85,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -64,6 +64,7 @@
     "POST /providers",
     "POST /providers/discover",
     "POST /providers/models",
+    "POST /providers/prune",
     "POST /providers/test",
     "POST /queue/clear",
     "POST /queue/move",

@@ -1,5 +1,5 @@
 // v8-P2 自 panels.tsx 拆出：providers
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, base } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
@@ -10,14 +10,18 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   // P2.2 统一表单：新增与编辑共用一个窗口——编辑=预填现值+名称锁定；key 编辑模式留空=不变
   const [form, setForm] = useState<null | { mode: "add" | "edit"; name: string; key: string; url: string; api: Provider["api"]; models: { id: string; contextWindow?: number; maxTokens?: number }[] }>(null);
   const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
+  const [pruning, setPruning] = useState(false);
   const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
   const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((x) => setDef({ defaultProvider: x.defaultProvider, defaultModel: x.defaultModel })).catch(() => {});
   const patchForm = (p: Partial<NonNullable<typeof form>>) => setForm((x) => (x ? { ...x, ...p } : x));
   const openAdd = () => setForm({ mode: "add", name: "", key: "", url: "", api: "openai-completions", models: [] });
   const openEdit = (p: Provider) => setForm({ mode: "edit", name: p.name, key: "", url: p.baseUrl ?? "", api: p.api, models: p.models.map((m) => ({ id: m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens })) });
   const closeForm = () => { setForm(null); setModelDraft(""); };
-  const test = async (name: string) => { setStatus((x) => ({ ...x, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((x) => ({ ...x, [name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); } catch (e: any) { setStatus((x) => ({ ...x, [name]: `! ${e.message}` })); } };
-  const fetchModels = async (name: string) => { setStatus((x) => ({ ...x, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((x) => ({ ...x, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { setStatus((x) => ({ ...x, [name]: `! ${e.message}` })); } };
+  // 已配置（有密钥或自定义）进主列表；pi 注册表写入的无密钥目录条目折叠到底部，避免刷屏
+  const configured = items.filter((p) => p.hasKey || p.custom);
+  const unconfigured = items.filter((p) => !p.hasKey && !p.custom);
+  const test = async (name: string) => { setStatus((x) => ({ ...x, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((x) => ({ ...x, [name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); } catch (e: any) { onError(e.message); } };
+  const fetchModels = async (name: string) => { setStatus((x) => ({ ...x, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((x) => ({ ...x, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { onError(e.message); } };
   const addManualModel = () => { const id = modelDraft.trim(); if (id && form && !form.models.some((m) => m.id === id)) patchForm({ models: [...form.models, { id }] }); setModelDraft(""); };
   const discover = async () => { if (!form) return; setDiscovering(true); try { const r = await api<{ baseUrl: string; models: string[] }>("/providers/discover", { baseUrl: form.url, apiKey: form.key, api: form.api }); patchForm({ url: r.baseUrl, models: r.models.map((id) => ({ id })) }); } catch (e: any) { onError(e.message); } finally { setDiscovering(false); } };
   const del = async (name: string) => {
@@ -31,8 +35,18 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
       await refresh();
     } catch (e: any) { onError(e.message); }
   };
+  const prune = async () => {
+    if (!(await uiConfirm(`清理 ${unconfigured.length} 个未配置密钥的目录条目？（只删无密钥且非自定义的模型目录，被角色/内核默认引用的自动跳过）`, { danger: true }))) return;
+    setPruning(true);
+    try {
+      const r = await api<{ pruned: string[]; skipped: { name: string; reason: string }[] }>("/providers/prune", {});
+      onError(`已清理 ${r.pruned.length} 个未配置目录条目${r.skipped.length ? `；${r.skipped.length} 个被引用跳过` : ""}`, "info");
+      window.dispatchEvent(new Event("pi:refresh"));
+      await refresh();
+    } catch (e: any) { onError(e.message); } finally { setPruning(false); }
+  };
   const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
-  const setDefaultProvider = async (provider: string) => { const first = items.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
+  const setDefaultProvider = async (provider: string) => { const first = configured.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const save = async () => {
     if (!form) return;
     const body: Record<string, unknown> = { name: form.name.trim(), baseUrl: form.url.trim(), api: form.api, models: form.models };
@@ -40,7 +54,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
     try { await api("/providers", body); closeForm(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); }
   };
   return <section className="page">
-    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。</p></div></div>
+    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。pi 注册表写入的未配置目录折叠在页尾。</p></div></div>
     {form ? <div className="provider-form-shell">
       <div className="provider-form-head"><div><h2>{form.mode === "add" ? "添加模型供应商" : `编辑供应商 · ${form.name}`}</h2><p>{form.mode === "add" ? "配置一个自定义 API 端点和初始模型。" : "改地址/格式后模型目录保留；可增删模型或改上下文与输出。"}</p></div><button aria-label="关闭" onClick={closeForm}>×</button></div>
       <div className="provider-form-body">
@@ -57,7 +71,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
       <div className="provider-form-foot"><p><span>i</span> {form.mode === "add" ? "添加供应商前，请至少添加一个模型。" : "Key 留空 = 保持不变；保存后新会话生效。"}</p><div><button onClick={closeForm}>取消</button><button className="primary" onClick={save} disabled={form.mode === "add" ? (!form.name.trim() || !form.url.trim() || !form.key || !form.models.length) : (!form.url.trim() || (!form.key && !(items.find((x) => x.name === form.name)?.hasKey)))}>{form.mode === "add" ? "添加供应商" : "保存修改"}</button></div></div>
     </div>
     : <div className="create-bar"><button className="primary" onClick={openAdd}>+ 新增供应商</button></div>}
-    <div className="provider-grid">{items.map((p) => <article className={`provider-card ${def.defaultProvider === p.name ? "is-default" : ""}`} key={p.name}>
+    <div className="provider-grid">{configured.map((p) => <article className={`provider-card ${def.defaultProvider === p.name ? "is-default" : ""}`} key={p.name}>
       <div className="provider-head"><strong>{p.name}</strong><div>{def.defaultProvider === p.name && <span className="pill default-pill">当前默认</span>}<span className="pill">{p.api}</span><span className={p.hasKey ? "pill ok" : "pill warn"}>{p.hasKey ? "已配置密钥" : "未配置"}</span></div></div>
       <div className="prov-rows">
         <div className="prov-row"><span>Provider</span><code>{p.name}</code></div>
@@ -80,5 +94,14 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
         {p.custom ? <button className="plink del" onClick={() => del(p.name)}>删除</button> : null}
       </div>
     </article>)}</div>
+    {!configured.length && !form && <p className="empty-dir">还没有已配置的供应商——点上方「+ 新增供应商」。</p>}
+    {unconfigured.length > 0 && <details className="provider-extra">
+      <summary>
+        <strong>未配置目录（{unconfigured.length}）</strong>
+        <em>pi 内置注册表写入的模型目录 · 无密钥不可调用</em>
+        <button className="plink del" disabled={pruning} onClick={(e) => { e.preventDefault(); e.stopPropagation(); prune(); }}>{pruning ? "清理中…" : "一键清理"}</button>
+      </summary>
+      <div className="provider-extra-names">{unconfigured.map((p) => <code key={p.name}>{p.name}</code>)}</div>
+    </details>}
   </section>;
 }

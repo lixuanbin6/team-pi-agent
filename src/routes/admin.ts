@@ -5,7 +5,7 @@ import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched } from "../core/scheduler";
-import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider } from "../core/provider-store";
+import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
@@ -273,6 +273,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         const r = deleteProvider(String(name));
         d.reloadSessions();
         return Response.json({ ok: true, removed: r.removed });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // 清理 pi 内置注册表写入的未配置目录条目（无密钥且非自定义）；被角色/内核默认引用的自动跳过
+    "POST /providers/prune": async () => {
+      try {
+        const r = pruneUnconfiguredProviders();
+        if (r.pruned.length) d.reloadSessions();
+        return Response.json({ ok: true, pruned: r.pruned, skipped: r.skipped });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /providers/models": async (req) => {

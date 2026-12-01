@@ -120,6 +120,38 @@ export function deleteProvider(name: string): { removed: string[] } {
   return { removed };
 }
 
+// ---------- 未配置供应商清理 ----------
+// pi 内置注册表运行时会把整表模型目录写进 models-store.json（无密钥也写目录），/providers 列表因此混入大量不可用条目。
+// 只摘「无密钥且非自定义」的目录条目：不碰 auth.json、不碰 models.json 自定义节（custom 永远保留），
+// 逐个过 providerUsages 引用检查（角色模型链/内核默认），被引用的跳过并上报。fixtures 注入便于测试。
+export function pruneUnconfiguredProviders(
+  opts?: {
+    auth?: Record<string, { key?: string }>;
+    store?: Record<string, { models?: { id: string }[] }>;
+    custom?: Record<string, unknown>;
+    roles?: Record<string, { model?: string }>;
+    settings?: { defaultProvider?: string; defaultModel?: string };
+  },
+): { pruned: string[]; skipped: { name: string; reason: string }[] } {
+  const auth = opts?.auth ?? (existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {});
+  const store = (opts?.store ?? loadStore(MODELS_FILE)) as Record<string, any>;
+  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const custom = opts?.custom ?? config.providers ?? {};
+  const pruned: string[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  for (const name of Object.keys(store)) {
+    if (name === "schemaVersion") continue;
+    if (Boolean((auth as any)[name]?.key)) continue; // 已配置密钥 → 保留
+    if (custom[name]) continue;                      // 自定义供应商（含未填 key 的新建中间态）→ 保留
+    const usages = providerUsages(name, { roles: opts?.roles, settings: opts?.settings, catalog: store });
+    if (usages.length) { skipped.push({ name, reason: usages.map((u) => `${u.where} ${u.detail}`).join("；") }); continue; }
+    delete store[name];
+    pruned.push(name);
+  }
+  if (pruned.length) writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2));
+  return { pruned, skipped };
+}
+
 export async function refreshProviderModels(name: string): Promise<{ endpoint: string; models: string[] }> {
   const providers = listProviders();
   const provider = providers.find((x) => x.name === name);
