@@ -23,6 +23,15 @@ test("builds pi model entries from fetched ids", () => {
   expect(models[1].reasoning).toBe(false);
 });
 
+test("模型输入能力：glm/gpt-4o/gpt-5 家族标 image（实测 zai coding 端点接受），未知家族保守 text", () => {
+  const models = toStoredModels("zai", "https://api.z.ai/api/coding/paas/v4", ["glm-5.4", "glm-5.3-flash", "glm-4.5-air", "unknown-llm-9"]);
+  const byId = Object.fromEntries(models.map((m) => [m.id, m]));
+  expect(byId["glm-5.4"].input).toEqual(["text", "image"]);
+  expect(byId["glm-5.3-flash"].input).toEqual(["text", "image"]);
+  expect(byId["glm-4.5-air"].input).toEqual(["text", "image"]);
+  expect(byId["unknown-llm-9"].input).toEqual(["text"]); // 未知家族不瞎标
+});
+
 test("respects selected provider API format", () => {
   expect(toStoredModels("claude-proxy", "https://api.example.com", ["claude-sonnet-4"], "anthropic-messages")[0].api).toBe("anthropic-messages");
   expect(toStoredModels("responses-proxy", "https://api.example.com/v1", ["gpt-5.6"], "openai-responses")[0].api).toBe("openai-responses");

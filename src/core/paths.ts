@@ -29,6 +29,9 @@ export const workspaceConfigFile = (name: string) => {
 export const HIST_DIR = join(WF_ROOT, "history");
 export const PI_SESSION_DIR = join(HIST_DIR, "sessions");
 
+// ---------- 会话附件（粘贴图落盘桥接：模型侧 image content + zai_vision_call 本地路径双通道）----------
+export const ATTACH_DIR = join(WF_ROOT, "attachments");
+
 // ---------- scheduler ----------
 export const SCHED_FILE = join(WF_ROOT, "schedule.json");
 

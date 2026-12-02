@@ -106,8 +106,12 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         // 三段语义：队列非空或已暂停 → 一律入队（不夺跳队首）；未暂停且队列有货 → 顺带恢复 drain
         // 空队列的暂停无意义（暂停只为了扣住已排队消息）——直接解除并直发，防「停止一次后所有消息静默滞留」
         if (!ag.pendingQueue(key).length && ag.isQueuePaused(key)) ag.resumeQueue(key);
+        // 粘贴图落盘桥接：一次落盘，三通道共用——模型侧 image content 照发；文本附路径给 zai_vision_call 等路径型视觉工具。
+        let imagePath: string | null = null;
+        if (image) imagePath = ag.saveAttachment(image);
+        const messageWithPath = imagePath ? message + "\n\n[附件] 图片已保存: " + imagePath : message;
         if (!steer && (ag.pendingQueue(key).length || ag.isQueuePaused(key))) {
-          ag.enqueueQueued(key, message, image);
+          ag.enqueueQueued(key, messageWithPath, image);
           if (!ag.isQueuePaused(key)) ag.drainQueue(key, session);
           const q = ag.pendingQueue(key);
           // 队列卡全文返回：UI 展示/插话都用原文，后端不再 slice 截断（截断会让「插话」把半截话发进模型）
@@ -117,11 +121,11 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           // ⚡ steer：当前轮工具调用结束即送达（同一任务内生效，不等整个任务完成）——pi SDK 原生插话通道
           if (steer) {
             appendHist(key, "user", message, image);
-            session.steer(message, ag.toImages(image)).catch((e: any) => { ag.lastErrorOf.set(key, e.message ?? "steer failed"); });
+            session.steer(messageWithPath, ag.toImages(image)).catch((e: any) => { ag.lastErrorOf.set(key, e.message ?? "steer failed"); });
             return Response.json({ reply: "", steered: true });
           }
           const q = ag.pendingQueue(key);
-          ag.enqueueQueued(key, message, image); // 入队即落盘（pending WAL），kernel 重启不丢
+          ag.enqueueQueued(key, messageWithPath, image); // 入队即落盘（pending WAL），kernel 重启不丢
           ag.drainQueue(key, session); // 挂后台：idle 后自动按序发
           // 队列卡全文返回（与上方入队分支同口径）
           return Response.json({ reply: "", queued: true, queue: q.map((x) => ({ id: x.id, text: x.text })) });
@@ -151,7 +155,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
           ag.watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
-          return session.prompt(`${injectPrefix}${memPrefix}${planHint}${message}`, images ? { images } : undefined).catch((e: any) => {
+          return session.prompt(`${injectPrefix}${memPrefix}${planHint}${messageWithPath}`, images ? { images } : undefined).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             ag.lastErrorOf.set(key, msg);
             emit({ key: ag.ekey(key), type: "error", message: msg });

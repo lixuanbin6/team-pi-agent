@@ -15,6 +15,14 @@ const unsupportedChatModel = (id: string) => /(image|embedding|audio|tts|whisper
 
 export type ProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages";
 
+// 模型输入能力（2026-12-02 实测校准）：
+// - zai coding 端点（api.z.ai/api/coding/paas/v4）chat/completions 实测接受 image_url + data URI（GLM-5.4 正确识别 1x1 红色 PNG），
+//   此前目录批量写入的 input:["text"] 导致粘贴图在 pi-ai transformMessages 阶段被替换成占位文本（"image omitted"）——元数据缺陷，非端点不支持。
+// - GLM 系与 gpt 多模态家族按 id 前缀保守判定：glm*/gpt-4o/gpt-5*/o[134] 记 image；纯文本端点模型不吃 image_url 会 400，
+//   所以只对已知多模态家族放行，未知家族保持 ["text"] 保守（可后续按 provider 维度扩表）。
+const visionModel = (id: string) => /^(glm|gpt-4o|gpt-5|o[134])/i.test(id);
+const modelInput = (id: string) => visionModel(id) ? ["text", "image"] : ["text"];
+
 export function toStoredModels(provider: string, baseUrl: string, ids: string[], api: ProviderApi = "openai-completions",
   overrides: Record<string, { contextWindow?: number; maxTokens?: number }> = {}) {
   return ids.filter((id) => !unsupportedChatModel(id)).map((id) => ({
@@ -24,7 +32,7 @@ export function toStoredModels(provider: string, baseUrl: string, ids: string[],
     provider,
     baseUrl: baseUrl.replace(/\/+$/, ""),
     reasoning: reasoningModel(id),
-    input: ["text"],
+    input: modelInput(id),
     ...(overrides[id] ?? {}),
   }));
 }

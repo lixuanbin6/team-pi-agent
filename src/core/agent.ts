@@ -3,7 +3,7 @@
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
-import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
+import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, ATTACH_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg } from "./workflow";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, setTicketArtifact, type Ticket, type Artifact, type FileChange } from "./tickets";
@@ -290,6 +290,25 @@ const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
 // busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
 interface QueuedMsg { id: string; text: string; image?: string }
 export const toImages = (image?: string) => image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
+// 粘贴图落盘桥接：data URI → attachments/<yyyymmdd>/<hhmmss>-<rand>.<ext>。
+// 为什么：①角色提示词要求视觉分析走 zai_vision_call（入参是本地路径/URL，收不了 base64）②模型侧 image content 之外，
+// 路径让工具通道也能拿到同一张图。返回 null = 落盘失败（不阻塞主通道，模型侧 image 仍发）。
+export function saveAttachment(image?: string): string | null {
+  if (!image) return null;
+  try {
+    const ext = image.startsWith("data:image/png") ? "png" : image.startsWith("data:image/gif") ? "gif" : image.startsWith("data:image/webp") ? "webp" : "jpg";
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+    const name = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + Math.random().toString(36).slice(2, 6) + "." + ext;
+    const dir = join(ATTACH_DIR, day);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, name);
+    writeFileSync(target, Buffer.from(image.replace(/^data:\w+\/\w+;base64,/, ""), "base64"));
+    return target;
+  } catch { return null; }
+}
+
 const queues = new Map<string, QueuedMsg[]>();
 const draining = new Set<string>();
 // ---------- 空闲会话回收（对齐 Wa IDLE_REAP_THRESHOLD_MS；我们 in-process 无保温窗，默认放宽到 10min，AGENT_IDLE_REAP_MS 可调）----------
@@ -458,11 +477,17 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       let prov: string | undefined;
       let mid = rawMid;
       const slash = rawMid.indexOf("/");
-      if (slash > 0 && !scanProv(rawMid)) {
+      // 前缀是已知 provider → 永远按「provider/模型」语义解析（优先），防 models-store 里同名 id（如 vercel-ai-gateway 的 zai/glm-5.3-flash）抢配；
+      // 前缀不是已知 provider 才把完整串当模型 id 原样扫描
+      if (slash > 0 && scanProv(rawMid.slice(0, slash))) {
         const pre = rawMid.slice(0, slash);
         const bare = rawMid.slice(slash + 1);
-        if (scanProv(pre) && (store as any)[pre]?.models?.some((m: any) => m.id === bare)) { prov = pre; mid = bare; }
+        if ((store as any)[pre]?.models?.some((m: any) => m.id === bare)) { prov = pre; mid = bare; }
         else if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
+      } else if (slash > 0) {
+        const bare = rawMid.slice(slash + 1);
+        if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
+        else { prov = scanProv(rawMid); mid = rawMid; }
       } else {
         prov = scanProv(rawMid);
       }
@@ -554,7 +579,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     // ponytail: tools 兼容两形态——"bash" 字符串 | {name:"bash", ask:true}（调前弹 ask_user 卡）。activeTools 取名字
     const toolNames = (role.tools as any[]).map((x: any) => typeof x === "string" ? x : x.name);
     const constrainedBash = toolNames.includes("bash");
-    const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x);
+    // ponytail: write → safe_write 同构 bash→safe_bash——readOnly 角色的 write 交给 docs 守卫版（否则 builtin write 无守卫可写任意路径）
+    const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x === "write" ? "safe_write" : x);
     const modelRuntime = await ModelRuntime.create({ authPath: AUTH_FILE, modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
 
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
