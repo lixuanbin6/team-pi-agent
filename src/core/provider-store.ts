@@ -123,33 +123,42 @@ export function deleteProvider(name: string): { removed: string[] } {
 // ---------- 未配置供应商清理 ----------
 // pi 内置注册表运行时会把整表模型目录写进 models-store.json（无密钥也写目录），/providers 列表因此混入大量不可用条目。
 // 只摘「无密钥且非自定义」的目录条目：不碰 auth.json、不碰 models.json 自定义节（custom 永远保留），
-// 逐个过 providerUsages 引用检查（角色模型链/内核默认），被引用的跳过并上报。fixtures 注入便于测试。
-export function pruneUnconfiguredProviders(
-  opts?: {
-    auth?: Record<string, { key?: string }>;
-    store?: Record<string, { models?: { id: string }[] }>;
-    custom?: Record<string, unknown>;
+// 逐个过 providerUsages 引用检查（角色模型链/内核默认），被引用的跳过并上报。
+// 【纯函数】planPruneUnconfigured 不碰文件系统：传入什么目录就改什么对象，永不落盘——单测只允许走这里。
+// （教训：此前注入 store 的单测会连带写真实 MODELS_FILE，夹具数据 2026-12-02 写穿生产目录，glm-5.4 等模型一度消失。）
+export function planPruneUnconfigured(
+  input: {
+    auth: Record<string, { key?: string } | undefined>;
+    store: Record<string, any>;
+    custom: Record<string, unknown>;
     roles?: Record<string, { model?: string }>;
     settings?: { defaultProvider?: string; defaultModel?: string };
   },
-): { pruned: string[]; skipped: { name: string; reason: string }[] } {
-  const auth = opts?.auth ?? (existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {});
-  const store = (opts?.store ?? loadStore(MODELS_FILE)) as Record<string, any>;
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
-  const custom = opts?.custom ?? config.providers ?? {};
+): { pruned: string[]; skipped: { name: string; reason: string }[]; store: Record<string, any> } {
+  const { auth, custom } = input;
+  const store = input.store;
   const pruned: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
   for (const name of Object.keys(store)) {
     if (name === "schemaVersion") continue;
-    if (Boolean((auth as any)[name]?.key)) continue; // 已配置密钥 → 保留
-    if (custom[name]) continue;                      // 自定义供应商（含未填 key 的新建中间态）→ 保留
-    const usages = providerUsages(name, { roles: opts?.roles, settings: opts?.settings, catalog: store });
+    if (Boolean(auth[name]?.key)) continue; // 已配置密钥 → 保留
+    if (custom[name]) continue;             // 自定义供应商（含未填 key 的新建中间态）→ 保留
+    const usages = providerUsages(name, { roles: input.roles, settings: input.settings, catalog: store });
     if (usages.length) { skipped.push({ name, reason: usages.map((u) => `${u.where} ${u.detail}`).join("；") }); continue; }
     delete store[name];
     pruned.push(name);
   }
-  if (pruned.length) writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2));
-  return { pruned, skipped };
+  return { pruned, skipped, store };
+}
+
+// 生产执行器：读真源 → 纯函数 → 有摘除才写盘。注入 fixtures（opts.store）时不可能走到这里，杜绝再次写穿。
+export function pruneUnconfiguredProviders(): { pruned: string[]; skipped: { name: string; reason: string }[] } {
+  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
+  const store = loadStore(MODELS_FILE) as Record<string, any>;
+  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const r = planPruneUnconfigured({ auth, store, custom: config.providers ?? {} });
+  if (r.pruned.length) writeFileSync(MODELS_FILE, JSON.stringify(r.store, null, 2));
+  return { pruned: r.pruned, skipped: r.skipped };
 }
 
 export async function refreshProviderModels(name: string): Promise<{ endpoint: string; models: string[] }> {

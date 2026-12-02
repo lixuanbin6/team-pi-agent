@@ -11,7 +11,7 @@ import { useStream } from "./chat/useStream";
 import { relativeAge } from "../lib";
 import { exportChatMd } from "./chat/export-md";
 
-type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; count: number; updatedAt: string };
+type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; count: number; updatedAt: string };
 type Cur = { id: string; role: string; seq: number };
 
 const LAST_CONV = "pi:lastConvC";
@@ -146,30 +146,39 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const [id, level = "high"] = rest.split(":");
     return { id, level, prov };
   };
+  // 解析代数：effect 每次重跑自增，显式选择也自增；/settings 迟到响应按发起时代数对账，过期即弃（切线竞速乱跳的根因）
+  const resolveGen = useRef(0);
+  const applyResolvedModel = (provHint: string | undefined, wantedId: string, wantedLevel: string) => {
+    const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
+    const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint))
+      ?? all.find((m) => m.id === wantedId)
+      ?? all[0];
+    if (!hit) return;
+    setModelRef(`${hit.provider}/${hit.id}`);
+    setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
+  };
   useEffect(() => {
     if (!groups.length) return;
+    const my = ++resolveGen.current;
+    // 链上有值就同步解析（不发 /settings）：切线/切角色当帧生效，没有异步窗口可被旧响应踩
+    const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
+    const globalLast = localStorage.getItem("pi:model");
+    const roleModel = roles[cur?.role ?? newRole]?.model;
+    const src = saved ?? globalLast ?? roleModel;
+    if (src) {
+      const p = parseModelRef(src);
+      applyResolvedModel(p.prov, p.id, p.level);
+      return;
+    }
+    // 全链为空才兜底问 kernel 默认；响应回来先对代数——期间有过更新解析（切线/显式选择）就把迟到响应丢弃
     api<{ defaultProvider: string; defaultModel: string; defaultThinkingLevel?: string }>("/settings").then((s) => {
-      // 偏好链在响应回来时才读 localStorage：等期间用户改选不会被过期快照覆盖（与对话页同一竞态）
-      const saved = cur ? localStorage.getItem(`pi:convpref:${cur.id}:${cur.role}`) : null;
-      const globalLast = localStorage.getItem("pi:model");
-      const roleModel = roles[cur?.role ?? newRole]?.model;
-      const src = saved ?? globalLast ?? roleModel ?? "";
-      const fromSettings = !src;
-      const [wantedId, wantedLevel = "high"] = fromSettings
-        ? [s.defaultModel ?? "", s.defaultThinkingLevel || "high"]
-        : (() => { const p = parseModelRef(src); return [p.id, p.level]; })();
-      const provHint = fromSettings ? s.defaultProvider : parseModelRef(src).prov;
-      const all = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider })));
-      const hit = all.find((m) => m.id === wantedId && (!provHint || m.provider === provHint))
-        ?? all.find((m) => m.id === wantedId)
-        ?? all.find((m) => `${m.provider}/${m.id}` === `${provHint}/${wantedId}`)
-        ?? { ...all[0], provider: groups[0].provider };
-      setModelRef(`${hit.provider}/${hit.id}`);
-      setThinking(hit.levels.includes(wantedLevel) ? wantedLevel : hit.levels.includes("high") ? "high" : hit.levels[hit.levels.length - 1]);
+      if (my !== resolveGen.current) return;
+      applyResolvedModel(s.defaultProvider, s.defaultModel ?? "", s.defaultThinkingLevel || "high");
     }).catch(() => {});
   }, [groups, cur?.id, cur?.role, newRole]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 偏好只在用户显式改动时写入（挂载/切线的 setModelRef 不写，防旧值污染新会话）
+  // 偏好只在用户显式改动时写入（挂载/切线的 setModelRef 不写，防旧值污染新会话）；写入即持久化，后续同步解析只会落到刚写的值
   const handleSetModel = (v: string) => {
+    resolveGen.current++; // 作废 in-flight 的 /settings 迟到响应
     setModelRef(v);
     localStorage.setItem("pi:model", v);
     if (cur) localStorage.setItem(`pi:convpref:${cur.id}:${cur.role}`, `${v}:${thinking}`);
@@ -243,8 +252,34 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? convs.filter((c) => `${c.title ?? ""} ${c.id}`.toLowerCase().includes(q)) : convs;
+    return q ? convs.filter((c) => `${c.title ?? ""} ${c.id} ${c.channel ?? ""}`.toLowerCase().includes(q)) : convs;
   }, [convs, query]);
+  // 频道会话（convs.json channel 字段）按频道名分组；普通会话沿用「会话」组
+  const channelGroups = useMemo(() => {
+    const m = new Map<string, ConvRow[]>();
+    for (const c of shown) if (c.channel) { const a = m.get(c.channel) ?? []; a.push(c); m.set(c.channel, a); }
+    return [...m.entries()];
+  }, [shown]);
+  const normalConvs = useMemo(() => shown.filter((c) => !c.channel), [shown]);
+  // 单条会话行（频道组与会话组共用）
+  const convItem = (c: ConvRow) => {
+    const active = cur?.id === c.id;
+    const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${cur?.seq}`];
+    const seen = localStorage.getItem(`pi:seenC:${c.id}`);
+    const isNew = (!seen || c.updatedAt > seen) && c.count > 0;
+    return <div className="conv-row" key={c.id}>
+      {isNew && <u className="new-dot" title="有新回复"/>}
+      {busyNow && <u className="busy-dot" title="生成中"/>}
+      <button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c.id, c.role)}
+        onDoubleClick={() => renameConv(c)}
+        title={`${c.channel ? `#${c.channel} · ` : ""}${c.title ?? c.id}（双击重命名）`}>
+        <span className="conv-copy"><strong>{c.title ?? c.id}</strong>{c.count > 0 && <em className="conv-age"> · {c.count} 条</em>}</span>
+        <em className="conv-age">{relativeAge(c.updatedAt)}</em>
+      </button>
+      <button className="conv-pin" aria-label={`置顶 ${c.id}`} onClick={() => togglePin(c)}>{c.pinned ? "★" : "☆"}</button>
+      <button className="conv-delete" aria-label={`删除 ${c.id}`} onClick={() => deleteConv(c)}>×</button>
+    </div>;
+  };
 
   // 执行角色下拉（对齐对话页 switchRole 语义）：反映当前会话角色；切换 =
   // 空会话原地换角色 / 有内容的会话开新线（该角色）；未开会话时预设下一个新会话的角色
@@ -276,27 +311,16 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         <input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…" />
       </div>
       <div className="conv-list">
-        <details className="conv-group" open>
-          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {shown.length}</strong><em>{shown.some((c) => busyMap[`${c.id}:${c.role}`]) ? "运行中" : relativeAge(shown[0]?.updatedAt)}</em></summary>
+        {channelGroups.map(([ch, items]) => <details className="conv-group" key={ch} open>
+          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>#{ch} · {items.length}</strong><em>{items.some((c) => busyMap[`${c.id}:${c.role}`]) ? "运行中" : relativeAge(items[0]?.updatedAt)}</em></summary>
           <div className="conv-group-items">
-            {shown.map((c) => {
-              const active = cur?.id === c.id;
-              const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${cur?.seq}`];
-              const seen = localStorage.getItem(`pi:seenC:${c.id}`);
-              const isNew = (!seen || c.updatedAt > seen) && c.count > 0;
-              return <div className="conv-row" key={c.id}>
-                {isNew && <u className="new-dot" title="有新回复"/>}
-                {busyNow && <u className="busy-dot" title="生成中"/>}
-                <button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c.id, c.role)}
-                  onDoubleClick={() => renameConv(c)}
-                  title={`${c.title ?? c.id}（双击重命名）`}>
-                  <span className="conv-copy"><strong>{c.title ?? c.id}</strong>{c.count > 0 && <em className="conv-age"> · {c.count} 条</em>}</span>
-                  <em className="conv-age">{relativeAge(c.updatedAt)}</em>
-                </button>
-                <button className="conv-pin" aria-label={`置顶 ${c.id}`} onClick={() => togglePin(c)}>{c.pinned ? "★" : "☆"}</button>
-                <button className="conv-delete" aria-label={`删除 ${c.id}`} onClick={() => deleteConv(c)}>×</button>
-              </div>;
-            })}
+            {items.map(convItem)}
+          </div>
+        </details>)}
+        <details className="conv-group" open>
+          <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {normalConvs.length}</strong><em>{normalConvs.some((c) => busyMap[`${c.id}:${c.role}`]) ? "运行中" : relativeAge(normalConvs[0]?.updatedAt)}</em></summary>
+          <div className="conv-group-items">
+            {normalConvs.map(convItem)}
             {!shown.length && <p className="empty" style={{ padding: 12 }}>{convs.length ? "无匹配会话" : "还没有会话，点上方「+ 新会话」"}</p>}
           </div>
         </details>
