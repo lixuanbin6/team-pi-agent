@@ -12,6 +12,9 @@ export interface RoleCfg {
   readOnly: boolean; model: string; systemPrompt: string;
   bashAllowlist?: string[]; bashDenylist?: string[];
   skills?: string[]; // 可选：角色技能白名单（缺省=workspace 全量启用，兼容旧配置）
+  // 可选：DBX 数据库防线（缺省不配 = 行为不变）。出报告类角色用：{ readOnlySql: true, denyConnections: ["生产","prod"] }
+  // 背景：dbx_execute_query 被归为「只读工具」但不拦写 SQL，且连接清单混有生产库——不配就是「名为只读实为可写生产」
+  dbx?: { readOnlySql?: boolean; denyConnections?: string[] };
 }
 export const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
 export const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));

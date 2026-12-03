@@ -37,7 +37,25 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const p = join(WF_ROOT, "roles.json");
       const all = JSON.parse(readFileSync(p, "utf8"));
       const store = all.roles ?? all;
-      store[name] = { displayName: role.displayName, ...(role.description ? { description: role.description } : {}), tools: role.tools, cwd: role.cwd ?? "$repo", readOnly: Boolean(role.readOnly), model: role.model, systemPrompt: role.systemPrompt, ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}), ...(role.general !== undefined ? { general: Boolean(role.general) } : {}) };
+      // 字段保全：保存接口按固定清单重建角色，未列出的字段会被静默丢弃。已知两次踩坑——
+      //   skills（B3 技能白名单）：在设置页保存任意角色即丢失；
+      //   dbx（只读防线）：丢失后 riskbot 退回「名为只读、实为可写生产库」。
+      // 规则：dbx 属安全边界，不采信前端提交值，只沿用磁盘上已有的；skills 正常透传。
+      const prev = store[name] ?? {};
+      const dbxFromDisk = (prev.dbx && typeof prev.dbx === "object") ? prev.dbx : undefined;
+      store[name] = {
+        displayName: role.displayName,
+        ...(role.description ? { description: role.description } : {}),
+        tools: role.tools,
+        cwd: role.cwd ?? "$repo",
+        readOnly: Boolean(role.readOnly),
+        model: role.model,
+        systemPrompt: role.systemPrompt,
+        ...(role.bashDenylist?.length ? { bashDenylist: role.bashDenylist } : {}),
+        ...(role.general !== undefined ? { general: Boolean(role.general) } : {}),
+        ...(Array.isArray(role.skills) && role.skills.length ? { skills: role.skills } : {}),
+        ...(dbxFromDisk ? { dbx: dbxFromDisk } : {}),
+      };
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);

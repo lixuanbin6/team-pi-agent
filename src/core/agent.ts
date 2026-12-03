@@ -13,7 +13,8 @@ import { getCurrentWorkspace } from "./workspace";
 import { refreshProviderModels } from "./provider-store";
 import { emit } from "./bus";
 import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
-import { commandAllowed, createSafeBash, createSafeWrite } from "../security";
+import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
+import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
 import { levelsFor, splitModelRef, loadStore } from "../models";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
 import { isConvId, getConv } from "./conv-store";
@@ -112,6 +113,22 @@ export function unavailableToolsNote(missing: string[]): string {
   return missing.length
     ? `\n\n注意：以下工具在本工作区不可用（对应扩展/MCP 未启用），调用会报错，不要尝试：${missing.join("、")}。相关需求改用替代方案并向用户说明限制。`
     : "";
+}
+
+// 全局会话（__global__ / 企微 / 独立会话）的角色提示词：专属角色用自己的 systemPrompt，通用角色保留兜底文案。
+//   修复：原先 isGlobal 分支无条件用通用文案，专属角色（prodlogbot/riskbot 等）的提示词在企微/全局会话里从未生效。
+export function isGenericGlobalRole(role: { general?: boolean; systemPrompt?: string }): boolean {
+  return !role.general && !role.systemPrompt;
+}
+
+// 专属角色在全局会话里的补充说明（cwd / 可用工具 / 缺失工具 / 只读与数据库边界）
+export function globalRoleBoundaryNote(role: { readOnly?: boolean; dbx?: unknown; tools?: unknown[] }, aligned: { available: string[]; missing: string[] }): string {
+  const lines = [`cwd=当前项目目录（钉定，勿越界）。`];
+  if (aligned.available.length) lines.push(`可用工具按角色边界：${aligned.available.join("、")}。`);
+  if (aligned.missing.length) lines.push(unavailableToolsNote(aligned.missing).trim());
+  if (role.readOnly) lines.push("本角色为只读角色，禁止修改任何文件（报告只能写到 docs/ 下）。");
+  if (role.dbx) lines.push("数据库访问只允许测试库的 SELECT/EXPLAIN；涉及写操作或生产库的步骤写进报告交给人工执行。");
+  return lines.join("\n");
 }
 
 
@@ -529,6 +546,21 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     const genericServers = (wsCfg.mcp ?? []).filter((x: McpConnector & { generic?: { command: string; args?: string[] } }) => x.enabled && x.generic)
       .map((x: McpConnector & { generic?: { command: string; args?: string[] } }) => ({ name: x.name, command: x.generic!.command, args: x.generic!.args }));
     if (genericServers.length) process.env.GENERIC_MCP_CONFIG = JSON.stringify(genericServers);
+    // 全局 MCP：~/.pi/agent/mcp.json 的 stdio server 接进内核会话（内核会话 noExtensions，pi 自带 mcp 加载器不生效）。
+    //   /pi CLI 与内核角色共用同一份配置——dbx 官方 dbx-mcp 只配一处。
+    //   GLOBAL_MCP_CONFIG 声明哪些 server；直出哪些工具由配置里的 directTools 名单决定（写类工具不进模型工具表）。
+    const globalMcpJson = (() => { try { return JSON.parse(readFileSync(join(AGENT_DIR, "mcp.json"), "utf8")); } catch { return null; } })();
+    const globalServers = pickGlobalMcpServers(globalMcpJson);
+    // 扩展文件是仓库内源码（pi-workflows-bootstrap/，随 bootstrap 分发），不在运行时 workflows 根下：
+  //   以本文件位置推导仓库根——与内核代码同源，不依赖 cwd，也不受 WF_ROOT 隔离的影响
+      const globalMcpExt = join(import.meta.dir, "..", "..", "pi-workflows-bootstrap", "extensions", "global-mcp.ts");
+    if (globalServers.length && existsSync(globalMcpExt)) {
+      process.env.GLOBAL_MCP_CONFIG = JSON.stringify(globalServers);
+      await prefetchGlobalMcpTools(); // 失败不抛：对应 server 本轮不注册工具，下次建会话重试
+      enabledExtensions.push(globalMcpExt);
+    } else if (globalServers.length) {
+      console.error(`[global-mcp] 配置了 ${globalServers.length} 个全局 MCP server，但扩展文件缺失：${globalMcpExt}`);
+    }
     const allSkills = loadSkillsList(workspaceName).filter((x) => x.enabled);
     // ponytail: 角色 skills 白名单（缺省全量）——logbot 不该看到 yunxiao-defect-pull，技能也是上下文与边界
     const enabledSkills = (role.skills ? allSkills.filter((x) => role.skills!.includes(x.name)) : allSkills).map((x) => x.path);
@@ -573,6 +605,16 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
             seenDocs.add(norm);
           });
         } },
+        // ponytail: DBX 防线——仅 role.dbx 配置了的角色生效（riskbot 等出报告角色）。判定逻辑在 security.ts（纯函数+单测）。
+        //   拦两类：写 SQL（含 WITH…DELETE / 注释伪装 / 多语句）与禁用连接（生产库；只传不透明 connection_id 也拒）
+        ...(role.dbx ? [{ name: "dbx-guard", hidden: true, factory: (pi: any) => {
+          const policy = role.dbx!;
+          pi.on("tool_call", (event: any) => {
+            const blocked = dbxCallBlocked(event.toolName, event.input ?? event.args ?? {}, policy);
+            if (!blocked) return;
+            return { block: true, reason: `ROLE_BOUNDARY: ${blocked}。本角色只能对测试库执行 SELECT/EXPLAIN——把需要写操作的步骤写进报告交给人工执行，不要换写法重试。` };
+          });
+        } }] : []),
       ],
     });
     await resourceLoader.reload();
@@ -735,7 +777,9 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 计划纪律：模型收尾爱另发“PLAN: 执行计划 / STEP 1 done”，把多步主计划顶成 1/1 或留两张卡——同标题重发才能推进度
       const planDiscipline = "\n计划纪律：如果回复里用了 PLAN:/STEP 计划块，执行中每完成一步必须重发同一标题的完整 PLAN 块，已完成的步骤写 STEP n done，进行中写 STEP n doing；不要另起新标题的计划；收尾把全部步骤标 done。";
       await withAgentSlot(mProvider, () => session!.prompt(isGlobal
-        ? `${memBlock}${kBlock}你是团队智能体助手（全局对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${aligned.available.join("、")}。${unavailableToolsNote(aligned.missing)}` : ""}${planDiscipline}`
+        ? `${memBlock}${kBlock}${isGenericGlobalRole(role)
+          ? `你是团队智能体助手（通用对话，不关联工单）。帮助用户处理任意问题：答疑、写脚本、分析日志、查资料。需要改代码时先问清仓库路径再动手，遵循目标仓库的规范。${role.tools.length ? `可用工具按角色边界：${aligned.available.join("、")}。${unavailableToolsNote(aligned.missing)}` : ""}`
+          : `${role.systemPrompt}\n\n${globalRoleBoundaryNote(role, aligned)}`}${planDiscipline}`
         : `${memBlock}${kBlock}${role.systemPrompt}\n\ncwd=${cwd}（钉定，勿越界）。\nbash 约束：${JSON.stringify(role.bashAllowlist ?? role.bashDenylist ?? "无")}。每次 bash 前自检是否命中约束，不命中就换 read 工具。${unavailableToolsNote(aligned.missing)}${planDiscipline}`));
     }
   }
