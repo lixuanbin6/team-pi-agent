@@ -3,6 +3,7 @@
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
+import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, ATTACH_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, type TicketKind } from "./workflow";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
@@ -16,6 +17,8 @@ import { emit } from "./bus";
 import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
+import { resolveVerdict, gateFailNote } from "../stage-verdict";
+import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 import { levelsFor, splitModelRef, loadStore } from "../models";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
 import { isConvId, getConv } from "./conv-store";
@@ -136,8 +139,14 @@ export function globalRoleBoundaryNote(role: { readOnly?: boolean; dbx?: unknown
 // ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
 // 每会话记录最后进展时间与是否在工具执行中；setInterval 探活，无进展超档 → abort + error/done 终态帧
 // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
-const WATCH_TOOL_MS = 20 * 60_000;
-const WATCH_IDLE_MS = 2 * 60_000;
+// 看门狗预算。默认：工具执行中 20 分钟 / 其余 2 分钟，每 30 秒巡检一次。
+// 环境变量只为测试缩短时间线而存在（集成测试里跑不了一轮 2 分钟）；生产不设置。
+const envMs = (name: string, dflt: number) => { const v = Number(process.env[name]); return Number.isFinite(v) && v > 0 ? v : dflt; };
+const WATCH_TOOL_MS = envMs("TEAM_PI_WATCH_TOOL_MS", 20 * 60_000);
+const WATCH_IDLE_MS = envMs("TEAM_PI_WATCH_IDLE_MS", 2 * 60_000);
+const WATCH_TICK_MS = envMs("TEAM_PI_WATCH_TICK_MS", 30_000);
+// 预算文案：按实际大小选单位（测试里预算可能是几百毫秒，此前写死「分钟」会显示成「0 分钟」）
+const fmtBudget = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms % 1000 ? 1 : 0)} 秒` : `${Math.round(ms / 60_000)} 分钟`;
 const watchMap = new Map<string, { last: number; inTool: boolean; timer: ReturnType<typeof setInterval>; accum: number }>();
 function watchStart(key: string): void {
   watchStop(key);
@@ -148,14 +157,14 @@ function watchStart(key: string): void {
     if (Date.now() - w.last < budget) return;
     const sess = sessions.get(key);
     watchStop(key);
-    const msg = `看门狗：${Math.round(budget / 60_000)} 分钟无任何进展事件，判定僵死，已中断本会话`;
+    const msg = `看门狗：${fmtBudget(budget)}无任何进展事件，判定僵死，已中断本会话`;
     lastErrorOf.set(key, msg);
     emit({ key, type: "error", message: msg });
     emit({ key, type: "done" });
     try { sess?.abort(); } catch {}
     try { sess?.dispose(); } catch {}
     sessions.delete(key);
-  }, 30_000) });
+  }, WATCH_TICK_MS) });
 }
 export function watchTouch(key: string, inTool?: boolean): void {
   const w = watchMap.get(key);
@@ -365,20 +374,13 @@ export const resumeQueue = (key: string) => { pausedDrains.delete(key); }; // PO
 export const isQueuePaused = (key: string) => pausedDrains.has(key);
 // ---------- pending WAL：排队消息落盘（对齐 Wa pending-messages，防 kernel 重启静默丢消息）----------
 // 只覆盖「排队等待」窗口：交付（appendHist 进历史）即删——历史已有文本，不自动重发防双回复。
-import { appendFileSync, rmSync } from "node:fs";
 const PENDING_DIR = join(WF_ROOT, "pending");
-const pendingFileOf = (key: string) => join(PENDING_DIR, `${key.replace(/[^a-zA-Z0-9_\-]/g, "_")}.jsonl`);
-function walAppend(key: string, entry: QueuedMsg) {
-  try { mkdirSync(PENDING_DIR, { recursive: true }); appendFileSync(pendingFileOf(key), JSON.stringify({ ...entry, key }) + "\n"); } catch { /* WAL 失败不阻塞投递 */ }
-}
-function walRemove(key: string, id: string) {
-  try {
-    const f = pendingFileOf(key);
-    if (!existsSync(f)) return;
-    const lines = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l) as QueuedMsg; } catch { return null; } }).filter((x): x is QueuedMsg => !!x && x.id !== id);
-    const tmp = f + ".tmp"; writeFileSync(tmp, lines.map((x) => JSON.stringify({ ...x, key })).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f);
-  } catch { }
-}
+// WAL 读写全部走 wal-log.ts（按会话串行 + 原子写）。此前 walAppend 用 append、walRemove 用独立的读改写，
+// 两者交错时已确认的条目会复活、新入队的会丢（Wa 12-01 同根因事故，见 wal-log.test.ts 对照组）。
+const pendingFileOf = (key: string) => join(PENDING_DIR, walFileName(key));
+function walAppend(key: string, entry: QueuedMsg) { void walLogAppend(PENDING_DIR, key, { ...entry, key }); }
+function walRemove(key: string, id: string) { void walLogRemove(PENDING_DIR, key, id); }
+
 // 队列卡「移除」与 steer 摘除共用：内存 + WAL 同步删
 export function removeQueued(key: string, id: string) {
   const q = pendingQueue(key);
@@ -389,7 +391,7 @@ export function removeQueued(key: string, id: string) {
 // 「清空」=唯一下队入口：内存 + WAL 整文件清（对齐 Wa：同步清 pending WAL）
 export function clearQueued(key: string) {
   queues.set(key, []);
-  try { rmSync(pendingFileOf(key), { force: true }); } catch { }
+  void walLogClear(PENDING_DIR, key);
 }
 // kernel 启动回灌：pending/*.jsonl → queues Map（Wa：进程重启后由 agent-manager 自动重投，同语义）
 export function restorePendingFromWal() {
@@ -398,9 +400,12 @@ export function restorePendingFromWal() {
   try {
     for (const f of readdirSync(PENDING_DIR)) {
       if (!f.endsWith(".jsonl")) continue;
-      for (const line of readFileSync(join(PENDING_DIR, f), "utf8").split("\n")) {
-        if (!line.trim()) continue;
-        try { const e = JSON.parse(line) as QueuedMsg & { key?: string }; if (e?.key && e.id && e.text) { pendingQueue(e.key).push({ id: e.id, text: e.text, ...(e.image ? { image: e.image } : {}) }); n++; } } catch { }
+      for (const e of walList(PENDING_DIR, f.slice(0, -".jsonl".length))) {
+        // 条目自带 key（文件名是清洗过的，不能反推）；没有 key 的坏条目跳过
+        const k = typeof e.key === "string" ? e.key : "";
+        if (!k || typeof e.id !== "string" || typeof e.text !== "string") continue;
+        pendingQueue(k).push({ id: e.id, text: e.text, ...(e.image ? { image: e.image as string } : {}) } as QueuedMsg);
+        n++;
       }
     }
   } catch { }
@@ -697,7 +702,10 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     // ponytail: 事件 key 带 #seq——僵尸线/旧线与新线同前缀，UI startsWith 过滤拦不住 → 精确到线（模块级 ekey() 复用）
     const ekeyLine = ekey(key);
     s.subscribe((e: any) => {
-      watchTouch(key, !!(e?.type === "tool_execution_start") || undefined);
+      // B2：工具结束必须把预算切回 2 分钟档。此前只有 start 置 true、无人复位——
+      // 一轮里调过一次工具后，模型流静默断掉要等 20 分钟才判死（12-03 事故的同根因变体）。
+      if (e?.type === "tool_execution_end") watchTouch(key, false);
+      else watchTouch(key, !!(e?.type === "tool_execution_start") || undefined);
       if (e?.type === "message_end" && e.message?.role === "assistant") {
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
@@ -830,38 +838,50 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   })();
   // 上一次阶段任务可能仍在流（HTTP 断开不中断内核侧 agent）——排队等它跑完再发，不再抛 already processing
   if (session.agent.state.isStreaming) await session.waitForIdle();
-  await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }));
-  await session.waitForIdle();
+  // 本轮开始前清掉同一会话上一轮的回复与错误标记：lastReplyOf 是按会话键跨回合保留的，
+  // 不清的话本轮模型报错/空回复时会拿到上一轮的旧回复当结论（线上缺陷：审查无结论却被放行）。
+  lastReplyOf.delete(key);
+  lastErrorOf.delete(key);
+  let promptError = "";
+  await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }).catch((e: any) => { promptError = e?.message ?? String(e); }));
+  try { await session.waitForIdle(); } catch (e: any) { promptError ||= e?.message ?? String(e); }
   const reply = lastReplyOf.get(key) ?? "";
-  const verdict0 = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
+  const isGate = cfg.gate === "review-pass" || cfg.gate === "test-pass";
+  // 闸门阶段（done / testing）拿不到有效结论一律 FAIL——判定逻辑在 stage-verdict.ts（纯函数 + 单测）
+  const resolved = resolveVerdict({ reply, error: lastErrorOf.get(key) ?? promptError }, isGate);
+  let verdict = resolved.verdict;
+  const failReason = verdict === "FAIL" ? resolved.reason : undefined;
   // v4 §2 机器闸：reviewer 声称 PASS 但测试证据缺失/失败 → 强制 FAIL（生产与验收分离，不信口供信证据）
-  let verdict = verdict0;
-  if (stage === "done" && verdict0 === "PASS" && (t as { kind?: TicketKind }).kind !== "risk") {
+  let gateNote = "";
+  if (verdict === "PASS" && stage === "done" && (t as { kind: TicketKind }).kind !== "risk") {
     const testsOk = /Tests run: \d+[^\n]*Failures: 0, Errors: 0/.test(reply);
     const compiled = /BUILD SUCCESS/.test(reply);
     if (!testsOk || !compiled) {
       verdict = "FAIL";
-      lastReplyOf.set(key, reply + "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少有效测试/编译证据（需含 BUILD SUCCESS 与 Tests run: N, Failures: 0, Errors: 0）——自动判 FAIL，请补全验证证据。");
+      gateNote = "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少有效测试/编译证据（需含 BUILD SUCCESS 与 Tests run: N, Failures: 0, Errors: 0）——自动判 FAIL，请补全验证证据。";
     }
   }
+  // 未获得有效结论被判 FAIL（模型报错 / 空回复 / 没有 VERDICT 行）：把原因写进产物正文
+  if (verdict === "FAIL" && failReason) gateNote += gateFailNote(failReason);
 
-  mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
-  const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
-  writeFileSync(ref, reply);
-  // v7-O2：结构化改动清单（替代 N5 的文本拼接；上限 200 文件）
+  // 结构化改动清单（上限 200 文件）。git 命令走异步：此前用 execSync，单线程的 Bun 在
+  // 「git status」「git diff」跑的期间（各 10s 超时）所有 SSE / HTTP / 企微消息全部停摆。
   let changes: FileChange[] = [];
   let changesTruncated = false;
   if (t.worktree && existsSync(t.worktree)) {
     try {
-      const { execSync } = await import("node:child_process");
-      const porcelain = execSync("git status --porcelain", { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
-      const numstat = execSync("git diff --numstat", { cwd: t.worktree, encoding: "utf8", timeout: 10_000 }).trim();
+      const run = (args: string[]) => new Promise<string>((res) => {
+        execFile("git", args, { cwd: t.worktree, encoding: "utf8", timeout: 10_000, maxBuffer: 32 * 1024 * 1024 }, (err, out) => res(err ? "" : String(out ?? "")));
+      });
+      // --untracked-files=all：默认的 normal 模式对含未跟踪文件的目录只输出一行「?? docs/」——
+      // 新增的文件在改动清单里一个都看不到，审查者看到的是「docs/ 改了」而不是改了哪 20 个文件。
+      const [porcelain, numstat] = await Promise.all([run(["status", "--porcelain", "--untracked-files=all"]), run(["diff", "--numstat"])]);
       const addDel = new Map<string, { add?: number; del?: number }>();
-      for (const line of numstat.split("\n")) {
+      for (const line of numstat.trim().split("\n")) {
         const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(line);
         if (m) addDel.set(m[3], { add: m[1] === "-" ? undefined : Number(m[1]), del: m[2] === "-" ? undefined : Number(m[2]) });
       }
-      for (const line of porcelain.split("\n")) {
+      for (const line of porcelain.trim().split("\n")) {
         if (!line) continue;
         const st = line.slice(0, 2).trim() || "?";
         const path = line.slice(3).replace(/^"|"$/g, "");
@@ -871,13 +891,25 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
       if (changes.length > 200) { changes = changes.slice(0, 200); changesTruncated = true; }
     } catch {}
   }
-  const run = lastUsageOf.get(key);
-  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: reply.slice(0, 2000) };
-  if (changes.length) { artifact.changes = changes; artifact.changesTruncated = changesTruncated; }
-  if (verdict) artifact.verdict = verdict;
-  if (run && (run.inTok || run.outTok || run.model)) artifact.run = run;
 
+  return finishArtifact(id, stage, key, { reply, verdict, gateNote, changes, changesTruncated });
+}
+
+/** 把阶段产物落盘并登记进 state：正文 + 可选的 verdict + 机器闸说明 + 结构化改动清单 */
+async function finishArtifact(id: string, stage: Stage, key: string, o: { reply: string; verdict?: "PASS" | "FAIL"; gateNote?: string; changes?: FileChange[]; changesTruncated?: boolean }): Promise<Artifact> {
+  const full = o.reply + (o.gateNote ?? "");
+  mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
+  const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
+  writeFileSync(ref, full);
+  if (o.gateNote) lastReplyOf.set(key, full); // 会话侧看到的也是带说明的全文
+  const run = lastUsageOf.get(key);
+  const artifact: Artifact = { at: new Date().toISOString(), ref, reply: full.slice(0, 2000) };
+  if (o.changes?.length) { artifact.changes = o.changes; artifact.changesTruncated = o.changesTruncated; }
+  if (o.verdict) artifact.verdict = o.verdict;
+  if (run && (run.inTok || run.outTok || run.model)) artifact.run = run;
+  // 重新 loadState 再写：不要用过期快照整包覆盖（3fcbaad 修过同款丢产物的坑）
   const s = loadState();
+  if (!s.tickets[id]) s.tickets[id] = upsert(id);
   s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
   saveState(s);
   return artifact;

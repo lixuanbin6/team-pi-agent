@@ -1,0 +1,270 @@
+// exec-stage.integration.test.ts — B1 / C2 集成测试：走真实的 execStage / advance 链路
+//
+// 为什么要有这个测试：concurrency.test.ts 测的是测试文件里内联的一份拷贝，真身从未被覆盖。
+// 这里用「隔离内核 + 本地假模型端点」让 execStage 真的跑一遍——
+// 不 mock 内部函数，只把最外层的模型 HTTP 端点换成本地的。
+//
+// 隔离：PI_WORKFLOWS_ROOT / TEAM_PI_AGENT_DIR 指向临时目录，端口随机。不读、不写任何生产文件。
+// 唯一合法入口：scripts/run-integration.sh（造隔离目录、选端口、清理）。
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+
+const ISO = process.env.PI_WORKFLOWS_ROOT!;
+if (!ISO || !ISO.includes("exec-stage-it")) throw new Error("必须在隔离的 PI_WORKFLOWS_ROOT 下运行（用 scripts/run-integration.sh）");
+
+const PORT = Number(process.env.TEAM_PI_PORT);
+const BASE = `http://127.0.0.1:${PORT}`;
+const AGENT_DIR = process.env.TEAM_PI_AGENT_DIR!;
+
+// ---------- 假模型端点 ----------
+// 剧本按工单号选（prompt 首行是「工单 <id>（类型：…），阶段 …。」）。
+// 每次命中都记进 scriptHits：测试里断言「剧本确实打到了」，剧本没命中时能被直接看到，不靠推测。
+type Script = { text?: string; httpStatus?: number; delayMs?: number };
+const scripts = new Map<string, Script>();
+const scriptHits: { ticket: string; script: Script }[] = [];
+const seenPrompts: string[] = [];
+
+function pickTicket(content: string): string {
+  // 不依赖「工单」后面那个空格：SDK 可能把它规范化成不换行空格等其他码点。只认 IT-\d+ 本身。
+  // 工单号形态 IT-ERR / IT-PASS / IT-BLOCK…：字母段，不是数字段（此前写成 \d+ 导致剧本从未命中）
+  return /IT-[A-Z]+/.exec(content)?.[0] ?? "";
+}
+
+const fakeLLM = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 60,
+  async fetch(req) {
+    if (!req.url.endsWith("/chat/completions")) return new Response("not found", { status: 404 });
+    const body = await req.json() as any;
+    const messages: any[] = body.messages ?? [];
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    // SDK 对带 systemPrompt 的会话用 parts 形式 [{type:"text",text}]；对纯字符串 prompt 直接传字符串。两种都要能读。
+    // 不能 JSON.stringify 数组——中文会被转成 \uXXXX，工单号正则就匹配不到了。
+    const c = lastUser?.content;
+    const content = typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (typeof p?.text === "string" ? p.text : typeof p === "string" ? p : "")).join("\n") : String(c ?? "");
+    seenPrompts.push(content);
+    const ticket = pickTicket(content);
+    // 工单号抽取不到 → 默认剧本，并留下记录（测试会用 scriptHits 发现「剧本没命中」）
+    const script = scripts.get(ticket) ?? { text: "VERDICT: PASS" };
+    scriptHits.push({ ticket, script });
+    if (script.httpStatus) {
+      // 必须带 x-should-retry:false：否则 SDK 把 5xx 当可重试错误反复重试（pi-ai provider-retry.js）
+      return Response.json({ error: { message: `injected ${script.httpStatus}` } }, { status: script.httpStatus, headers: { "x-should-retry": "false" } });
+    }
+    if (script.delayMs) await new Promise((r) => setTimeout(r, script.delayMs)); // 慢剧本：用来拉长 execStage，探测期间内核是否仍响应
+    const text = script.text ?? "";
+    if (body.stream) {
+      const chunks = [
+        { choices: [{ index: 0, delta: { role: "assistant", content: text } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } },
+      ];
+      const sse = chunks.map((x) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: body.model, ...x })}\n\n`).join("") + "data: [DONE]\n\n";
+      return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+    }
+    return Response.json({ id: "x", object: "chat.completion", created: 1, model: body.model, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
+  },
+});
+const LLM_PORT = fakeLLM.port!;
+let proc: ReturnType<typeof Bun.spawn> | null = null;
+let log = "";
+
+async function json<T = any>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<{ status: number; data: T }> {
+  const r = await fetch(BASE + path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let data: any; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+}
+
+const REPO = join(ISO, "projects", "demo", "repo");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+beforeAll(async () => {
+  mkdirSync(join(ISO, "projects", "demo"), { recursive: true });
+  mkdirSync(join(ISO, "artifacts"), { recursive: true });
+  mkdirSync(join(REPO, "docs"), { recursive: true });
+  writeFileSync(join(REPO, "README.md"), "demo\n");
+  const g = (...a: string[]) => Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: REPO });
+  g("init", "-q"); g("add", "-A"); g("commit", "-q", "-m", "init");
+  writeFileSync(join(ISO, "projects", "demo", "workspace.json"), JSON.stringify({ name: "demo", path: REPO }));
+  writeFileSync(join(ISO, "current-workspace"), "demo");
+
+  writeFileSync(join(ISO, "workflow.json"), JSON.stringify({
+    picked: { role: "analyst", auto: true },
+    confirmed: { gate: "human" },
+    developing: { role: "developer", auto: false },
+    done: { role: "reviewer", auto: true, gate: "review-pass" },
+    cased: { role: "analyst", auto: true },
+    testing: { role: "tester", auto: true, gate: "test-pass" },
+    deployed: { gate: "human" },
+  }));
+  const model = "fake/m1:low";
+  const base = { cwd: "$repo", readOnly: true, model, systemPrompt: "你是测试角色。", tools: ["read"] };
+  writeFileSync(join(ISO, "roles.json"), JSON.stringify({
+    analyst: { ...base, displayName: "分析师" },
+    developer: { ...base, displayName: "开发者", readOnly: false, tools: ["read", "write"] },
+    reviewer: { ...base, displayName: "审查者" },
+    tester: { ...base, displayName: "测试者" },
+  }));
+
+  mkdirSync(AGENT_DIR, { recursive: true });
+  const llm = `http://127.0.0.1:${LLM_PORT}/v1`;
+  const m = { id: "m1", name: "m1", api: "openai-completions", provider: "fake", baseUrl: llm, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 };
+  writeFileSync(join(AGENT_DIR, "models.json"), JSON.stringify({ providers: { fake: { baseUrl: llm, api: "openai-completions", models: [m] } } }));
+  writeFileSync(join(AGENT_DIR, "models-store.json"), JSON.stringify({ schemaVersion: 1, fake: { models: [m] } }));
+  writeFileSync(join(AGENT_DIR, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "test-key" } }));
+
+  log = "";
+  proc = Bun.spawn([process.execPath, "run", join(import.meta.dir, "kernel.ts")], {
+    cwd: join(import.meta.dir, ".."),
+    env: { ...process.env, PI_WORKFLOWS_ROOT: ISO, TEAM_PI_AGENT_DIR: AGENT_DIR, TEAM_PI_PORT: String(PORT), TEAM_PI_UI_ROOT: join(import.meta.dir, "..", ".ekko-tmp", "no-ui") },
+    stdout: "pipe", stderr: "pipe",
+  });
+  const NL = String.fromCharCode(10); // 不在模板字符串里写 \n：多层转义会把它变成真实换行、撕开字符串字面量
+  // Bun.spawn 的 stdout:"pipe" 是 ReadableStream（getReader），不是旧式 .read()
+  const rd = (s: any) => { const t = new TextDecoder(); (async () => { try { const reader = s.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) break; log += t.decode(value); } } catch (e) { log += "[log-reader] " + String(e) + NL; } })(); };
+  rd(proc.stdout); rd(proc.stderr);
+  for (let i = 0; i < 300; i++) { try { if ((await fetch(`${BASE}/agents`)).ok) return; } catch {} await sleep(100); }
+  throw new Error("kernel did not start in 30s\n" + log);
+}, 60_000);
+
+afterAll(() => { proc?.kill(); fakeLLM.stop(true); }, 30_000);
+
+/** 建票并推进到 developing（picked → confirmed ⏎ → developing），然后跑一次 done 阶段的审查 */
+async function ticketToDeveloping(id: string) {
+  await json("/pin", { id, worktree: REPO });
+  await json("/tickets", { id });
+  await json("/advance", { id, to: "confirmed", confirm: true });
+  await json("/advance", { id, to: "developing" });
+  const st = await json<any>("/state");
+  expect(st.data.tickets[id]?.stage).toBe("developing");
+}
+async function runReview(id: string, script: Script) {
+  scripts.set(id, script);
+  scriptHits.length = 0;
+  const r = await json<any>("/advance", { id, to: "done" });
+  if (r.status !== 200) throw new Error(`/advance → ${r.status}: ${JSON.stringify(r.data).slice(0, 300)}\n${log.slice(-1500)}`);
+  if (!scriptHits.some((h) => h.ticket === id) && process.env.IT_DEBUG) {
+    const dump = { id, status: r.status, data: JSON.stringify(r.data).slice(0, 600), hits: scriptHits.map((h) => h.ticket), lastPrompts: seenPrompts.slice(-3).map((x) => x.slice(0, 160)), stageNow: (await json<any>("/state")).data?.tickets?.[id]?.stage };
+    console.log("[runReview MISS]", JSON.stringify(dump, null, 1));
+  }
+  expect(scriptHits.some((h) => h.ticket === id)).toBe(true); // 剧本确实打到了
+  return { art: (r.data.artifact ?? r.data) as any, state: (await json<any>("/state")).data };
+}
+const PASS_WITH_EVIDENCE = "编译与测试通过。\nBUILD SUCCESS\nTests run: 12, Failures: 0, Errors: 0\nVERDICT: PASS";
+
+describe("B1 集成：审查闸门在失败路径上必须拦住工单", () => {
+  test("前置：内核已起、用的是假模型", async () => {
+    const r = await json<any>("/providers");
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.data)).toContain("fake");
+  });
+
+  test("剧本 A：模型报错（HTTP 500）→ FAIL，且是 B1 新逻辑拦的；旧回复残留也不能放行", async () => {
+    const id = "IT-ERR";
+    await ticketToDeveloping(id);
+    // 先给 reviewer 会话留一轮「旧的 PASS」——复现线上形态：同一会话键跨回合保留旧回复
+    scripts.set(id, { text: PASS_WITH_EVIDENCE });
+    await json("/prompt", { id, role: "reviewer", message: "先随便看看" });
+    for (let i = 0; i < 60; i++) { if (scriptHits.some((h) => h.ticket === id)) break; await sleep(100); }
+    await sleep(1500);
+    const { art, state } = await runReview(id, { httpStatus: 500 });
+    expect(art.verdict).toBe("FAIL");
+    expect(String(art.reply)).toContain("未获得有效结论");
+    expect(String(art.reply)).toContain("injected 500");
+    expect(state.tickets[id].stage).toBe("developing");
+  }, 90_000);
+
+  test("剧本 B：空回复 → FAIL（未获得有效结论）", async () => {
+    const id = "IT-EMPTY";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: "" });
+    expect(art.verdict).toBe("FAIL");
+    expect(String(art.reply)).toContain("未获得有效结论");
+    expect(state.tickets[id].stage).toBe("developing");
+  }, 90_000);
+
+  test("剧本 C：有正文但没有 VERDICT 行 → FAIL（此前会被放行）", async () => {
+    const id = "IT-NOVERDICT";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: "我看了下改动，问题不大。" });
+    expect(art.verdict).toBe("FAIL");
+    expect(String(art.reply)).toContain("未获得有效结论");
+    expect(state.tickets[id].stage).toBe("developing");
+  }, 90_000);
+
+  test("剧本 D：明确 FAIL → FAIL，不附加「未获得有效结论」说明", async () => {
+    const id = "IT-FAIL";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: "用例 3 未通过。\nVERDICT: FAIL" });
+    expect(art.verdict).toBe("FAIL");
+    expect(String(art.reply)).not.toContain("未获得有效结论");
+    expect(state.tickets[id].stage).toBe("developing");
+  }, 90_000);
+
+  test("剧本 E：带完整证据的 PASS → 放行，工单进入 done，产物落盘", async () => {
+    const id = "IT-PASS";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: PASS_WITH_EVIDENCE });
+    expect(art.verdict).toBe("PASS");
+    expect(state.tickets[id].stage).toBe("done");
+    const ref = join(ISO, "artifacts", id, "done.md");
+    expect(existsSync(ref)).toBe(true);
+    expect(readFileSync(ref, "utf8")).toContain("VERDICT: PASS");
+  }, 90_000);
+
+  test("剧本 F：声称 PASS 但没有测试证据 → 机器闸降级 FAIL（原有行为保持）", async () => {
+    const id = "IT-NOEVID";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: "看起来没问题。\nVERDICT: PASS" });
+    expect(art.verdict).toBe("FAIL");
+    expect(String(art.reply)).toContain("缺少有效测试/编译证据");
+    expect(String(art.reply)).not.toContain("未获得有效结论");
+    expect(state.tickets[id].stage).toBe("developing");
+  }, 90_000);
+});
+
+describe("C2 集成：execStage 期间内核不被 git 命令阻塞", () => {
+  test("模型回合 + 400 个未提交改动期间，/agents 保持响应（最差 < 1.5s），改动清单被采集", async () => {
+    const id = "IT-BLOCK";
+    await ticketToDeveloping(id);
+    // 写进工单实际绑定的 worktree：/advance 到 developing 时可能已被 ensureWorktree 换成 worktrees/<id>
+    let wt = (await json<any>("/state")).data.tickets[id].worktree as string;
+    // ensureWorktree 在 /advance developing 时被调用；隔离 repo 没有远端、分支名也可能不匹配，失败会被 advance 吞掉。
+    // execStage 只要求 t.worktree 存在且能跑 git——这里兜底把它造成一个独立 git 仓库，与 worktree 机制解耦。
+    if (!existsSync(wt)) {
+      mkdirSync(wt, { recursive: true });
+      writeFileSync(join(wt, "README.md"), "wt\n");
+      // docs/ 目录要先被跟踪：否则 git status 对未跟踪目录只输出一行「?? docs/」，400 个文件不会逐个出现
+      mkdirSync(join(wt, "docs"), { recursive: true });
+      writeFileSync(join(wt, "docs", ".keep"), "");
+      Bun.spawnSync(["git", "init", "-q"], { cwd: wt });
+      Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"], { cwd: wt });
+      Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"], { cwd: wt });
+    }
+    mkdirSync(join(wt, "docs"), { recursive: true });
+    for (let i = 0; i < 400; i++) writeFileSync(join(wt, "docs", `f${i}.md`), "x".repeat(2000));
+    const latencies: number[] = [];
+    let stop = false;
+    const prober = (async () => { while (!stop) { const t = performance.now(); try { const r = await fetch(`${BASE}/agents`); if (!r.ok) throw new Error(String(r.status)); } catch (e) { latencies.push(99_999); } latencies.push(performance.now() - t); await sleep(20); } })();
+    const { art } = await runReview(id, { text: PASS_WITH_EVIDENCE, delayMs: 1500 }); // 慢剧本把回合拉长，探测窗口 ≥ 1.5s
+    stop = true; await prober;
+    expect(latencies.length).toBeGreaterThan(10);           // 探测确实在回合期间跑了很多次
+    const worst = Math.max(...latencies);
+    // 旧实现 execSync「git status」「git diff」期间请求整段排队（各 10s 超时）；异步后应远小于 1s
+    expect(worst).toBeLessThan(1500);
+    expect(art.changes?.length).toBeGreaterThan(0);
+    expect(art.changes!.length).toBeLessThanOrEqual(200);   // 上限 200
+    expect(art.changesTruncated).toBe(true);
+  }, 90_000);
+});
+
+describe("A3 集成：allowedRootsFor 推导", () => {
+  test("projects/<ws>/workspace.json → 同级 repo；agents/<名>/ → 同级 repo；空输入不抛", async () => {
+    const { allowedRootsFor } = await import("./channel-wecom");
+    expect(allowedRootsFor("/wf", "/wf/projects/demo/workspace.json")).toEqual([join("/wf/projects/demo", "repo")]);
+    expect(allowedRootsFor("/wf", "/wf/agents/ops/workspace.json")).toEqual([join("/wf/agents/ops", "repo")]);
+    expect(Array.isArray(allowedRootsFor("", ""))).toBe(true);
+  });
+});
