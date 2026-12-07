@@ -24,7 +24,7 @@ for arg in "$@"; do
   case "$arg" in
     --web) DO_WEB=1 ;;
     --no-integration) DO_INTEGRATION=0 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -65,8 +65,18 @@ if [ "$DO_INTEGRATION" -eq 1 ]; then
 fi
 
 # 路由清单 + kernel 导出面快照：防止重构时路由被重复键静默覆盖、或桌面壳引用的导出消失。
-# 只读：kernel.ts 的启动逻辑包在 import.meta.main 里，被导入时不会监听端口、不会连企微。
-step "route snapshot (scripts/snapshot-routes.ts --check)" "$BUN" scripts/snapshot-routes.ts --check
+# 只读，但它 import kernel → workflow.ts 在模块加载期读 WF_ROOT 下的 workflow.json/roles.json——
+# CI 的 runner 上没有 ~/.pi，所以给这一步一个隔离根 + 最小夹具（结构与 scripts/test-preload.ts 相同）。
+SNAP_ISO="$(mktemp -d "$ROOT/.ekko-tmp/snapshot-it-XXXXXX")"
+mkdir -p "$SNAP_ISO/wf" "$SNAP_ISO/agent"
+cat > "$SNAP_ISO/wf/workflow.json" <<'JSON'
+{"picked":{"role":"explorer","auto":true},"confirmed":{"gate":"human"},"developing":{"role":"explorer","auto":false},"done":{"role":"explorer","auto":true,"gate":"review-pass"},"cased":{"role":"explorer","auto":true},"testing":{"role":"explorer","auto":true,"gate":"test-pass"},"deployed":{"gate":"human"}}
+JSON
+cat > "$SNAP_ISO/wf/roles.json" <<'JSON'
+{"explorer":{"displayName":"explorer","cwd":"$repo","readOnly":true,"model":"fake/m:low","systemPrompt":"fixture","tools":[]}}
+JSON
+step "route snapshot (scripts/snapshot-routes.ts --check)" env PI_WORKFLOWS_ROOT="$SNAP_ISO/wf" TEAM_PI_AGENT_DIR="$SNAP_ISO/agent" "$BUN" scripts/snapshot-routes.ts --check
+rm -rf "$SNAP_ISO"
 
 if [ "$DO_WEB" -eq 1 ]; then
   WEB_OUT="$ROOT/.ekko-tmp/verify-ui"
@@ -81,7 +91,6 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
   echo "全部通过"
   exit 0
 fi
-echo "失败 ${#FAILED[@]} 项："
 # ${FAILED[@]+…} 写法：macOS 自带 bash 3.2 在 set -u 下展开空数组会报 unbound variable
 for f in ${FAILED[@]+"${FAILED[@]}"}; do echo "  - $f"; done
 exit 1
