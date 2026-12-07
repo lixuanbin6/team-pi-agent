@@ -67,7 +67,8 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
-    if (a.confirm && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
+    // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
+    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
     if (a.to === "done") onError(t.kind === "risk" ? "定性报告完成，已切到 riskbot 对话——阅读报告后在此确认定性结论（INDEX/CODE）再推进" : "审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
