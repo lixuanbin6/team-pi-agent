@@ -154,13 +154,16 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           ? "[计划卡] 本任务已有 PLAN 计划：每完成一步重发同一标题的完整 PLAN 块并标 STEP n done/doing；收尾把全部步骤标 done。不要另起新标题的计划。\n"
           : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
-          ag.watchTouch(key); // 获得槽位：重置看门狗起点（排队时间不计入僵死判定）
+          ag.watchArm(key); // 获得槽位：看门狗每轮重武装（watchTouch 只拨表不武装——复用会话第 2+ 轮裸奔，静默断流永无终态）
           return session.prompt(`${injectPrefix}${memPrefix}${planHint}${messageWithPath}`, images ? { images } : undefined).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             ag.lastErrorOf.set(key, msg);
             emit({ key: ag.ekey(key), type: "error", message: msg });
           })
-        }, key).then(async () => { try { await session.waitForIdle(); } catch {} });
+        }, key).then(async () => {
+          try { await session.waitForIdle(); } catch {}
+          emit({ key: ag.ekey(key), type: "done" }); // 终态帧必发：即使 agent_end 被静默断流吞掉，UI 也不挂 busy（与 scheduler runPromptSafe 无条件发 done 同口径，重复 done UI 已兼容）
+        });
         return Response.json({ reply: "", async: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },

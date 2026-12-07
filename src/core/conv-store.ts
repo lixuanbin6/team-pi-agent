@@ -7,7 +7,7 @@ import { HIST_DIR, WF_ROOT } from "./paths";
 import { readHistFile } from "./history";
 
 export interface Conv {
-  id: string; role: string; title?: string; project?: string; pinned?: boolean;
+  id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; // 企微频道名（频道会话分组）
   createdAt: string; updatedAt: string;
 }
 export const CONVS_FILE = join(WF_ROOT, "convs.json");
@@ -30,14 +30,33 @@ export function createConv(role: string, project?: string): Conv {
   return c[id];
 }
 
+// 频道会话 upsert（企微消息入口用）：id 固定 wecom:{频道名}，channel 字段供 UI 按频道分组
+export function upsertChannelConv(channel: string, role: string, project?: string): Conv {
+  const id = `wecom:${channel}`;
+  const c = load();
+  const now = new Date().toISOString();
+  const v = c[id];
+  if (v) { v.role = role; v.channel = channel; if (project) v.project = project; v.updatedAt = now; }
+  else c[id] = { id, role, channel, ...(project ? { project } : {}), createdAt: now, updatedAt: now };
+  save(c);
+  return c[id];
+}
+
 // 列表标题合并 history 自动标题（v10）：convs.json title 为空时取瘦历史 hf.title
+// 对齐 history.ts histFile 的键名规则：key=id:role 按冒号拆（频道会话 key=wecom:频道:角色 → ticket=wecom，roleName=频道名），只清洗 ticket 段
+const histPrefixOf = (id: string, role: string) => {
+  const [ticket, roleName] = `${id}:${role}`.split(":");
+  const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
+  return `${safe}__${roleName}__`;
+};
+
 export function listConvs(): (Conv & { count: number })[] {
   const c = load();
   const out: (Conv & { count: number })[] = [];
   for (const v of Object.values(c)) {
     let title = v.title; let count = 0;
     try {
-      const files = readdirSync(HIST_DIR).filter((f) => f.startsWith(`${v.id}__${v.role}__`) && f.endsWith(".json"));
+      const files = readdirSync(HIST_DIR).filter((f) => f.startsWith(histPrefixOf(v.id, v.role)) && f.endsWith(".json"));
       for (const f of files) {
         try {
           const hf = readHistFile(join(HIST_DIR, f));
@@ -75,7 +94,7 @@ export function trashConv(id: string): { removed: number } {
   const stamp = Date.now();
   let removed = 0;
   if (existsSync(HIST_DIR)) {
-    for (const f of readdirSync(HIST_DIR).filter((x) => x.startsWith(`${id}__${role}__`) && x.endsWith(".json"))) {
+    for (const f of readdirSync(HIST_DIR).filter((x) => x.startsWith(histPrefixOf(id, role)) && x.endsWith(".json"))) {
       try { renameSync(join(HIST_DIR, f), join(trashDir, `${f}.${stamp}.json`)); removed++; } catch { /* 挪不动留着 */ }
     }
   }

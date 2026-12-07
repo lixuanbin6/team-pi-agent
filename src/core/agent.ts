@@ -167,6 +167,14 @@ export function watchStop(key: string): void {
   const w = watchMap.get(key);
   if (w) { clearInterval(w.timer); watchMap.delete(key); }
 }
+// v12: 看门狗每轮重武装——watchStart 只在新建会话时跑（runRole 内），复用会话第 2+ 轮无人看守：
+// 模型流静默断掉（无 error/agent_end，prompt Promise 永不落定）→ 永无终态帧，UI 转圈、槽位看着正常但会话僵尸（12-03 HLKCRM-4381 第二轮实测）。
+// 每轮获槽后调 watchArm：已有表则重置计时，没有则补 watchStart——静默断流 2min 无进展被 abort + error/done 终态帧兜底。
+export function watchArm(key: string): void {
+  const w = watchMap.get(key);
+  if (w) { w.last = Date.now(); w.inTool = false; w.accum = 0; return; }
+  watchStart(key);
+}
 
 // agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
 type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
@@ -405,6 +413,7 @@ export function drainQueue(key: string, session: AgentSession) {
     try { await session.waitForIdle(); } catch { draining.delete(key); return; }
     for (;;) {
       if (pausedDrains.has(key)) { draining.delete(key); return; } // 停止=暂停：剩余队列原地保留，等「立即」恢复
+      if (!sessions.get(key)) { draining.delete(key); break; } // 会话被看门狗击杀/已重建：剩余消息留在队列+WAL，下次入队或重启回灌时重投（绝不灌进死会话静默丢弃）
       const next = pendingQueue(key).shift();
       if (!next) break;
       appendHist(key, "user", next.text, next.image);

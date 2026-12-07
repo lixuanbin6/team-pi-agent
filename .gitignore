@@ -7,3 +7,11 @@ state.json
 dist/app/
 dist/app-resources/
 .prd/
+
+# IDE 与浏览器自动化的本机产物（不入库）
+.idea/
+.playwright-mcp/
+# 设计技能的本机经验库（learn.py 写入，按机器各自维护）
+.huashu-design/
+# 临时工作目录（隔离测试副本、截图工具链）
+.ekko-tmp/
