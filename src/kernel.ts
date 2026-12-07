@@ -31,7 +31,7 @@ export { advance } from "./core/agent";
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
@@ -41,6 +41,12 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
   if (patch.planStart !== undefined) t.planStart = patch.planStart || undefined;
   if (patch.planEnd !== undefined) t.planEnd = patch.planEnd || undefined;
   if (patch.yxStatus !== undefined) t.yxStatus = patch.yxStatus || undefined;
+  // 风险项标记：只允许 picked 阶段设置/改判（定性完成后身份不可变——排查与修复共用一票，回改会污染已产出的报告口径）
+  if (patch.kind !== undefined) {
+    if (!["requirement", "risk"].includes(patch.kind)) throw new Error(`kind 只允许 requirement|risk（收到 ${patch.kind}）`);
+    if (t.stage !== "picked") throw new Error(`kind 只允许在 picked 阶段设置（当前 ${t.stage}）`);
+    (t as { kind?: string }).kind = patch.kind === "risk" ? "risk" : undefined;
+  }
   // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
   if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {
     try {

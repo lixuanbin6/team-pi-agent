@@ -51,27 +51,33 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     api("/pin", { id: t.id, worktree: w, project: t.project ?? project }).then(onRefresh).catch((err) => onError(err.message));
   };
   const advance = async (t: Ticket) => {
-    const a = stageAction(t.stage); if (!a) return;
+    const a = stageAction(t.stage, t.kind); if (!a) return;
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
     const effects: Partial<Record<Stage, string>> = {
       confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
     if (a.confirm && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
-    if (a.to === "done") onError("审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
+    if (a.to === "done") onError(t.kind === "risk" ? "定性报告完成，已切到 riskbot 对话——阅读报告后在此确认定性结论（INDEX/CODE）再推进" : "审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
+    if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
     try {
       await api("/advance", { id: t.id, to: a.to, confirm: a.confirm });
       // 确认需求后：自动新建 developer 对话并注入任务（云效父/子任务 + 按设计开发），用户只需在该对话里下指令
-      if (a.to === "done") onChat(t.id, "reviewer"); // 跳到审查者对话（base 线=阶段执行同槽）
+      if (a.to === "done") onChat(t.id, t.kind === "risk" ? "riskbot" : "reviewer"); // risk 票跳 riskbot 看定性报告；需求票跳审查者对话
       if (a.to === "cased") onChat(t.id, "analyst"); // 跳到 analyst 对话看 Case 生成进度
       if (a.to === "confirmed") {
-        onChat(t.id, "developer"); // 只切到开发对话备好（Chat 自动对到最新线）；prompt 等 developing 阶段（developer 门控只在 developing 放行，confirmed 发必被拒）
+        onChat(t.id, t.kind === "risk" ? "riskbot" : "developer"); // 只切到对应对话备好（Chat 自动对到最新线）；prompt 等下一阶段（门控只在目标阶段放行，提前发必被拒）
       }
       if (a.to === "developing") {
-        // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码
-        onChat(t.id, "developer");
-        await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
+        if (t.kind === "risk") {
+          // 风险票：advance 已自动触发 riskbot 四步诊断（execStage），这里只切到 riskbot 对话看实时进度
+          onChat(t.id, "riskbot");
+        } else {
+          // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码
+          onChat(t.id, "developer");
+          await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
+        }
       }
       await onRefresh();
     } catch (e: any) {
@@ -155,7 +161,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
     {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} repair={repair} hasFail={hasFail} yxDrift={yxDrift}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
-      {groups[stage].map((t) => { const action = stageAction(t.stage); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
+      {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
         <div className="ticket-track"><StageTrack stage={t.stage}/></div>
         <p>{t.worktree ? (t.worktree.split("/").pop() === (t.alias ?? t.id) ? "✓ worktree 就绪" : t.worktree.split("/").pop()) : "未钉 worktree"}{t.worktree && !isSharedRepo(t) && t.worktree.split("/").pop() !== (t.alias ?? t.id) ? <em className="branch-tag" title={t.worktree}>{t.worktree.split("/").pop()}</em> : ""}</p>

@@ -26,7 +26,7 @@ export interface TicketDeps {
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
-  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string }) => unknown;
+  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" }) => unknown;
   currentWorkspace: () => string;
   workspaceFile: () => string;
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
@@ -208,7 +208,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus } = await req.json();
+      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
       // ponytail: related 传数组=全量替换（[] 即解除关联）；undefined=不改
       if (Array.isArray(related)) {
@@ -220,7 +220,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
         saveState(s);
         return Response.json(t);
       }
-      return Response.json(d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus }));
+      return Response.json(d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus, kind }));
     },
     // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
     "DELETE /tickets": async (req) => {

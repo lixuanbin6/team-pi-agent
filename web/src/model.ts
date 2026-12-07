@@ -1,6 +1,6 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
+export type Ticket = { id: string; kind?: "requirement" | "risk"; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
 export type FileChange = { path: string; st: string; add?: number; del?: number };
 export type RunStat = { model?: string; inTok?: number; outTok?: number; ms?: number };
 
@@ -23,8 +23,18 @@ const ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolea
   cased: { to: "testing", label: "执行测试", confirm: false },
   testing: { to: "deployed", label: "确认部署", confirm: true },
 };
+// 风险项工单：按钮语义按 kind 分流（标签换、闸门属性换）
+const RISK_ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: boolean }>> = {
+  picked: { to: "confirmed", label: "确认排查范围", confirm: true },
+  confirmed: { to: "developing", label: "开始排查", confirm: false },
+  developing: { to: "done", label: "提交定性报告", confirm: false },
+  done: { to: "cased", label: "修复后复查", confirm: true },   // 人工确认定性/修复完成才进复查
+  cased: { to: "testing", label: "上线核验", confirm: false },
+  testing: { to: "deployed", label: "确认部署", confirm: true },
+};
 
-export const stageAction = (stage: Stage) => ACTIONS[stage] ?? null;
+export const stageAction = (stage: Stage, kind?: Ticket["kind"]) =>
+  (kind === "risk" ? RISK_ACTIONS[stage] : ACTIONS[stage]) ?? null;
 
 // 回退：每个阶段的上一阶段（deployed 不可回退）
 const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", testing: "cased", deployed: "testing" };

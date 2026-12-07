@@ -4,9 +4,10 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, ATTACH_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
-import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg } from "./workflow";
+import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, type TicketKind } from "./workflow";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, setTicketArtifact, type Ticket, type Artifact, type FileChange } from "./tickets";
+import { ensureWorktree } from "./worktree";
 import { cronMatches, loadSched, saveSched } from "./scheduler";
 import { loadSkillsList } from "./skills";
 import { getCurrentWorkspace } from "./workspace";
@@ -470,7 +471,10 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   // 阶段门控：写角色只在 workflow 绑定阶段可召唤；只读角色全阶段可用
   // ponytail: __global__（不关联工单的对话）无阶段语义 → 跳过阶段门控；cwd 固定当前项目目录
   const isGlobal = isConvId(ticketId) || ticketId === "__global__" || ticketId.startsWith("wecom:");
-  const boundStage = (Object.keys(WORKFLOW) as Stage[]).find((st) => WORKFLOW[st].role === roleName);
+  // 门控按分流后的绑定关系判：risk 工单的 developing 绑的是 riskbot（risk 节覆盖），developer 只绑需求工单的 developing
+  const kindOf = (t as { kind?: TicketKind }).kind;
+  const stageBindsRole = (st: Stage) => resolveStage(kindOf, WORKFLOW[st]).role === roleName;
+  const boundStage = (Object.keys(WORKFLOW) as Stage[]).find(stageBindsRole);
   if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
   }
@@ -790,8 +794,11 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
 // 阶段执行：产物落盘 + verdict 解析
 export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const cfg = WORKFLOW[stage];
-  if (!cfg.role) throw new Error(`阶段 ${stage} 无绑定角色`);
   const t = upsert(id);
+  // 风险项工单（kind=risk）按阶段覆盖角色与指令；需求工单走主配置（含 workflow.json 里已存在的 prompt）
+  const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg);
+  if (!eff.role) throw new Error(`阶段 ${stage} 无绑定角色`);
+  const effPrompt = eff.prompt?.trim();
   // 前序产物全文内联（每份截 6k）——给路径不如给内容，read 还得猜路径
   const prior = Object.entries(t.artifacts ?? {}).flatMap(([st, a]) => {
     if (!a) return [];
@@ -800,15 +807,16 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || "（内容不可读，见 " + a.ref + "）"}`];
   });
   const ctx = [
-    `工单 ${id}，阶段 ${stage}。`,
+    `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : "需求"}），阶段 ${stage}。`,
     t.worktree ? `worktree: ${t.worktree}` : "",
     ...prior,
     prior.length ? "" : "（无前序产物——本工单跳过了分析，直接按工单号与代码现状推进）",
+    effPrompt ? `\n## 本阶段执行指令\n${effPrompt}` : "",
   ].filter(Boolean).join("\n\n");
   // 阶段 prompt 直接用 role.systemPrompt + 上下文；正式 prompt 模板进 pi-workflows/prompts/ 后从这里读
-  const key = `${id}:${cfg.role}`;
+  const key = `${id}:${eff.role}`;
   const { session } = await (async () => {
-    await runRole(id, cfg.role!); // 复用会话建立逻辑
+    await runRole(id, eff.role!); // 复用会话建立逻辑
     return { session: sessions.get(key)! };
   })();
   // 上一次阶段任务可能仍在流（HTTP 断开不中断内核侧 agent）——排队等它跑完再发，不再抛 already processing
@@ -819,7 +827,7 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const verdict0 = /VERDICT:\s*(PASS|FAIL)/.exec(reply)?.[1] as "PASS" | "FAIL" | undefined;
   // v4 §2 机器闸：reviewer 声称 PASS 但测试证据缺失/失败 → 强制 FAIL（生产与验收分离，不信口供信证据）
   let verdict = verdict0;
-  if (stage === "done" && verdict0 === "PASS") {
+  if (stage === "done" && verdict0 === "PASS" && (t as { kind?: TicketKind }).kind !== "risk") {
     const testsOk = /Tests run: \d+[^\n]*Failures: 0, Errors: 0/.test(reply);
     const compiled = /BUILD SUCCESS/.test(reply);
     if (!testsOk || !compiled) {
@@ -944,13 +952,18 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }
   }
 
-  if (cfg?.auto && cfg.role) {
+  const st = loadState();
+  // 风险项工单：诊断完成（developing）后预建 worktree（hotfix 分支）——done 闸门确认 CODE 后可直接开工，不用回 picked 补环境
+  const kindRisk = (st.tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
+  if (kindRisk && to === "done") { try { ensureWorktree(id); } catch (e) { console.error(`[advance] risk 工单 ${id} 预建 worktree 失败（不阻断）:`, (e as Error).message); } }
+  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义
+  const effTo = resolveStage((st.tickets[id] as { kind?: TicketKind }).kind, cfg);
+  if (effTo.auto && effTo.role) {
     const artifact = await execStage(id, to);
     if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {
       return { ...t, artifact }; // 判 FAIL 不前移（stage 保持原阶段）：调用方看 verdict 自行回退/修复后重推
     }
   }
-  const st = loadState();
   st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
   // N6: 企微通知（WECOM_WEBHOOK 存在时推送阶段完成消息）
   if (process.env.WECOM_WEBHOOK) {

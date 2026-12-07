@@ -33,7 +33,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
       {/* P0 网格对齐：表头 9 列与行 9 格一一对齐（此前表头 8 span / 行 7 格 / 9 轨道，日期挤在一格互相遮挡） */}
       <div className="tl-head"><span aria-hidden="true"/><span>工单</span><span>状态 / 云效</span><span>负责人</span><span>计划开始</span><span>计划完成</span><span>worktree / 分支</span><span>更新时间</span><span className="tl-ops">操作</span></div>
       {rows.map((t) => {
-        const action = stageAction(t.stage); const isBusy = busy.includes(t.id);
+        const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id);
         const arts = Object.entries(t.artifacts ?? {});
         return <div className="tl-rowwrap" key={t.id}>
           <div className={selected === t.id ? "tl-row selected" : "tl-row"} onClick={() => onSelect(t.id)}>

@@ -9,23 +9,41 @@
   "developing": {
     "role": "developer",
     "auto": false,
-    "prompt": "两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。起草完成后调用 ask_user 工具（问题=父子任务草稿摘要，选项=[确认创建, 需要修改]）请用户确认——用户点确认后写窗口自动放行，直接继续第 2 步；用户选需要修改或自定义输入时，按修改稿重新起草再 ask_user。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含工单号），read 理解后按设计实现。先回复第 1 步的草稿清单。"
+    "prompt": "两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。起草完成后调用 ask_user 工具（问题=父子任务草稿摘要，选项=[确认创建, 需要修改]）请用户确认——用户点确认后写窗口自动放行，直接继续第 2 步；用户选需要修改或自定义输入时，按修改稿重新起草再 ask_user。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含工单号），read 理解后按设计实现。先回复第 1 步的草稿清单。",
+    "risk": {
+      "prompt": "本工单是【风险项排查】。严格四步，事实先行，禁止编造：\n① 慢 SQL 普查：用 prodlog_* 查近 15 天应用日志（match_phrase「SQL耗时」，阈值 10000ms），给出总量、≥10s 占比、按天/小时分布，锁定可疑 SQL 与连接指纹（statement-xxx）。\n② 网关影响面：用 prodlog_* 查 hlk 网关同窗口该接口的请求量、状态码分布、P95/P99 耗时、5xx 清单。\n③ 执行计划：用 dbx_execute_query（connection_name=service_core 等测试库，只允许 SELECT/EXPLAIN）对分表 0 跑 EXPLAIN PLAN FOR + dbms_xplan.display，贴出计划。\n④ 定性：给出结论并在报告第一行写机器可读行：CLASSIFICATION: INDEX|CODE|BOTH|INCONCLUSIVE，随后附证据（SQL 原文/计划/日志摘要/代码位置 Class#method:line）。\n报告写到 docs/risk-reports/<工单号>-风险定性.md。只读边界：不碰生产库、不执行任何写操作；INDEX 结论只出 DBA 建议稿（DDL 草案不执行）；CODE 结论不做修改，等人工闸门确认后进入 hotfix 修复阶段。",
+      "role": "riskbot"
+    }
   },
   "done": {
     "role": "reviewer",
     "auto": true,
-    "gate": "review-pass"
+    "gate": "review-pass",
+    "risk": {
+      "role": "reviewer",
+      "auto": false,
+      "gate": "human",
+      "prompt": "人工闸门：阅读 developing 阶段的定性报告（CLASSIFICATION 行），人工决定：INDEX→执行 DBA 建议稿里的 DDL；CODE→召唤 developer 在 hotfix 分支修复；确认后推进。"
+    }
   },
   "cased": {
     "role": "analyst",
     "auto": true,
-    "prompt": "生成交付演示 Case（格式严格对齐团队规范，供验收演示 + testing 执行）：\n1. 先跑 git status --short --branch、git log main..HEAD --oneline、git diff main...HEAD --stat——只依据实际 diff，禁止编造\n2. read 上下文列出的本工单设计文档，diff 与设计交叉核对；无文档则基于 diff 与工单描述生成\n3. Case 按「功能点」组织，列固定为：功能名称 / 功能点 / 步骤 / 验收结果 / 备注。\n   - 功能名称=模块名（同模块的 Case 连续排列，功能名称只在首行填写，后续行留空）\n   - 功能点=该功能下的验收点（正常流/边界/异常各至少 1 条）\n   - 步骤=可操作的具体步骤（在哪个页面/调哪个接口、做什么）\n   - 验收结果=预期结果（可观察的现象或接口响应）\n   - 备注=前置数据/特殊说明，无则留空\n4. 输出附项目信息：所属项目组/项目经理/所属迭代/功能owner（从工单或已知上下文取，取不到留空）\n5. 未经实际命令输出不得声称测试已通过。\n6. 调用 tencent_docs_create：title=「<工单号> 交付Case」，rows=上述 Case 行数组（键=列名），project_info=第 4 步的信息对象。回复附表格链接。\n6. 调用 tencent_docs_create 时必须传 feature_name=需求功能名称（从工单标题去掉工单号前缀取，如 HLKCRM-3952增加按消费统计维度 → 「增加按消费统计维度」），title=「<工单号> 交付Case」不变。\n7. 上下文含「关联工单上下文」且其中有 related 票的交付 Case 时，将两端功能点合并为一份完整 Case 文档（功能名称按模块归组），而非只写本端。\n9. 03-API设计.md 结构必须符合 docs/README.md 的「03-API设计.md 规范」节（头部 blockquote/公共说明/出参 JSON 样例/错误与边界/测试要点）；已有文档先对照补缺。\n8. 功能卡（archify 双产物，落 ~/.pi/workspaces/pi-workflows/artifacts/cards/<工单号>/）：\n   a. 卡源 feature-card.md：# <工单号> <功能名> / 需求原文要点（工单） / 场景清单（已实现/边界未做，与 Case 功能点对齐） / 代码路径（模块、入口、调用链、涉及表） / 证据（commit hash + 验证输出摘要）。实现以代码 diff 为准，不以工单描述为准。\n   b. 用 archify skill 按 feature-card.md 生成 timeline+architecture 功能卡 HTML（单文件，同目录）。\n   c. 回复附两个产物路径。"
+    "prompt": "生成交付演示 Case（格式严格对齐团队规范，供验收演示 + testing 执行）：\n1. 先跑 git status --short --branch、git log main..HEAD --oneline、git diff main...HEAD --stat——只依据实际 diff，禁止编造\n2. read 上下文列出的本工单设计文档，diff 与设计交叉核对；无文档则基于 diff 与工单描述生成\n3. Case 按「功能点」组织，列固定为：功能名称 / 功能点 / 步骤 / 验收结果 / 备注。\n   - 功能名称=模块名（同模块的 Case 连续排列，功能名称只在首行填写，后续行留空）\n   - 功能点=该功能下的验收点（正常流/边界/异常各至少 1 条）\n   - 步骤=可操作的具体步骤（在哪个页面/调哪个接口、做什么）\n   - 验收结果=预期结果（可观察的现象或接口响应）\n   - 备注=前置数据/特殊说明，无则留空\n4. 输出附项目信息：所属项目组/项目经理/所属迭代/功能owner（从工单或已知上下文取，取不到留空）\n5. 未经实际命令输出不得声称测试已通过。\n6. 调用 tencent_docs_create：title=「<工单号> 交付Case」，rows=上述 Case 行数组（键=列名），project_info=第 4 步的信息对象。回复附表格链接。\n6. 调用 tencent_docs_create 时必须传 feature_name=需求功能名称（从工单标题去掉工单号前缀取，如 HLKCRM-3952增加按消费统计维度 → 「增加按消费统计维度」），title=「<工单号> 交付Case」不变。\n7. 上下文含「关联工单上下文」且其中有 related 票的交付 Case 时，将两端功能点合并为一份完整 Case 文档（功能名称按模块归组），而非只写本端。\n9. 03-API设计.md 结构必须符合 docs/README.md 的「03-API设计.md 规范」节（头部 blockquote/公共说明/出参 JSON 样例/错误与边界/测试要点）；已有文档先对照补缺。\n8. 功能卡（archify 双产物，落 ~/.pi/workspaces/pi-workflows/artifacts/cards/<工单号>/）：\n   a. 卡源 feature-card.md：# <工单号> <功能名> / 需求原文要点（工单） / 场景清单（已实现/边界未做，与 Case 功能点对齐） / 代码路径（模块、入口、调用链、涉及表） / 证据（commit hash + 验证输出摘要）。实现以代码 diff 为准，不以工单描述为准。\n   b. 用 archify skill 按 feature-card.md 生成 timeline+architecture 功能卡 HTML（单文件，同目录）。\n   c. 回复附两个产物路径。",
+    "risk": {
+      "prompt": "本工单是【风险项·修复复查】。修复/索引已落地，用数据对比说话：\n① 重跑同口径查询（慢 SQL 次数 / 网关 P95、5xx / EXPLAIN 计划，预期出现 INDEX RANGE SCAN）。\n② 与 done 阶段产物里的修复前基线对比，列出前后数值表。\n③ 最后一行写 VERDICT: PASS（指标实质改善）或 VERDICT: FAIL（无改善/恶化/证据缺失）。VERDICT 必须有数据支撑。",
+      "role": "riskbot"
+    }
   },
   "testing": {
     "role": "tester",
     "auto": true,
     "gate": "test-pass",
-    "prompt": "按已交付 Case 执行测试环境实测：\n1. 只用上下文里标注【本工单材料】的设计文档与 Case（前序产物已内联 Case 全文）；历史工单文档一律不读。\n2. 逐条 Case 执行：接口/方法/入参按 Case 步骤，判定对照 Case 预期（PASS/FAIL + 证据）。\n3. Case 未覆盖但必要的连通性预检可做，标 PREFIX，不计入 Case 台账。\n4. 探针轮：Case 跑完后，对本次改动涉及的新增/修改接口，按 `_shared/docs/测试用例设计指导书.md` §五 探针表逐项注入（枚举非法/格式非法/XSS/路径穿越/超长+1/空结果/缺必填），结果标 PROBE 计入台账；判定统一口径=被拒绝（4xx 或业务失败），任何 5xx 一律 FAIL。\n5. 结尾固定：Tests run: N, Probes: M, Failures: Y + VERDICT（有失败必须 FAIL）。禁止修改文件；范围护栏照上下文执行。\n"
+    "prompt": "按已交付 Case 执行测试环境实测：\n1. 只用上下文里标注【本工单材料】的设计文档与 Case（前序产物已内联 Case 全文）；历史工单文档一律不读。\n2. 逐条 Case 执行：接口/方法/入参按 Case 步骤，判定对照 Case 预期（PASS/FAIL + 证据）。\n3. Case 未覆盖但必要的连通性预检可做，标 PREFIX，不计入 Case 台账。\n4. 探针轮：Case 跑完后，对本次改动涉及的新增/修改接口，按 `_shared/docs/测试用例设计指导书.md` §五 探针表逐项注入（枚举非法/格式非法/XSS/路径穿越/超长+1/空结果/缺必填），结果标 PROBE 计入台账；判定统一口径=被拒绝（4xx 或业务失败），任何 5xx 一律 FAIL。\n5. 结尾固定：Tests run: N, Probes: M, Failures: Y + VERDICT（有失败必须 FAIL）。禁止修改文件；范围护栏照上下文执行。\n",
+    "risk": {
+      "prompt": "本工单是【风险项·上线核验】：对生产网关复查修复后指标（请求量/5xx/P95，窗口=部署后），对比 done 阶段基线，回复末行写 VERDICT: PASS 或 FAIL 与依据。只读操作。",
+      "role": "riskbot"
+    }
   },
   "deployed": {
     "gate": "human"
