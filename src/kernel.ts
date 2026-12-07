@@ -107,6 +107,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       emit,
       yxChildCache: agent.yxChildCache,
       syncYunxiaoStatus: agent.syncYunxiaoStatus,
+      ticketOf: (id: string) => loadState().tickets[id],
     }),
     ...agentRoutes({ ag: agent }),
     ...fanoutRoutes(),

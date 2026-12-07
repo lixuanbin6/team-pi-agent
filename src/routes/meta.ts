@@ -10,6 +10,7 @@ import { listProviders } from "../core/provider-store";
 import { loadSkillsList } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp } from "../mcp-config";
+import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
 import { readMemoryGlobal, readMemoryProject, type MemCfg } from "../memory";
 import type { RouteTable } from "./types";
@@ -27,7 +28,8 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       const store = loadStore(MODELS_FILE);
       return Response.json(Object.entries(store).filter(([n]) => n !== "schemaVersion").map(([provider, v]: any) => ({
         provider,
-        models: (v.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), levels: levelsFor(store, provider, m.id), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
+        // 非 chat 模型（embedding / rerank / 图像…）不进选择器：选中后一次对话就是一个 400。type 缺失算 chat（见 models.isChatModel）
+        models: pickerModels(v.models ?? [], (id) => levelsFor(store, provider, id)),
       })));
     },
     "GET /providers": () => Response.json(listProviders()),

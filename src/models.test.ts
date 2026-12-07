@@ -15,3 +15,51 @@ test("model ref split provider/model", () => {
   expect(splitModelRef("zai/glm-5.2")).toEqual(["zai", "glm-5.2"]);
   expect(splitModelRef("glm-5.2")).toEqual([undefined, "glm-5.2"]);
 });
+
+// ---- D2：非 chat 模型不进选择器 ----
+import { isChatModel, pickerModels } from "./models";
+// 生产 models-store.json：41 个模型，type 字段 41 个全部缺失。
+// 所以判定只能是「type 明确写着不是 chat 才排除」——写成「只有 chat 才放行」会把 41 个全部滤掉。
+test("isChatModel：type 缺失一律算 chat（存量 41 个模型都没有 type）", () => {
+  expect(isChatModel({})).toBe(true);
+  expect(isChatModel({ type: undefined })).toBe(true);
+  expect(isChatModel({ type: "" })).toBe(true);
+  expect(isChatModel({ type: "   " })).toBe(true);
+  expect(isChatModel({ type: 123 })).toBe(true); // 类型写错也算 chat：宁可多显示，不能让选择器空掉
+  expect(isChatModel(null)).toBe(true);
+});
+
+test("isChatModel：type 明确不是 chat 才排除", () => {
+  expect(isChatModel({ type: "chat" })).toBe(true);
+  expect(isChatModel({ type: "Chat" })).toBe(true);
+  for (const t of ["embedding", "rerank", "image", "audio", "transcription", "video", "EMBEDDING"]) {
+    expect(isChatModel({ type: t })).toBe(false);
+  }
+});
+
+test("pickerModels：剔除非 chat，保留 chat 与无 type 的", () => {
+  const models = [
+    { id: "glm-5.4", name: "GLM 5.4", reasoning: true, contextWindow: 200000, maxTokens: 32768 },   // 无 type → 保留（生产形态）
+    { id: "text-embedding-v3", type: "embedding" },                                                 // 明确非 chat → 剔除
+    { id: "qwen-vl", type: "image" },                                                               // 剔除
+    { id: "bare", type: "chat" },                                                                   // name 缺 → 用 id
+    null, "junk", {}, { id: "" },                                                                   // 脏数据 → 跳过
+  ];
+  const out = pickerModels(models, (id) => (id === "glm-5.4" ? ["off", "high"] : ["off"]));
+  expect(out).toEqual([
+    { id: "glm-5.4", name: "GLM 5.4", reasoning: true, levels: ["off", "high"], contextWindow: 200000, maxTokens: 32768 },
+    { id: "bare", name: "bare", reasoning: false, levels: ["off"], contextWindow: undefined, maxTokens: undefined },
+  ]);
+});
+
+test("pickerModels：不补 maxTokens 默认值（缺失就保持缺失）", () => {
+  // pi-agent-core 只在压缩摘要里读 maxTokens，且对缺失按「无上限」处理；在这里补一个数字会显示一个并不生效的值
+  const [m] = pickerModels([{ id: "x" }], () => ["off"]);
+  expect(m.maxTokens).toBeUndefined();
+  expect(m.contextWindow).toBeUndefined();
+});
+
+test("pickerModels：models 不是数组（配置写坏）→ 空列表，不抛", () => {
+  expect(pickerModels(undefined as unknown as unknown[], () => ["off"])).toEqual([]);
+  expect(pickerModels({ id: "x" } as unknown as unknown[], () => ["off"])).toEqual([]);
+});

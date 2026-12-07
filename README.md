@@ -75,6 +75,21 @@ curl -X POST localhost:9800/schedule/run -d '{"name":"ticket-watch"}' -H 'conten
 - **写角色被拒绝召唤** → 工单不在对应阶段（如 picked 想用开发者）；先推进阶段
 - **端口冲突** → `TEAM_PI_PORT=xxx bun run dev`
 
+## 开发与验证
+
+改了代码之后，一条命令跑完全部闸门（类型检查、单测、三套集成测试、路由快照）：
+
+```bash
+bash scripts/verify.sh        # CI 跑的就是这个脚本
+bash scripts/verify.sh --web  # 另外把前端构建到 .ekko-tmp/verify-ui（不写 dist/）
+```
+
+- 直接 `bun test` 只跑单测；三套集成测试在非隔离目录下显示为 skip。它们会往数据目录写配置并启动内核，
+  只能经 `scripts/run-integration.sh <exec-stage|watchdog|unattended>` 在隔离目录里运行。
+- **不要在工作副本里随手跑 `bun run build:web`**：它的输出目录 `dist/ui` 就是正在运行的内核对外服务的界面，
+  而且构建会先清空这个目录。要验证前端能否打包，用 `bash scripts/verify.sh --web`。
+- `scripts/snapshot-routes.ts --check` 比对路由清单与内核导出面；增删路由或导出后先跑一次不带 `--check` 的命令更新基线。
+
 ## 目录
 
 ```

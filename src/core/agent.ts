@@ -18,6 +18,7 @@ import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
 import { resolveVerdict, gateFailNote } from "../stage-verdict";
+import { YUNXIAO_TEAM, isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoWorkitemUrl } from "../yunxiao-team";
 import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 import { levelsFor, splitModelRef, loadStore } from "../models";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
@@ -192,21 +193,23 @@ let askSeq = 0;
 // 云效子项查询缓存（工单号 → {items, at}），5 分钟
 export const yxChildCache = new Map<string, { at: number; items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>();
 // ponytail: 状态名 → 云效状态 identifier（探索者空间 Task 类型实测映射；Req 类可能不同，失败静默）
-const YX_STATUS_MAP: Record<string, string> = { "未开始": "f98acc0cbd850d327325903227", "进行中": "100010", "已完成": "100014", "已阻塞": "100012" };
+// 状态名 -> 云效状态 identifier：团队事实，单一真相源在 yunxiao-team.ts
+const YX_STATUS_MAP: Record<string, string> = YUNXIAO_TEAM.statusIds;
 // ponytail: 直编云效状态 = 本地镜像 + REST 回写（PUT workitems/:id {status}，实测空 200 即成功）；不弹闸门（单字段状态流转低风险）
 export async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: boolean; message: string }> {
   try {
-    if (!/^HLKCRM-\d+$/.test(id) || !statusName) return { ok: false, message: "" };
+    if (!isYunxiaoTicketId(id) || !statusName) return { ok: false, message: "" };
     const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
     if (!tok) return { ok: false, message: "未配置 YUNXIAO_ACCESS_TOKEN" };
-    const cfg = (() => { try { return JSON.parse(process.env.YUNXIAO_SPACE_CONFIG ?? "{}"); } catch { return {}; } })();
-    const org: string = cfg.orgId ?? "68b533edefefeec54ed622b6";
+    // 按工单所属工作区解析空间配置（不看进程级 env：那由最后建会话的工作区决定，多工作区会串）
+    const yx = resolveYunxiaoConfig(loadState().tickets[id]?.project, getCurrentWorkspace, WF_ROOT);
+    const org = yx.orgId;
     const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
-    const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
+    const base = yunxiaoApiBase(org);
     const cond = (sn: string) => JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [sn] }]] });
     let parentId = "";
     for (const cat of ["Req", "Task"]) {
-      const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: cfg.spaceId ?? "f9464a01e909d4da2a63b54e5d", category: cat, conditions: cond(id) }) })).json();
+      const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: yx.spaceId, category: cat, conditions: cond(id) }) })).json();
       const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
       parentId = found.find((x: any) => x.serialNumber === id)?.id ?? "";
       if (parentId) break;
@@ -269,11 +272,13 @@ export async function autoPairRelated(serial: string): Promise<string[]> {
   try {
     const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
     if (!tok) return [];
-    const cfg = (() => { try { return JSON.parse(process.env.YUNXIAO_SPACE_CONFIG ?? "{}"); } catch { return {}; } })();
-    const org: string = cfg.orgId ?? "68b533edefefeec54ed622b6";
-    const space: string = cfg.spaceId ?? "f9464a01e909d4da2a63b54e5d";
+    // serial 是云效编号：先按编号找到本地工单拿它的工作区；找不到则用当前工作区
+    const proj = Object.values(loadState().tickets).find((t) => t.id === serial)?.project;
+    const yx = resolveYunxiaoConfig(proj, getCurrentWorkspace, WF_ROOT);
+    const org = yx.orgId;
+    const space = yx.spaceId;
     const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
-    const base = `https://openapi-rdc.aliyuncs.com/oapi/v1/projex/organizations/${org}`;
+    const base = yunxiaoApiBase(org);
     const cond = JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [serial] }]] });
     const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: "Req", conditions: cond }) })).json();
     const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
@@ -568,6 +573,10 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     // 云效写扩展：空间配置经环境注入（yunxiao-write.ts 读取；写令牌走闸门，见 /yunxiao/confirm）
     const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
     if (wsCfg.mcp?.some((x: McpConnector) => x.name === "yunxiao-write" && x.enabled) && wsCfg.yunxiao) {
+      // 只给扩展用（yunxiao-write 在 jiti 的另一个模块实例里，只能经 env 拿配置）。
+      // 内核自己不再读这个变量——内核侧按工单工作区解析，见 yunxiao-team.resolveYunxiaoConfig。
+      // 已知限制：扩展侧仍是进程级，两个 yunxiao 配置不同的工作区【并发】时，扩展工具调用可能拿到对方空间。
+      // 当前生产 40 个工单里 31 个在同一工作区、活跃工单全在同一工作区，不会触发；多团队并发前需改扩展按会话取配置。
       process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(wsCfg.yunxiao);
     }
     // ponytail: api-test 扩展配置经环境注入（扩展模块顶层读 API_TEST_CONFIG，加载前必须就位）

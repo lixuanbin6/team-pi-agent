@@ -11,7 +11,9 @@
     "build:kernel": "bun build src/kernel.ts --compile --outfile dist/app-resources/kernel",
     "build:kernel:win": "bun build src/kernel.ts --compile --target=bun-windows-x64 --outfile dist/app-resources/kernel.exe",
     "app:build:only": "electron-builder",
-    "app:build:win": "bun run build:web && bun run build:kernel:win && electron-builder --win --x64"
+    "app:build:win": "bun run build:web && bun run build:kernel:win && electron-builder --win --x64",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify": "bash scripts/verify.sh"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "^0.84.3",

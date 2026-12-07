@@ -88,13 +88,15 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
 }) {
   const { onError } = useApp();
   const [kids, setKids] = useState<{ serial: string; subject: string; status: string; assignee: string; url: string }[] | null>(null);
+  const [searchUrl, setSearchUrl] = useState(""); // 「在云效中打开」的地址由后端按工单所属空间给出；拿不到就不显示，不在前端猜空间
   const [loading, setLoading] = useState(false);
   useEffect(() => {
+    // 只是「要不要发请求」的预判；工单号是否属于云效以内核为准（src/yunxiao-team.ts）
     if (!/^HLKCRM-\d+$/.test(t.id)) return;
     let alive = true;
     setLoading(true);
-    api<{ items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>(`/yunxiao/children?id=${encodeURIComponent(t.id)}`)
-      .then((d) => { if (alive) setKids(d.items ?? []); })
+    api<{ items: { serial: string; subject: string; status: string; assignee: string; url: string }[]; searchUrl?: string }>(`/yunxiao/children?id=${encodeURIComponent(t.id)}`)
+      .then((d) => { if (alive) { setKids(d.items ?? []); setSearchUrl(d.searchUrl ?? ""); } })
       .catch((e: any) => { if (alive) { setKids([]); onError(e.message); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -106,7 +108,7 @@ function ExpandRow({ t, tickets, setAlias, setSprint, setRelated, pickerFor, pat
     <span className="tl-field tl-rel"><em>关联工单</em>{t.related?.length ? t.related.map((rid) => <code key={rid} role="button" title="点击修改关联" onClick={() => setRelated(t)}>⇄ {rid}{tickets[rid] ? ` ${STAGE_NAME[tickets[rid].stage]}` : ""}</code>) : <code role="button" title="点击添加关联" onClick={() => setRelated(t)}>--</code>}</span>
     <span className="tl-field"><em>worktree</em><code role="button" title="点击修改" onClick={() => pickerFor(t)}>{t.worktree ?? "--"}</code></span>
     <div className="tl-kids">
-      <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && <button className="ws-add" onClick={() => window.open(`https://devops.aliyun.com/projex/project/f9464a01e909d4da2a63b54e5d/workitem/search?keyword=${encodeURIComponent(t.id)}`, "_blank")}>在云效中打开 ↗</button>}</div>
+      <div className="tl-kids-head"><em>云效子项</em>{loading && <span className="tl-busy">⟳ 查询中…</span>}{kids && !kids.length && <span className="tl-faint">无子项（或工单号未匹配到云效）</span>}{kids && kids.length > 0 && searchUrl && <button className="ws-add" onClick={() => window.open(searchUrl, "_blank")}>在云效中打开 ↗</button>}</div>
       {kids?.map((k) => <KidRow key={k.serial} k={k} depth={0}/>)}
     </div>
   </div>;

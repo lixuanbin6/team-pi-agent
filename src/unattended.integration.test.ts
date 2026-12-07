@@ -14,8 +14,14 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { Ticket } from "./core/tickets";
 
-const ISO = process.env.PI_WORKFLOWS_ROOT!;
-if (!ISO || !ISO.includes("unattended-it")) throw new Error("必须在隔离的 PI_WORKFLOWS_ROOT 下运行（用 scripts/run-integration.sh unattended）");
+const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
+// 未在隔离目录下运行（直接 bun test / CI 的单测阶段）：整份文件不求值——不建夹具、不起假模型、不起内核。
+// 这些测试会往 PI_WORKFLOWS_ROOT 写配置并启动内核，隔离目录是它们唯一合法的运行环境。
+// 显示为 skip 而不是 fail：裸跑时的退出码才能如实反映「单测是否通过」。
+const ISO_OK = Boolean(ISO && ISO.includes("unattended-it"));
+if (!ISO_OK) {
+  describe.skip("unattended 集成（需隔离：scripts/run-integration.sh unattended）", () => { test("未隔离，跳过", () => {}); });
+} else {
 const AGENT_DIR = process.env.TEAM_PI_AGENT_DIR!;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const NL = String.fromCharCode(10);
@@ -240,3 +246,5 @@ describe("C1：一次性任务——登记后下一轮巡检即跑，跑完即�
     expect(after.history?.[0]?.ok).toBe(true);
   }, 60_000);
 });
+
+}
