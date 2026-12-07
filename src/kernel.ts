@@ -120,10 +120,17 @@ export const routeKeys = () => Object.keys(routes).sort();
 if (import.meta.main) {
   // --selftest 兼容入口（自检实现随 agent 核心迁至 core/agent.selfTest）
   if (process.argv.includes("--selftest")) { await agent.selfTest(); process.exit(0); }
+  // 监听地址：默认只绑回环。内核 REST 无鉴权（/prompt、/advance、/roles/save、/providers 都能改状态与密钥），
+   // 此前绑 "::"（全接口）= 同一局域网内任何机器都能调用（实测 192.168.10.46:9800/agents 返回 200）。
+   // Electron 壳用的是 127.0.0.1；浏览器用 localhost 也能连（Bun fetch 会从 ::1 自动回落 IPv4，实测 0–2ms）。
+   // 确有局域网访问需求时显式开启：TEAM_PI_BIND=0.0.0.0（或 "::"），并自行在防火墙/反代层加访问控制。
+   const bind = process.env.TEAM_PI_BIND || "127.0.0.1";
+   if (bind !== "127.0.0.1" && bind !== "::1" && bind !== "localhost") {
+     console.warn(`[kernel] 监听 ${bind}：内核接口无鉴权，局域网内任何机器都可调用。仅建议在受控网络下使用。`);
+   }
   Bun.serve({
     port: PORT,
-    // Windows 坑：Electron fetch("localhost") 先试 ::1，Bun 默认只绑 0.0.0.0(IPv4) → 60s 未就绪假死；显式绑全栈
-    hostname: "::",
+    hostname: bind,
     // prompt/advance 是长请求（agent 生成数分钟），Bun 默认 idleTimeout 10s 会掐断连接（"自动断卡"根因）
     idleTimeout: 255, // Bun 上限 255s；SSE 有 15s keepAlive 不受影响
     async fetch(req) {
@@ -143,7 +150,7 @@ if (import.meta.main) {
   // ponytail: 单进程长驻兜底——一个漏网异步炸弹只记日志+发 SSE，不带走 9800
   process.on("uncaughtException", (e) => { console.error("[uncaught]", e); emit({ type: "error", message: `kernel 异常：${e.message}` }); });
   process.on("unhandledRejection", (e: any) => { console.error("[unhandledRejection]", e?.message ?? e); emit({ type: "error", message: `kernel 未处理拒绝：${e?.message ?? e}` }); });
-  console.log(`team-pi-agent kernel → http://localhost:${PORT}`);
+  console.log(`team-pi-agent kernel → http://${bind === "::" || bind === "0.0.0.0" ? "localhost" : bind}:${PORT}（监听 ${bind}）`);
   setCurrentWorkspace(initialWorkspace());
   agent.restorePendingFromWal(); // v11：排队消息 WAL 回灌（kernel 重启不丢插话）
   // v11 M2：空闲会话回收（默认 10min，AGENT_IDLE_REAP_MS 可调；每分钟扫一次）

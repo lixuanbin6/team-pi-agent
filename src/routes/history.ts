@@ -85,7 +85,9 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
       dedup.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       return Response.json(dedup);
     },
-    "GET /state": () => Response.json({ ...JSON.parse(readFileSync(STATE_FILE, "utf8")), busy: d.busyList() }),
+    // state.json 在首次启动、尚无任何工单时不存在——此前直接 readFileSync 会让全新部署的看板首屏 500。
+    // 不存在 = 空看板，而不是错误。
+    "GET /state": () => Response.json({ ...(existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : { tickets: {} }), busy: d.busyList() }),
     // 会话上下文用量：{tokens, contextWindow, percent}（pi getContextUsage 现成）
     // 未跑过 prompt 的会话（sessions 无键）用模型默认 ctx + tokens 0，而不是隐藏——UI 始终可见剩余预算
     "GET /context": (req) => {

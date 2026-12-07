@@ -1014,7 +1014,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     const tk = s4.tickets[id]!;
     const sharedRepo = join(WF_ROOT, "projects", tk.project ?? getCurrentWorkspace(), "repo");
     if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
-      try { await fetch(`http://localhost:${PORT}/worktree`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }); } catch {}
+      // 自调用固定走 127.0.0.1：内核默认只绑回环，不依赖 localhost 的解析结果（也不受 TEAM_PI_BIND 影响）
+      try { await fetch(`http://127.0.0.1:${PORT}/worktree`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }); } catch {}
     }
   }
   const s5 = loadState();
