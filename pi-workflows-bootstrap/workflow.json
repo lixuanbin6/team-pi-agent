@@ -11,7 +11,7 @@
     "auto": false,
     "prompt": "两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。起草完成后调用 ask_user 工具（问题=父子任务草稿摘要，选项=[确认创建, 需要修改]）请用户确认——用户点确认后写窗口自动放行，直接继续第 2 步；用户选需要修改或自定义输入时，按修改稿重新起草再 ask_user。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含工单号），read 理解后按设计实现。先回复第 1 步的草稿清单。",
     "risk": {
-      "prompt": "本工单是【风险项排查】。严格四步，事实先行，禁止编造：\n① 慢 SQL 普查：用 prodlog_* 查近 15 天应用日志（match_phrase「SQL耗时」，阈值 10000ms），给出总量、≥10s 占比、按天/小时分布，锁定可疑 SQL 与连接指纹（statement-xxx）。\n② 网关影响面：用 prodlog_* 查 hlk 网关同窗口该接口的请求量、状态码分布、P95/P99 耗时、5xx 清单。\n③ 执行计划：用 dbx_execute_query（connection_name=service_core 等测试库，只允许 SELECT/EXPLAIN）对分表 0 跑 EXPLAIN PLAN FOR + dbms_xplan.display，贴出计划。\n④ 定性：给出结论并在报告第一行写机器可读行：CLASSIFICATION: INDEX|CODE|BOTH|INCONCLUSIVE，随后附证据（SQL 原文/计划/日志摘要/代码位置 Class#method:line）。\n报告写到 docs/risk-reports/<工单号>-风险定性.md。只读边界：不碰生产库、不执行任何写操作；INDEX 结论只出 DBA 建议稿（DDL 草案不执行）；CODE 结论不做修改，等人工闸门确认后进入 hotfix 修复阶段。",
+      "prompt": "本工单是【风险项排查】。严格四步，事实先行，禁止编造：\n① 慢 SQL 普查：用 prodlog_* 查近 5 天应用日志（match_phrase「SQL耗时」，阈值 10000ms），给出总量、≥10s 占比、按天/小时分布，锁定可疑 SQL 与连接指纹（statement-xxx）。\n② 网关影响面：用 prodlog_* 查 hlk 网关同窗口该接口的请求量、状态码分布、P95/P99 耗时、5xx 清单。\n③ 执行计划：用 dbx_execute_query（connection_name=service_core 等测试库，只允许 SELECT/EXPLAIN）对分表 0 跑 EXPLAIN PLAN FOR + dbms_xplan.display，贴出计划。\n④ 定性：给出结论并在报告第一行写机器可读行：CLASSIFICATION: INDEX|CODE|BOTH|INCONCLUSIVE，随后附证据（SQL 原文/计划/日志摘要/代码位置 Class#method:line）。\n报告写到 docs/risk-reports/<工单号>-风险定性.md。只读边界：不碰生产库、不执行任何写操作；INDEX 结论只出 DBA 建议稿（DDL 草案不执行）；CODE 结论不做修改，等人工闸门确认后进入 hotfix 修复阶段。",
       "role": "riskbot"
     }
   },
