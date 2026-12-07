@@ -955,23 +955,26 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }
   }
 
-  const st = loadState();
   // 风险项工单：诊断完成（developing）后预建 worktree（hotfix 分支）——done 闸门确认 CODE 后可直接开工，不用回 picked 补环境
-  const kindRisk = (st.tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
+  const kindRisk = (loadState().tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
   if (kindRisk && to === "done") { try { ensureWorktree(id); } catch (e) { console.error(`[advance] risk 工单 ${id} 预建 worktree 失败（不阻断）:`, (e as Error).message); } }
   // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义
-  const effTo = resolveStage((st.tickets[id] as { kind?: TicketKind }).kind, cfg);
+  const effTo = resolveStage((loadState().tickets[id] as { kind?: TicketKind }).kind, cfg);
   if (effTo.auto && effTo.role) {
     const artifact = await execStage(id, to);
     if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {
       return { ...t, artifact }; // 判 FAIL 不前移（stage 保持原阶段）：调用方看 verdict 自行回退/修复后重推
     }
   }
-  st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
+  // 修 read-modify-write 覆盖坑（5019 实测）：execStage 内部已 loadState/saveState 登记产物，
+  //   这里若用 execStage 前的旧快照整包 saveState，会把刚登记的 artifacts 覆盖回旧值（UI/定性闸门读不到报告）。
+  //   落 stage 前必须重新 loadState，只改 stage/updatedAt 两个键。
+  const st2 = loadState();
+  st2.tickets[id]!.stage = to; st2.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st2);
   // N6: 企微通知（WECOM_WEBHOOK 存在时推送阶段完成消息）
   if (process.env.WECOM_WEBHOOK) {
     const hook = process.env.WECOM_WEBHOOK;
-    const v = st.tickets[id]!.artifacts?.[to]?.verdict;
+    const v = st2.tickets[id]!.artifacts?.[to]?.verdict;
     fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] ${id} → ${to}${v ? ` (${v})` : ""}` } }) }).catch(() => {});
   }
   // v7-F6：云效状态同步（复用既有单字段直写；失败不回滚本地，emit 供看板黄点）
@@ -984,27 +987,29 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }).catch(() => {});
   }
   // v7-F7：deployed 清回修计数
-  if (to === "deployed") st.tickets[id]!.fixAttempts = 0;
+  if (to === "deployed") { st2.tickets[id]!.fixAttempts = 0; saveState(st2); }
   // v7-F8：迭代全 deployed → 一次性复盘任务
-  if (to === "deployed") maybeRetro(st);
+  if (to === "deployed") maybeRetro(st2);
   // v7-F9：deployed 后知识回写 mem0（克制：只写完成摘要，不改 _index.md）
   if (to === "deployed") {
-    const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(st.tickets[id]!.project ?? getCurrentWorkspace())); } catch { return null; } })();
+    const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(st2.tickets[id]!.project ?? getCurrentWorkspace())); } catch { return null; } })();
     if (mc) {
-      const digest = Object.entries(st.tickets[id]!.artifacts ?? {}).map(([k, v]: [string, any]) => `${k}: ${(v?.reply ?? "").slice(0, 400)}`).join("\n").slice(0, 2000);
-      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st.tickets[id]!.project ?? getCurrentWorkspace()).catch(() => {});
+      const digest = Object.entries(st2.tickets[id]!.artifacts ?? {}).map(([k, v]: [string, any]) => `${k}: ${(v?.reply ?? "").slice(0, 400)}`).join("\n").slice(0, 2000);
+      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st2.tickets[id]!.project ?? getCurrentWorkspace()).catch(() => {});
     }
   }
-  if (to === "deployed") saveState(st);
+  if (to === "deployed") saveState(st2);
   // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）
   if (to === "developing") {
-    const tk = st.tickets[id]!;
+    const s4 = loadState();
+    const tk = s4.tickets[id]!;
     const sharedRepo = join(WF_ROOT, "projects", tk.project ?? getCurrentWorkspace(), "repo");
     if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
       try { await fetch(`http://localhost:${PORT}/worktree`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }); } catch {}
     }
   }
-  return { ...st.tickets[id]!, ...(cfg?.auto ? { artifact: st.tickets[id]!.artifacts?.[to] } : {}) };
+  const s5 = loadState();
+  return { ...s5.tickets[id]!, ...(cfg?.auto ? { artifact: s5.tickets[id]!.artifacts?.[to] } : {}) };
   } finally { busyTickets.delete(id); }
 }
 
