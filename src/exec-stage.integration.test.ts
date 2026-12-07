@@ -7,7 +7,7 @@
 // 隔离：PI_WORKFLOWS_ROOT / TEAM_PI_AGENT_DIR 指向临时目录，端口随机。不读、不写任何生产文件。
 // 唯一合法入口：scripts/run-integration.sh（造隔离目录、选端口、清理）。
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
@@ -275,4 +275,98 @@ describe("A3 集成：allowedRootsFor 推导", () => {
   });
 });
 
+describe("D5 集成：请求 id 贯穿整条链路（HTTP 入口 → 模型/工具帧 → done → 响应头）", () => {
+  // 读 SSE：收集指定会话 key 的帧，直到条件满足或超时
+  async function collect(key: string, until: (frames: any[]) => boolean, ms = 20_000): Promise<any[]> {
+    const ac = new AbortController();
+    const got: any[] = [];
+    const pump = fetch(`${BASE}/events`, { signal: ac.signal }).then(async (r) => {
+      const reader = r.body!.getReader(); const t = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        for (const line of t.decode(value).split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          try { const ev = JSON.parse(line.slice(5)); if (ev.key === key) got.push(ev); } catch { /* ignore */ }
+        }
+        if (until(got)) break;
+      }
+    }).catch(() => {});
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline && !until(got)) await sleep(50);
+    ac.abort(); await pump;
+    return got;
+  }
+
+  test("客户端自带 x-request-id：响应头回传同值；该请求产生的模型帧/done 帧都带同一个 rid", async () => {
+    const id = "IT-RID";
+    await json(`/tickets`, { id }, "POST");
+    const key = `${id}:reviewer`;
+    const framesP = collect(key, (fs) => fs.some((f) => f.type === "done"));
+    await sleep(150); // 先把 SSE 订阅挂上，再发请求
+    const r = await fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json", "x-request-id": "trace-from-client-01" }, body: JSON.stringify({ id, role: "reviewer", message: "你好 rid" }) });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-request-id")).toBe("trace-from-client-01"); // 入口：回传
+    const frames = await framesP;
+    expect(frames.length).toBeGreaterThan(0);
+    const done = frames.filter((f) => f.type === "done");
+    expect(done.length).toBeGreaterThan(0);
+    // 关键断言：done 帧由 agent.ts 深处经 pi 的 session.subscribe 回调发出——它必须仍然在请求上下文里。
+    // 如果 pi 的回调丢了 AsyncLocalStorage 上下文，这一行会失败，说明 rid 只能覆盖路由层直接发的帧。
+    expect(done.every((f) => f.rid === "trace-from-client-01")).toBe(true);
+    const typed = frames.filter((f) => ["model", "tool", "done", "turn", "queue-start", "error"].includes(f.type));
+    expect(typed.length).toBeGreaterThan(0);
+    expect(typed.every((f: any) => f.rid === "trace-from-client-01")).toBe(true);
+  }, 60_000);
+
+  test("不带 id 的请求：服务端生成 r<序号>-<随机> 并回传；两个并发请求各自的帧不会串", async () => {
+    const a = "IT-RIDA", b = "IT-RIDB";
+    await json(`/tickets`, { id: a }, "POST");
+    await json(`/tickets`, { id: b }, "POST");
+    const ka = `${a}:reviewer`, kb = `${b}:reviewer`;
+    const fa = collect(ka, (fs) => fs.some((f) => f.type === "done"));
+    const fb = collect(kb, (fs) => fs.some((f) => f.type === "done"));
+    await sleep(150);
+    const [ra, rb] = await Promise.all([
+      fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: a, role: "reviewer", message: "A" }) }),
+      fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: b, role: "reviewer", message: "B" }) }),
+    ]);
+    expect(ra.status).toBe(200); expect(rb.status).toBe(200);
+    const ida = ra.headers.get("x-request-id")!, idb = rb.headers.get("x-request-id")!;
+    expect(ida).toMatch(/^r\d+-[a-z0-9]{4}$/);
+    expect(idb).toMatch(/^r\d+-[a-z0-9]{4}$/);
+    expect(ida).not.toBe(idb);
+    const [ga, gb] = await Promise.all([fa, fb]);
+    expect(ga.filter((f) => f.type === "done").every((f) => f.rid === ida)).toBe(true);
+    expect(gb.filter((f) => f.type === "done").every((f) => f.rid === idb)).toBe(true);
+    expect(ga.some((f) => f.rid === idb)).toBe(false); // 没有串到对方
+    expect(gb.some((f) => f.rid === ida)).toBe(false);
+  }, 60_000);
+
+  test("404 也带 id；台账里的 rid 与帧一致", async () => {
+    const plain = await fetch(`${BASE}/agents`);
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get("x-request-id")).toMatch(/^r\d+-[a-z0-9]{4}$/); // 不带 id 的普通 GET：服务端生成并回传
+    const nf = await fetch(`${BASE}/no-such-route-rid`);
+    expect(nf.status).toBe(404);
+    expect(nf.headers.get("x-request-id")).toMatch(/^r\d+-[a-z0-9]{4}$/);
+    // 超长（无换行，发得出去）的客户端 id：不回显原文，改用服务端 id
+    const tooLong = await fetch(`${BASE}/agents`, { headers: { "x-request-id": "x".repeat(80) } });
+    expect(tooLong.headers.get("x-request-id")).toMatch(/^r\d+-[a-z0-9]{4}$/);
+    const id = "IT-RIDC";
+    await json(`/tickets`, { id }, "POST");
+    const key = `${id}:reviewer`;
+    const framesP = collect(key, (fs) => fs.some((f) => f.type === "done"));
+    await sleep(150);
+    const r = await fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json", "x-request-id": "trace-ledger-01" }, body: JSON.stringify({ id, role: "reviewer", message: "台账" }) });
+    const rid = r.headers.get("x-request-id")!;
+    const frames = await framesP;
+    expect(frames.some((f) => f.type === "done" && f.rid === rid)).toBe(true);
+    // 台账（隔离目录下的 events/*.jsonl）里能按同一个 rid 查到这条 done
+    const evDir = join(ISO, "events");
+    const lines = readdirSync(evDir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(evDir, f), "utf8").split("\n")).filter(Boolean).map((l) => JSON.parse(l));
+    const mine = lines.filter((l) => l.rid === rid);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.some((l) => l.type === "done" && l.key === key)).toBe(true);
+  }, 60_000);
+});
 }

@@ -10,7 +10,7 @@ import { getCurrentWorkspace, setCurrentWorkspace, workspaceFile, initialWorkspa
 import { WF_ROOT } from "./core/paths";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
-import { emit } from "./core/bus";
+import { emit, REQUEST_ID_HEADER, newRequestId, normalizeRequestId, runWithRequestId } from "./core/bus";
 import * as agent from "./core/agent";
 import { runTask, startScheduler, startChannels, saveWecomChannels } from "./core/channels";
 import { metaRoutes } from "./routes/meta";
@@ -145,7 +145,14 @@ if (import.meta.main) {
       }
       const key = `${req.method} ${url.pathname}`;
       const h = routes[key];
-      return h ? await h(req) : new Response("not found", { status: 404 });
+      // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
+      // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。
+      const rid = normalizeRequestId(req.headers.get(REQUEST_ID_HEADER)) ?? newRequestId();
+      const res = await runWithRequestId(rid, () => h ? h(req) : Promise.resolve(new Response("not found", { status: 404 })));
+      const headers = new Headers(res.headers);
+      headers.set(REQUEST_ID_HEADER, rid);
+      // 只换头、不碰 body：SSE 的流式响应重新包一层会破坏流式
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
     },
   });
   // ponytail: 单进程长驻兜底——一个漏网异步炸弹只记日志+发 SSE，不带走 9800

@@ -1,0 +1,6 @@
+# bunfig.toml — bun 的项目级配置。这里只配测试 preload。
+#
+# [test] preload 在每个测试文件求值之前运行，把数据目录指向临时目录（原因见 scripts/test-preload.ts）。
+# 直接 `bun test` 时生效；经 scripts/run-integration.sh 运行的集成测试已显式设置隔离目录，preload 不会覆盖。
+[test]
+preload = ["./scripts/test-preload.ts"]

@@ -1,0 +1,125 @@
+// provider-pool.ts — 按供应商划分的并发闸（信号量）
+//
+// 这段算法原先内联在 core/agent.ts 里。当时 src/concurrency.test.ts 测的是一份手抄的拷贝，不是它。
+// 现在真身放在这个不依赖 agent.ts 的独立模块里，直接被单测覆盖；
+// agent.ts 的 withAgentSlot 只是它的一层薄包装（加事件），对外签名不变。
+//
+// 语义（保持与抽取前逐条一致——改动其中任何一条都是行为变更，需要逐个核对调用方）：
+//   * 每个 provider 一个池，容量相同，互不挤占。
+//   * 有空位立即执行；否则进入 FIFO 等待队列。
+//   * fn 失败时：promise 照常【落定】，但落定成 fulfilled，值是失败的 reason（then(res, res)）——
+//     也就是 rejection 被转成了返回值，await 它不会 throw。这是抽取前就有的行为，这里原样保留：
+//     8 个调用点里有 7 个传的是自己不 reject 的 runPromptSafe / 带 .catch 的 promise，
+//     剩下 1 个（runRole 冷启动）依赖的是后续状态而不是返回值。要改成「失败就 reject」，
+//     得先给那个调用点补错误处理，属于单独的改动。
+//   * 槽位在 fn 落定之后释放（成功失败都一样）。
+//   * 一次释放最多唤醒一个等待者——即使此刻别的 provider 也有空位。不会饿死：
+//     被唤醒者落定时会再触发下一轮唤醒；队列是 FIFO，先来的先被服务。
+//   * 某个 provider 的在飞数归零后，它的条目仍留在表里（值为 0）——与抽取前一致。
+//   * 容量向下取整（原实现用 `< n` 比较，小数容量实际允许 ceil(n) 个并发；并发不会有人设成小数）。
+//
+// 相对抽取前修掉的一处缺陷：fn【同步】抛出时（不是返回 rejected promise），原实现里 .then/.finally
+// 链根本没建立，槽位被占住永不释放——该供应商的池永久少一个容量，容量为 1 时直接瘫痪到重启。
+// 现在 fn 同步抛出也转成 rejected promise 走同一条路径，槽位一定释放。失败仍按上面的既有语义落定。
+
+export interface PoolWaiter {
+  provider: string;
+  key: string;
+  run: () => void;
+}
+
+export interface ProviderPoolOptions {
+  /** 每个供应商的最大并发 */
+  maxConcurrent: number;
+  /** 任务开始占用槽位时回调（agent.ts 用它发 queue-start 事件） */
+  onStart?: (key: string) => void;
+  /** 任务进入等待队列时回调，position 为 1 起的队列位置 */
+  onQueue?: (key: string, position: number) => void;
+}
+
+export class ProviderPool {
+  private readonly max: number;
+  private readonly inFlight = new Map<string, number>();
+  private waiters: PoolWaiter[] = [];
+  private readonly onStart?: (key: string) => void;
+  private readonly onQueue?: (key: string, position: number) => void;
+
+  constructor(opts: ProviderPoolOptions) {
+    if (!Number.isFinite(opts.maxConcurrent) || opts.maxConcurrent < 1) {
+      throw new Error(`ProviderPool: maxConcurrent 必须是 >= 1 的整数，收到 ${opts.maxConcurrent}`);
+    }
+    this.max = Math.floor(opts.maxConcurrent);
+    this.onStart = opts.onStart;
+    this.onQueue = opts.onQueue;
+  }
+
+  inFlightOf(provider: string): number {
+    return this.inFlight.get(provider) ?? 0;
+  }
+
+  /** 所有供应商当前在飞的任务总数 */
+  used(): number {
+    let used = 0;
+    for (const v of this.inFlight.values()) used += v;
+    return used;
+  }
+
+  get waiterCount(): number {
+    return this.waiters.length;
+  }
+
+  /** 只读快照（/agents 仪表用） */
+  snapshot(): { slots: { used: number; max: number }; waiters: number } {
+    return { slots: { used: this.used(), max: this.max }, waiters: this.waiters.length };
+  }
+
+  acquire<T>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> {
+    return new Promise<T>((res) => {
+      const start = () => {
+        this.inFlight.set(provider, this.inFlightOf(provider) + 1);
+        // fn 同步抛出时 .then/.finally 不会挂上 → 槽位永不释放。所以先把「调用 fn」包成一定存在的 promise。
+        const call = (): Promise<T> => {
+          try {
+            if (key && this.onStart) this.onStart(key);
+            return fn();
+          } catch (e) {
+            return Promise.reject(e);
+          }
+        };
+        // then(res, res)：失败也让外层落定（值 = 失败 reason，见文件头的语义说明）。finally 释放槽位并唤醒下一个。
+        call().then(res, res).finally(() => this.release(provider));
+      };
+      if (this.inFlightOf(provider) < this.max) start();
+      else {
+        this.waiters.push({ provider, key, run: start });
+        if (key && this.onQueue) this.onQueue(key, this.waiters.length);
+      }
+    });
+  }
+
+  private release(provider: string): void {
+    this.inFlight.set(provider, this.inFlightOf(provider) - 1);
+    // 只唤醒一个：挑第一个「所属供应商此刻有空位」的等待者（可能不是队首——队首的池可能还满着）
+    const next = this.waiters.findIndex((w) => this.inFlightOf(w.provider) < this.max);
+    if (next >= 0) this.waiters.splice(next, 1)[0].run();
+  }
+}
+
+/**
+ * 解析并发容量（AGENT_MAX_CONCURRENT）。
+ *
+ * 为什么不直接 Number(env)：设成 abc / 0 / 空串 / -1 时，原实现里「有空位」的判断恒为 false——
+ * 内核照常启动、不报任何错，但所有模型任务永远排在队列里（实测）。空串尤其容易出现在 launchd plist 里。
+ * 这里对非法值回退到默认并打一行错误日志，让配置错误在启动时就可见。
+ */
+export function parseConcurrency(raw: string | undefined, fallback = 2): { max: number; warning: string | null } {
+  const invalid = (why: string): { max: number; warning: string | null } => ({
+    max: fallback,
+    warning: `AGENT_MAX_CONCURRENT=${JSON.stringify(raw ?? null)} ${why}，已回退到 ${fallback}`,
+  });
+  if (raw === undefined) return { max: fallback, warning: null };
+  const n = Number(raw);
+  if (raw.trim() === "" || !Number.isFinite(n)) return invalid("不是数字");
+  if (n < 1) return invalid("小于 1（会导致所有任务永远排队）");
+  return { max: Math.floor(n), warning: null };
+}

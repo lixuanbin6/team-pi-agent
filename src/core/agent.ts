@@ -21,6 +21,7 @@ import { resolveVerdict, gateFailNote } from "../stage-verdict";
 import { YUNXIAO_TEAM, isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoWorkitemUrl } from "../yunxiao-team";
 import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 import { levelsFor, splitModelRef, loadStore } from "../models";
+import { ProviderPool, parseConcurrency } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
 import { isConvId, getConv } from "./conv-store";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
@@ -324,7 +325,9 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
 
 // ---------- 全局并发闸 ----------
 // ponytail: per-provider 池（默认 2，AGENT_MAX_CONCURRENT 统一设）；撞 429 把 env 调小即可，按模型再拆等真痛了再说
-const MAX_CONCURRENT = Number(process.env.AGENT_MAX_CONCURRENT ?? 2);
+// 非法值（abc / 0 / 空串 / 负数）回退到默认并告警：原写法此时「有空位」恒为 false，内核照常启动但任务永远排队
+const { max: MAX_CONCURRENT, warning: concurrencyWarning } = parseConcurrency(process.env.AGENT_MAX_CONCURRENT, 2);
+if (concurrencyWarning) console.error(`[agent] ${concurrencyWarning}`);
 
 // ---------- 会话内 pending 消息队列（Hermes 消息队列卡片的内核侧）----------
 // busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
@@ -451,22 +454,17 @@ export function enqueueQueued(key: string, text: string, image?: string) {
   return entry.id;
 }
 
-const providerInFlight = new Map<string, number>();
-const agentWaiters: { provider: string; key: string; run: () => void }[] = [];
-export const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> => new Promise((res) => {
-  const run = () => { providerInFlight.set(provider, (providerInFlight.get(provider) ?? 0) + 1); if (key) emit({ key: ekey(key), type: "queue-start" }); fn().then(res, res).finally(() => {
-    providerInFlight.set(provider, providerInFlight.get(provider)! - 1);
-    const next = agentWaiters.findIndex((w) => (providerInFlight.get(w.provider) ?? 0) < MAX_CONCURRENT);
-    if (next >= 0) agentWaiters.splice(next, 1)[0].run();
-  }); };
-  if ((providerInFlight.get(provider) ?? 0) < MAX_CONCURRENT) run();
-  else { agentWaiters.push({ provider, key, run }); if (key) emit({ key: ekey(key), type: "queue", position: agentWaiters.length }); }
+// 并发闸的真身在 src/provider-pool.ts（独立模块，被单测直接覆盖）。这里只负责把事件接到 SSE 总线上。
+const pool = new ProviderPool({
+  maxConcurrent: MAX_CONCURRENT,
+  onStart: (k) => emit({ key: ekey(k), type: "queue-start" }),
+  onQueue: (k, position) => emit({ key: ekey(k), type: "queue", position }),
 });
+export const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> => pool.acquire(provider, fn, key);
 export const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
 // v7-O4 全局并发仪表快照
 export function agentsSnapshot() {
-  const used = [...providerInFlight.values()].reduce((a, b) => a + b, 0);
-  return { slots: { used, max: MAX_CONCURRENT }, waiters: agentWaiters.length, busy: [...busyTickets] };
+  return { ...pool.snapshot(), busy: [...busyTickets] };
 }
 // ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
 export function disposeSession(key: string) {
@@ -669,10 +667,13 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
     const hFile = histFile(key, curSeq(key));
     let hf: HistFile = { msgs: [] };
-    try { hf = readHistFile(hFile); } catch {}
+    // 恢复失败不能静默：用户看到的现象是「AI 突然不记得之前聊过什么」，而日志里一个字都没有。
+    try { hf = readHistFile(hFile); }
+    catch (e) { console.warn(`[session] 历史文件读取失败，按空历史处理 key=${key} file=${hFile}: ${(e as Error)?.message ?? e}`); }
     let sessionManager: SessionManager | undefined;
     if (hf.sessionFile && existsSync(hf.sessionFile)) {
-      try { sessionManager = SessionManager.open(hf.sessionFile, PI_SESSION_DIR, cwd); } catch {}
+      try { sessionManager = SessionManager.open(hf.sessionFile, PI_SESSION_DIR, cwd); }
+      catch (e) { console.warn(`[session] 会话文件打开失败，新建空会话 key=${key} file=${hf.sessionFile}: ${(e as Error)?.message ?? e}`); }
     }
     if (!sessionManager) {
       sessionManager = SessionManager.create(cwd, PI_SESSION_DIR);
@@ -912,7 +913,11 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
         changes.push({ path, st, ...(n ?? {}) });
       }
       if (changes.length > 200) { changes = changes.slice(0, 200); changesTruncated = true; }
-    } catch {}
+    } catch (e) {
+      // 不能静默：采集失败时审查产物里的改动清单为空，看起来就像「没有改动」。
+      // 这里只负责让它在日志里可见；把失败标注进产物是另一件事（需要 Artifact 类型和消费方一起改）。
+      console.warn(`[exec-stage] git 改动清单采集失败，产物中将没有改动清单 key=${key}: ${(e as Error)?.message ?? e}`);
+    }
   }
 
   return finishArtifact(id, stage, key, { reply, verdict, gateNote, changes, changesTruncated });
