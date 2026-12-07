@@ -99,7 +99,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       setCurrentWorkspace,
       workspaceFile,
       reloadSessions: agent.reloadSessions, testMcp: agent.testMcp,
-      disposeSessionsOfRole: agent.disposeSessionsOfRole,
+      disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => agent.disposeSessionsOfRole(roleName, opts),
       refreshProviderModelsAndReload: agent.refreshProviderModelsAndReload,
       runTask, memCfgCurrent,
     }),

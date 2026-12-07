@@ -24,7 +24,7 @@ export interface AdminDeps {
   refreshProviderModelsAndReload: (name: string) => Promise<{ endpoint: string; models: string[] }>;
   runTask: (name: string) => Promise<unknown>;
   memCfgCurrent: () => MemCfg | null;
-  disposeSessionsOfRole: (roleName: string) => number; // markAgentDirty（v11 M2）
+  disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => number; // markAgentDirty（v11 M2）
 }
 
 export const adminRoutes = (d: AdminDeps): RouteTable => ({
@@ -59,8 +59,10 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);
-      d.disposeSessionsOfRole(name); // markAgentDirty：旧会话仍握旧 systemPrompt/工具，按角色重建
-      return Response.json({ ok: true, roles: Object.keys(ROLES) });
+      // markAgentDirty：旧会话仍握旧 systemPrompt/工具，按角色重建。
+      // 正在流式的会话不中止（会打断该角色其他工单正在跑的回合），标脏、空闲后复用时重建。
+      const n = d.disposeSessionsOfRole(name, { skipStreaming: true });
+      return Response.json({ ok: true, roles: Object.keys(ROLES), rebuilt: n });
     },
     "POST /roles/delete": async (req) => {
       const { name } = await req.json();

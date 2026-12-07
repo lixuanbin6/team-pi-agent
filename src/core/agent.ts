@@ -361,9 +361,17 @@ export function reapIdleSessions(): string[] {
   return out;
 }
 // ---------- markAgentDirty（对齐 Wa）：roles.json 保存后旧会话仍握旧 systemPrompt/工具——按角色重建 ----------
-export function disposeSessionsOfRole(roleName: string): number {
+// 角色配置变更但会话正在流式：不中止（中止会丢掉正在跑的工具/排队消息），标脏等空闲。
+// runRole 复用会话前先检查这里：脏了就 dispose 再重建，新 systemPrompt/工具集才真正生效。
+export const dirtySessions = new Set<string>();
+export function disposeSessionsOfRole(roleName: string, opts?: { skipStreaming?: boolean }): number {
   let n = 0;
-  for (const key of [...sessions.keys()]) if (key.endsWith(`:${roleName}`)) { disposeSession(key); n++; }
+  for (const key of [...sessions.keys()]) {
+    if (!key.endsWith(`:${roleName}`)) continue;
+    const s = sessions.get(key);
+    if (opts?.skipStreaming && s?.agent.state.isStreaming) { dirtySessions.add(key); continue; }
+    disposeSession(key); n++;
+  }
   return n;
 }
 export function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
@@ -459,7 +467,7 @@ export function agentsSnapshot() {
 export function disposeSession(key: string) {
   const s = sessions.get(key);
   if (s?.agent.state.isStreaming) void s.abort().catch(() => {});
-  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key);
+  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key);
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
@@ -540,6 +548,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   if (!levels.includes(desiredThinking)) throw new Error(`模型 ${desiredRef} 不支持思考档位 ${desiredThinking}，可选: ${levels.join("/")}`);
   if (picked.from !== chain[0] && !opts?.model) emit({ key, type: "error", message: `角色默认模型 ${chain[0]} 不可用，已回退到 ${picked.from}` });
 
+  if (session && dirtySessions.has(key)) {
+    // 配置变更时正在流式被标脏的会话：现在要复用它了，先重建（旧会话还握着旧 systemPrompt/工具集）
+    dirtySessions.delete(key);
+    disposeSession(key);
+    session = undefined;
+  }
   if (session && !session.agent.state.isStreaming) {
     const m = session.modelRuntime.getModel(mProvider, mId);
     if (!m) throw new Error(`模型 ${desiredRef} 不存在（models-store.json）`);
@@ -1072,17 +1086,24 @@ export function maybeRetro(s: { tickets: Record<string, Ticket>; retros?: Record
   if (!sp) return null;
   s.retros ??= {};
   if (s.retros[sp]) return null;
-  s.retros[sp] = new Date().toISOString();
-  try { saveState(s as any); } catch {}
+  // 先建任务、再标记完成。顺序反过来的话：任务建成后被删/没建成，「已复盘」标记却已经落下，
+  // 复盘永远不会再来一次（生产 state.json 里 SPRINT-V62 / v38 就是这个形态：标记了，任务没了）。
   try {
     const tasks = loadSched();
     const name = `retro:${sp}`;
-    if (!tasks[name]) {
-      tasks[name] = { name, cron: "0 0 1 1 *", role: "analyst", prompt: `迭代 ${sp} 已全部 deployed。请基于看板工单产物做一次迭代复盘：做了什么、卡在哪、下一迭代建议。不写代码，不推进工单。`, enabled: true };
-      saveSched(tasks);
-      // runTask 在 channels.ts，这里不 import（防环）——调度器下一分钟会扫到 enabled 任务
-    }
-  } catch {}
+    tasks[name] = {
+      name,
+      cron: "* * * * *", // once 任务不看 cron；留合法值避免旧解析器报错
+      role: "analyst",
+      prompt: `迭代 ${sp} 已全部 deployed。请基于看板工单产物做一次迭代复盘：做了什么、卡在哪、下一迭代建议。不写代码，不推进工单。`,
+      enabled: true,
+      once: true, // 一次性：下一轮巡检即跑，跑完自动停。此前写 "0 0 1 1 *" 实际只在每年 1 月 1 日命中
+    };
+    saveSched(tasks);
+    s.retros[sp] = new Date().toISOString();
+    saveState(s as any);
+    console.log(`[retro] 迭代 ${sp} 已全部 deployed，复盘任务 ${name} 已登记（once）`);
+  } catch (e) { console.error(`[retro] 登记复盘任务失败（不标记完成，下次重试）:`, (e as Error).message); }
   return sp;
 }
 

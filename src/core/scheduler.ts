@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { WF_ROOT, SCHED_FILE } from "./paths";
 import { getCurrentWorkspace } from "./workspace";
 
-export interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
+export interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean;
+  /** 一次性任务：忽略 cron，下一次巡检即执行，跑完自动 enabled=false。用于「某事件发生后尽快跑一次」的场景（如迭代复盘）。 */
+  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
 export const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
 export const saveSched = (t: Record<string, SchedTask>) => writeFileSync(SCHED_FILE, JSON.stringify(t, null, 2));
@@ -19,6 +21,13 @@ export function cronMatches(cron: string, d: Date): boolean {
     if (p.startsWith("*/")) return vals[i] % Number(p.slice(2)) === 0;
     return p.split(",").some((x) => Number(x) === vals[i]);
   });
+}
+
+/** 本轮巡检该不该跑。once 任务只看 enabled；普通任务看 cron。 */
+export function isDue(t: Pick<SchedTask, "enabled" | "once" | "cron">, now: Date): boolean {
+  if (!t.enabled) return false;
+  if (t.once) return true;
+  return cronMatches(t.cron, now);
 }
 
 // runTask/startScheduler 依赖 agent 核心（runRole/sessions/withAgentSlot）——留在 kernel 装配层注入，

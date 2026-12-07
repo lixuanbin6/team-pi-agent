@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 集成测试启动器：造隔离目录 → 选空闲端口 → 跑指定集成测试 → 清理。
-# 用法：scripts/run-integration.sh [exec-stage|watchdog] [-- <bun test 参数>]   （默认 exec-stage）
+# 用法：scripts/run-integration.sh [exec-stage|watchdog|unattended] [-- <bun test 参数>]   （默认 exec-stage）
 # 测试本体拒绝在非隔离目录下运行（PI_WORKFLOWS_ROOT 必须含各自的标记），这里是唯一合法入口。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +9,8 @@ MODE="${1:-exec-stage}"
 case "$MODE" in
   exec-stage) TEST_FILE="$ROOT/src/exec-stage.integration.test.ts"; ISO_TAG="exec-stage-it" ;;
   watchdog)   TEST_FILE="$ROOT/src/watchdog.integration.test.ts";   ISO_TAG="watchdog-it" ;;
-  *) echo "unknown mode: $MODE (exec-stage | watchdog)" >&2; exit 2 ;;
+  unattended) TEST_FILE="$ROOT/src/unattended.integration.test.ts"; ISO_TAG="unattended-it" ;;
+  *) echo "unknown mode: $MODE (exec-stage | watchdog | unattended)" >&2; exit 2 ;;
 esac
 if [ $# -gt 0 ]; then shift; fi
 ISO="$(mktemp -d "$ROOT/.ekko-tmp/$ISO_TAG-XXXXXX")"
