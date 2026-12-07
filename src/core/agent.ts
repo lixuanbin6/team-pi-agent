@@ -891,8 +891,11 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   // 回退：退回的人工闸门阶段不需要 confirm（它本来就是往安全方向走）；回退不跑 execStage
   if (backward) {
     const st = loadState();
-    st.tickets[id]!.stage = to; st.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st);
-    return st.tickets[id]!;
+    const tk = st.tickets[id]!;
+    // 风险票定性确认（done）后回 developing = 进入 CODE 修复循环：打标记，UI「对话」按钮据此切开发者
+    if ((tk as { kind?: TicketKind }).kind === "risk" && to === "developing") (tk as { fixLoop?: boolean }).fixLoop = true;
+    tk.stage = to; tk.updatedAt = new Date().toISOString(); saveState(st);
+    return tk;
   }
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
 

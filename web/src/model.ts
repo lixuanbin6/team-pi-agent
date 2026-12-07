@@ -1,6 +1,6 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; kind?: "requirement" | "risk"; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
+export type Ticket = { id: string; kind?: "requirement" | "risk"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
 export type FileChange = { path: string; st: string; add?: number; del?: number };
 export type RunStat = { model?: string; inTok?: number; outTok?: number; ms?: number };
 
@@ -32,6 +32,14 @@ const RISK_ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: b
   cased: { to: "testing", label: "上线核验", confirm: false },
   testing: { to: "deployed", label: "确认部署", confirm: true },
 };
+
+// 风险票各阶段的「对话」角色：诊断/复查/核验期看 riskbot；定性确认后（done 或回 developing 修码）切 developer
+export function chatRoleFor(t: Pick<Ticket, "kind" | "stage" | "fixLoop">): string | undefined {
+  if (t.kind !== "risk") return undefined;
+  if (t.stage === "developing") return t.fixLoop ? "developer" : "riskbot";
+  if (t.stage === "done") return "developer";
+  return "riskbot";
+}
 
 export const stageAction = (stage: Stage, kind?: Ticket["kind"]) =>
   (kind === "risk" ? RISK_ACTIONS[stage] : ACTIONS[stage]) ?? null;

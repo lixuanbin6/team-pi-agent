@@ -1,7 +1,7 @@
 // TicketList.tsx — 云效风列表视图 + 展开明细行 + 云效子项递归行（Task 4 自 App.tsx 拆出）
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { groupTickets, stageAction, STAGES, type Stage, type Ticket } from "../model";
+import { groupTickets, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
 import { STAGE_NAME } from "../lib";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
@@ -63,7 +63,7 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? t.worktree.split("/").pop() : "--"}</span>
           <span className="tl-time">{t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : "--"}</span>
           <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => onChat(t.id)}>对话</button>
+            <button onClick={() => onChat(t.id, chatRoleFor(t))}>对话</button>
             {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "执行中" : action.label}</button>}
             {hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={() => repair(t)}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}
             <button className="ws-add" title="回退" onClick={() => goBack(t)}><Ico name="back"/></button>
