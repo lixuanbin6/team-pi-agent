@@ -48,6 +48,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const openedTicket = useRef(""); // 最近一次由 openConv 打开的工单：外部 selected 变化才自动对线，不抢恢复/点列表
   const lastJumpTicket = useRef("");
   const didRestore = useRef(false);
+  useEffect(() => { if (initialRole) didRestore.current = false; }, [initialRole]); // 显式跳转：允许恢复 effect 按新角色重跑一次
   const refreshConvs = () => api<Conv[]>("/conversations").then((d) => { setConvs(d); setConvsReady(true); }).catch((e: any) => onError(e.message));
   useEffect(() => { refreshConvs(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (atBottom && history.length) scrollToBottom(false); }, [history.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -125,6 +126,14 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     const saved = localStorage.getItem(`pi:lastConv:${project}`) ?? "";
     const savedConv = saved ? convs.find((c) => `${c.id}:${c.role}:${c.seq}` === saved) : undefined;
     const tid = ticket?.id;
+      // 看板带显式角色跳转（initialRole 非空）：恢复 effect 不得把角色拽回 lastConv 的角色——
+      //   5019 实测：定性后 onChat(id,"developer") 挂载即 developer，却被 savedConv(riskbot 线) openConv 拽回 riskbot
+      if (initialRole) {
+        const mine = (tid ? convs.filter((c) => c.id === tid) : convs).filter((c) => c.role === initialRole && !c.channel);
+        const best = mine.filter((c) => c.count > 0).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? mine[0];
+        if (best) openConv(best); // 没有该角色的会话就留空（新对话），不借用别的角色的线
+        return;
+      }
     if (savedConv && tid && savedConv.id !== tid) {
       // lastTicket 与 lastConv 不同票：跟 lastTicket；这张票没线就空着，不拽回旧票
       const pool = convs.filter((c) => c.id === tid && !c.channel);
@@ -137,7 +146,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     const best = pool.slice().sort((a, b) => (Number(b.count > 0) - Number(a.count > 0)) || b.updatedAt.localeCompare(a.updatedAt))[0];
     if (best) openConv(best);
     else if (saved) localStorage.removeItem(`pi:lastConv:${project}`);
-  }, [convsReady, project, ticket?.id, convs, stateTickets]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [convsReady, project, ticket?.id, convs, stateTickets, initialRole]); // eslint-disable-line react-hooks/exhaustive-deps
   // lastConv 直接写 viewKey（id:role:seq）——不用可能还是旧值的 curSeq 拼串（刷新恢复乱跳）
   useEffect(() => {
     if (!project || !ticket?.id) return;
@@ -213,11 +222,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   });
   const convGroups = useMemo(() => {
     const g = new Map<string, { label: string; items: Conv[] }>();
-    for (const c of shownConvs.filter((x) => x.channel)) {
-      const label = `⇄ ${c.channel}`;
-      if (!g.has(label)) g.set(label, { label, items: [] });
-      g.get(label)!.items.push(c);
-    }
+    // 频道会话只在「会话」页分组展示，对话页不出现
     for (const c of shownConvs.filter((x) => !x.channel)) {
       const pj = stateTickets[c.id]?.project;
       const base = c.id === "__global__" ? (aliasMap[c.id] ?? "全局对话") : (aliasMap[c.id] ?? c.id);
