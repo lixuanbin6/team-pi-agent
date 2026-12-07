@@ -6,7 +6,7 @@ import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { upsert, pinWorktree, type Ticket } from "./tickets";
 
-// 分支名英文短名：alias 里的 ASCII 片段转 slug（<3 字符的碎片丢弃，避免中英混排只剩 x/id 噪声）、
+// 修复要点英文短名（hotfix 分支名用）：alias 里的 ASCII 片段转 slug（<3 字符的碎片丢弃，避免中英混排只剩 x/id 噪声）、
 //   截 40 字；无有效片段（纯中文 alias）回落 fix——中文工单标题照常可用，分支名简短但稳定
 export function riskSlug(t: { alias?: string }): string {
   const parts = String(t.alias ?? "").toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
@@ -23,9 +23,9 @@ export function ensureWorktree(id: string, project?: string): Ticket & { branch:
   const wtDir = join(WF_ROOT, "projects", pname, "worktrees", id);
   // 分支名对齐团队规范：sprint 存在时 feature/{sprint}_{工单号}_lixb，否则 feature/wip_{工单号}
   // 分支名对齐团队规范：sprint 存在时 feature/{sprint}_{工单号}_lixb，否则 feature/wip_{工单号}
-  //   风险项工单（kind=risk）走 hotfix/{英文短名}_{工单号}_lixb（用户规范：修复内容英文 + _lixb）
+  //   风险项工单（kind=risk）走 hotfix/{修复要点英文}_lixb（用户规范 2026-12-07：要点取自工单 alias 的英文片段，不拼工单号）
   const branch = (t as { kind?: string }).kind === "risk"
-    ? `hotfix/${riskSlug(t)}_${id}_lixb`
+    ? `hotfix/${riskSlug(t)}_lixb`
     : t.sprint ? `feature/${t.sprint}_${id}_lixb` : `feature/wip_${id}`;
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (args: string[], check = true): string => {

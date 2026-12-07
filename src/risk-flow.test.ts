@@ -20,7 +20,7 @@ test("resolveStage: risk kind overrides role and prompt per stage", () => {
   expect(resolveStage("risk", { role: "developer", risk: { role: "riskbot" } })).toEqual({ role: "riskbot", prompt: undefined, auto: true });
 });
 
-test("riskSlug: alias → lowercase ascii slug, cjk-only alias falls back to fix", () => {
+test("riskSlug: 修复要点英文（hotfix/{slug}_lixb 的 slug 段），cjk-only alias falls back to fix", () => {
   expect(riskSlug({ alias: "Fix Customer NPE!!! (hot) " })).toBe("fix-customer-npe-hot");
   expect(riskSlug({ alias: "客户动作汇总NPE" })).toBe("npe"); // ≥3 字符的英文缩写保留
   expect(riskSlug({ alias: "Abc Def Ghi" })).toBe("abc-def-ghi"); // ≥3 字符片段拼接
