@@ -28,7 +28,8 @@ const RISK_ACTIONS: Partial<Record<Stage, { to: Stage; label: string; confirm: b
   picked: { to: "confirmed", label: "确认排查范围", confirm: true },
   confirmed: { to: "developing", label: "开始排查", confirm: false },
   developing: { to: "done", label: "提交定性报告", confirm: false },
-  done: { to: "cased", label: "修复后复查", confirm: true },   // 人工确认定性/修复完成才进复查
+  // done = 定性闸门：按钮目标阶段由报告结论决定（CODE/BOTH→回开发修码，INDEX→进复查），advance(t) 里动态覆盖
+  done: { to: "cased", label: "按定性处置", confirm: true },
   cased: { to: "testing", label: "上线核验", confirm: false },
   testing: { to: "deployed", label: "确认部署", confirm: true },
 };

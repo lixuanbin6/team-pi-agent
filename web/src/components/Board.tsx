@@ -52,6 +52,16 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   };
   const advance = async (t: Ticket) => {
     const a = stageAction(t.stage, t.kind); if (!a) return;
+    // 风险票定性闸门（done）：按报告 CLASSIFICATION 决定去向——CODE/BOTH 回开发修码，INDEX 进复查，INCONCLUSIVE 不可推进
+    let riskDoneTo: Stage | null = null;
+    if (t.kind === "risk" && t.stage === "done") {
+      const art = await api<{ text: string }>(`/artifacts?id=${t.id}&stage=developing`).catch(() => null);
+      const cls = (art?.text ?? "").match(/CLASSIFICATION:\s*(INDEX|CODE|BOTH|INCONCLUSIVE)/i)?.[1]?.toUpperCase();
+      if (!cls) { onError("未找到定性报告的 CLASSIFICATION 行——先在 riskbot 对话确认报告已产出"); return; }
+      if (cls === "INCONCLUSIVE") { onError("定性为 INCONCLUSIVE（证据不足）——请在 riskbot 对话补充线索后重跑诊断"); return; }
+      riskDoneTo = cls === "INDEX" ? "cased" : "developing";
+      if (cls === "INDEX" ? !(await uiConfirm(`定性 INDEX：确认已按 DBA 建议稿执行索引变更？确认后进入修复复查（riskbot 自动对比前后指标）`, {})) : !(await uiConfirm(`定性 ${cls}：确认进入修复阶段？工单回到「开发中」（fixLoop），对话按钮将切到开发者，在 hotfix 分支修码`, {}))) return;
+    }
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
     const effects: Partial<Record<Stage, string>> = {
       confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
@@ -62,9 +72,10 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
     try {
-      await api("/advance", { id: t.id, to: a.to, confirm: a.confirm });
+      await api("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm });
       // 确认需求后：自动新建 developer 对话并注入任务（云效父/子任务 + 按设计开发），用户只需在该对话里下指令
       if (a.to === "done") onChat(t.id, t.kind === "risk" ? "riskbot" : "reviewer"); // risk 票跳 riskbot 看定性报告；需求票跳审查者对话
+      if (riskDoneTo === "developing") onChat(t.id, "developer"); // 定性 CODE/BOTH：切开发者，hotfix 分支修码
       if (a.to === "cased") onChat(t.id, "analyst"); // 跳到 analyst 对话看 Case 生成进度
       if (a.to === "confirmed") {
         onChat(t.id, t.kind === "risk" ? "riskbot" : "developer"); // 只切到对应对话备好（Chat 自动对到最新线）；prompt 等下一阶段（门控只在目标阶段放行，提前发必被拒）

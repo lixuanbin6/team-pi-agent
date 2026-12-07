@@ -104,9 +104,19 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
     },
     // 产物只读：state.json 已有全部字段（ref/reply/verdict），差一个端点
     "GET /artifacts": (req) => {
-      const id = new URL(req.url).searchParams.get("id");
+      const u = new URL(req.url);
+      const id = u.searchParams.get("id");
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      return Response.json(loadState().tickets[id]?.artifacts ?? {});
+      const artifacts = loadState().tickets[id]?.artifacts ?? {};
+      // ?stage=xxx → 直接返回该阶段产物正文（定性闸门读 CLASSIFICATION 行用，无需二次请求文件）
+      const stage = u.searchParams.get("stage");
+      if (stage) {
+        const a = (artifacts as Record<string, any>)[stage];
+        if (!a?.ref) return Response.json({ error: `工单 ${id} 无 ${stage} 产物` }, { status: 404 });
+        try { return Response.json({ text: readFileSync(a.ref, "utf8") }); }
+        catch (e: any) { return Response.json({ error: `产物文件不可读: ${e.message}` }, { status: 500 }); }
+      }
+      return Response.json(artifacts);
     },
     // 回收站：删除的会话可列出/恢复
     "GET /trash": () => {
