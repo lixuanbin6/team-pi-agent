@@ -11,6 +11,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   const [form, setForm] = useState<null | { mode: "add" | "edit"; name: string; key: string; url: string; api: Provider["api"]; models: { id: string; contextWindow?: number; maxTokens?: number }[] }>(null);
   const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
   const [pruning, setPruning] = useState(false);
+  const [saving, setSaving] = useState(false); // 第二批任务3：保存提交中（禁用按钮防双击重复提交）
   const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
   const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((x) => setDef({ defaultProvider: x.defaultProvider, defaultModel: x.defaultModel })).catch(() => {});
   const patchForm = (p: Partial<NonNullable<typeof form>>) => setForm((x) => (x ? { ...x, ...p } : x));
@@ -48,10 +49,11 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const setDefaultProvider = async (provider: string) => { const first = configured.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const save = async () => {
-    if (!form) return;
+    if (!form || saving) return; // 提交中直接返回，杜绝双击重复提交
     const body: Record<string, unknown> = { name: form.name.trim(), baseUrl: form.url.trim(), api: form.api, models: form.models };
     if (form.mode === "add" || form.key) body.apiKey = form.key;
-    try { await api("/providers", body); closeForm(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); }
+    setSaving(true);
+    try { await api("/providers", body); closeForm(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
   return <section className="page">
     <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。pi 注册表写入的未配置目录折叠在页尾。</p></div></div>
@@ -68,7 +70,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
           <div className="model-list">{form.models.map((m) => <div className="model-row" key={m.id}><code>{m.id}</code><input className="ctx-input" type="number" placeholder="上下文 128000" value={m.contextWindow ?? ""} onChange={(e) => patchForm({ models: form.models.map((x) => x.id === m.id ? { ...x, contextWindow: Number(e.target.value) || undefined } : x) })}/><input className="ctx-input" type="number" placeholder="输出 16384" value={m.maxTokens ?? ""} onChange={(e) => patchForm({ models: form.models.map((x) => x.id === m.id ? { ...x, maxTokens: Number(e.target.value) || undefined } : x) })}/><button aria-label={`删除 ${m.id}`} onClick={() => patchForm({ models: form.models.filter((x) => x.id !== m.id) })}>×</button></div>)}{!form.models.length && <p>{form.mode === "add" ? "还没有模型。可手动添加，或从 OpenAI 兼容端点自动获取。" : "模型目录为空——保存将保留服务端现存目录，或在上方手动添加。"}</p>}</div>
         </div>
       </div>
-      <div className="provider-form-foot"><p><span>i</span> {form.mode === "add" ? "添加供应商前，请至少添加一个模型。" : "Key 留空 = 保持不变；保存后新会话生效。"}</p><div><button onClick={closeForm}>取消</button><button className="primary" onClick={save} disabled={form.mode === "add" ? (!form.name.trim() || !form.url.trim() || !form.key || !form.models.length) : (!form.url.trim() || (!form.key && !(items.find((x) => x.name === form.name)?.hasKey)))}>{form.mode === "add" ? "添加供应商" : "保存修改"}</button></div></div>
+      <div className="provider-form-foot"><p><span>i</span> {form.mode === "add" ? "添加供应商前，请至少添加一个模型。" : "Key 留空 = 保持不变；保存后新会话生效。"}</p><div><button onClick={closeForm}>取消</button><button className="primary" onClick={save} disabled={saving || (form.mode === "add" ? (!form.name.trim() || !form.url.trim() || !form.key || !form.models.length) : (!form.url.trim() || (!form.key && !(items.find((x) => x.name === form.name)?.hasKey))))}>{saving ? "保存中…" : form.mode === "add" ? "添加供应商" : "保存修改"}</button></div></div>
     </div>
     : <div className="create-bar"><button className="primary" onClick={openAdd}>+ 新增供应商</button></div>}
     <div className="provider-grid">{configured.map((p) => <article className={`provider-card ${def.defaultProvider === p.name ? "is-default" : ""}`} key={p.name}>

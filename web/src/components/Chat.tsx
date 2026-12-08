@@ -332,27 +332,39 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     }).catch((e: any) => onError(e.message));
   }, [groups, role, roles]); // eslint-disable-line react-hooks/exhaustive-deps
   const curModel = groups.flatMap((g) => g.models.map((m) => ({ ...m, provider: g.provider }))).find((m) => `${m.provider}/${m.id}` === modelRef);
+  // 第二批任务2：发送失败草稿回填——toast「重发」按钮用 ref 拿到最新 send（闭包里的 message 已是回填后的原文）
+  const sendRef = useRef<() => void>(() => {});
   const send = async () => {
     if (!ticket || (!message.trim() && !imgPreview)) return;
-    const q = message;
-    setMessage(""); setImgPreview(""); if (draftKey.current) localStorage.removeItem(`pi:draft:${draftKey.current}`); setBusy(true);
+    const q = message, qImg = imgPreview, dKey = draftKey.current;
+    const restoreDraft = () => { // 失败回填：原文/图片/草稿全部恢复，不再让长 prompt 一次失败即丢失
+      setMessage(q);
+      if (qImg) setImgPreview(qImg);
+      if (dKey) localStorage.setItem(`pi:draft:${dKey}`, q);
+    };
+    setMessage(""); setImgPreview(""); if (dKey) localStorage.removeItem(`pi:draft:${dKey}`); setBusy(true);
     if (q.trim() === "/clear" || q.trim() === "/clear --history") {
       try {
         const r = await api<{ cleared: boolean; seq: number }>("/prompt", { id: ticket.id, role, message: q, seq: curSeq || undefined });
         if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); localStorage.setItem("pi:lastConvClear", `${ticket.id}:${role}`); }
-      } catch (e: any) { onError(e.message); }
+      } catch (e: any) { restoreDraft(); onError(`发送失败：${e.message}。原文已恢复到输入框`, "error", { label: "重发", run: () => sendRef.current?.() }); }
       setBusy(false); refreshConvs();
       return;
     }
-    setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
+    setHistory((h) => [...h, { who: "你", text: q, image: qImg || undefined }]);
     setPlan(null); // 新回合不复用上一张计划卡：旧计划留在原地，新 PLAN 由本回合 SSE 重新上卡
     try {
       sendingRef.current = true;
-      const r = await api<{ reply: string; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined, seq: curSeq || undefined });
+      const r = await api<{ reply: string; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: qImg || undefined, seq: curSeq || undefined });
       if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
-    } catch (e: any) { onError(e.message); setBusy(false); }
+    } catch (e: any) {
+      restoreDraft();
+      onError(`发送失败：${e.message}。原文已恢复到输入框`, "error", { label: "重发", run: () => sendRef.current?.() });
+      setBusy(false);
+    }
     finally { sendingRef.current = false; refreshConvs(); if (ticket && !curSeq) { setCurSeq(1); viewKey.current = `${ticket.id}:${role}:1`; } }
   };
+  sendRef.current = send; // 每次渲染同步：toast 重发时拿到带最新 message 闭包的 send
   const cfg = roles[role];
   const renameWorktree = async () => {
     if (!ticket) return;

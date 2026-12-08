@@ -42,8 +42,13 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     try { await api("/advance", { id: t.id, to }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
   // C5: 右键不再是唯一入口——「…」溢出菜单收编（右键保留）
-  const openTicketMenu = async (t: Ticket) => {
-    const kind = await uiPick(`工单 ${t.id} 操作`, [{ value: "wt", label: "设置工作区（worktree）" }, { value: "rel", label: `关联工单（当前 ${t.related?.join("、") || "无"}）` }]);
+  // 第二批任务4：列表视图复用本菜单——extra 项（回修/回退/归档）前置，低频操作不再平铺在行内
+  const openTicketMenu = async (t: Ticket, extra: { value: string; label: string }[] = []) => {
+    const kind = await uiPick(`工单 ${t.id} 操作`, [...extra, { value: "wt", label: "设置工作区（worktree）" }, { value: "rel", label: `关联工单（当前 ${t.related?.join("、") || "无"}）` }]);
+    if (kind === null) return;
+    if (kind === "fix") return repair(t);
+    if (kind === "back") return goBack(t);
+    if (kind === "arch") return removeTicket(t); // 确认后归档（历史保留，可在归档区恢复）
     if (kind === "rel") return setRelated(t);
     const repoPath = `~/.pi/workspaces/projects/${t.project ?? project}/repo`;
     const candidates = [...new Set([repoPath, ...Object.values(visible).filter((x) => x.worktree).map((x) => x.worktree!), t.worktree ?? ""].filter(Boolean))];
@@ -180,7 +185,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
     })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
-    {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} goBack={goBack} pickerFor={pickerFor} removeTicket={removeTicket} doArchive={doArchive} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} repair={repair} hasFail={hasFail} yxDrift={yxDrift}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
+    {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
