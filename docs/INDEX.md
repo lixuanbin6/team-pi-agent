@@ -23,4 +23,4 @@
 | 文档 | 内容 |
 |---|---|
 | `UI-FIX-TASKS-2026-12-08.md` | WebUI 交互优化第一批 #1-#6（加载态/断连横幅/Toast/刷新/date 减噪/弹层统一），已上线合并 main |
-| `UI-FIX-TASKS-BATCH2-2026-12-08.md` | WebUI 交互优化第二批（模型选择器搜索化/失败回填+pending/操作收纳/键盘导航），进行中，分支 feat/ui-batch2-cleanup_lixb |
+| `UI-FIX-TASKS-BATCH2-2026-12-08.md` | WebUI 交互优化第二批（模型选择器搜索化/失败回填+pending/操作收纳/键盘导航），已上线合并 main，备份 dist/ui.bak2-20261208 |
