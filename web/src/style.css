@@ -940,3 +940,27 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .confirm-opt:hover,.confirm-opt:focus-visible{background:var(--bg-hover);color:var(--text-bright);outline:none;box-shadow:inset 0 0 0 1px var(--border-light)}
 .confirm-none{color:var(--faint);font-size:12px;text-align:center;padding:10px 0}
 .confirm-search{margin-bottom:2px}
+
+/* —— 第二批任务1 模型选择器搜索化：Composer 千项裸 select → 搜索式 combobox（向上弹出）—— */
+.model-pick{position:relative}
+.model-pick-btn{display:inline-flex;align-items:center;gap:5px;max-width:300px;padding:5px 9px;font-size:12px;border-radius:9px;background:transparent;color:var(--muted);border:1px solid #363636;cursor:pointer;transition:.12s}
+.model-pick-btn:hover{color:var(--text-2);border-color:var(--border-strong);background:var(--bg-hover)}
+.model-pick-btn .cur-prov{color:var(--faint);flex:none}
+.model-pick-btn .cur-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-pick-btn .caret{font-size:9px;color:var(--faint);flex:none}
+.model-pop{position:absolute;bottom:calc(100% + 6px);left:0;width:360px;max-width:78vw;background:var(--bg-card);border:1px solid var(--border-light);border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.5);z-index:60;display:flex;flex-direction:column;overflow:hidden}
+.model-search{margin:8px;padding:7px 10px;font-size:12.5px}
+.model-list{max-height:300px;overflow:auto;overscroll-behavior:contain;padding:4px;display:flex;flex-direction:column;gap:2px}
+.model-group-label{font-size:10.5px;color:var(--faint);padding:7px 8px 2px}
+.model-opt{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:12.5px;color:var(--text-2);border:0;background:transparent;text-align:left}
+.model-opt:hover,.model-opt.active{background:var(--bg-hover);color:var(--text-bright)}
+.model-opt.active{box-shadow:inset 0 0 0 1px var(--border-light)}
+.model-opt .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-opt .full{color:var(--faint);font-size:11px;font-family:'IBM Plex Mono',monospace;flex:none;max-width:175px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-opt.on .nm{color:var(--amber)}
+.model-opt .tick{color:var(--amber);font-size:11px;flex:none}
+.model-none{color:var(--faint);font-size:12px;text-align:center;padding:12px 0}
+.model-cap{border-top:1px solid var(--border);padding:6px 10px;font-size:11px;color:var(--faint)}
+
+/* —— 第二批任务3 开关 pending 态：请求进行中不可再点、半透明示意 —— */
+.switch:disabled{opacity:.55;cursor:default}

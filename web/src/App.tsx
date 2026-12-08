@@ -123,6 +123,7 @@ export default function App() {
       if (e.key === "r" || e.key === "R") { refresh(); return; } // 任务4：全局手动刷新（输入框聚焦时已在上方拦住）
       const n = Number(e.key);
       if (n >= 1 && n <= Math.min(9, NAV.length)) setTabAndHash(NAV[n - 1].id);
+      else if (e.key === "0" && NAV.length >= 10) setTabAndHash(NAV[9].id); // 第二批任务5：0 键补第 10 页（角色）；第 11 页（频道）低频不设键
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -168,7 +169,7 @@ export default function App() {
     <aside>
       <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? "›" : "‹"}</button></div>
       <nav>{NAV.map((n, i) => [(n.id === "schedule" ? <div className="nav-sep" key="sep-sched" role="presentation"/> : null),
-        <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}${i < 9 ? `（快捷键 ${i + 1}）` : ""}`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span></button>])}</nav>
+        <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}${i < 9 ? `（快捷键 ${i + 1}）` : i === 9 ? "（快捷键 0）" : ""}`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span></button>])}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
     <main>
@@ -214,7 +215,11 @@ export default function App() {
         <div className="kbd-help-card" onClick={(e) => e.stopPropagation()}>
           <h3>键盘快捷键</h3>
           <table><tbody>
-            {NAV.map((n, i) => i < 9 ? <tr key={n.id}><td><kbd>{i + 1}</kbd></td><td>{n.label}</td></tr> : null)}
+            {NAV.map((n, i) => i < 9 ? <tr key={n.id}><td><kbd>{i + 1}</kbd></td><td>{n.label}</td></tr>
+              : i === 9 ? <tr key={n.id}><td><kbd>0</kbd></td><td>{n.label}</td></tr>
+              : <tr key={n.id}><td><kbd>—</kbd></td><td>{n.label}（低频，不设快捷键）</td></tr>)}
+            <tr><td><kbd>↑ ↓</kbd></td><td>工单列表移动选中行（高亮）</td></tr>
+            <tr><td><kbd>Enter</kbd></td><td>进入选中工单的对话（工单列表）</td></tr>
             <tr><td><kbd>?</kbd></td><td>呼出/关闭本速查卡</td></tr>
             <tr><td><kbd>R</kbd></td><td>全局刷新</td></tr>
             <tr><td><kbd>Esc</kbd></td><td>关闭弹层</td></tr>

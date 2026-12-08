@@ -25,6 +25,8 @@ test("模型选择不被自动解析覆盖（选了又弹回旧值的根因）",
   expect(convs).toContain("const my = ++resolveGen.current;");
   expect(convs).toContain("if (my !== resolveGen.current) return;");
   expect(convs.match(/resolveGen\.current\+\+/g)?.length).toBeGreaterThan(0);
-  // Composer：onChange 仍持久化 pi:model
-  expect(composer).toContain('localStorage.setItem("pi:model", e.target.value)');
+  // Composer：用户选中仍持久化 pi:model（第二批任务1 搜索式 combobox——pickModel 回调内持久化，行为不变）
+  expect(composer).toContain('localStorage.setItem("pi:model", value)');
+  expect(composer).toContain("ModelCombobox"); // 模型选择器已是搜索式 combobox（千项不全量渲染 DOM）
+  expect(composer).toContain('RECENT_MODELS_KEY = "pi:recentModels"'); // 最近使用置顶持久化
 });

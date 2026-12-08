@@ -1,7 +1,9 @@
 // TicketList.tsx — 云效风列表视图 + 展开明细行 + 云效子项递归行（Task 4 自 App.tsx 拆出）
+// 第二批任务4：行内只留「对话」+ 阶段主按钮，回修/回退/改 worktree/归档收进「…」溢出菜单（复用 Board.openTicketMenu）
+// 第二批任务5：↑↓ 移动选中行（高亮+滚入视野）、Enter 进对话；输入框/弹层/按钮聚焦时不触发
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { groupTickets, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
+import { groupTickets, prevStage, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
 import { STAGE_NAME } from "../lib";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
@@ -9,13 +11,13 @@ import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
-export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan, repair, hasFail, yxDrift }: {
+export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu }: {
   tickets: Record<string, Ticket>; busy: string[];
-  onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void; goBack: (t: Ticket) => void;
-  pickerFor: (t: Ticket) => void; removeTicket: (t: Ticket) => void; doArchive: (t: Ticket, on: boolean) => void;
-  showArtifacts: (t: Ticket) => void;
+  onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void;
+  pickerFor: (t: Ticket) => void; showArtifacts: (t: Ticket) => void;
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
-  repair: (t: Ticket) => void; hasFail: (t: Ticket) => boolean; yxDrift: (t: Ticket) => boolean;
+  yxDrift: (t: Ticket) => boolean;
+  openTicketMenu: (t: Ticket, extra?: { value: string; label: string }[]) => void;
 }) {
   const { selected, onSelect, onError } = useApp();
   const loaded = useTicketStore((s) => s.loaded); // 任务1：首拉完成前不出「暂无工单」
@@ -26,6 +28,37 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
   const all = Object.values(tickets).filter((t) => !t.id.startsWith("sched:")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const byStage = groupTickets(Object.fromEntries(all.map((t) => [t.id, t])));
   const rows = stageFilter ? byStage[stageFilter] : all;
+  const hasFailLocal = (t: Ticket) => Object.values(t.artifacts ?? {}).some((v: any) => v?.verdict === "FAIL");
+  // 第二批任务4：「…」菜单前置项（回修/回退/归档）；改 worktree/关联工单由 openTicketMenu 自带
+  const menuExtra = (t: Ticket): { value: string; label: string }[] => [
+    ...(hasFailLocal(t) && (t.fixAttempts ?? 0) < 2 ? [{ value: "fix", label: `⟳ 一键回修（带 FAIL 摘要回 developing）${(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}` }] : []),
+    ...(prevStage(t.stage) ? [{ value: "back", label: `回退到「${STAGE_NAME[prevStage(t.stage)!]}」` }] : []),
+    { value: "arch", label: "归档工单（历史保留，可在归档区恢复）" },
+  ];
+  // 第二批任务5：列表键盘导航——↑↓ 移动选中、Enter 进对话；输入框/textarea/select/button/弹层打开时不抢键
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.tagName === "BUTTON" || el.isContentEditable || el.getAttribute("role") === "button")) return;
+      if (document.querySelector(".modal-overlay")) return; // 弹层（uiPick/uiConfirm 等）开着时不抢
+      const ids = rows.map((t) => t.id);
+      if (!ids.length) return;
+      const cur = ids.indexOf(selected);
+      if (e.key === "Enter") {
+        const hit = cur >= 0 ? rows[cur] : undefined;
+        if (hit) onChat(hit.id, chatRoleFor(hit)); // 与行内「对话」按钮同行为
+        return;
+      }
+      e.preventDefault(); // 拦页面滚动，↑↓ 只动选中行
+      const next = cur < 0 ? 0 : e.key === "ArrowDown" ? Math.min(cur + 1, ids.length - 1) : Math.max(cur - 1, 0);
+      if (ids[next] === selected) return;
+      onSelect(ids[next]);
+      requestAnimationFrame(() => (document.querySelector(".tl-row.selected") as HTMLElement | null)?.scrollIntoView({ block: "nearest" }));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows, selected, onSelect, onChat]);
   return <div className="ticket-list">
     <div className="tl-groupbar">
       <em>按阶段：</em>
@@ -66,13 +99,10 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? t.worktree.split("/").pop() : "--"}</span>
           <span className="tl-time">{t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : "--"}</span>
           <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
+            {/* 第二批任务4：每行可见按钮 ≤ 2 + 1 个「…」——低频操作（回修/回退/改 worktree/归档/关联）收进溢出菜单 */}
             <button onClick={() => onChat(t.id, chatRoleFor(t))}>对话</button>
             {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "执行中" : action.label}</button>}
-            {hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={() => repair(t)}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}
-            <button className="ws-add" title="回退" onClick={() => goBack(t)}><Ico name="back"/></button>
-            <button className="ws-add" title="改 worktree" onClick={() => pickerFor(t)}><Ico name="wt"/></button>
-            {t.stage === "deployed" && <button className="ws-add" title="归档" onClick={() => doArchive(t, true)}><Ico name="archive"/></button>}
-            <button className="ws-add tl-del" title="归档工单（历史保留，可在归档区恢复）" onClick={() => removeTicket(t)}><Ico name="close"/></button>
+            <button className="ws-add tl-more" title="更多操作（回修 / 回退 / 改 worktree / 归档 / 关联工单）" aria-label="更多操作" onClick={() => openTicketMenu(t, menuExtra(t))}><Ico name="more"/></button>
           </span>
           </div>
           {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
