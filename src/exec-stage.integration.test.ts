@@ -383,17 +383,20 @@ describe("风险票修复循环：定性字段结构化 + done→developing 自�
   test("定性回修：risk 票 done→developing 回退后，修码指令已入队 developer 且落 WAL（不再靠人手动发第一条）", async () => {
     const id = "IT-FIX";
     await ticketToDeveloping(id);
-    await json("/meta", { id, kind: "risk" });
+    // kind 不走 /meta 改：它只允许在 picked 阶段设置（此处已是 developing，/meta 必 400）；
+    // 下面直写 state.json 时一并登记 kind="risk"，与被测分支读到的口径一致。
 
     // 前置条件：developing 产物（ref 报告文件 + state 登记）。risk 票 developing 在 fixture 里 auto:false，
     // 没有机器阶段替它落产物——直接造前置条件，被测的是 advance 回退分支的注入行为。
+    // ref 文件名用 finishArtifact 的真实约定（<stage>.md），不是假定文件名。
+    const reportPath = join(ISO, "artifacts", id, "developing.md");
     const st0 = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
     st0.tickets[id].artifacts ??= {};
-    st0.tickets[id].artifacts.developing = { at: new Date().toISOString(), reply: "四步诊断完成。CLASSIFICATION: BOTH（索引 + 谓词）。修复清单见报告。", ref: join(ISO, "artifacts", id, "developing.md") };
+    st0.tickets[id].artifacts.developing = { at: new Date().toISOString(), reply: "四步诊断完成。CLASSIFICATION: BOTH（索引 + 谓词）。修复清单见报告。", ref: reportPath };
     st0.tickets[id].kind = "risk";
     writeFileSync(join(ISO, "state.json"), JSON.stringify(st0));
     mkdirSync(join(ISO, "artifacts", id), { recursive: true });
-    writeFileSync(join(ISO, "artifacts", id, "developing.md"), "## ④ 定性\n\n**CLASSIFICATION: BOTH**（索引为主），修复清单：1) 加索引 2) 改谓词。");
+    writeFileSync(reportPath, "## ④ 定性\n\n**CLASSIFICATION: BOTH**（索引为主），修复清单：1) 加索引 2) 改谓词。");
 
     // 推进 done：fixture 无 risk 节 → 走通用 reviewer 机器闸（auto:true，gate=review-pass）
     scripts.set(id, { text: "VERDICT: PASS" });
@@ -414,7 +417,8 @@ describe("风险票修复循环：定性字段结构化 + done→developing 自�
     expect(injected).toBeDefined();
     expect(injected).toContain("定性结论：BOTH");
     expect(injected).toContain("hotfix/<修复要点英文>_lixb");
-    expect(injected).toContain("风险定性.md"); // 报告路径引用优先于内联摘要
+    // 报告路径引用优先于内联摘要：断言注入文里带着 ref 真实路径（而非退化为内联摘要）
+    expect(injected).toContain(reportPath);
   }, 60_000);
 });
 }
