@@ -269,8 +269,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   }, [ticket?.id, ticket?.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
   const sendingRef = useRef(false);
-  const sseDown = useChatStore((s) => s.sseDown);
-  const setSseDown = useChatStore((s) => s.setSseDown);
+  const setSseDown = useChatStore((s) => s.setSseDown); // 任务2：断连横幅已提升到 App 根组件全局渲染，Chat 只保留 setSseDown 上报
   // ponytail: 统一轮询——busy 3s / idle 10s；响应回来先对 viewKey，换线后的旧响应直接丢（串台根治）
   const mergePending = (msgs: { who: string; text: string }[]) => {
     const pu = pendingUserRef.current;
@@ -382,7 +381,6 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       busyMap={busyMap} aliasMap={aliasMap} ticket={ticket} role={role} curSeq={curSeq}
     />
     <div className="chat-main">
-      {sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…（期间界面不更新，操作会报错）</div>}
       <div className="chat-meta">
         <code>{ticket ? (aliasMap[ticket.id] ?? ticket.id) : "未选择工单"}</code>
         {ticket && busyList.includes(ticket.id) && <span className="pill warn" title="该工单有角色正在执行（可能在别的对话/看板触发）">⟳ 执行中</span>}

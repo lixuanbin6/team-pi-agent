@@ -10,9 +10,12 @@ import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
 import { WorktreeModal } from "./WorktreeModal";
 import { useApp } from "../state/AppContext";
+import { useTicketStore } from "../stores/ticket";
 
 export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => void }) {
   const { project, state, selected, onSelect, onRefresh, onError } = useApp();
+  const loaded = useTicketStore((s) => s.loaded); // 任务1：首拉完成前看板列不出「暂无工单」
+  const loadError = useTicketStore((s) => s.loadError);
   const [sprintFilter, setSprintFilter] = useState("");
   const [projView, setProjView] = useState<"current" | "all">("current"); // v7-O6 全部项目
   const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
@@ -55,8 +58,14 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     // 风险票定性闸门（done）：按报告 CLASSIFICATION 决定去向——CODE/BOTH 回开发修码，INDEX 进复查，INCONCLUSIVE 不可推进
     let riskDoneTo: Stage | null = null;
     if (t.kind === "risk" && t.stage === "done") {
-      const art = await api<{ text: string }>(`/artifacts?id=${t.id}&stage=developing`).catch(() => null);
-      const cls = (art?.text ?? "").match(/CLASSIFICATION:\s*(INDEX|CODE|BOTH|INCONCLUSIVE)/i)?.[1]?.toUpperCase();
+      const [art, meta] = await Promise.all([
+        api<{ text: string }>(`/artifacts?id=${t.id}&stage=developing`).catch(() => null),
+        api<Record<string, any>>(`/state`).then((st: any) => st?.tickets?.[t.id]?.artifacts?.developing).catch(() => null),
+      ]);
+      // 优先读结构化字段（execStage 落产物时解析写入，契约保证）；正文正则降级为兜底（5020 实况：结论曾写在第 33 行）
+      const fieldCls = (meta as any)?.classification as string | undefined;
+      const cls = (fieldCls && ["INDEX", "CODE", "BOTH", "INCONCLUSIVE"].includes(fieldCls) ? fieldCls
+        : (art?.text ?? "").match(/CLASSIFICATION:\s*(INDEX|CODE|BOTH|INCONCLUSIVE)/i)?.[1]?.toUpperCase()) as string | undefined;
       if (!cls) { onError("未找到定性报告的 CLASSIFICATION 行——先在 riskbot 对话确认报告已产出"); return; }
       if (cls === "INCONCLUSIVE") { onError("定性为 INCONCLUSIVE（证据不足）——请在 riskbot 对话补充线索后重跑诊断"); return; }
       riskDoneTo = cls === "INDEX" ? "cased" : "developing";
@@ -182,7 +191,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
         {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict === "PASS" ? "✓ PASS" : v.verdict === "FAIL" ? "✕ FAIL" : `${v.verdict ?? "产物"} ${STAGE_NAME[st as Stage] ?? st}`}</button>)}</div>}
         <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "执行中" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={(e) => { e.stopPropagation(); repair(t); }}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}{t.stage === "developing" && t.kind !== "risk" && <button className="ws-add" title="一键开发：developer 按设计要点在 worktree 实现" onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); api("/prompt", { id: t.id, role: "developer", message: `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}><Ico name="play"/></button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}><Ico name="back"/></button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}><Ico name="wt"/></button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}><Ico name="more"/></button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}><Ico name="trash"/></button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}><Ico name="archive"/></button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}><Ico name="close"/></button></div>
       </article>; })}
-      {!groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
+      {loadError ? <div className="empty load-failed" role="alert">加载失败：{loadError}</div> : !loaded ? <div className="empty tl-loading">⟳ 加载中…</div> : !groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
     </div>)}</div>}
     {archived.length > 0 && <details className="trash-panel" style={{ margin: "12px 0" }}><summary><Ico name="archive" size={14}/> 归档（{archived.length}）——对话在 history/archive，可恢复</summary>
       {archived.map((t) => <div className="trash-row" key={t.id}><span>{t.id}{t.alias ? ` · ${t.alias}` : ""} · {t.sprint ?? "未分组"}</span><button onClick={() => doArchive(t, false)}>恢复</button></div>)}
