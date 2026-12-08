@@ -235,7 +235,17 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
     },
     "POST /advance": async (req) => {
       const { id, to, confirm } = await req.json();
-      try { return Response.json(await d.advance(id, to, confirm)); }
+      try {
+        const r = await d.advance(id, to, confirm);
+        // 风险票定性回修（done → developing）：advance 已把修码指令入队 developer WAL；
+        // 会话空闲则立即排空发出，忙碌则本轮结束由 agent_end 钩子按序发出——不依赖人再手动发第一条。
+        const devKey = `${id}:developer`;
+        if (to === "developing" && d.pendingQueue(devKey).length) {
+          const sess = d.sessions.get(devKey);
+          if (sess && !sess.agent.state.isStreaming) d.drainQueue(devKey, sess);
+        }
+        return Response.json(r);
+      }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     // v7-F7 一键回修

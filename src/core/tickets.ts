@@ -5,7 +5,7 @@ import { WF_ROOT, STATE_FILE } from "./paths";
 
 export interface FileChange { path: string; st: string; add?: number; del?: number }
 export interface RunStat { model?: string; inTok?: number; outTok?: number; ms?: number }
-interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string; changes?: FileChange[]; changesTruncated?: boolean; run?: RunStat }
+interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string; changes?: FileChange[]; changesTruncated?: boolean; run?: RunStat; classification?: import("../risk-classification").RiskClassification } // 风险票定性结论（execStage 落产物时解析写入；看板定性闸门优先读字段）
 export interface Ticket {
   id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;

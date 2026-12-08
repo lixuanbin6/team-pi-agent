@@ -369,4 +369,52 @@ describe("D5 集成：请求 id 贯穿整条链路（HTTP 入口 → 模型/工�
     expect(mine.some((l) => l.type === "done" && l.key === key)).toBe(true);
   }, 60_000);
 });
+
+describe("风险票修复循环：定性字段结构化 + done→developing 自动注入修码指令", () => {
+  test("execStage 落产物时解析 CLASSIFICATION 写入 artifact.classification（不再依赖看板全文搜索）", async () => {
+    const id = "IT-CLS";
+    await ticketToDeveloping(id);
+    const { art, state } = await runReview(id, { text: "审查通过，报告如下。\n\nCLASSIFICATION: CODE\n谓词问题两处，建议回修。" });
+    // execStage 把剧本文本写进 done 产物 ref 文件，finishArtifact 解析全文 → 结构化字段
+    expect(state.tickets[id].artifacts.done.classification).toBe("CODE");
+    expect(art.classification).toBe("CODE");
+  });
+
+  test("定性回修：risk 票 done→developing 回退后，修码指令已入队 developer 且落 WAL（不再靠人手动发第一条）", async () => {
+    const id = "IT-FIX";
+    await ticketToDeveloping(id);
+    await json("/meta", { id, kind: "risk" });
+
+    // 前置条件：developing 产物（ref 报告文件 + state 登记）。risk 票 developing 在 fixture 里 auto:false，
+    // 没有机器阶段替它落产物——直接造前置条件，被测的是 advance 回退分支的注入行为。
+    const st0 = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
+    st0.tickets[id].artifacts ??= {};
+    st0.tickets[id].artifacts.developing = { at: new Date().toISOString(), reply: "四步诊断完成。CLASSIFICATION: BOTH（索引 + 谓词）。修复清单见报告。", ref: join(ISO, "artifacts", id, "developing.md") };
+    st0.tickets[id].kind = "risk";
+    writeFileSync(join(ISO, "state.json"), JSON.stringify(st0));
+    mkdirSync(join(ISO, "artifacts", id), { recursive: true });
+    writeFileSync(join(ISO, "artifacts", id, "developing.md"), "## ④ 定性\n\n**CLASSIFICATION: BOTH**（索引为主），修复清单：1) 加索引 2) 改谓词。");
+
+    // 推进 done：fixture 无 risk 节 → 走通用 reviewer 机器闸（auto:true，gate=review-pass）
+    scripts.set(id, { text: "VERDICT: PASS" });
+    const rd = await json<any>("/advance", { id, to: "done" });
+    expect(rd.status).toBe(200);
+    expect((await json<any>("/state")).data.tickets[id].stage).toBe("done");
+
+    // 被测路径：定性确认回 developing（PREV 回退分支）→ queueFixLoopPrompt 入队
+    const rr = await json<any>("/advance", { id, to: "developing" });
+    expect(rr.status).toBe(200);
+    expect((await json<any>("/state")).data.tickets[id].fixLoop).toBe(true);
+
+    // 注入断言：advance 同步入队 → 路由层对空闲会话立即 drainQueue → prompt 打到假 LLM。
+    // 不断言 WAL 文件存在：投递成功时 WAL 会被 walRemove 清掉，「文件存在」在成功路径上必然为假。
+    // 稳定证据 = 假 LLM 收到的 prompt（seenPrompts），轮询最多 5 秒。
+    let injected = seenPrompts.find((x) => x.includes("【自动注入】工单 IT-FIX"));
+    for (let i = 0; i < 25 && !injected; i++) { await sleep(200); injected = seenPrompts.find((x) => x.includes("【自动注入】工单 IT-FIX")); }
+    expect(injected).toBeDefined();
+    expect(injected).toContain("定性结论：BOTH");
+    expect(injected).toContain("hotfix/<修复要点英文>_lixb");
+    expect(injected).toContain("风险定性.md"); // 报告路径引用优先于内联摘要
+  }, 60_000);
+});
 }
