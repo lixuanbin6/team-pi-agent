@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeAll, afterAll } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { checkSendableFile, parseAttachmentLines, splitReplyAndFiles } from "./wecom-file-policy";
@@ -10,7 +10,10 @@ let project: string;      // 允许的根（模拟一个项目 repo）
 let outsider: string;     // 不允许的根（模拟 ~/workspace 下的别的仓库）
 
 beforeAll(() => {
-  sandbox = mkdtempSync(join(tmpdir(), "wecom-policy-"));
+  // mkdtemp 结果先 realpath：macOS 下 tmpdir() 给的是 /var/folders/…，而 /var 是指向 /private/var 的软链。
+  // 不解链的话测试变量 project 是软链路径，而实现按设计返回真实路径——「根目录是软链」用例的
+  // r.path.startsWith(project + sep) 断言永远不成立（实现被误判，安全语义并未放宽）。
+  sandbox = realpathSync(mkdtempSync(join(tmpdir(), "wecom-policy-")));
   project = join(sandbox, "allowed", "hlk-be-parent");
   outsider = join(sandbox, "outside", "other-repo");
   for (const d of [join(project, "docs", "v62"), join(project, "src"), join(outsider, "docs")]) mkdirSync(d, { recursive: true });

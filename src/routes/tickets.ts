@@ -235,7 +235,25 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
     },
     "POST /advance": async (req) => {
       const { id, to, confirm } = await req.json();
-      try { return Response.json(await d.advance(id, to, confirm)); }
+      try {
+        const r = await d.advance(id, to, confirm);
+        // 风险票定性回修（done → developing）：advance 已把修码指令入队 developer WAL；路由层负责把队列真正送达。
+        // 5019 实况的第二段坑：fixLoop 常发生在人还没跟 developer 对过话的时候（诊断是 riskbot 跑的），
+        //   sessions.get(devKey) 为 undefined → 此前静默跳过，注入滞留队列+WAL 直到重启回灌，「自动注入」从未送达。
+        //   现在会话不存在则先召唤（runRole 只建会话不 prompt；developer 绑定阶段与回退后 stage 一致，门控自然过；
+        //   召唤失败不阻断：注入留队列+WAL，人工介入，与「无定性报告」同一降级路径）。
+        // 会话忙碌不跳过：drainQueue 自带 waitForIdle + draining 去重（/prompt 忙碌路径同样直接 drain），本轮结束按序发出。
+        const devKey = `${id}:developer`;
+        if (to === "developing" && d.pendingQueue(devKey).length) {
+          let sess = d.sessions.get(devKey);
+          if (!sess) {
+            try { await d.runRole(id, "developer"); sess = d.sessions.get(devKey); }
+            catch (e: any) { console.error(`[fixLoop] ${id} developer 会话召唤失败，注入留队列+WAL（人工介入）:`, e?.message ?? e); }
+          }
+          if (sess) d.drainQueue(devKey, sess);
+        }
+        return Response.json(r);
+      }
       catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     // v7-F7 一键回修

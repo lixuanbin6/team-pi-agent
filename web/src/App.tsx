@@ -45,6 +45,7 @@ export default function App() {
   const needSetup = useConfigStore((s) => s.needSetup);
   const setNeedSetup = useConfigStore((s) => s.setNeedSetup);
   const setSseDown = useChatStore((s) => s.setSseDown);
+  const sseDown = useChatStore((s) => s.sseDown); // 任务2：断连横幅从 Chat 提升到 App 根组件——任意页断连都可见，恢复即消失
 
   const [roleHack, setRoleHack] = useState(""); // 看板跳对话时指定角色（提交审查→reviewer）
   const [projModal, setProjModal] = useState(false);
@@ -76,6 +77,8 @@ export default function App() {
 
   const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => {
     useTicketStore.getState().setState(s);
+    useTicketStore.getState().setLoaded(true); // 任务1：首拉完成，列表/看板才允许出「暂无工单」空态
+    useTicketStore.getState().setLoadError(null);
     setRoles(r); setWs(w);
     // 记住用户上次操作的工单（localStorage），刷新后恢复；仅在无记录/reset 时取第一个
     const last = localStorage.getItem("pi:lastTicket") ?? "";
@@ -83,7 +86,7 @@ export default function App() {
     const cur = useTicketStore.getState().selected;
     if (reset || (!cur && !(last && s.tickets[last]))) setSelected(candidates[0] ?? "");
     else if (last && s.tickets[last] && candidates.includes(last)) setSelected(last);
-  }).catch((e) => onError(e.message));
+  }).catch((e) => { useTicketStore.getState().setLoadError(String(e?.message ?? e)); onError(e.message); }); // 任务1：首拉失败显示错误而非空态
 
   useEffect(() => { if (selected) localStorage.setItem("pi:lastTicket", selected); }, [selected]);
   useEffect(() => { refresh(); // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,6 +120,7 @@ export default function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "?" || (e.shiftKey && e.key === "/")) { setKbdHelp((v) => !v); return; }
       if (e.key === "Escape") { setKbdHelp(false); return; }
+      if (e.key === "r" || e.key === "R") { refresh(); return; } // 任务4：全局手动刷新（输入框聚焦时已在上方拦住）
       const n = Number(e.key);
       if (n >= 1 && n <= Math.min(9, NAV.length)) setTabAndHash(NAV[n - 1].id);
     };
@@ -171,6 +175,7 @@ export default function App() {
       <header>
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
+          <button className="ws-add" aria-label="全局刷新" title="全局刷新（快捷键 R，输入框内不触发）" onClick={() => refresh()}>⟳</button>
           <label className="ws-picker">
             <span className="ws-icon"><Ico name="wt" size={14}/></span>
             <select aria-label="工作区" value={ws.current} onChange={(e) => selectWs(e.target.value)}>
@@ -181,6 +186,7 @@ export default function App() {
           </label>
         </div>
       </header>
+      {sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…（期间界面不更新，操作会报错）</div>}
       {(gate.pending || gate.until > Date.now()) && <div className={`gate-bar${gate.pending ? "" : " open"}`} role="status">
         <span className={`gate-dot${gate.pending ? "" : " ok"}`} aria-hidden="true"/>
         <strong>{gate.pending ? "云效写入待确认" : "云效写窗口开放中"}</strong>
@@ -210,6 +216,7 @@ export default function App() {
           <table><tbody>
             {NAV.map((n, i) => i < 9 ? <tr key={n.id}><td><kbd>{i + 1}</kbd></td><td>{n.label}</td></tr> : null)}
             <tr><td><kbd>?</kbd></td><td>呼出/关闭本速查卡</td></tr>
+            <tr><td><kbd>R</kbd></td><td>全局刷新</td></tr>
             <tr><td><kbd>Esc</kbd></td><td>关闭弹层</td></tr>
             <tr><td><kbd>双击会话名</kbd></td><td>重命名会话</td></tr>
             <tr><td><kbd>Enter</kbd></td><td>发送消息（对话输入框）</td></tr>

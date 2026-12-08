@@ -1,11 +1,12 @@
 // TicketList.tsx — 云效风列表视图 + 展开明细行 + 云效子项递归行（Task 4 自 App.tsx 拆出）
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { groupTickets, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
 import { STAGE_NAME } from "../lib";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
 import { useApp } from "../state/AppContext";
+import { useTicketStore } from "../stores/ticket";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
 export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, removeTicket, doArchive, showArtifacts, setAlias, setSprint, setRelated, patchPlan, repair, hasFail, yxDrift }: {
@@ -17,6 +18,8 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
   repair: (t: Ticket) => void; hasFail: (t: Ticket) => boolean; yxDrift: (t: Ticket) => boolean;
 }) {
   const { selected, onSelect, onError } = useApp();
+  const loaded = useTicketStore((s) => s.loaded); // 任务1：首拉完成前不出「暂无工单」
+  const loadError = useTicketStore((s) => s.loadError);
   const [stageFilter, setStageFilter] = useState<Stage | "">("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [yxSyncing, setYxSyncing] = useState(false); // ponytail: 行内云效状态回写中（TicketList 作用域——行内控件在这，不在 ExpandRow）
@@ -58,8 +61,8 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
             {yxSyncing && <span className="tl-busy">回写中…</span>}
           </span>
           <span className="tl-assignee" title={t.yxAssignee ?? ""}>{t.yxAssignee ?? "--"}</span>
-          <input type="date" className="plan-input" defaultValue={t.planStart ?? ""} aria-label="计划开始" onChange={(e) => patchPlan(t, { planStart: e.target.value })}/>
-          <input type="date" className="plan-input" defaultValue={t.planEnd ?? ""} aria-label="计划完成" onChange={(e) => patchPlan(t, { planEnd: e.target.value })}/>
+          <PlanDate value={t.planStart ?? ""} label="计划开始" onPick={(v) => patchPlan(t, { planStart: v })} onClear={() => patchPlan(t, { planStart: "" })}/>
+          <PlanDate value={t.planEnd ?? ""} label="计划完成" onPick={(v) => patchPlan(t, { planEnd: v })} onClear={() => patchPlan(t, { planEnd: "" })}/>
           <span className="tl-wt" title={t.worktree ?? ""}>{t.worktree ? t.worktree.split("/").pop() : "--"}</span>
           <span className="tl-time">{t.updatedAt ? new Date(t.updatedAt).toLocaleDateString() : "--"}</span>
           <span className="tl-ops" onClick={(e) => e.stopPropagation()}>
@@ -75,9 +78,31 @@ export function TicketList({ tickets, busy, onChat, advance, goBack, pickerFor, 
           {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
         </div>;
       })}
-      {!rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
+      {loadError ? <div className="empty load-failed" style={{ padding: 24 }} role="alert">加载失败：{loadError}（点右上 ⟳ 或按 R 重试）</div>
+        : !loaded ? <div className="empty tl-loading" style={{ padding: 24 }}>⟳ 加载中…</div>
+        : !rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
+      {!loaded && !loadError && <div className="tl-skel" aria-hidden="true">{[0, 1, 2].map((i) => <div className="sk-row" key={i}/>)}</div>}
     </div>
   </div>;
+}
+
+// 任务5：工单行日期减噪——空值只显示「--」，点击弹原生 picker（选完即收，不常驻空 date 控件、不误触写库）；已设值显示日期并可一键清除
+function PlanDate({ value, label, onPick, onClear }: { value: string; label: string; onPick: (v: string) => void; onClear: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const closeFallback = () => ref.current?.classList.remove("show-fallback");
+  const open = () => {
+    const el = ref.current;
+    if (!el) return;
+    try { el.showPicker(); } // Chromium/Electron：程序化拉起原生日期选择器，选完即收
+    catch { el.classList.add("show-fallback"); el.focus(); } // 受限环境兑底：临时露出原生输入框手动选
+  };
+  return <span className={`plan-date${value ? " set" : ""}`}>
+    <span className="plan-date-val" role="button" tabIndex={0} title={value ? `${label}：${value}（点击修改 · 点 × 清除）` : `${label}：点击设置`} onClick={open} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}>{value || "--"}</span>
+    {value && <span className="plan-date-x" role="button" tabIndex={0} aria-label={`清除${label}`} title={`清除${label}`} onClick={(e) => { e.stopPropagation(); closeFallback(); onClear(); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); closeFallback(); onClear(); } }}>×</span>}
+    <input ref={ref} type="date" className="plan-date-native" value={value ?? ""} aria-label={label} tabIndex={-1}
+      onChange={(e) => { const v = e.target.value; if (v) { onPick(v); closeFallback(); } }} // 清空不落库（清除走专用 ×）
+      onBlur={closeFallback}/>
+  </span>;
 }
 
 // ponytail: 展开明细行——本地字段点按即改 + 云效子项懒加载（编号跳云效详情）

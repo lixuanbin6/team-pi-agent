@@ -18,6 +18,7 @@ import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
 import { resolveVerdict, gateFailNote } from "../stage-verdict";
+import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { YUNXIAO_TEAM, isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoWorkitemUrl } from "../yunxiao-team";
 import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 import { levelsFor, splitModelRef, loadStore } from "../models";
@@ -933,6 +934,9 @@ async function finishArtifact(id: string, stage: Stage, key: string, o: { reply:
   const run = lastUsageOf.get(key);
   const artifact: Artifact = { at: new Date().toISOString(), ref, reply: full.slice(0, 2000) };
   if (o.changes?.length) { artifact.changes = o.changes; artifact.changesTruncated = o.changesTruncated; }
+  // 风险票定性结论结构化（5020 实况：CLASSIFICATION 写在第 33 行而非第一行，看板全文搜索只是碰巧能用）。
+  // 报告全文在 ref 里；解析失败不阻断（闸门还有正则兜底）。
+  try { if (existsSync(artifact.ref)) artifact.classification = parseClassification(readFileSync(artifact.ref, "utf8")) ?? undefined; } catch {}
   if (o.verdict) artifact.verdict = o.verdict;
   if (run && (run.inTok || run.outTok || run.model)) artifact.run = run;
   // 重新 loadState 再写：不要用过期快照整包覆盖（3fcbaad 修过同款丢产物的坑）
@@ -948,6 +952,22 @@ async function finishArtifact(id: string, stage: Stage, key: string, o: { reply:
 export const busyTickets = new Set<string>();
 // 已注入过产物摘要的会话（进程内一次性）
 export const sessionPromptedInjected = new Set<string>();
+
+/**
+ * 风险票定性回修：向 developer 会话注入修码指令（入队，不直发）。
+ * 结论与报告路径取自 developing 产物；developer 会话由路由层在 advance 后 drain
+ * （空闲立即跑，忙碌排队，WAL 兜底）。返回 null = 无定性产物/无 developer 角色（调用方如实降级人工）。
+ */
+export function queueFixLoopPrompt(id: string): { key: string; msgId: string; prompt: string } | null {
+  if (!ROLES.developer) return null;
+  const tk = loadState().tickets[id];
+  const art = tk?.artifacts?.developing;
+  if (!art?.ref || !existsSync(art.ref)) return null;
+  const prompt = buildFixLoopPrompt({ id, classification: parseClassification(art.reply ?? ""), reportPath: art.ref });
+  const key = `${id}:developer`;
+  const msgId = enqueueQueued(key, prompt);
+  return { key, msgId, prompt };
+}
 export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact }> {
   if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
   busyTickets.add(id);
@@ -962,7 +982,14 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     const st = loadState();
     const tk = st.tickets[id]!;
     // 风险票定性确认（done）后回 developing = 进入 CODE 修复循环：打标记，UI「对话」按钮据此切开发者
-    if ((tk as { kind?: TicketKind }).kind === "risk" && to === "developing") (tk as { fixLoop?: boolean }).fixLoop = true;
+    if ((tk as { kind?: TicketKind }).kind === "risk" && to === "developing") {
+      (tk as { fixLoop?: boolean }).fixLoop = true;
+      // 自动注入修码指令（5019 实况：人工发指令撞上忙碌会话报 "Agent is already processing"，注入丢失）。
+      // 入队而非直发：developer 空闲则立即跑，忙碌则本轮结束按序发出（WAL 兜底，重启不丢）。
+      const injected = queueFixLoopPrompt(id);
+      if (injected) emit({ key: `${id}:developer`, type: "queue", position: 1, fixLoop: true });
+      console.log(`[fixLoop] ${id} 定性回修：${injected ? "已入队 developer 修码指令" : "无定性报告，未注入（人工介入）"}`);
+    }
     tk.stage = to; tk.updatedAt = new Date().toISOString(); saveState(st);
     return tk;
   }
