@@ -79,6 +79,29 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
   return t;
 }
 
+// G7 #5：插件升级检测定时器——每周查 npm registry（dist-tag latest vs 已装版本），有新版写 notice
+// （复用 G4 的 SSE 提示通道 + activity 台账）。只提醒不自动升：POST /plugins/upgrade 人工确认后才动。
+// 注意：必须位于 import.meta.main 块之前——main 块启动时同步调用本函数，let 声明若在块后是 TDZ（真机自验实锤）。
+let pluginUpdateTimer: ReturnType<typeof setInterval> | null = null;
+export function startPluginUpdateWatch(intervalMs = 7 * 86_400_000): void {
+  if (pluginUpdateTimer) return;
+  const check = async () => {
+    try {
+      const updates = await checkPluginUpdates();
+      const available = updates.filter((u: PluginUpdateInfo) => u.updateAvailable);
+      if (available.length) {
+        emit({ type: "notice", message: `插件升级可用：${available.map((u) => `${u.name} ${u.installed ?? "-"} → ${u.latest}`).join("、")}（只提醒不自动升，POST /plugins/upgrade 人工确认）`, plugins: available });
+        console.log(`[plugins] 升级提醒：${available.map((u) => u.name).join("、")}`);
+      } else if (updates.some((u) => u.error)) {
+        console.warn(`[plugins] 升级检测部分失败：${updates.filter((u) => u.error).map((u) => `${u.name}(${u.error})`).join("、")}`);
+      }
+    } catch (e) { console.error("[plugins] 升级检测失败（下轮重试）:", (e as Error).message); }
+  };
+  pluginUpdateTimer = setInterval(() => { void check(); }, intervalMs);
+  setTimeout(() => { void check(); }, 30_000).unref?.(); // 启动后 30s 首检（不阻塞启动）
+}
+export function stopPluginUpdateWatchForTest(): void { if (pluginUpdateTimer) { clearInterval(pluginUpdateTimer); pluginUpdateTimer = null; } }
+
 // ---------- HTTP（装配：域路由合并；仅 agent 三条 + 渠道保存保留在 kernel）----------
 const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     // P0-a/P0-b：meta 17 + history 7 + tickets 14 + admin 25 + yunxiao 4；P0-c：agent 3（events/ask/prompt）
@@ -206,24 +229,3 @@ if (import.meta.main) {
   startPluginUpdateWatch();
 }
 
-// G7 #5：插件升级检测定时器——每周查 npm registry（dist-tag latest vs 已装版本），有新版写 notice
-// （复用 G4 的 SSE 提示通道 + activity 台账）。只提醒不自动升：POST /plugins/upgrade 人工确认后才动。
-let pluginUpdateTimer: ReturnType<typeof setInterval> | null = null;
-export function startPluginUpdateWatch(intervalMs = 7 * 86_400_000): void {
-  if (pluginUpdateTimer) return;
-  const check = async () => {
-    try {
-      const updates = await checkPluginUpdates();
-      const available = updates.filter((u: PluginUpdateInfo) => u.updateAvailable);
-      if (available.length) {
-        emit({ type: "notice", message: `插件升级可用：${available.map((u) => `${u.name} ${u.installed ?? "-"} → ${u.latest}`).join("、")}（只提醒不自动升，POST /plugins/upgrade 人工确认）`, plugins: available });
-        console.log(`[plugins] 升级提醒：${available.map((u) => u.name).join("、")}`);
-      } else if (updates.some((u) => u.error)) {
-        console.warn(`[plugins] 升级检测部分失败：${updates.filter((u) => u.error).map((u) => `${u.name}(${u.error})`).join("、")}`);
-      }
-    } catch (e) { console.error("[plugins] 升级检测失败（下轮重试）:", (e as Error).message); }
-  };
-  pluginUpdateTimer = setInterval(() => { void check(); }, intervalMs);
-  setTimeout(() => { void check(); }, 30_000).unref?.(); // 启动后 30s 首检（不阻塞启动）
-}
-export function stopPluginUpdateWatchForTest(): void { if (pluginUpdateTimer) { clearInterval(pluginUpdateTimer); pluginUpdateTimer = null; } }
