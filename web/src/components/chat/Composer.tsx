@@ -1,9 +1,7 @@
 // v8-P4 Composer：输入区（ctx 用量/图片粘贴/模型与思考级别/停止/发送）
 // 第二批任务1：模型下拉搜索化——千项裸 select 改搜索式 combobox（provider/model 全名消歧义、最近使用置顶、键盘可用、过滤后不全量渲染）
 import { useEffect, useMemo, useRef, useState } from "react";
-import { uiPrompt } from "../../ui";
-import { api } from "../../api";
-import type { Provider, ModelGroup } from "../../ui";
+import type { ModelGroup } from "../../ui";
 import type { Ticket } from "../../model";
 
 const RECENT_MODELS_KEY = "pi:recentModels"; // 最近使用的 3 个模型（provider/model 全名）
@@ -120,7 +118,6 @@ export interface ComposerProps {
   ticket?: Ticket;
   imgPreview: string;
   setImgPreview: (v: string) => void;
-  ctxUsage: { tokens: number | null; contextWindow: number; percent: number | null } | null;
   curModel: (ModelGroup["models"][number] & { provider: string }) | undefined;
   activeModel: string;
   modelRef: string;
@@ -132,7 +129,6 @@ export interface ComposerProps {
   curSeq: number;
   onError: (m: string) => void;
   stop: () => void;
-  onCtxRefresh: () => void;
 }
 
 export function Composer(p: ComposerProps) {
@@ -143,40 +139,7 @@ export function Composer(p: ComposerProps) {
     const lv = g2?.levels ?? ["high"];
     p.setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]);
   };
-  const editCtx = async () => {
-    if (!p.curModel) return;
-    const prov0 = p.activeModel?.split("/")[0] || p.curModel.provider;
-    if (!prov0) return;
-    const v = await uiPrompt(`编辑 ${p.activeModel} 上下文长度（tokens）`, String(p.curModel.contextWindow ?? ""));
-    if (v === null) return;
-    try {
-      const pv = await api<Provider[]>("/providers");
-      const pr = pv.find((x) => x.name === prov0);
-      if (!pr) throw new Error("内置供应商由 pi 注册表定义");
-      await api("/providers", { name: prov0, baseUrl: pr.baseUrl, api: pr.api, models: pr.models.map((x) => x.id === p.curModel!.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
-      window.dispatchEvent(new Event("pi:refresh"));
-      p.onCtxRefresh();
-    } catch (e: any) { p.onError(e.message); }
-  };
-  const cw = p.ctxUsage?.contextWindow || p.curModel?.contextWindow || 0;
-  const used = p.ctxUsage?.tokens ?? 0;
-  let ctxNode: React.ReactNode;
-  if (!cw) {
-    ctxNode = <span className="ctx-usage" title="发送首条消息后显示用量；点击预设模型上下文长度" style={{ cursor: "pointer" }} onClick={editCtx}>ctx 待统计</span>;
-  } else {
-    const pct = Math.min(100, (used / cw) * 100);
-    const tier = pct > 80 ? " danger" : pct > 60 ? " warn" : "";
-    const fmt = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : `${(n / 1000).toFixed(1)}k`;
-    ctxNode = <span className={`ctx-usage${tier}`} title={pct > 85 ? "上下文接近上限——建议点「+ 新对话」开新时间线（上下文重置）" : "点击编辑上下文长度"} style={{ cursor: "pointer" }} onClick={editCtx}>{fmt(used)} / {fmt(cw)} · 剩余 {fmt(cw - used)}</span>;
-  }
   return <div className="composer"><div className="composer-card">
-    <div className="input-top-bar">
-      {ctxNode}
-      <span className="context-bar"><i className={(() => {
-        const pct = p.ctxUsage?.percent ?? 0;
-        return pct > 80 ? "danger" : pct > 60 ? "warn" : "";
-      })()} style={{ width: `${Math.min(100, p.ctxUsage?.percent ?? 0)}%` }}/></span>
-    </div>
     <textarea disabled={!p.ticket} value={p.message} onChange={(e) => p.setMessage(e.target.value)}
       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); p.send(); } }}
       onPaste={(e) => {

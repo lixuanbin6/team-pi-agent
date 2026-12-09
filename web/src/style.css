@@ -1015,3 +1015,86 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .pcard-body pre{white-space:pre-wrap;margin:6px 0 0;font-size:11.5px;line-height:1.6;color:var(--text-2);max-height:240px;overflow:auto}
 /* 语音兼容：老 think-box / stage-art 场景的 body 直接放 <pre> 不再另加 padding */
 .pcard.flush .pcard-body{padding:0}
+
+/* ==================== U3 交互升级 ==================== */
+/* ---- TokenCapsules 上下文胶囊条（对话页顶栏）：输入 / 占用%细进度条 / 缓存率 ----
+   stats 未到显示骨架占位（—）防跳变；占用 >60% warn / >80% danger；缓存率 <90% danger-soft（数据接入后生效） */
+.tok-caps{display:inline-flex;align-items:center;gap:6px;flex:none}
+.tok-cap{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:var(--radius-pill);background:var(--bg-card);border:1px solid var(--border-light);font-size:10.5px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tok-cap em{font-style:normal;color:var(--faint);font-size:10px}
+.tok-cap b{font-weight:500;color:var(--text-1)}
+.tok-cap b.tok-skel{color:var(--faint);min-width:14px;text-align:center;animation:tok-pulse 1.4s ease-in-out infinite}
+.tok-bar{gap:6px}
+.tok-bar .tok-track{display:inline-block;width:52px;height:3px;border-radius:2px;background:var(--overlay-2);overflow:hidden;vertical-align:middle}
+.tok-bar .tok-track i{display:block;height:100%;border-radius:2px;background:var(--text-4);transition:width .45s var(--ease)}
+.tok-bar.warn{border-color:var(--warn-border)}
+.tok-bar.warn b{color:var(--warning)}
+.tok-bar.warn .tok-track i{background:var(--warning)}
+.tok-bar.danger{background:var(--danger-soft);border-color:var(--danger-border)}
+.tok-bar.danger b{color:var(--danger)}
+.tok-bar.danger .tok-track i{background:var(--danger)}
+.tok-cache.bad{background:var(--danger-soft);border-color:var(--danger-border);color:var(--danger)}
+.tok-cache.bad b{color:var(--danger)}
+@keyframes tok-pulse{0%,100%{opacity:.4}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.tok-cap b.tok-skel{animation:none}}
+
+/* ---- 设置中心聚合页：左窄导航 + 右 section；active 态 accent-soft ---- */
+.settings-page{padding:18px 24px!important}
+.settings-layout{display:grid;grid-template-columns:148px minmax(0,1fr);gap:16px;align-items:start}
+.settings-rail{position:sticky;top:0;display:grid;gap:2px;padding:6px;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-md);box-shadow:var(--shadow-1)}
+.settings-rail button{display:flex;align-items:center;gap:8px;background:transparent;border:0;color:var(--text-3);padding:8px 10px;border-radius:var(--radius-sm);font-size:13px;text-align:left;cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.settings-rail button:hover{background:var(--overlay-1);color:var(--text-1)}
+.settings-rail button.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.settings-body{min-width:0}
+/* 面板组件自带 .page 外壳，在设置中心语境下剥掉外层 padding（页面级留白由 settings-page 提供） */
+.settings-body .page{padding:0}
+@media(max-width:900px){.settings-layout{grid-template-columns:minmax(0,1fr)}.settings-rail{position:static;display:flex;flex-wrap:wrap}}
+
+/* ---- ⌘/Ctrl+K 命令面板：居中浮层 + 分组列表 + kbd 胶囊提示 ---- */
+.cmdk-overlay{position:fixed;inset:0;z-index:2100;background:var(--scrim);display:grid;place-items:start center;padding-top:12vh}
+.cmdk-panel{width:min(560px,92vw);max-height:64vh;display:flex;flex-direction:column;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-lg);box-shadow:var(--shadow-3);overflow:hidden;animation:modal-pop .16s var(--ease)}
+.cmdk-input{border:0!important;border-bottom:1px solid var(--border-light)!important;border-radius:0!important;background:transparent;padding:14px 16px!important;font-size:15px;color:var(--text-1)}
+.cmdk-input:focus{box-shadow:none!important;border-bottom-color:var(--accent)!important}
+.cmdk-list{overflow:auto;padding:6px;min-height:120px}
+.cmdk-group{padding:8px 10px 3px;font-size:var(--fs-label);font-weight:700;color:var(--faint);letter-spacing:var(--ls-caps);text-transform:uppercase}
+.cmdk-item{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:8px 10px;border-radius:var(--radius-sm);font-size:13.5px;color:var(--text-2);text-align:left;cursor:pointer}
+.cmdk-item:hover,.cmdk-item.active{background:var(--accent-soft);color:var(--text-1)}
+.cmdk-item.active{box-shadow:inset 0 0 0 1px var(--accent-soft)}
+.cmdk-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmdk-hint kbd{font-family:var(--font-mono);font-size:10px;color:var(--text-3);background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;padding:1px 6px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block}
+.cmdk-none{color:var(--faint);font-size:12px;text-align:center;padding:24px 0}
+.cmdk-foot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--border-light);font-size:11px;color:var(--faint)}
+.cmdk-foot kbd{font-family:var(--font-mono);font-size:10px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-right:2px}
+
+/* ---- 需求聚合卡（FE-BE P1）：related[] 组渲染——锚行 + 成员行进度网格 ---- */
+.rg-wrap{display:grid;gap:12px;max-width:1100px}
+.rg-card{background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-md);box-shadow:var(--shadow-1);overflow:hidden}
+.rg-head{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--border-light);flex-wrap:wrap}
+.rg-head .pcard-ic{width:26px;height:26px}
+.rg-title{flex:1;min-width:0;font-size:var(--fs-title);font-weight:600;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg-title small{font-weight:400;color:var(--faint);margin-left:6px;font-size:var(--fs-caption)}
+.rg-counts{display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap}
+.rg-count{display:inline-flex;align-items:center;gap:4px;padding:1px 9px;border-radius:var(--radius-pill);font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-3);background:var(--overlay-1)}
+.rg-count.ok{color:var(--success);background:var(--success-soft)}
+.rg-count.run{color:var(--warning);background:var(--warn-soft)}
+.rg-count.err{color:var(--danger);background:var(--danger-soft)}
+.rg-timer{display:inline-flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.rg-timer i{width:7px;height:7px;border-radius:50%;background:var(--warning);animation:gate-pulse 1.2s ease-in-out infinite}
+.rg-rows{display:grid}
+.rg-row{display:grid;grid-template-columns:16px minmax(150px,1.4fr) minmax(120px,1fr) 74px 62px 14px;gap:10px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);cursor:pointer;transition:background var(--dur) var(--ease)}
+.rg-row:first-child{border-top:0}
+.rg-row:hover{background:var(--bg-hover)}
+.rg-row.anchor{background:var(--accent-soft)}
+.rg-row.anchor:hover{background:var(--accent-soft)}
+.rg-dot{width:8px;height:8px;border-radius:50%;background:var(--text-4);flex:none}
+.rg-dot.run{background:var(--warning);animation:gate-pulse 1.2s ease-in-out infinite}
+.rg-dot.done{background:var(--success)}
+.rg-dot.err{background:var(--danger)}
+.rg-name{min-width:0;font-size:12.5px;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono)}
+.rg-name em{font-style:normal;color:var(--faint);font-family:var(--font-ui);margin-left:6px}
+.rg-stage-name{font-size:11px;color:var(--text-3);white-space:nowrap}
+.rg-age{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.rg-row .chev{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--text-4);justify-self:end}
+.rg-role{font-size:10.5px;color:var(--faint);white-space:nowrap}
+.rg-empty{padding:28px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--border-strong);border-radius:var(--radius-md)}
+@media(max-width:700px){.rg-row{grid-template-columns:14px minmax(0,1fr) 62px}.rg-row .tl-track-row,.rg-row .rg-stage-name,.rg-row .rg-age{display:none}}

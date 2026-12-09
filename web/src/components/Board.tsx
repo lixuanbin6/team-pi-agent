@@ -1,5 +1,5 @@
 // Board.tsx — 工作流看板页（Task 4 自 App.tsx 拆出；列表/展开行/云效子项见 TicketList.tsx）
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, type Stage, type Ticket, chatRoleFor } from "../model";;
@@ -25,6 +25,13 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   const groups = useMemo(() => groupTickets(visible), [visible]);
   const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
   const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
+  // U3 ⌘K 命令面板「新建工单」：切到看板后自动聚焦编号输入框，动线零停顿
+  const idInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focus = () => { setView("list"); setTimeout(() => idInputRef.current?.focus(), 50); };
+    window.addEventListener("pi:focus-create", focus);
+    return () => window.removeEventListener("pi:focus-create", focus);
+  }, []);
   // G3：建票时选规模档（缺省 full 向后兼容）——light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档）
   const [scale, setScale] = useState<"light" | "full">("full");
   const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, scale }); setId(""); setWorktree(""); setScale("full"); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
@@ -189,7 +196,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       for (const t of Object.values(scope)) { if (t.id.startsWith("sched:")) continue; const p = /-fe$|front|web/i.test(t.project ?? "") ? "前端" : "后端"; byProj[p] ??= { done: 0, total: 0 }; if (t.stage === "deployed") byProj[p]!.done++; byProj[p]!.total++; }
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
-    })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
+    })()}</span><input ref={idInputRef} aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
     {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
