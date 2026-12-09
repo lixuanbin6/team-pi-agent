@@ -16,6 +16,7 @@ import { ConvsPage } from "./components/ConvsPage";
 import { useToasts, Toasts } from "./components/Toasts";
 import { Ico } from "./components/icons";
 import { startSSE, onSSE, onSseDown } from "./lib/sse";
+import { getTheme, toggleTheme, type Theme } from "./theme";
 import { useUi } from "./stores/ui";
 import { useTicketStore } from "./stores/ticket";
 import { useConfigStore } from "./stores/config";
@@ -49,6 +50,7 @@ export default function App() {
 
   const [roleHack, setRoleHack] = useState(""); // 看板跳对话时指定角色（提交审查→reviewer）
   const [projModal, setProjModal] = useState(false);
+  const [theme, setThemeState] = useState<Theme>(() => getTheme()); // U1：顶栏亮暗切换（localStorage 持久化，见 theme.ts）
   const { toasts, notify, dismiss, toggle } = useToasts();
   const setTabAndHash = (t: Tab) => { if (t !== tabFromHash()) location.hash = `/${t}`; setTab(t); };
 
@@ -176,6 +178,7 @@ export default function App() {
       <header>
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
+          <button className="ws-add" aria-label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} title={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} onClick={() => setThemeState(toggleTheme())}>{theme === "dark" ? "☀" : "☾"}</button>
           <button className="ws-add" aria-label="全局刷新" title="全局刷新（快捷键 R，输入框内不触发）" onClick={() => refresh()}>⟳</button>
           <label className="ws-picker">
             <span className="ws-icon"><Ico name="wt" size={14}/></span>

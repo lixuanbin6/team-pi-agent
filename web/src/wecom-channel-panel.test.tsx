@@ -49,11 +49,11 @@ describe("连接状态灯（四态）", () => {
     expect(screen.getByTitle(/已连接/)).toBeInTheDocument();
     expect(screen.getByTitle(/错误/)).toBeInTheDocument();
     expect(screen.getByTitle("错误：auth failed")).toBeInTheDocument();
-    // 状态灯颜色：outer wrapper 带 title，其首子元素是色点（happy-dom 保留 hex 原样）
+    // 状态灯颜色：outer wrapper 带 title，其首子元素是色点（U1 起 token 化，断言 var() 引用而非硬编码 hex）
     const dotColors = screen.getAllByTitle(/^(已连接|未连接)$/).map((el) => (el.firstChild as HTMLElement).style.background);
-    expect(dotColors).toContain("#22c55e");   // connected → 绿
-    expect(dotColors).toContain("#9ca3af");   // 假频道无状态 → 灰
-    expect((screen.getByTitle("错误：auth failed").firstChild as HTMLElement).style.background).toBe("#ef4444"); // error → 红
+    expect(dotColors).toContain("var(--success)");   // connected → 绿
+    expect(dotColors).toContain("var(--text-4)");   // 假频道无状态 → 灰
+    expect((screen.getByTitle("错误：auth failed").firstChild as HTMLElement).style.background).toBe("var(--danger)"); // error → 红
   });
   test("状态数据来自 /channels/status 轮询", async () => {
     render(<WecomChannelPanel onError={() => {}} />);

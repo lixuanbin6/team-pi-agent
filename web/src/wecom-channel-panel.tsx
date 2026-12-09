@@ -11,12 +11,12 @@ type Ch = {
 };
 type StatusInfo = { status: "connected" | "connecting" | "error" | "disconnected"; detail?: string; at?: string };
 
-// 四态状态灯：绿=已连接 / 黄=连接中 / 红=错误 / 灰=未连接
+// 四态状态灯：绿=已连接 / 黄=连接中 / 红=错误 / 灰=未连接（U1：内联硬编码色 → 语义 token）
 const LAMP: Record<StatusInfo["status"], { color: string; label: string }> = {
-  connected: { color: "#22c55e", label: "已连接" },
-  connecting: { color: "#eab308", label: "连接中" },
-  error: { color: "#ef4444", label: "错误" },
-  disconnected: { color: "#9ca3af", label: "未连接" },
+  connected: { color: "var(--success)", label: "已连接" },
+  connecting: { color: "var(--warning)", label: "连接中" },
+  error: { color: "var(--danger)", label: "错误" },
+  disconnected: { color: "var(--text-4)", label: "未连接" },
 };
 
 export function WecomChannelPanel({ onError }: { onError: (e: string) => void }) {
