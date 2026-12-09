@@ -7,7 +7,8 @@
 | 文档 | 作用 |
 |---|---|
 | `DESIGN.md` | 当前架构规范（工单流水线，工单一等公民） |
-| `PLAN-SDK-UPGRADE.md` | **现行计划**：pi SDK 0.84.3→1.8.x 升级（已全部落地，含双轨压缩，留作记录） |
+| `PLAN-FE-BE-WORKFLOW.md` | **现行计划**：前后端结合工作流（已拍板待实施，P1/P2/P3 分期） |
+| `PLAN-SDK-UPGRADE.md` | 已全部落地（pi 1.8.0 + 双轨压缩），留作记录 |
 | `UI-FLOW-DESIGN.md` | WebUI 交互流程规范 |
 
 > 历史设计稿（DESIGN-v2~v11、PLAN-v12 全批次完成记录、v11-report）已归档至 `docs/archive/`，仅作演进史参考，不再是现行规范。
