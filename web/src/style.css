@@ -1186,3 +1186,40 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .relsum-table td{padding:7px 10px;border-bottom:1px solid var(--border-light)}
 .relsum-table tr:last-child td{border-bottom:0}
 .relsum-id{font-family:var(--font-mono,monospace)}
+
+/* ---- G7 插件与连接器（plugins-ui 批次） ---- */
+.plug-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.plug-section-title{font-size:13px;font-weight:600;margin:18px 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plug-section-title small{font-weight:400;color:var(--text-3)}
+.plug-card{display:block}
+.plug-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plug-head strong{font-size:13px}
+.plug-src{font-family:var(--font-mono,monospace);font-size:11.5px;color:var(--text-3);word-break:break-all}
+.plug-tools{margin:8px 0 0;padding-left:18px;font-size:11.5px;color:var(--text-3)}
+.plug-tools code{font-family:var(--font-mono,monospace)}
+.plug-roles{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;align-items:center}
+.plug-role-tag{font-size:11px;background:var(--accent-soft);color:var(--accent);border-radius:6px;padding:2px 8px}
+.plug-role-tag.none{background:var(--bg-hover);color:var(--text-4)}
+.plug-note{font-size:11.5px;color:var(--text-3);background:var(--bg-secondary);border-radius:8px;padding:8px 10px;margin:10px 0 0}
+.plug-sens{margin:8px 0 0;font-size:11.5px}
+.plug-sens strong{display:block;margin-bottom:4px}
+.plug-sens li{color:var(--warning);margin:2px 0}
+.plug-check-row{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0}
+.plug-check-row label{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--text-1)}
+.upd-row{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border-light);font-size:12px}
+.upd-row:first-of-type{border-top:0}
+.upd-avail{color:var(--warning)}
+.upd-ok{color:var(--text-4)}
+.mcp-form-grid{display:grid;gap:10px;margin:10px 0}
+.mcp-form-grid label span{display:block;font-size:12px;color:var(--text-3);margin-bottom:4px}
+.mcp-form-grid input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-input);color:var(--text-1);font-size:12.5px}
+.mcp-form-grid input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.mcp-kv{display:grid;grid-template-columns:minmax(90px,1fr) minmax(140px,1.6fr) 26px;gap:6px;align-items:center;margin-bottom:6px}
+.mcp-kv input{padding:6px 8px;font-size:12px}
+.mcp-kv-del{border:0;background:transparent;color:var(--text-4);cursor:pointer;font-size:14px}
+.mcp-kv-add{font-size:12px}
+.tools-modal{max-width:560px;width:min(92vw,560px);max-height:80vh;overflow:auto}
+.tools-modal .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.tools-list{margin:0;padding-left:18px;font-size:12px;color:var(--text-2)}
+.tools-list li{margin:4px 0}
+.tools-list em{display:block;color:var(--text-4);font-size:11px}

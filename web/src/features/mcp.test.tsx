@@ -1,0 +1,103 @@
+// McpPanel.test.tsx — GOVERNANCE G7「插件与连接器」UI
+// ① 插件列表渲染（来源/版本/授权角色标签/启用开关名） ② 安装流：source → 确认卡（工具清单+敏感面）→ 授权
+// ③ 连接器表单：新增保存载荷（path/testUrl/env/envValues） ④ 工具预览 Modal
+// 网络层桩：mock ../api 按 path 分发（全部 resolve——vi.fn rejected promise 在 vitest5 计未处理拒绝）。
+import { describe, test, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { McpPanel } from "./mcp";
+
+const apiMock = vi.fn();
+vi.mock("../api", () => ({ api: (...args: unknown[]) => apiMock(...args), base: "/api" }));
+
+const plugin = {
+  name: "pi-plugin-jira", source: "npm:pi-plugin-jira@1.2.0", channel: "npm", version: "1.2.0",
+  entry: "index.ts", tools: ["jira_search", "jira_comment"], grantedRoles: ["developer"], enabled: true,
+  effectiveRoles: ["developer", "reviewer"], connector: "plugin:pi-plugin-jira",
+};
+
+beforeEach(() => {
+  apiMock.mockReset();
+  apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
+    const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
+    if (path === "/plugins") return Promise.resolve({ plugins: [plugin] });
+    if (path === "/mcp") return Promise.resolve([
+      { name: "dbx", path: "_shared/extensions/dbx.ts", enabled: true, env: "DBX_TOKEN", envReady: true },
+      { name: "plugin:pi-plugin-jira", path: "extensions-dynamic/pi-plugin-jira/index.ts", enabled: true },
+    ]);
+    if (path === "/mcp/servers" && method === "GET") return Promise.resolve({ servers: [
+      { name: "dbx", path: "_shared/extensions/dbx.ts", enabled: true, env: "DBX_TOKEN", envValues: { DBX_TOKEN: "***ab12" }, masked: true },
+    ] });
+    if (path === "/mcp/servers" && method === "DELETE") return Promise.resolve({ ok: true, removed: { name: "x" } });
+    if (path === "/roles") return Promise.resolve({ developer: {}, reviewer: {}, analyst: {} });
+    if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
+    if (path === "/plugins/install") return Promise.resolve({
+      ok: true, plugin: { ...plugin, name: "pi-plugin-new", grantedRoles: [], effectiveRoles: [] },
+      sensitive: ["声明 bash 工具（任意命令执行面）", "声明 dbx 工具（数据库访问面）"], scanned: true, note: "已安装并登记到当前工作区（新会话生效）。",
+    });
+    if (path === "/plugins/authorize") return Promise.resolve({ ok: true, rebuilt: ["developer"] });
+    if (path === "/mcp/toggle") return Promise.resolve({ reloadedSessions: 2 });
+    if (path === "/mcp/test") return Promise.resolve({ ok: true, message: "连通" });
+    if (path === "/mcp/servers/pi-plugin-x/tools" || path.startsWith("/mcp/servers/dbx/tools")) {
+      if (path.includes("dbx")) return Promise.resolve({ ok: true, message: "2 个工具", tools: [{ name: "dbx_query", description: "跑 SQL" }, { name: "dbx_tables" }] });
+    }
+    return Promise.resolve({ ok: true });
+  });
+});
+
+describe("McpPanel（插件与连接器）", () => {
+  test("插件列表：来源/版本/授权角色标签/启用开关在场；工具清单可展开", async () => {
+    render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    expect(screen.getByText("npm:pi-plugin-jira@1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("developer", { selector: ".plug-role-tag" })).toBeInTheDocument();
+    expect(screen.getByText("reviewer", { selector: ".plug-role-tag" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "pi-plugin-jira 启用开关" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /工具清单（2）/ }));
+    expect(screen.getByText("jira_search")).toBeInTheDocument();
+    expect(screen.getByText("jira_comment")).toBeInTheDocument();
+  });
+
+  test("安装流：source → 确认卡预览工具清单与敏感面 → 授权走 /plugins/authorize", async () => {
+    const onError = vi.fn();
+    render(<McpPanel onError={onError} />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ 安装插件" }));
+    fireEvent.change(screen.getByLabelText("插件来源"), { target: { value: "npm:pi-plugin-new" } });
+    fireEvent.click(screen.getByRole("button", { name: "安装并预览" }));
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-new")).toBeInTheDocument());
+    // 确认卡：工具清单 + 敏感面 + note
+    expect(screen.getByText("jira_search")).toBeInTheDocument();
+    expect(screen.getByText("声明 bash 工具（任意命令执行面）")).toBeInTheDocument();
+    expect(screen.getByText("已安装并登记到当前工作区（新会话生效）。")).toBeInTheDocument();
+    // 授权：勾 analyst → 提交
+    fireEvent.click(screen.getByRole("checkbox", { name: "analyst" }));
+    fireEvent.click(screen.getByRole("button", { name: /按勾选授权并完成/ }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/authorize", { name: "pi-plugin-new", roles: ["analyst"] }));
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("授权完成"), "info");
+  });
+
+  test("连接器表单：新增保存载荷带 path/testUrl/env/envValues；工具预览 Modal 渲染", async () => {
+    render(<McpPanel onError={vi.fn()} />);
+    // 既有 dbx 行 + 工具预览
+    await vi.waitFor(() => expect(screen.getByText("dbx")).toBeInTheDocument());
+    expect(screen.getByText("DBX_TOKEN=***ab12")).toBeInTheDocument(); // 脱敏回显
+    fireEvent.click(screen.getByRole("button", { name: "工具预览" }));
+    await vi.waitFor(() => expect(screen.getByText("dbx_query")).toBeInTheDocument());
+    expect(screen.getByText("跑 SQL")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("关闭", { selector: "button.confirm-ok" }));
+
+    // 新增表单
+    fireEvent.click(screen.getByRole("button", { name: "+ 新增连接器" }));
+    fireEvent.change(screen.getByLabelText("连接器名称"), { target: { value: "yunxiao" } });
+    fireEvent.change(screen.getByLabelText("testUrl"), { target: { value: "https://mcp.devx.com/mcp" } });
+    fireEvent.change(screen.getByLabelText("env 变量名"), { target: { value: "YUNXIAO_TOKEN" } });
+    fireEvent.click(screen.getByRole("button", { name: "+ 加一条凭据" }));
+    fireEvent.change(screen.getByLabelText("凭据键 1"), { target: { value: "YUNXIAO_TOKEN" } });
+    fireEvent.change(screen.getByLabelText("凭据值 1"), { target: { value: "secret-9" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", {
+      name: "yunxiao", testUrl: "https://mcp.devx.com/mcp", enabled: true, env: "YUNXIAO_TOKEN",
+      envValues: { YUNXIAO_TOKEN: "secret-9" },
+    }));
+  });
+});
