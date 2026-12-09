@@ -255,7 +255,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       </div>
     </div>}
     {wtPick && <WorktreeModal title={wtPick.title} apply={(p) => { wtPick.apply(p); setWtPick(null); }} onClose={() => setWtPick(null)} onError={onError}/>}
-    
+    {pinOpen && <PinSuggestModal onClose={() => setPinOpen(false)} onCreated={() => { setPinOpen(false); onRefresh(); }} onError={onError}/>}
     {relsum && <DeployedSummaryModal id={relsum.id} summary={relsum.summary} onClose={() => setRelsum(null)}/>}
   </section>;
 }
