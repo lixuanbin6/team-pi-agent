@@ -31,7 +31,7 @@ export { advance } from "./core/agent";
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full" }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
@@ -46,6 +46,13 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
     if (!["requirement", "risk"].includes(patch.kind)) throw new Error(`kind 只允许 requirement|risk（收到 ${patch.kind}）`);
     if (t.stage !== "picked") throw new Error(`kind 只允许在 picked 阶段设置（当前 ${t.stage}）`);
     (t as { kind?: string }).kind = patch.kind === "risk" ? "risk" : undefined;
+  }
+  // G3 工单规模分档：只允许 picked 阶段设置/改判（中途改档会与已产出物脱节——半路 light 升 full，
+  // 已跳过的云效任务/腾讯文档补不回来）。full 为缺省语义不落盘（state.json 不留冗余，向后兼容旧票）
+  if (patch.scale !== undefined) {
+    if (!["light", "full"].includes(patch.scale)) throw new Error(`scale 只允许 light|full（收到 ${patch.scale}）`);
+    if (t.stage !== "picked") throw new Error(`scale 只允许在 picked 阶段设置（当前 ${t.stage}）`);
+    (t as { scale?: string }).scale = patch.scale === "light" ? "light" : undefined;
   }
   // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
   if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {

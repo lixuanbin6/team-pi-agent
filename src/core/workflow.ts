@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { WF_ROOT } from "./paths";
 
 export type Stage = "picked" | "confirmed" | "developing" | "done" | "cased" | "testing" | "deployed";
+/** G3 工单规模分档：light=轻量流程，full=现状（缺省） */
+export type TicketScale = "light" | "full";
 export interface StageCfg {
   role?: string; auto?: boolean; gate?: "human" | "review-pass" | "test-pass";
   prompt?: string; // 阶段指令：execStage 拼进上下文（此前该字段只躺在 workflow.json 里无人消费）
   risk?: { role?: string; prompt?: string; auto?: boolean }; // 工单 kind=risk 时的阶段覆盖；auto 未显式给视为 true（机器阶段），false = 人工闸门
+  light?: { role?: string; prompt?: string }; // G3 scale=light 时的阶段覆盖（复用 risk 节分流模式）：auto 不支持改档——分档只影响 prompt 指令与文档闸，不动状态机/自动性
 }
 export interface RoleCfg {
   displayName: string; description?: string;
@@ -33,10 +36,27 @@ export const PREV: Record<Stage, Stage[]> = {
   cased: ["done"], testing: ["cased"], deployed: ["testing"], picked: [],
 };
 
-// 风险项工单（kind=risk）按阶段分流角色/指令；需求工单与旧数据（无 kind）走主配置，行为不变
+// 阶段分流（risk 按 kind、light 按 scale，两层叠加）：
+// - risk 工单优先走 risk 节（风险排查/定性/复查无 light 语义——分档不生效，必须全流程）；
+// - light 工单：cfg.light 覆盖节替换阶段指令（role/auto 沿用主配置）；无 light 节 = 行为不变（旧 workflow.json 向后兼容）；
+// - 需求票 full/无 scale：走主配置。
 export type TicketKind = "requirement" | "risk";
-export function resolveStage(kind: TicketKind | undefined, cfg: StageCfg): { role?: string; prompt?: string; auto?: boolean } {
-  // risk 节可显式给 auto（done.risk 的人工闸门 = false）；未显式给的 risk 阶段视为机器阶段 true
-  if (kind !== "risk" || !cfg.risk) return { role: cfg.role, prompt: cfg.prompt, auto: cfg.auto };
-  return { role: cfg.risk.role ?? cfg.role, prompt: cfg.risk.prompt ?? cfg.prompt, auto: cfg.risk.auto ?? true };
+export function resolveStage(kind: TicketKind | undefined, cfg: StageCfg, scale?: TicketScale): { role?: string; prompt?: string; auto?: boolean } {
+  // risk 工单整体短路：有 risk 节走 risk 节；无 risk 节落主配置（旧行为）——两种情况 light 覆盖节都不生效
+  if (kind === "risk") {
+    if (cfg.risk) return { role: cfg.risk.role ?? cfg.role, prompt: cfg.risk.prompt ?? cfg.prompt, auto: cfg.risk.auto ?? true };
+    return { role: cfg.role, prompt: cfg.prompt, auto: cfg.auto };
+  }
+  // G3 light 分档：cfg.light 覆盖节替换阶段指令（role/auto 沿用主配置；无 light 节 = 行为不变，向后兼容）
+  if (scale === "light" && cfg.light) return { role: cfg.light.role ?? cfg.role, prompt: cfg.light.prompt ?? cfg.prompt, auto: cfg.auto };
+  return { role: cfg.role, prompt: cfg.prompt, auto: cfg.auto };
+}
+
+// G3：light 档阶段上下文补注（execStage 拼进 ctx，效力高于角色系统提示里的对应义务）。
+// 当前仅 done 需要——reviewer 的「文档一致性判 FAIL」义务来自角色 prompt，但 light 档设计文档是
+// 单文件要点（无 00-04 分册），照全量义务审必然误 FAIL；在此按 scale 豁免该条（一致性发现降级 P2 建议）。
+// 测试/编译证据机器闸不豁免（生产与验收分离，与分档无关）。
+export function scaleStageNote(scale: TicketScale | undefined, stage: Stage): string {
+  if (scale !== "light" || stage !== "done") return "";
+  return "【light 档豁免】本工单 scale=light：设计文档为单文件要点（无 00-04 分册），文档一致性不作为 FAIL 判据——发现文档与实现不一致时记 P2 建议，不据此判 FAIL；测试/编译证据要求不变。";
 }

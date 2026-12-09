@@ -11,6 +11,7 @@ export interface Ticket {
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
   yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
   kind?: "requirement" | "risk"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）
+  scale?: "light" | "full"; // G3 工单规模分档：light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档/免文档一致性 FAIL），full=现状（缺省不落盘，向后兼容旧票）
   fanParent?: string; fanRole?: string; // fanout 拆出的并行子任务标记（GET /fanout 列进度用）
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }

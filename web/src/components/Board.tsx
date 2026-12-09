@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
-import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
+import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, type Stage, type Ticket, chatRoleFor } from "../model";;
 import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
@@ -25,7 +25,9 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   const groups = useMemo(() => groupTickets(visible), [visible]);
   const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
   const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
-  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project }); setId(""); setWorktree(""); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
+  // G3：建票时选规模档（缺省 full 向后兼容）——light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档）
+  const [scale, setScale] = useState<"light" | "full">("full");
+  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, scale }); setId(""); setWorktree(""); setScale("full"); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
   // 新建工单：worktree 目录浏览器（P1-b 声明式 WorktreeModal，替代 innerHTML 拼接）
   const [wtPick, setWtPick] = useState<{ title: string; apply: (p: string) => void } | null>(null);
   const picker = () => setWtPick({ title: "选择工作树目录", apply: setWorktree });
@@ -76,9 +78,12 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       riskDoneTo = cls === "INDEX" ? "cased" : "developing";
       if (cls === "INDEX" ? !(await uiConfirm(`定性 INDEX：确认已按 DBA 建议稿执行索引变更？确认后进入修复复查（riskbot 自动对比前后指标）`, {})) : !(await uiConfirm(`定性 ${cls}：确认进入修复阶段？工单回到「开发中」（fixLoop），对话按钮将切到开发者，在 hotfix 分支修码`, {}))) return;
     }
-    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
+    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是“人拍板”）
+    // G3：下游文案按 scale 分流——light 票无云效建任务，不误导
     const effects: Partial<Record<Stage, string>> = {
-      confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
+      confirmed: t.scale === "light"
+        ? "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动新建 developer 对话（确认实现范围后直接开发，不建云效任务）"
+        : "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动新建 developer 对话（云效任务清单先确认再创建 + 开发）",
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
     // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
@@ -100,9 +105,9 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
           // 风险票：advance 已自动触发 riskbot 四步诊断（execStage），这里只切到 riskbot 对话看实时进度
           onChat(t.id, "riskbot");
         } else {
-          // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码
+          // 开始开发（G3 按档分流）：light=确认范围后直接实现（不建云效任务）；full=云效父子任务清单先 ask_user 确认再创建（确认制，替换旧「直接创建」指令）。指令文案与 workflow.json developing 主/分档节同口径（devKickoffPrompt 纯函数，有单测）
           onChat(t.id, "developer");
-          await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
+          await api("/prompt", { id: t.id, role: "developer", message: devKickoffPrompt(t) }).catch((e: any) => onError(e.message));
         }
       }
       await onRefresh();
@@ -184,7 +189,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       for (const t of Object.values(scope)) { if (t.id.startsWith("sched:")) continue; const p = /-fe$|front|web/i.test(t.project ?? "") ? "前端" : "后端"; byProj[p] ??= { done: 0, total: 0 }; if (t.stage === "deployed") byProj[p]!.done++; byProj[p]!.total++; }
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
-    })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
+    })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
     {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>

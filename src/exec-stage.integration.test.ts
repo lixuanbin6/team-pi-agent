@@ -99,9 +99,9 @@ beforeAll(async () => {
   writeFileSync(join(ISO, "workflow.json"), JSON.stringify({
     picked: { role: "analyst", auto: true },
     confirmed: { gate: "human" },
-    developing: { role: "developer", auto: false },
+    developing: { role: "developer", auto: false, light: { prompt: "light档开发指令（确认范围后直接实现，不建云效任务）" } },
     done: { role: "reviewer", auto: true, gate: "review-pass" },
-    cased: { role: "analyst", auto: true },
+    cased: { role: "analyst", auto: true, prompt: "全量Case指令（调 tencent_docs_create 建腾讯文档）", light: { prompt: "light档Case指令（跳过腾讯文档与功能卡）" } },
     testing: { role: "tester", auto: true, gate: "test-pass" },
     deployed: { gate: "human" },
   }));
@@ -229,6 +229,82 @@ describe("B1 集成：审查闸门在失败路径上必须拦住工单", () => {
     expect(String(art.reply)).not.toContain("未获得有效结论");
     expect(state.tickets[id].stage).toBe("developing");
   }, 90_000);
+});
+
+// ---------- G3：工单规模分档（light/full）—— /pin 落 scale、done 豁免条与 cased 指令按档分流 ----------
+describe("G3 集成：工单规模分档 light/full", () => {
+  async function ticketToDevelopingScaled(id: string, scale?: string) {
+    await json("/pin", { id, worktree: REPO, ...(scale ? { scale } : {}) });
+    const st = await json<any>("/state");
+    // full 为缺省语义不落盘（state.json 不留冗余，向后兼容旧票）；light 落盘
+    expect(st.data.tickets[id]?.scale).toBe(scale === "full" ? undefined : scale);
+    await json("/tickets", { id });
+    await json("/advance", { id, to: "confirmed", confirm: true });
+    await json("/advance", { id, to: "developing" });
+  }
+  // execStage ctx 首行固定「工单 <id>（类型：…，规模：…），阶段 <stage>。」——按 id+阶段捞最后一次的 ctx
+  const lastPromptFor = (id: string, stage: string): string | undefined =>
+    [...seenPrompts].reverse().find((p) => p.includes(id) && p.includes(`阶段 ${stage}`));
+
+  test("/pin scale 非法值 → 400；合法值落盘（light 落、full 不落）", async () => {
+    const bad = await json("/pin", { id: "IT-SCALEBAD", worktree: REPO, scale: "bogus" });
+    expect(bad.status).toBe(400);
+    await json("/pin", { id: "IT-FULL", worktree: REPO, scale: "full" });
+    const st = await json<any>("/state");
+    expect(st.data.tickets["IT-FULL"]?.scale).toBeUndefined();
+  }, 30_000);
+
+  test("light 票：done 审查 ctx 带 scale 标注与文档一致性豁免条；机器闸证据要求不豁免", async () => {
+    const id = "IT-LIGHT";
+    await ticketToDevelopingScaled(id, "light");
+    const { art, state } = await runReview(id, { text: PASS_WITH_EVIDENCE });
+    expect(art.verdict).toBe("PASS"); // 带证据的 PASS 照常放行——分档不放松测试/编译证据闸
+    const ctx = lastPromptFor(id, "done");
+    expect(ctx).toContain("规模：light");
+    expect(ctx).toContain("light 档豁免");
+    expect(ctx).toContain("文档一致性不作为 FAIL 判据");
+    expect(ctx).toContain("测试/编译证据要求不变");
+    expect(state.tickets[id].stage).toBe("done");
+  }, 120_000);
+
+  test("light 票：cased 用 light 指令（跳过腾讯文档），不含全量 tencent_docs_create 步骤", async () => {
+    const id = "IT-LIGHT";
+    scripts.set(id, { text: "交付 Case 正文" });
+    scriptHits.length = 0;
+    const r = await json<any>("/advance", { id, to: "cased" });
+    expect(r.status).toBe(200);
+    expect(scriptHits.some((h) => h.ticket === id)).toBe(true); // 剧本确实打到了
+    const ctx = lastPromptFor(id, "cased");
+    expect(ctx).toContain("跳过腾讯文档");
+    expect(ctx).not.toContain("tencent_docs_create");
+    const st = await json<any>("/state");
+    expect(st.data.tickets[id].stage).toBe("cased");
+  }, 120_000);
+
+  test("full 票（缺省）：done ctx 无豁免条、cased 保留全量 tencent_docs_create 指令（行为不变）", async () => {
+    const id = "IT-FULL";
+    await ticketToDevelopingScaled(id); // 无 scale = full
+    const { art } = await runReview(id, { text: PASS_WITH_EVIDENCE });
+    expect(art.verdict).toBe("PASS");
+    const doneCtx = lastPromptFor(id, "done");
+    expect(doneCtx).toContain("规模：full");
+    expect(doneCtx).not.toContain("light 档豁免");
+    scripts.set(id, { text: "交付 Case 正文" });
+    scriptHits.length = 0;
+    await json("/advance", { id, to: "cased" });
+    const casedCtx = lastPromptFor(id, "cased");
+    expect(casedCtx).toContain("tencent_docs_create");
+    expect(casedCtx).not.toContain("跳过腾讯文档");
+  }, 120_000);
+
+  test("非 picked 阶段改 scale 被拒（picked-only 约束，同 kind；非法值拍 400）", async () => {
+    const bad = await json("/meta", { id: "IT-FULL", scale: "bogus" });
+    expect(bad.status).toBe(400);
+    const late = await json("/meta", { id: "IT-FULL", scale: "light" }); // 已在 cased，setTicketMeta 拒
+    expect(late.status).toBeGreaterThanOrEqual(400);
+    const st = await json<any>("/state");
+    expect(st.data.tickets["IT-FULL"]?.scale).toBeUndefined();
+  }, 30_000);
 });
 
 describe("C2 集成：execStage 期间内核不被 git 命令阻塞", () => {

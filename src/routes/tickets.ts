@@ -27,7 +27,7 @@ export interface TicketDeps {
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
-  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" }) => unknown;
+  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full" }) => unknown;
   currentWorkspace: () => string;
   workspaceFile: () => string;
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
@@ -152,7 +152,10 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /pin": async (req) => {
-      const { id, worktree, project } = await req.json();
+      const { id, worktree, project, scale } = await req.json();
+      // G3：建票时选规模档（light=轻量流程：不建云效任务/单文件设计要点/免腾讯文档）。非法值在这里拍 400，
+      // 而不是让 setTicketMeta 的异常变成 500；中途（非 picked）改档不阻断建单——静默忽略
+      if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
       const exist = loadState().tickets[id];
       if (exist && (exist.project ?? d.currentWorkspace()) !== (project ?? d.currentWorkspace())) {
         return Response.json({ error: `工单 ${id} 已属于项目 ${exist.project ?? d.currentWorkspace()}。同一需求在另一项目请用该端自己的云效子任务号建票（如前端 4088），再用「关联工单」互相绑定` }, { status: 409 });
@@ -164,6 +167,11 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
       const pinned = pinWorktree(id, wt, project);
+      // G3：scale 落盘（light 落，full 为缺省语义不落盘）；票已在后续阶段时忽略（setTicketMeta 会拒，不阻断建单）
+      if (scale !== undefined) {
+        const st = loadState().tickets[id];
+        if (!st || st.stage === "picked") { try { d.setTicketMeta(id, { scale }); } catch {} }
+      }
       if (/^HLKCRM-\d+$/.test(id)) d.autoPairRelated(id).then((paired) => { if (paired.length) d.emit({ type: "yunxiao-draft", pending: false }); }).catch(() => {});
       // F1：建单即自动触发 picked 分析（异步跑，不阻塞建单响应；已有产物或 busy 则跳过）
       if (!d.busyTickets.has(id) && !loadState().tickets[id]?.artifacts?.picked) {
@@ -209,8 +217,10 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind } = await req.json();
+      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind, scale } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      // G3：scale 非法值拍 400（合法值但票已在后续阶段时由 setTicketMeta 拒绝，语义同 kind）
+      if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
       // ponytail: related 传数组=全量替换（[] 即解除关联）；undefined=不改
       if (Array.isArray(related)) {
         const s = loadState();
@@ -221,7 +231,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
         saveState(s);
         return Response.json(t);
       }
-      return Response.json(d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus, kind }));
+      return Response.json(d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus, kind, scale }));
     },
     // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
     "DELETE /tickets": async (req) => {

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
-import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, type TicketKind } from "./workflow";
+import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, type TicketKind, type TicketScale } from "./workflow";
 import { readHistFile, histFile, curSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
@@ -516,10 +516,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
 export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const cfg = WORKFLOW[stage];
   const t = upsert(id);
-  // 风险项工单（kind=risk）按阶段覆盖角色与指令；需求工单走主配置（含 workflow.json 里已存在的 prompt）
-  const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg);
+  // 阶段分流两层叠加：kind=risk 走 risk 节（优先）；scale=light 走 light 覆盖节（G3 分档）；其余走主配置
+  const scale = (t as { scale?: TicketScale }).scale;
+  const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg, scale);
   if (!eff.role) throw new Error(`阶段 ${stage} 无绑定角色`);
   const effPrompt = eff.prompt?.trim();
+  const scaleNote = scaleStageNote(scale, stage); // G3：light 档 done 阶段文档一致性豁免条（拼进 ctx）
   // 前序产物全文内联（每份截 6k）——给路径不如给内容，read 还得猜路径
   const prior = Object.entries(t.artifacts ?? {}).flatMap(([st, a]) => {
     if (!a) return [];
@@ -528,11 +530,12 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || "（内容不可读，见 " + a.ref + "）"}`];
   });
   const ctx = [
-    `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : "需求"}），阶段 ${stage}。`,
+    `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : "需求"}，规模：${scale ?? "full"}），阶段 ${stage}。`,
     t.worktree ? `worktree: ${t.worktree}` : "",
     ...prior,
     prior.length ? "" : "（无前序产物——本工单跳过了分析，直接按工单号与代码现状推进）",
     effPrompt ? `\n## 本阶段执行指令\n${effPrompt}` : "",
+    scaleNote ? `\n## 规模分档补注\n${scaleNote}` : "",
   ].filter(Boolean).join("\n\n");
   // 阶段 prompt 直接用 role.systemPrompt + 上下文；正式 prompt 模板进 pi-workflows/prompts/ 后从这里读
   const key = `${id}:${eff.role}`;
@@ -735,8 +738,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   // 风险项工单：诊断完成（developing）后预建 worktree（hotfix 分支）——done 闸门确认 CODE 后可直接开工，不用回 picked 补环境
   const kindRisk = (loadState().tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
   if (kindRisk && to === "done") { try { ensureWorktree(id); } catch (e) { console.error(`[advance] risk 工单 ${id} 预建 worktree 失败（不阻断）:`, (e as Error).message); } }
-  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义
-  const effTo = resolveStage((loadState().tickets[id] as { kind?: TicketKind }).kind, cfg);
+  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义；scale=light 只换指令不动自动性（G3）
+  const effTo = resolveStage((loadState().tickets[id] as { kind?: TicketKind }).kind, cfg, (loadState().tickets[id] as { scale?: TicketScale }).scale);
   if (effTo.auto && effTo.role) {
     const artifact = await execStage(id, to);
     if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {

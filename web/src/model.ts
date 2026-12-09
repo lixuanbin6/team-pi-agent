@@ -1,6 +1,6 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; kind?: "requirement" | "risk"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
+export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string } };
 export type FileChange = { path: string; st: string; add?: number; del?: number };
 export type RunStat = { model?: string; inTok?: number; outTok?: number; ms?: number };
 
@@ -44,6 +44,20 @@ export function chatRoleFor(t: Pick<Ticket, "kind" | "stage" | "fixLoop">): stri
 
 export const stageAction = (stage: Stage, kind?: Ticket["kind"]) =>
   (kind === "risk" ? RISK_ACTIONS[stage] : ACTIONS[stage]) ?? null;
+
+/**
+ * G3 工单规模分档：「开始开发」按钮下发给 developer 的开场指令按 scale 分流（与 workflow.json developing.
+ * prompt/light.prompt 同口径，双通道下发同一套指令）。
+ * - light：不建云效任务——先列实现范围 ask_user 确认，确认后按确认范围直接实现；
+ * - full（缺省，向后兼容旧票）：云效父子任务改确认制——起草清单后 ask_user 确认再创建（替换旧「直接创建」指令，
+ *   「擅做主张」最大减除项），确认后建任务再编码。
+ */
+export function devKickoffPrompt(t: Pick<Ticket, "id" | "scale">): string {
+  if (t.scale === "light") {
+    return `本工单为 light 档（轻量需求，不建云效任务）：\n1) 列出实现范围（改动文件清单 + 每个文件一句话改动点），调 ask_user 工具（问题=范围摘要，选项=[按范围实现, 需要调整]）等我确认——我点按范围实现后你再动手。\n2) 实现范围确认后：find docs/ 定位设计要点（文件名含 ${t.id}），read 理解后按确认范围直接实现；无设计文档时按工单描述实现。light 档不要创建云效父子任务。先回复第 1 步的范围清单。`;
+  }
+  return `两步任务：\n1) 在云效为本需求起草父任务（开发任务类型）与后端子任务清单（拆分自 docs/ 设计文档）——起草后先不要创建，调 ask_user 工具（问题=父子任务草稿摘要，选项=[确认创建, 需要修改]）等我确认；我点确认创建后你再写入云效。\n2) 云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。`;
+}
 
 // 回退：每个阶段的上一阶段（deployed 不可回退）
 const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", testing: "cased", deployed: "testing" };
