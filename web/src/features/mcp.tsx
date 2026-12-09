@@ -65,6 +65,15 @@ export function McpPanel({ onError }: { onError: (e: string) => void }) {
       .finally(() => setToggling((s) => { const { [m.name]: _drop, ...rest } = s; return rest; }));
   };
   const test = async (m: Mcp) => { setStatus((s) => ({ ...s, [m.name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/mcp/test", { name: m.name }); setStatus((s) => ({ ...s, [m.name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); } catch (e: any) { setStatus((s) => ({ ...s, [m.name]: `! ${e.message}` })); } };
+  // 治理批次2（F2-6）：重载会话——.env 修好后免重启生效；全局重载，返回重建的会话数
+  const [reloading, setReloading] = useState<Record<string, true>>({});
+  const reloadSessions = async (m: Mcp) => {
+    if (reloading[m.name]) return;
+    setReloading((s) => ({ ...s, [m.name]: true }));
+    try { const r = await api<{ reloadedSessions: number }>("/mcp/reload", {}); setStatus((s) => ({ ...s, [m.name]: `✓ 已重载 ${r.reloadedSessions} 个会话` })); }
+    catch (e: any) { setStatus((s) => ({ ...s, [m.name]: `! ${e.message}` })); }
+    finally { setReloading((s) => { const { [m.name]: _drop, ...rest } = s; return rest; }); }
+  };
   return <section className="page"><div className="notice"><span>◇</span><div><b>项目级 MCP</b><p>启停会销毁旧会话；新会话按当前工作区的 workspace.json 加载 enabled connector。</p></div></div><ApiTestCard onError={onError}/><div className="list">{items.map((m) => <article className="row-card" key={m.name}><button className={m.enabled ? "switch on" : "switch"} disabled={!!toggling[m.name]} onClick={() => toggle(m)} aria-label={`${m.name} 开关`}><i/></button><div className="row-body"><div><strong>{m.name}</strong><span className={m.envReady ? "pill ok" : "pill warn"}>{m.envReady ? "凭据就绪" : `缺 ${m.env}`}</span></div><code>{m.path}</code><p>{status[m.name] ?? (m.enabled ? "已启用" : "已停用")}</p>
-{!m.envReady && m.env && <p className="env-hint">在 ~/.pi/workspaces/.env 添加：<code>{m.env}=&lt;你的token&gt;</code> 保存后重启 kernel</p>}</div><button onClick={() => test(m)}>连接测试</button></article>)}</div></section>;
+{!m.envReady && m.env && <p className="env-hint">在 ~/.pi/workspaces/.env 添加：<code>{m.env}=&lt;你的token&gt;</code> 保存后点「重载会话」免重启生效</p>}</div><div className="row-actions"><button onClick={() => test(m)}>连接测试</button><button onClick={() => reloadSessions(m)} disabled={!!reloading[m.name]}>{reloading[m.name] ? "重载中…" : "重载会话"}</button></div></article>)}</div></section>;
 }
