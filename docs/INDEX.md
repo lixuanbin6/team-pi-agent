@@ -8,6 +8,7 @@
 |---|---|
 | `DESIGN.md` | 当前架构规范（工单流水线，工单一等公民） |
 | `PLAN-FE-BE-WORKFLOW.md` | 已拍板待实施：前后端结合工作流（星型契约锚，P1/P2/P3 分期） |
+| `PLAN-UI-ALIGN.md` | **现行计划**：WebUI 设计对齐 WaPi 设计语言（token 基建/组件语言/交互升级，U1-U3 分期） |
 | `PLAN-AGENT-GOVERNANCE.md` | **现行计划**：智能体治理（工具边界体检/工单规模分档 light/full/记忆注入治理；快赢批 ~1 天） |
 | `PLAN-TEAM-DEPLOY.md` | **现行计划**：团队化部署（一人一 token/per-user auth/工单认领本地开发先行，部署上线放最后） |
 | `PLAN-SDK-UPGRADE.md` | 已全部落地（pi 1.8.0 + 双轨压缩），留作记录 |
