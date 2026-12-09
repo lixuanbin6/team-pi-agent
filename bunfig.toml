@@ -1,6 +1,9 @@
-# bunfig.toml — bun 的项目级配置。这里只配测试 preload。
+# bunfig.toml — bun 的项目级配置。这里只配测试 preload 与 bun/vitest 文件边界。
 #
 # [test] preload 在每个测试文件求值之前运行，把数据目录指向临时目录（原因见 scripts/test-preload.ts）。
 # 直接 `bun test` 时生效；经 scripts/run-integration.sh 运行的集成测试已显式设置隔离目录，preload 不会覆盖。
+# pathIgnorePatterns 把组件渲染测试（web/src/**/*.test.tsx，vitest + happy-dom，见 web/vitest.config.ts）
+# 排除在 bun test 之外——bun test 无 DOM 环境跑不了它们；纯函数 .test.ts 仍归 bun test，互不越界。
 [test]
+pathIgnorePatterns = ["web/src/**/*.test.tsx"]
 preload = ["./scripts/test-preload.ts"]
