@@ -23,14 +23,14 @@
 - 卫生：退役 dbx 三处痕迹并一、清理 .bak、扩展双拷贝定单一直源（仓库→WF_ROOT 同步脚本校验）
 - **G1 执行以 G0 报告「维度 4 修复清单」为准**：A 类（零风险 8 项）直接做；B 类（bash allowlist）先埋审计埋点采样 1-2 周再定名单，ops 先走「声明 testlog_* 后撤 bash」根治路径；C 类（nacos/dbx/reviewer/readOnly 语义）见 §6 待拍板
 
-## 3. 抓手 G2：工具描述规范（半天）
+## 4. 抓手 G2：工具描述规范（半天）
 
 三段式描述规范：**使用场景 + 约束 + 禁止**（借鉴 Wa-PiAgent description 句式）。落地：
 - elastic-prod-mcp：补「只读查询；必须带时间范围；禁止 aggregation 深翻」
 - generic-mcp 的 nacos_call：写类工具描述从「自带服务端备份」改为「写操作需显式确认；readOnly 角色禁用」
 - 全量 MCP 扩展描述过一遍，不合格的修描述（代码级双保险的如 yunxiao-mcp 保持）
 
-## 4. 抓手 G3：工单规模分档 light/full（核心，1 天）
+## 5. 抓手 G3：工单规模分档 light/full（核心，1 天）
 
 | 行为 | light 档 | full 档（现状） |
 |---|---|---|
@@ -44,7 +44,7 @@
 - Board「开始开发」按档分流下发指令；stageAction 文案微调
 - light 档 =「确认需求纯粹是个按钮」的落地：一条消息确认范围 → 直接实现 → 提交审查
 
-## 5. 抓手 G4：记忆注入治理（1 天）
+## 6. 抓手 G4：记忆注入治理（1 天）
 
 - 注入块加框架：「以下是历史记忆，可能过期，与用户当前指令冲突时以当前指令为准」；每条带日期（mem0 metadata.at 恢复透传）
 - 续会话也注入（去掉「仅冷启动」限制）；compact 后重注入（compaction_end 钩子补注）
@@ -52,12 +52,31 @@
 - 写入分级：纠偏（一次性）vs 约定（长期）分标签；约定冲突时新标 supersede 旧（TODO-MEMORY-UPGRADE 时序感知轻量版）
 - 知识库清理：_index.md 去重 3 条、错节归位；追加入口结构化（防再错节）
 
-## 6. 待拍板子项
+## 7. 抓手 G6：三方依赖分级自动升级
+
+原则：**升级自动化程度与破坏风险成反比**（pi SDK 0.84→1.8 教训：引擎类依赖大版本语义变化会炸，必须人工专项）。
+
+| 依赖分级 | 策略 |
+|---|---|
+| devDependencies（vitest/testing-library/happy-dom 等） | 自动 PR，CI 绿即自动合并（patch/minor） |
+| production 依赖（@wecom/aibot-node-sdk 等） | 自动 PR，CI 绿 + 真机冒烟后手动合（minor/patch）；major 手动评估 |
+| **pi-coding-agent** | **排除自动升级**：人工评估走 SDK 专项流程（如已完成的五批次升级）；锁 ~1.8.0 |
+| **typebox** | **排除**：精确锁 1.3.27（双实例教训） |
+| electron / electron-builder | 单独组：打包链验证后手动合 |
+| 传递依赖安全告警 | Dependabot alerts 开启，按严重度处理 |
+
+落地：
+- `.github/dependabot.yml`：bun 生态（package.json）+ GitHub Actions，每周 schedule；packageRules 分组（dev 一组打包升 / prod 逐个 / pi+typebox+electron 进 ignore）
+- 合并闸门：verify.sh 全绿（已有 CI）；prod 依赖合并前跑 smoke.ts 冒烟
+- 冲突处理：手动改 package.json 后 Dependabot PR 自动 rebase
+- 可选增强：kernel 定时任务加「每周 bun outdated 巡检」推送企微摘要（不依赖 GitHub App 的本地兑底）
+
+## 8. 待拍板子项
 
 - [ ] light 档判断权：建票时人选（推荐）还是 LLM 自动建议+确认？
 - [ ] full 档的云效父子任务：保留自动创建，还是改为「developer 列清单 → ask_user 确认后创建」？（后者是「擅做主张」体感的最大减除项，建议改确认制）
 
-## 7. 批次与验收
+## 9. 批次与验收
 
 | 批次 | 内容 | 验收 |
 |---|---|---|
