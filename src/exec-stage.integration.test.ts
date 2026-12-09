@@ -96,11 +96,31 @@ beforeAll(async () => {
   writeFileSync(join(ISO, "projects", "demo", "workspace.json"), JSON.stringify({ name: "demo", path: REPO }));
   writeFileSync(join(ISO, "current-workspace"), "demo");
 
+  // FE 契约流转夹具：hlk-touch（type=frontend）与 hlk-be-parent（后端，缺省语义）两个项目仓
+  const mkRepo = (dir: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "README.md"), "fe-fixture\n");
+    const g = (...a: string[]) => Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: dir });
+    g("init", "-q"); g("add", "-A"); g("commit", "-q", "-m", "init");
+  };
+  const TOUCH_REPO = join(ISO, "projects", "hlk-touch", "repo");
+  const BE_REPO = join(ISO, "projects", "hlk-be-parent", "repo");
+  mkRepo(TOUCH_REPO);
+  mkRepo(BE_REPO);
+  mkdirSync(join(TOUCH_REPO, "src"), { recursive: true });
+  writeFileSync(join(TOUCH_REPO, "src", "api.ts"), 'const page = await api.get("/api/v1/touch/page");\n');
+  writeFileSync(join(ISO, "projects", "hlk-touch", "workspace.json"), JSON.stringify({ name: "hlk-touch", type: "frontend", path: TOUCH_REPO }));
+  writeFileSync(join(ISO, "projects", "hlk-be-parent", "workspace.json"), JSON.stringify({ name: "hlk-be-parent", path: BE_REPO }));
+
   writeFileSync(join(ISO, "workflow.json"), JSON.stringify({
     picked: { role: "analyst", auto: true },
     confirmed: { gate: "human" },
-    developing: { role: "developer", auto: false, light: { prompt: "light档开发指令（确认范围后直接实现，不建云效任务）" } },
-    done: { role: "reviewer", auto: true, gate: "review-pass" },
+    developing: {
+      role: "developer", auto: false,
+      light: { prompt: "light档开发指令（确认范围后直接实现，不建云效任务）" },
+      frontend: { role: "fe-developer", prompt: "FE-DEV-阶段指令标记：两步任务（前端工单）" },
+    },
+    done: { role: "reviewer", auto: true, gate: "review-pass", frontend: { prompt: "FE-REVIEW-阶段指令标记：前端工单审查" } },
     cased: { role: "analyst", auto: true, prompt: "全量Case指令（调 tencent_docs_create 建腾讯文档）", light: { prompt: "light档Case指令（跳过腾讯文档与功能卡）" } },
     testing: { role: "tester", auto: true, gate: "test-pass" },
     deployed: { gate: "human" },
@@ -112,7 +132,10 @@ beforeAll(async () => {
     developer: { ...base, displayName: "开发者", readOnly: false, tools: ["read", "write"] },
     reviewer: { ...base, displayName: "审查者" },
     tester: { ...base, displayName: "测试者" },
+    "fe-developer": { displayName: "前端开发者", cwd: "$repo", readOnly: false, model, systemPrompt: "你是测试前端角色。", tools: ["read", "write"] },
   }));
+  // pin 智能拆票的 LLM 通道走 resolveLlmConfig 缺省链（settings.json defaultProvider/defaultModel）→ 指到假模型
+  writeFileSync(join(AGENT_DIR, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "m1" }));
 
   mkdirSync(AGENT_DIR, { recursive: true });
   const llm = `http://127.0.0.1:${LLM_PORT}/v1`;
@@ -496,5 +519,154 @@ describe("风险票修复循环：定性字段结构化 + done→developing 自�
     // 报告路径引用优先于内联摘要：断言注入文里带着 ref 真实路径（而非退化为内联摘要）
     expect(injected).toContain(reportPath);
   }, 60_000);
+});
+
+
+// ---------- FE 契约流转（PLAN-FE-BE-WORKFLOW P2/P3）：定向注入 / contractStale / 一致性附录 / pin 拆票 / 部署提醒 ----------
+// 星型结构：IT-FEB（后端契约锚，hlk-be-parent）← related → IT-FET / IT-FEC（前端消费票，hlk-touch）
+describe("FE 契约流转：定向注入 / contractStale / 一致性附录 / pin 拆票 / 部署提醒", () => {
+  const TOUCH_REPO = join(ISO, "projects", "hlk-touch", "repo");
+  const BE_REPO = join(ISO, "projects", "hlk-be-parent", "repo");
+  const idBE = "IT-FEB";
+  const contractMd = (consumers: string, extra = "") =>
+    `# IT-FEB API 设计\n\n## API 契约\n\n### GET /api/v1/touch/page\n- consumers: ${consumers}\n- 说明: 管理端分页\n\n### GET /api/v1/touch/save\n- consumers: touch\n${extra}\n### POST /api/v1/mini/submit\n- consumers: mini-program\n`;
+  const wtOf = async (id: string): Promise<string> => (await json<any>("/state")).data.tickets[id].worktree as string;
+  // 等假模型收到含指定内容的 prompt（/prompt 异步返回，靠轮询对齐）
+  const waitPrompt = async (needle: string, tries = 80): Promise<string | undefined> => {
+    for (let i = 0; i < tries; i++) {
+      const hit = [...seenPrompts].reverse().find((p) => p.includes(needle));
+      if (hit) return hit;
+      await sleep(120);
+    }
+    return undefined;
+  };
+
+  test("P2 定向契约注入：/prompt 默认角色落 fe-developer，首条消息带按本端过滤的契约段", async () => {
+    await json("/pin", { id: idBE, worktree: BE_REPO, project: "hlk-be-parent" });
+    await json("/pin", { id: "IT-FET", worktree: TOUCH_REPO, project: "hlk-touch" });
+    await json("/meta", { id: "IT-FET", related: [idBE] });
+    // 推进两端到 developing（非自动阶段：stage 直迁，不经 execStage）
+    await json("/advance", { id: idBE, to: "confirmed", confirm: true });
+    await json("/advance", { id: idBE, to: "developing" });
+    await json("/advance", { id: "IT-FET", to: "confirmed", confirm: true });
+    await json("/advance", { id: "IT-FET", to: "developing" });
+    // 契约落锚（写进实际 worktree——ensureWorktree 可能已切目录）
+    const wt = await wtOf(idBE);
+    mkdirSync(join(wt, "docs", "v99", "演示功能"), { recursive: true });
+    writeFileSync(join(wt, "docs", "v99", "演示功能", "03-API设计.md"), contractMd("touch"));
+
+    const r = await json("/prompt", { id: "IT-FET", message: "开工" }); // 不带 role：默认角色按 project.type 分流
+    expect(r.status).toBe(200);
+    const prompt = await waitPrompt("契约来源：后端票 IT-FEB");
+    expect(prompt, "前端首条消息应注入过滤后契约段").toBeTruthy();
+    // 默认角色 = fe-developer（frontend 覆盖节）：runRole 首条消息带角色系统提示，与 /prompt 注入是两条请求
+    expect(seenPrompts.some((p) => p.includes("你是测试前端角色。"))).toBe(true);
+    expect(prompt!).toContain("当前工单：IT-FET");        // 工单身份注入照常
+    expect(prompt!).toContain("### GET /api/v1/touch/page");  // 本端端点在
+    expect(prompt!).toContain("### GET /api/v1/touch/save");
+    expect(prompt!).not.toContain("/api/v1/mini/submit");     // 他端端点被过滤
+  }, 120_000);
+
+  test("P2 pin 智能拆票：describe → suggestOnly 建议；confirm → 批量建票 + 星型 related；缺 id 400", async () => {
+    scripts.set("IT-SUGGEST", { text: JSON.stringify({ type: "fullstack", backend: { id: null, project: "hlk-be-parent", alias: "契约锚" }, frontends: [{ id: null, project: "hlk-touch", alias: "管理端页面" }], reason: "前后端都涉及" }) });
+    const sug = await json<any>("/pin", { describe: "需求 IT-SUGGEST：积分导出，管理端与小程序都要改" });
+    expect(sug.status).toBe(200);
+    expect(sug.data.suggestOnly).toBe(true);
+    expect(sug.data.suggestion.backend.project).toBe("hlk-be-parent");
+    expect(sug.data.suggestion.frontends[0].project).toBe("hlk-touch");
+
+    const bad = await json("/pin", { confirm: true, suggestion: { type: "backend", backend: { id: "", project: "hlk-be-parent" }, frontends: [] } });
+    expect(bad.status).toBe(400); // 云效子项号未回填（缺 id）→ 拒绝建票
+    const c = await json<any>("/pin", {
+      confirm: true,
+      suggestion: { type: "fullstack", backend: { id: "IT-PINB", project: "hlk-be-parent", alias: "锚" }, frontends: [{ id: "IT-PINX", project: "hlk-touch" }, { id: "IT-PINY", project: "hlk-touch" }] },
+    });
+    expect(c.status).toBe(200);
+    expect(c.data.created).toEqual(["IT-PINB", "IT-PINX", "IT-PINY"]);
+    expect(c.data.anchor).toBe("IT-PINB");
+    const st = (await json<any>("/state")).data;
+    expect(st.tickets["IT-PINB"].related.sort()).toEqual(["IT-PINX", "IT-PINY"]); // 锚回链全部消费端
+    expect(st.tickets["IT-PINX"].related).toEqual(["IT-PINB"]); // 前端只指向锚（星型）
+    expect(st.tickets["IT-PINY"].related).toEqual(["IT-PINB"]);
+    expect(st.tickets["IT-PINX"].project).toBe("hlk-touch");
+  }, 60_000);
+
+  test("P3 contractStale：后端契约段变更 → related 前端票打标；前端回炉 developing 清标", async () => {
+    // 第一次 done：落契约指纹基线（首次不打标）
+    scripts.set(idBE, { text: PASS_WITH_EVIDENCE });
+    const r1 = await json("/advance", { id: idBE, to: "done" });
+    expect(r1.status).toBe(200);
+    let st = (await json<any>("/state")).data;
+    expect(st.tickets[idBE].contractDigest).toBeTruthy();
+    expect(st.tickets["IT-FET"].contractStale).toBeUndefined();
+    // 契约真变更（consumers 扩了 mini-program）→ 第二次 done 触发打标
+    writeFileSync(join(st.tickets[idBE].worktree, "docs", "v99", "演示功能", "03-API设计.md"), contractMd("touch, mini-program"));
+    await json("/advance", { id: idBE, to: "developing" }); // 回退（PREV）
+    const r2 = await json("/advance", { id: idBE, to: "done" });
+    expect(r2.status).toBe(200);
+    st = (await json<any>("/state")).data;
+    expect(st.tickets["IT-FET"].contractStale).toBe(true);
+    // 前端回炉 developing = 人工确认对齐 → 清标
+    await json("/advance", { id: "IT-FET", to: "confirmed" });
+    await json("/advance", { id: "IT-FET", to: "developing" });
+    st = (await json<any>("/state")).data;
+    expect(st.tickets["IT-FET"].contractStale).toBeUndefined();
+  }, 120_000);
+
+  test("P3 一致性附录 + 前端证据闸：超出契约的调用列附录（PASS 放行），无构建证据 → 机器闸 FAIL", async () => {
+    const idC = "IT-FEC";
+    await json("/pin", { id: idC, worktree: TOUCH_REPO, project: "hlk-touch" });
+    await json("/meta", { id: idC, related: [idBE] });
+    await json("/advance", { id: idC, to: "confirmed", confirm: true });
+    await json("/advance", { id: idC, to: "developing" });
+    // 在实际 worktree 造已跟踪文件的未提交改动：一个契约内调用 + 一个契约外调用
+    const wt = await wtOf(idC);
+    const apiFile = join(wt, "src", "api.ts");
+    if (!existsSync(apiFile)) { mkdirSync(join(wt, "src"), { recursive: true }); writeFileSync(apiFile, 'const page = await api.get("/api/v1/touch/page");\n'); Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"], { cwd: wt }); Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "api baseline"], { cwd: wt }); }
+    writeFileSync(apiFile, 'const page = await api.get("/api/v1/touch/page");\nconst rogue = await api.post("/api/v1/not-in-contract/do");\n');
+
+    // 有构建证据的 PASS → 放行 + 附录列出契约外路径
+    scripts.set(idC, { text: "前端构建与 lint 均过。\nbuilt in 3.2s\nVERDICT: PASS" });
+    const ok = await json<any>("/advance", { id: idC, to: "done" });
+    expect(ok.status).toBe(200);
+    let st = (await json<any>("/state")).data;
+    expect(st.tickets[idC].stage).toBe("done");
+    expect(ok.data.artifact.verdict).toBe("PASS");
+    const doneMd = readFileSync(join(ISO, "artifacts", idC, "done.md"), "utf8");
+    expect(doneMd).toContain("契约一致性附录");
+    expect(doneMd).toContain(`契约锚 ${idBE}`);
+    expect(doneMd).toContain("/api/v1/not-in-contract/do");
+    expect(doneMd).toContain("请 reviewer 逐条判定");
+    // ctx 带前端审查指令（done.frontend 覆盖节）与 FE-REVIEW 标记
+    const doneCtx = [...seenPrompts].reverse().find((p) => p.includes(idC) && p.includes("阶段 done"));
+    expect(doneCtx).toContain("FE-REVIEW-阶段指令标记");
+
+    // 声称 PASS 但无构建证据 → 前端机器闸降级 FAIL
+    const idD = "IT-FED";
+    await json("/pin", { id: idD, worktree: TOUCH_REPO, project: "hlk-touch" });
+    await json("/meta", { id: idD, related: [idBE] });
+    await json("/advance", { id: idD, to: "confirmed", confirm: true });
+    await json("/advance", { id: idD, to: "developing" });
+    scripts.set(idD, { text: "目测没问题。\nVERDICT: PASS" });
+    const fail = await json<any>("/advance", { id: idD, to: "done" });
+    expect(fail.data.artifact.verdict).toBe("FAIL");
+    expect(String(fail.data.artifact.reply)).toContain("缺少前端构建证据");
+    st = (await json<any>("/state")).data;
+    expect(st.tickets[idD].stage).toBe("developing"); // 判 FAIL 不前移
+  }, 120_000);
+
+  test("P3 部署就绪提醒：deployed 闸确认响应附 related[] 组状态汇总", async () => {
+    await json("/advance", { id: idBE, to: "cased" }); // done 已在上一用例推回 done；auto cased
+    scripts.set(idBE, { text: "Tests run: 3, Failures: 0\nVERDICT: PASS" });
+    await json("/advance", { id: idBE, to: "testing" });
+    const dep = await json<any>("/advance", { id: idBE, to: "deployed", confirm: true });
+    expect(dep.status).toBe(200);
+    const summary = dep.data.relatedSummary as { id: string; stage: string; contractStale?: boolean }[];
+    expect(Array.isArray(summary)).toBe(true);
+    const fe = summary.find((x) => x.id === "IT-FET");
+    expect(fe).toBeTruthy();
+    expect(fe!.stage).toBe("developing");
+    expect(summary.some((x) => x.id === "IT-FEC")).toBe(true);
+  }, 120_000);
 });
 }

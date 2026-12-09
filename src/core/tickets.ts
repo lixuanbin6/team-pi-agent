@@ -12,6 +12,9 @@ export interface Ticket {
   yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
   kind?: "requirement" | "risk"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）
   scale?: "light" | "full"; // G3 工单规模分档：light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档/免文档一致性 FAIL），full=现状（缺省不落盘，向后兼容旧票）
+  contractStale?: boolean; // P3 契约变更打标：契约锚的后端票契约段变更后，消费端前端票被打标（回炉 developing 即清除=人工确认已对齐）
+  contractDigest?: string; // 后端票（契约锚）：最近一次「## API 契约」段指纹（sha1 前 16 位，端点/consumers 级，说明文字不敏感）
+  contractAt?: string; // 契约指纹最近落盘时间
   fanParent?: string; fanRole?: string; // fanout 拆出的并行子任务标记（GET /fanout 列进度用）
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }

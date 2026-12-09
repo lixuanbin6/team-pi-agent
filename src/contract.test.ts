@@ -168,3 +168,90 @@ describe("contractInjectForTicket：经 related[] 拉锚并按本端过滤（隔
     expect(existsSync(doc)).toBe(true);
   });
 });
+
+// ---------- P3：一致性附录 / contractStale 打标 / relatedSummary（隔离 WF_ROOT 态） ----------
+import { contractConsistencyNote, contractChangeHook, relatedSummaryOf } from "./contract";
+
+describe("P3 契约一致性附录 / contractStale 打标 / relatedSummary（隔离 WF_ROOT）", () => {
+  const beRepo = join(WF_ROOT, "tmp-p3-be", "repo");
+  const feRepo = join(WF_ROOT, "tmp-p3-fe", "repo");
+  const BE = "P3-BE-1", FE = "P3-FE-1";
+  const contractMd = (consumersLine: string) =>
+    `# 设计\n## API 契约\n\n### GET /api/v1/touch/page\n- consumers: ${consumersLine}\n\n### POST /api/v1/touch/save\n- consumers: touch\n`;
+
+  const feWsDir = join(WF_ROOT, "projects", "hlk-touch");
+  beforeAll(() => {
+    // hlk-touch 需要被 projectTypeOf 识别为前端项目（打标/过滤都按 type 分流）
+    mkdirSync(feWsDir, { recursive: true });
+    writeFileSync(join(feWsDir, "workspace.json"), JSON.stringify({ name: "hlk-touch", type: "frontend" }));
+    mkdirSync(join(beRepo, "docs", "v1"), { recursive: true });
+    writeFileSync(join(beRepo, "docs", "v1", "03-API设计.md"), contractMd("touch"));
+    mkdirSync(join(feRepo, "src"), { recursive: true });
+    writeFileSync(join(feRepo, "src", "api.ts"), `const r = await api.get("/api/v1/touch/page");\nconst w = await api.post("/api/v1/not-in-contract/do");\n`);
+    const s = loadState();
+    s.tickets[BE] = { id: BE, stage: "developing", project: "hlk-be-parent", worktree: beRepo, related: [FE], updatedAt: "" };
+    s.tickets[FE] = { id: FE, stage: "done", project: "hlk-touch", worktree: feRepo, related: [BE], updatedAt: "" };
+    saveState(s);
+  });
+  afterAll(() => {
+    const s = loadState();
+    for (const id of [BE, FE]) delete s.tickets[id];
+    saveState(s);
+    rmSync(join(WF_ROOT, "tmp-p3-be"), { recursive: true, force: true });
+    rmSync(join(WF_ROOT, "tmp-p3-fe"), { recursive: true, force: true });
+    rmSync(feWsDir, { recursive: true, force: true });
+  });
+
+  test("一致性附录：列出超出契约的路径让 reviewer 判", async () => {
+    const t = loadState().tickets[FE]!;
+    const note = await contractConsistencyNote(t, [{ path: "src/api.ts", st: "M" }]);
+    expect(note).toContain(`契约锚 ${BE}`);
+    expect(note).toContain("/api/v1/not-in-contract/do");
+    expect(note).toContain("请 reviewer 逐条判定");
+    expect(note).not.toContain("全部命中");
+  });
+  test("全部命中 → 附录报无超出；契约未就绪形态正确", async () => {
+    const t = loadState().tickets[FE]!;
+    const okNote = await contractConsistencyNote(t, [{ path: "src/only.ts", st: "M" }]); // 不存在的文件 → 无提取
+    expect(okNote).toContain("未提取到 API 调用路径");
+    // 无 related 后端票 → 契约未就绪形态
+    const s = loadState();
+    const orphan = { ...t, related: [] };
+    s.tickets[FE] = orphan; saveState(s);
+    const none = await contractConsistencyNote(orphan, [{ path: "src/api.ts", st: "M" }]);
+    expect(none).toContain("契约未就绪");
+    s.tickets[FE] = t; saveState(s); // 还原
+  });
+
+  test("contractChangeHook：首次落基线不打标；指纹变更 → related 前端票打 contractStale；格式微调不触发", async () => {
+    // 首次：落基线，无打标
+    const first = await contractChangeHook(BE);
+    expect(first).toEqual({ changed: true, staleMarked: [] });
+    const d1 = loadState().tickets[BE]!.contractDigest;
+    expect(d1).toBeTruthy();
+    // 格式微调（加说明行）→ 指纹不变（只看端点/consumers）
+    writeFileSync(join(beRepo, "docs", "v1", "03-API设计.md"), contractMd("touch") + "\n- 说明: 格式微调\n");
+    const noop = await contractChangeHook(BE);
+    expect(noop).toEqual({ changed: false, staleMarked: [] });
+    // 真变更（consumers 变化 + 新端点）→ 前端票打标
+    writeFileSync(join(beRepo, "docs", "v1", "03-API设计.md"), contractMd("touch, mini-program"));
+    const changed = await contractChangeHook(BE);
+    expect(changed?.changed).toBe(true);
+    expect(changed?.staleMarked).toEqual([FE]);
+    const st = loadState();
+    expect(st.tickets[FE]!.contractStale).toBe(true);
+    expect(st.tickets[BE]!.contractDigest).not.toBe(d1); // 指纹确实变了
+    // 非后端票 / 无契约票 → null
+    expect(await contractChangeHook(FE)).toBeNull();
+    expect(await contractChangeHook("P3-NOPE")).toBeNull();
+  });
+
+  test("relatedSummaryOf：组内状态汇总含 stage/contractStale/verdict", () => {
+    const s = loadState();
+    s.tickets[FE]!.artifacts = { done: { at: "", ref: "x", verdict: "PASS" } };
+    saveState(s);
+    const summary = relatedSummaryOf(BE);
+    expect(summary).toHaveLength(1);
+    expect(summary[0]).toMatchObject({ id: FE, stage: "done", contractStale: true, verdict: "PASS" });
+  });
+});

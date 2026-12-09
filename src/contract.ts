@@ -11,7 +11,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ARTIFACT_DIR } from "./core/paths";
-import { loadState, type Ticket } from "./core/tickets";
+import { emit } from "./core/bus";
+import { loadState, saveState, type Ticket } from "./core/tickets";
 import { projectTypeOf } from "./core/workflow";
 
 // ---------- 纯函数：解析 / 过滤 / 渲染 ----------
@@ -220,4 +221,128 @@ export async function contractInjectForTicket(id: string): Promise<{ ready: bool
   }
   const names = anchors.map((b) => b.id).join("、") || "无 related 后端票";
   return { ready: false, text: `契约未就绪：关联的后端票（${names}）尚未产出「## API 契约」段——可先做页面骨架、路由与交互态，等契约就绪后再补接口调用。` };
+}
+
+// ---------- P3：契约一致性机器闸 / contractStale 打标 / 部署就绪提醒 ----------
+
+import { createHash } from "node:crypto";
+
+// 一致性附录扫描的改动文件口径：只看代码形态文件（跳过文档/锁文件/产物目录——docs 里的契约副本会自证false positive）
+const SCAN_EXT_RE = /\.(ts|tsx|js|jsx|vue|wxml|json)$/i;
+const SKIP_PATH_RE = /(^|\/)(docs|dist|node_modules|package(-lock)?\.json|bun\.lockb?)\//i;
+const MAX_SCAN_FILES = 60;
+const MAX_FILE_CHARS = 100_000;
+
+/** 读改动文件内容（上限 60 文件 × 100KB）——一致性附录的证据源 */
+async function readChangedFileTexts(worktree: string | undefined, changes: { path: string; st: string }[]): Promise<string[]> {
+  if (!worktree || !existsSync(worktree)) return [];
+  const texts: string[] = [];
+  for (const c of changes ?? []) {
+    if (texts.length >= MAX_SCAN_FILES) break;
+    if (c.st === "D" || !SCAN_EXT_RE.test(c.path) || SKIP_PATH_RE.test(c.path)) continue;
+    try {
+      const p = join(worktree, c.path);
+      if (!existsSync(p)) continue; // 改动清单里的新增文件可能已被删
+      texts.push(readFileSync(p, "utf8").slice(0, MAX_FILE_CHARS));
+    } catch { /* 单文件读失败不阻断 */ }
+  }
+  return texts;
+}
+
+/**
+ * P3.1 前端 done 机器闸的契约一致性附录（证据附录：不影响 VERDICT 机制，供 reviewer 判定）。
+ * 从 diff 改动文件提取实际调用的 API 路径，与契约锚契约段中 consumers 含本端的端点比对，
+ * 超出契约的路径列出让 reviewer 判（有意新增→P1 等后端补契约；误用→P0）。
+ */
+export async function contractConsistencyNote(t: Ticket, changes: { path: string; st: string }[]): Promise<string> {
+  const s = loadState();
+  const anchors = backendAnchorsOf(t);
+  let eps: ContractEndpoint[] | null = null;
+  let anchorId = "";
+  for (const b of anchors) {
+    const found = await findContractSection(b);
+    if (found) { eps = parseContractEndpoints(found.section); anchorId = b.id; break; }
+  }
+  if (!eps) {
+    return "契约一致性附录：related 后端票无「## API 契约」段（契约未就绪）——请 reviewer 核对本票是否只做了页面骨架，接口调用诉求是否已与后端对齐；已擅自调用契约外端点则判 FAIL。";
+  }
+  const texts = await readChangedFileTexts(t.worktree, changes);
+  const called = extractApiPaths(texts);
+  if (!called.length) {
+    return `契约一致性附录（契约锚 ${anchorId}）：diff 改动文件中未提取到 API 调用路径——视为纯页面骨架/样式改动，请 reviewer 结合实现复核。`;
+  }
+  const { extras } = contractConsistencyReport(called, eps, t.project);
+  if (!extras.length) {
+    return `契约一致性附录（契约锚 ${anchorId}）：实际调用路径 ${called.length} 条全部命中本端契约（consumers 含 ${t.project}），无超出契约的调用。`;
+  }
+  return `契约一致性附录（契约锚 ${anchorId}）：以下 ${extras.length} 条实际调用的 API 路径未命中本端契约，请 reviewer 逐条判定（有意新增→说明理由并标 P1 等后端补契约；误用未声明端点→P0）：\n${extras.map((x) => `- ${x}`).join("\n")}`;
+}
+
+
+/** related[] 组的双向并集：锚.related ∪ {related 指向锚的票}（排除锚自身；/meta 单向关联也能被反向扫到） */
+function consumerIdsOf(s: ReturnType<typeof loadState>, anchorId: string): string[] {
+  const out = new Set<string>(s.tickets[anchorId]?.related ?? []);
+  for (const [tid, t] of Object.entries(s.tickets)) {
+    if (tid !== anchorId && t.related?.includes(anchorId)) out.add(tid);
+  }
+  return [...out];
+}
+
+/** 契约段指纹：只看端点/方法/consumers（说明文字改动不触发打标），格式归一后 sha1 */
+function contractDigest(section: string): string {
+  const canonical = JSON.stringify(parseContractEndpoints(section).map(({ method, path, consumers }) => ({ method, path, consumers })));
+  return createHash("sha1").update(canonical).digest("hex").slice(0, 16);
+}
+
+/**
+ * P3.2 契约变更打标（contractStale）：后端票（契约锚）产物落盘后比对契约段指纹，
+ * 有变化 → related[] 的前端票全部打 contractStale 标记 + 事件流提示（v1 只打标不自动回炉）。
+ * 首次落指纹（prev 为空）不算变更——那是契约首次产出，不是变更。
+ * 返回 null = 非后端票/无契约段；changed=false = 指纹未变。
+ */
+export async function contractChangeHook(id: string): Promise<{ changed: boolean; staleMarked: string[] } | null> {
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t || projectTypeOf(t.project) !== "backend") return null;
+  const found = await findContractSection(t);
+  if (!found) return null;
+  const digest = contractDigest(found.section);
+  const prev = t.contractDigest;
+  if (prev === digest) return { changed: false, staleMarked: [] };
+  t.contractDigest = digest;
+  t.contractAt = new Date().toISOString();
+  const staleMarked: string[] = [];
+  if (prev) {
+    // 消费端 = 正向（锚.related）∪ 反向（related 指向锚的前端票）——/meta related 是单向替换语义，
+    // 前端票单向指锚时锚侧 related 为空，只扫正向会漏打标（星型/单向两种拓扑都要覆盖）
+    const consumers = consumerIdsOf(s, id);
+    for (const rid of consumers) {
+      const r = s.tickets[rid];
+      if (!r || projectTypeOf(r.project) !== "frontend") continue;
+      r.contractStale = true;
+      r.updatedAt = new Date().toISOString();
+      staleMarked.push(rid);
+      emit({ key: `${rid}:system`, type: "contract-stale", backend: id, ticket: rid, message: `⚠️ 契约已更新：后端票 ${id} 的「## API 契约」段有变化，请重读最新契约并核对已调用端点` });
+    }
+  }
+  saveState(s);
+  return { changed: true, staleMarked };
+}
+
+export interface RelatedTicketSummary { id: string; alias?: string; project?: string; stage: string; contractStale?: boolean; verdict?: "PASS" | "FAIL" }
+
+/**
+ * P3.3 部署就绪提醒的数据面：deployed 闸确认时把 related[] 组内各票状态汇总给 UI（软提醒不硬门，后端只出数据）。
+ */
+export function relatedSummaryOf(id: string): RelatedTicketSummary[] {
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t) return [];
+  return consumerIdsOf(s, id).map((rid) => {
+    const r = s.tickets[rid];
+    if (!r) return null;
+    const arts = r.artifacts ?? {};
+    const verdict = arts.done?.verdict ?? arts.testing?.verdict;
+    return { id: rid, alias: r.alias, project: r.project, stage: r.stage, contractStale: r.contractStale || undefined, verdict } as RelatedTicketSummary;
+  }).filter((x): x is RelatedTicketSummary => Boolean(x));
 }

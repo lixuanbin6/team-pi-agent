@@ -22,7 +22,7 @@ import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGl
 import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
-import { contractInjectForTicket } from "../contract";
+import { contractInjectForTicket, contractConsistencyNote, contractChangeHook, relatedSummaryOf } from "../contract";
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
@@ -544,6 +544,9 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     ...(projectType === "frontend" && stage === "developing"
       ? [`## 后端 API 契约（定向注入，consumers 含本端）\n${await contractInjectForTicket(id).catch((e: any) => `（契约注入失败：${String(e?.message ?? e)}）`)}`]
       : []),
+    // P3：带 contractStale 标记的前端票进 done 闸 → 强制 reviewer 重新核对契约（v1 只打标提示，不自动回炉）
+    ...((projectType === "frontend" && stage === "done" && (t as { contractStale?: boolean }).contractStale)
+      ? [`⚠️ 本票带 contractStale 标记：后端契约在本票开发期间有更新——审查前必须重读最新「## API 契约」段，逐条核对已调用端点并把核对结果写进契约一致性判定节。`] : []),
     effPrompt ? `\n## 本阶段执行指令\n${effPrompt}` : "",
     scaleNote ? `\n## 规模分档补注\n${scaleNote}` : "",
   ].filter(Boolean).join("\n\n");
@@ -604,8 +607,10 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
         const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(line);
         if (m) addDel.set(m[3], { add: m[1] === "-" ? undefined : Number(m[1]), del: m[2] === "-" ? undefined : Number(m[2]) });
       }
-      for (const line of porcelain.trim().split("\n")) {
-        if (!line) continue;
+      // 注意：先 split 再滤空行——不能 trim 整串（porcelain 首行 " M path" 的前导空格是格式的一部分，
+      // trim 掉会让 slice(3) 砍掉路径前两字符：存量缺陷，契约一致性附录是第一个读这些路径的消费方）
+      for (const line of porcelain.split("\n")) {
+        if (!line.trim()) continue;
         const st = line.slice(0, 2).trim() || "?";
         const path = line.slice(3).replace(/^"|"$/g, "");
         const n = addDel.get(path);
@@ -619,12 +624,18 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     }
   }
 
-  return finishArtifact(id, stage, key, { reply, verdict, gateNote, changes, changesTruncated });
+  // P3.1 契约一致性机器闸：前端票 done 阶段追加证据附录（实际调用路径 vs 本端契约；不影响 VERDICT 机制）
+  let contractNote = "";
+  if (projectType === "frontend" && stage === "done") {
+    try { contractNote = await contractConsistencyNote(t, changes); }
+    catch (e: any) { contractNote = `契约一致性附录生成失败（不阻断闸门，请 reviewer 人工核对）：${String(e?.message ?? e)}`; }
+  }
+  return finishArtifact(id, stage, key, { reply, verdict, gateNote, changes, changesTruncated, contractNote });
 }
 
-/** 把阶段产物落盘并登记进 state：正文 + 可选的 verdict + 机器闸说明 + 结构化改动清单 */
-async function finishArtifact(id: string, stage: Stage, key: string, o: { reply: string; verdict?: "PASS" | "FAIL"; gateNote?: string; changes?: FileChange[]; changesTruncated?: boolean }): Promise<Artifact> {
-  const full = o.reply + (o.gateNote ?? "");
+/** 把阶段产物落盘并登记进 state：正文 + 可选的 verdict + 机器闸说明 + 结构化改动清单 + 契约一致性附录 */
+async function finishArtifact(id: string, stage: Stage, key: string, o: { reply: string; verdict?: "PASS" | "FAIL"; gateNote?: string; changes?: FileChange[]; changesTruncated?: boolean; contractNote?: string }): Promise<Artifact> {
+  const full = o.reply + (o.gateNote ?? "") + (o.contractNote ? `\n\n---\n${o.contractNote}` : "");
   mkdirSync(join(ARTIFACT_DIR, id), { recursive: true });
   const ref = join(ARTIFACT_DIR, id, `${stage}.md`);
   writeFileSync(ref, full);
@@ -642,6 +653,11 @@ async function finishArtifact(id: string, stage: Stage, key: string, o: { reply:
   if (!s.tickets[id]) s.tickets[id] = upsert(id);
   s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
   saveState(s);
+  // P3.2 契约变更打标：后端票（契约锚）产物落盘后比对契约段指纹，有变更 → related 前端票打 contractStale + 事件提示
+  try {
+    const hook = await contractChangeHook(id);
+    if (hook?.staleMarked.length) console.log(`[contract] ${id} 契约段变更，已打标消费端前端票：${hook.staleMarked.join("、")}`);
+  } catch (e: any) { console.warn(`[contract] ${id} 契约变更检测失败（不阻断）:`, e?.message ?? e); }
   return artifact;
 }
 
@@ -746,6 +762,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
           writeFileSync(docFile, reply);
         }
       }
+      // P3.2：契约锚的 picked 产物也可能带契约段（分析直出）——落盘即比对指纹（首次落基线，不触发打标）
+      try { const hook = await contractChangeHook(id); if (hook?.staleMarked.length) console.log(`[contract] ${id} picked 产物契约变更，已打标：${hook.staleMarked.join("、")}`); } catch {}
     }
   }
 
@@ -799,6 +817,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (to === "developing") {
     const s4 = loadState();
     const tk = s4.tickets[id]!;
+    // P3.2：前端票回炉 developing = 人工确认与最新契约对齐 → 清除 contractStale（看板警示随之摘除）
+    if (tk.contractStale && projectTypeOf(tk.project) === "frontend") { tk.contractStale = undefined; saveState(s4); }
     const sharedRepo = join(WF_ROOT, "projects", tk.project ?? getCurrentWorkspace(), "repo");
     if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
       // 自调用固定走 127.0.0.1：内核默认只绑回环，不依赖 localhost 的解析结果（也不受 TEAM_PI_BIND 影响）
@@ -806,7 +826,10 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }
   }
   const s5 = loadState();
-  return { ...s5.tickets[id]!, ...(cfg?.auto ? { artifact: s5.tickets[id]!.artifacts?.[to] } : {}) };
+  const ret = { ...s5.tickets[id]!, ...(cfg?.auto ? { artifact: s5.tickets[id]!.artifacts?.[to] } : {}) };
+  // P3.3 部署就绪提醒：deployed 闸确认时附 related[] 组内各票状态汇总（软提醒数据面，UI 决定怎么展示）
+  const out = to === "deployed" ? { ...ret, relatedSummary: relatedSummaryOf(id) } : ret;
+  return out as typeof ret & { relatedSummary?: ReturnType<typeof relatedSummaryOf> };
   } finally { busyTickets.delete(id); }
 }
 
