@@ -1,0 +1,61 @@
+# 智能体治理计划：工具边界 / 记忆注入 / 自主性分级（PLAN-AGENT-GOVERNANCE）
+
+> 状态：计划定稿（2026-12-09 诊断+设计，owner 已认可方向；§6 两个子项待拍板），**未实施**。
+> 背景：owner 反馈「三方工具和记忆知识库比较混乱」「想确认需求纯粹是个按钮，开发流程有时又擅做主张」。诊断结论：大头不是模型即兴，而是**流程替模型做主**（UI 硬编码每票下发三件套）+ 闸门缺口 + 记忆污染放大观感。
+
+## 1. 诊断摘要（2026-12-09 调研确证，证据见会话记录）
+
+- **流程授权过度**：「开始开发」按钮 UI 硬编码下发「云效创建父任务+子任务」每票无差别；00-04 全套设计文档被 reviewer「文档不一致判 FAIL」事实强制；cased 强制建腾讯文档
+- **闸门缺口**：工具级 ask 仅 2 角色 3 工具；云效写窗口 10 分钟连发 N 单（/ask「确认创建」子串匹配自动签发）；reviewer/ops readOnly 却持无 denylist 全开放 bash（空名单=放行）；analyst 经 nacos_call 可达 publish_config；dbx 在 developer/pi 无只读防线
+- **记忆污染**：注入无时间戳/来源（mem0 存了 metadata 检索时丢弃）；一次性纠偏即成永久约定（正则门禁、无 TTL）；仅冷启动注入一次（续会话/compact 后消失）且全角色无差别
+- **工具配置混乱**：幽灵工具（developer prompt 强制不存在的 codegraph_impact/callers；mem0_search 8 角色死声明、配置变量零注入）；reviewer/ops bash 空名单放行；MCP 三通道 + dbx 三处痕迹 + 扩展双拷贝漂移 + 4 个 .bak；知识库 _index.md 3 条重复/错节
+
+## 2. 抓手 G1：工具边界体检（半天，纯配置）
+
+- 删幽灵声明：common-develop 4 个 codegraph 死声明（或接线 codegraph-mcp 提供）、mem0_search 8 角色死声明（要么注入 MEM0_SEARCH_CONFIG 接线、要么删声明）——**developer prompt 强制工具与工具表必须一致**
+- reviewer/ops 的 bash 加 allowlist（readOnly 角色禁止全开放 bash；security.ts 空名单放行逻辑加告警）
+- dbx 防线推广：developer/pi/common-develop 的 dbx_execute_query 配 `role.dbx:{readOnlySql, denyConnections:["生产","prod"]}`（对齐 riskbot 现行配置）
+- analyst 的 nacos_call：移除或加只读过滤（readOnly 角色不应触达 publish_config）
+- 卫生：退役 dbx 三处痕迹并一、清理 .bak、扩展双拷贝定单一直源（仓库→WF_ROOT 同步脚本校验）
+
+## 3. 抓手 G2：工具描述规范（半天）
+
+三段式描述规范：**使用场景 + 约束 + 禁止**（借鉴 Wa-PiAgent description 句式）。落地：
+- elastic-prod-mcp：补「只读查询；必须带时间范围；禁止 aggregation 深翻」
+- generic-mcp 的 nacos_call：写类工具描述从「自带服务端备份」改为「写操作需显式确认；readOnly 角色禁用」
+- 全量 MCP 扩展描述过一遍，不合格的修描述（代码级双保险的如 yunxiao-mcp 保持）
+
+## 4. 抓手 G3：工单规模分档 light/full（核心，1 天）
+
+| 行为 | light 档 | full 档（现状） |
+|---|---|---|
+| 云效父子任务 | 不建 | 创建 |
+| 设计文档 | 单文件要点 | 00-04 分册 |
+| 腾讯文档 Case | 跳过 | 创建 |
+| reviewer 文档闸 | 免文档一致性 FAIL | 现行 |
+| 「开始开发」下发指令 | 「按确认范围直接实现」 | 现行两步指令 |
+
+- 建票/picked 确认时选拍（LLM 可建议，人确认）；Ticket 加 `scale` 字段
+- Board「开始开发」按档分流下发指令；stageAction 文案微调
+- light 档 =「确认需求纯粹是个按钮」的落地：一条消息确认范围 → 直接实现 → 提交审查
+
+## 5. 抓手 G4：记忆注入治理（1 天）
+
+- 注入块加框架：「以下是历史记忆，可能过期，与用户当前指令冲突时以当前指令为准」；每条带日期（mem0 metadata.at 恢复透传）
+- 续会话也注入（去掉「仅冷启动」限制）；compact 后重注入（compaction_end 钩子补注）
+- 按角色裁剪：tester/testlog 类角色不注入功能索引全量；developer 按工单相关功能过滤（knowledge index 瘦身注入）
+- 写入分级：纠偏（一次性）vs 约定（长期）分标签；约定冲突时新标 supersede 旧（TODO-MEMORY-UPGRADE 时序感知轻量版）
+- 知识库清理：_index.md 去重 3 条、错节归位；追加入口结构化（防再错节）
+
+## 6. 待拍板子项
+
+- [ ] light 档判断权：建票时人选（推荐）还是 LLM 自动建议+确认？
+- [ ] full 档的云效父子任务：保留自动创建，还是改为「developer 列清单 → ask_user 确认后创建」？（后者是「擅做主张」体感的最大减除项，建议改确认制）
+
+## 7. 批次与验收
+
+| 批次 | 内容 | 验收 |
+|---|---|---|
+| 快赢（~1 天） | G1 + G3 + G4 注入框架文字/时间戳 | typecheck/test 全绿；建 light 票走通「确认→开发→审查」无三件套；记忆注入块带日期与免责框架 |
+| 二批（~1 天） | G2 + G4 分级/续会话注入 + G5 知识库清理 | 抽查 MCP 描述合格；续会话有记忆；tester 注入瘦身；_index 无重复 |
+| 观察项 | 记忆 TTL/supersede 全量机制 | 触发即做（实际误判案例出现时） |
