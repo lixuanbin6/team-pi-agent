@@ -155,7 +155,10 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
           ag.watchArm(key); // 获得槽位：看门狗每轮重武装（watchTouch 只拨表不武装——复用会话第 2+ 轮裸奔，静默断流永无终态）
-          return session.prompt(`${injectPrefix}${memPrefix}${planHint}${messageWithPath}`, images ? { images } : undefined).catch((e: any) => {
+          // 发送前 kernel 轨压缩检查（批次 4 双轨压缩；压缩失败自动继续发送）
+          return ag.maybeCompactBeforeSend(key, session).then(() =>
+            session.prompt(`${injectPrefix}${memPrefix}${planHint}${messageWithPath}`, images ? { images } : undefined)
+          ).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             ag.lastErrorOf.set(key, msg);
             emit({ key: ag.ekey(key), type: "error", message: msg });

@@ -22,6 +22,9 @@ import { buildFixLoopPrompt, parseClassification } from "../risk-classification"
 import { YUNXIAO_TEAM, isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoWorkitemUrl } from "../yunxiao-team";
 import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 import { levelsFor, splitModelRef, loadStore } from "../models";
+import { syncCompactionOverrides } from "./compaction-overrides";
+import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
+export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
 import { isConvId, getConv } from "./conv-store";
@@ -447,6 +450,8 @@ export function drainQueue(key: string, session: AgentSession) {
       lastPlanOf.delete(key); // 排队消息下队 = 新回合，不复用上一张计划
       walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
       lastActiveAt.set(key, Date.now());
+      // 发送前 kernel 轨压缩检查（双轨压缩；引擎轨阈值已对齐，这里达标多半引擎也会压，先压降另一轨空转）
+      await maybeCompactBeforeSend(key, session);
       try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
     }
     draining.delete(key);
@@ -480,6 +485,7 @@ export function disposeSession(key: string) {
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
+  await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查
   try {
     await session.prompt(text, images as any);
   } catch (e: any) {
@@ -611,6 +617,9 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     const enabledSkills = (role.skills ? allSkills.filter((x) => role.skills!.includes(x.name)) : allSkills).map((x) => x.path);
     // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
     const askTools = new Set(role.tools.filter((x: any) => typeof x === "object" && x.ask).map((x: any) => x.name));
+    // 引擎轨压缩预算：建会话前同步 compaction.modelOverrides（reserveTokens=0.2×window → 引擎触发点与 kernel 80% 判定重合）。
+    // 幂等、失败静默（配置同步不影响建会话）；模型目录运行中被 /providers 更新后也能随下次会话创建跟上。
+    syncCompactionOverrides(join(AGENT_DIR, "settings.json"), MODELS_FILE);
     const settingsManager = SettingsManager.create(cwd, AGENT_DIR);
     const resourceLoader = new DefaultResourceLoader({
       cwd, agentDir: AGENT_DIR, settingsManager,
@@ -719,6 +728,9 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       resourceLoader,
       modelRuntime,
       sessionManager,
+      // 批次 4：显式传 settingsManager——不传则 AgentSession 内部自建（读 ~/.pi/agent），
+      // 隔离实例（TEAM_PI_AGENT_DIR 指向副本）时引擎压缩设置（compaction.*）会读错目录
+      settingsManager,
     });
     const desiredModel = s.modelRuntime.getModel(mProvider, mId);
     if (!desiredModel) throw new Error(`模型 ${desiredRef} 不存在（models-store.json）`);
@@ -736,6 +748,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 一轮里调过一次工具后，模型流静默断掉要等 20 分钟才判死（12-03 事故的同根因变体）。
       if (e?.type === "tool_execution_end") watchTouch(key, false);
       else watchTouch(key, !!(e?.type === "tool_execution_start") || undefined);
+      // 压缩事件日志 + 时间戳记录（批次 4 供排障）；SSE 透传给前端（未知类型 UI 忽略，web 不动）
+      if (e?.type === "compaction_start" || e?.type === "compaction_end") {
+        const rec = recordCompactionEvent(key, e);
+        if (rec) emit({ key: ekeyLine, type: "compaction", event: "end", reason: rec.reason, tokensBefore: rec.tokensBefore, aborted: rec.aborted, at: rec.at });
+        else emit({ key: ekeyLine, type: "compaction", event: "start", reason: (e as any).reason });
+      }
       if (e?.type === "message_end" && e.message?.role === "assistant") {
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
@@ -880,6 +898,7 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   lastReplyOf.delete(key);
   lastErrorOf.delete(key);
   let promptError = "";
+  await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查（前序产物全文内联，阶段会话水位涨得最快）
   await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }).catch((e: any) => { promptError = e?.message ?? String(e); }));
   try { await session.waitForIdle(); } catch (e: any) { promptError ||= e?.message ?? String(e); }
   const reply = lastReplyOf.get(key) ?? "";

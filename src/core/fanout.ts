@@ -10,7 +10,7 @@ import { ROLES, WORKFLOW, type Stage } from "./workflow";
 import { getCurrentWorkspace } from "./workspace";
 import {
   runRole, sessions, withAgentSlot, watchTouch, ekey, busyList, agentsSnapshot,
-  lastReplyOf, lastErrorOf,
+  lastReplyOf, lastErrorOf, maybeCompactBeforeSend,
 } from "./agent";
 import { WF_ROOT } from "./paths";
 import { join } from "node:path";
@@ -48,6 +48,7 @@ async function launchOne(id: string, role: string, prompt: string, parent?: stri
   if (session.agent.state.isStreaming) await session.waitForIdle().catch(() => {});
   const ident = `【并行子任务】工单 ${id}${parent ? `（父任务 ${parent}${siblings.length ? `，兄弟：${siblings.join("、")}` : ""}）` : ""}。只处理本子任务；其他工单号/文件与本任务无关，不要读写。`;
   appendHist(key, "user", `${ident}\n\n${prompt}`);
+  await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查（fanout 子任务复用长寿命会话）
   withAgentSlot(session.agent.state.model.provider, () => {
     watchTouch(key); // 获槽重置看门狗（排队时间不计入僵死）
     return session.prompt(`${ident}\n\n${prompt}`).catch((e: any) => {
