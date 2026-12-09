@@ -1,0 +1,35 @@
+// ask-gate.ts — ask_user 工具与 pending 应答表（自 core/agent.ts 拆出，PLAN-v12 E 组工程收尾）
+// agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
+// 工具级 ask 闸门（runRole 内的 ask-gate extension factory）共用同一张 pendingAsks 表与计数器。
+import { emit } from "./bus";
+
+type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
+export const pendingAsks = new Map<string, AskReq>();
+let askSeq = 0;
+// ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
+export const makeAskId = (prefix: string) => `${prefix}-${Date.now()}-${++askSeq}`;
+
+export const createAskUserTool = (sessionKey: string) => ({
+  name: "ask_user",
+  label: "询问用户",
+  description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回；无人应答 90 秒则返回超时提示，此时停止等待，把问题写成文字让用户回复。",
+  parameters: {
+    type: "object" as const,
+    properties: {
+      question: { type: "string", description: "要问的问题（具体、可直接回答）" },
+      options: { type: "array", items: { type: "string" }, description: "候选项（1-4 个，可省略=自由输入）" },
+    },
+    required: ["question"],
+  },
+  async execute(_id: string, params: { question: string; options?: string[] }) {
+    const askId = makeAskId("ask");
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pendingAsks.delete(askId)) emit({ key: sessionKey, type: "ask", id: askId, event: "expired" });
+        resolve({ content: [{ type: "text", text: "[无人应答，已超时] 不要继续假设——把这个问题作为普通文字发给用户，等下一轮用户回复。" }], details: {}, isError: false });
+      }, 90_000);
+      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }), timer });
+      emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [] });
+    });
+  },
+});

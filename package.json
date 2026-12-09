@@ -5,6 +5,7 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "test": "bun test",
+    "test:web": "vitest run --config web/vitest.config.ts --configLoader runner",
     "smoke": "bun run src/smoke.ts",
     "app:dev": "electron electron/main.cjs",
     "app:build": "bun run build:web && bun run build:kernel && bun run app:build:only",
@@ -26,14 +27,19 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/bun": "^1.4.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^6.1.0",
     "electron": "^44.4.1",
     "electron-builder": "^26.15.3",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
-    "vite": "^8.2.2"
+    "vite": "^8.2.2",
+    "vitest": "^5.1.2"
   },
   "version": "1.0.0",
   "description": "团队 pi-agent 工单工作流",

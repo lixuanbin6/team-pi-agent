@@ -14,6 +14,37 @@ export const splitModelRef = (ref: string): [string | undefined, string] => {
   return i < 0 ? [undefined, ref] : [ref.slice(0, i), ref.slice(i + 1)];
 };
 
+// ---- 模型链 fallback 解析（自 core/agent.ts runRole 内联拆出，PLAN-v12 E 组工程收尾）----
+// ponytail: model 支持逗号 fallback 链（"glm-5.2:high,glm-5.3-flash:high"）——主模型缺失/下线自动落到下一个（DeepSeek 402 教训）；单串行为不变
+export function pickModelFromStore(store: any, chain: string[], desiredThinking: string): { provider: string; id: string; from: string } {
+  const scanProv = (id: string) => Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === id))?.[0];
+  for (const entry of chain) {
+    const [rawMid, th = desiredThinking] = entry.includes(":") ? entry.split(":") : [entry, desiredThinking];
+    // 兼容 provider 前缀（UI/wecom 传 "zai/glm-5.3-flash"）：①完整串本身是模型 id（合法含 / 的 id）→ 原样；
+    // ②前缀是已知 provider 且其下有此模型 → 按前缀选 provider、剥前缀；③裸 id 全局扫描；都不中试链下一段（不再默认 zai 拼成 zai/zai/...）
+    let prov: string | undefined;
+    let mid = rawMid;
+    const slash = rawMid.indexOf("/");
+    // 前缀是已知 provider → 永远按「provider/模型」语义解析（优先），防 models-store 里同名 id（如 vercel-ai-gateway 的 zai/glm-5.3-flash）抢配；
+    // 前缀不是已知 provider 才把完整串当模型 id 原样扫描
+    if (slash > 0 && scanProv(rawMid.slice(0, slash))) {
+      const pre = rawMid.slice(0, slash);
+      const bare = rawMid.slice(slash + 1);
+      if ((store as any)[pre]?.models?.some((m: any) => m.id === bare)) { prov = pre; mid = bare; }
+      else if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
+    } else if (slash > 0) {
+      const bare = rawMid.slice(slash + 1);
+      if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
+      else { prov = scanProv(rawMid); mid = rawMid; }
+    } else {
+      prov = scanProv(rawMid);
+    }
+    if (!prov || !levelsFor(store, prov, mid).includes(th)) continue;
+    return { provider: prov, id: mid, from: entry };
+  }
+  throw new Error(`模型链全部不可用: ${chain.join(" → ")}（models-store.json）`);
+}
+
 export const loadStore = (file: string) => existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 
 // ---- 模型选择器列表（GET /models）----

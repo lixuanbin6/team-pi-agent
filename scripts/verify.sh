@@ -2,7 +2,7 @@
 # verify.sh — 一条命令跑完全部工程闸门。CI 与本机跑的是同一个脚本，避免「本机过了 CI 挂」。
 #
 # 用法：scripts/verify.sh [--web] [--no-integration]
-#   --web             额外把前端构建到临时目录（验证 web/ 能打包；不写 dist/，见下）
+#   --web             额外跑前端组件测试（vitest）+ 构建到临时目录（验证 web/ 能打包；不写 dist/，见下）
 #   --no-integration  跳过三套集成测试（只想快速看单测/类型时用）
 #
 # 退出码：0 = 全部通过；1 = 有步骤失败。所有步骤都会跑完再退出（一次看全问题），
@@ -83,6 +83,9 @@ if [ "$DO_WEB" -eq 1 ]; then
   rm -rf "$WEB_OUT"; mkdir -p "$WEB_OUT"
   # outDir 相对 vite 的 root（web/），所以是 ../.ekko-tmp/…；emptyOutDir 只清这个临时目录
   step "web build (输出到 .ekko-tmp/verify-ui，不碰 dist/ui)" "$BUN" x vite build --config web/vite.config.ts --outDir ../.ekko-tmp/verify-ui --emptyOutDir
+  # 前端组件测试（vitest + happy-dom，PLAN-v12 E 组）：web/src 的 .test.tsx；
+  # bun test 不吃这些文件（见根 bunfig.toml pathIgnorePatterns），两套 runner 各管各的后缀。
+  step "web tests (vitest run: 组件渲染测试，见 web/vitest.config.ts)" "$BUN" run test:web
 fi
 
 echo
