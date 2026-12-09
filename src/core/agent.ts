@@ -1,15 +1,17 @@
-// agent.ts — P0-c agent 核心：会话生命周期/看门狗/并发闸/消息队列/runRole/advance/云效回写（kernel 收敛为装配层）
+// agent.ts — P0-c agent 核心：会话生命周期/并发闸/runRole/advance（kernel 收敛为装配层）
+// PLAN-v12 E 组工程收尾：看门狗/消息队列/计划卡/工具对齐/云效回写/usage/ask 卡/复盘已拆至 src/core/ 子模块，
+// 本文件保留装配（依赖经 createWatchdog/createTicketQueue 显式注入）与编排（runRole/execStage/advance）
 // 纯移动自 kernel.ts；SSE 总线接 core/bus，workspace 单例接 core/workspace（getCurrentWorkspace）
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
-import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, ATTACH_DIR, AGENT_DIR, HIST_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, projectConfigFile, workspaceConfigFile } from "./paths";
+import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, type TicketKind } from "./workflow";
-import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
-import { loadState, saveState, upsert, pinWorktree, setTicketArtifact, type Ticket, type Artifact, type FileChange } from "./tickets";
+import { readHistFile, histFile, curSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
+import { loadState, saveState, upsert, pinWorktree, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
-import { cronMatches, loadSched, saveSched } from "./scheduler";
+import { cronMatches } from "./scheduler";
 import { loadSkillsList } from "./skills";
 import { getCurrentWorkspace } from "./workspace";
 import { refreshProviderModels } from "./provider-store";
@@ -19,303 +21,60 @@ import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
 import { resolveVerdict, gateFailNote } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
-import { YUNXIAO_TEAM, isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoWorkitemUrl } from "../yunxiao-team";
-import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
-import { levelsFor, splitModelRef, loadStore } from "../models";
+import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
 import { isConvId, getConv } from "./conv-store";
+// PLAN-v12 E 组工程收尾：能力块拆至子模块（计划卡/工具对齐/看门狗/消息队列/云效回写/usage/ask 卡/复盘）。
+// 本文件只留装配与编排：会话状态表在此，拆出模块经显式参数注入依赖，不反向 import 本文件（无环）。
+import { lastPlanOf, parsePlanText, mergePlanK, advancePlanK, planToLines } from "./plan-card";
+import { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
+import { createWatchdog } from "./watchdog";
+import { createTicketQueue, lastActiveAt } from "./ticket-queue";
+import { syncYunxiaoStatus } from "./yunxiao-sync";
+import { lastUsageOf, sampleUsage } from "./usage";
+import { createAskUserTool } from "./ask-gate";
+import { askGateExtension, readDedupExtension, dbxGuardExtension } from "./inline-extensions";
+import { maybeRetro } from "./retro";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
 export const lastErrorOf = new Map<string, string>();
-export const lastUsageOf = new Map<string, { model?: string; inTok?: number; outTok?: number; ms?: number }>(); // v7-O3 单轮成本
-// 计划卡会话态：message_end 合并（泛化 1 步完成卡不覆盖多步主计划）；agent_end 全勾。UI 只画一张卡
-export interface PlanStepK { n: number; text: string; done?: boolean; doing?: boolean }
-export const lastPlanOf = new Map<string, { title: string; steps: PlanStepK[] }>();
-export function parsePlanText(text: string): { title: string; steps: PlanStepK[] } | null {
-  const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => /^\s*(?:\*\*)?\s*(?:PLAN[:：]|STEP \d+\b)/i.test(l));
-  if (!lines.some((l) => /PLAN[:：]/i.test(l))) return null;
-  const title = (lines.find((l) => /PLAN[:：]/i.test(l)) ?? "").replace(/^\s*(?:\*\*)?\s*PLAN[:：]\s*/i, "").replace(/\*\*/g, "").trim() || "执行计划";
-  const steps = lines.filter((l) => /STEP \d+/i.test(l)).map((l) => {
-    const bare = l.replace(/\*\*/g, "").trim();
-    const m = /^STEP (\d+)\s*(done|doing)?\s*[\/／:：—-]*\s*(.*)$/i.exec(bare);
-    return { n: Number(m?.[1] ?? 0), text: m?.[3] ?? bare, done: /done/i.test(m?.[2] ?? ""), doing: /doing/i.test(m?.[2] ?? "") };
-  });
-  return steps.length ? { title, steps } : null;
-}
-export function mergePlanK(prev: { title: string; steps: PlanStepK[] } | null, next: { title: string; steps: PlanStepK[] }): { title: string; steps: PlanStepK[] } {
-  if (!prev) return { ...next, steps: seqAdvanceK(next.steps) };
-  if (prev.title === next.title && prev.steps.length === next.steps.length) return { ...next, steps: seqAdvanceK(next.steps) };
-  if (next.steps.length === 1 && prev.steps.length > 1) return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
-  if (prev.steps.length === 1 && next.steps.length > 1) return { ...next, steps: seqAdvanceK(next.steps) };
-  return { ...next, steps: seqAdvanceK(next.steps) };
-}
-// 序贯：进入第 i 步 doing，前面未 done 的视为完成
-export function seqAdvanceK<T extends PlanStepK[]>(steps: T): T {
-  let doingIdx = -1;
-  steps.forEach((s, i) => { if (s.doing && !s.done) doingIdx = i; });
-  if (doingIdx <= 0) return steps;
-  let changed = false;
-  const out = steps.map((s, i) => {
-    if (i < doingIdx && !s.done) { changed = true; return { ...s, done: true, doing: false }; }
-    return s;
-  });
-  return (changed ? out : steps) as T;
-}
-const cleanKeyK = (s: string) =>
-  s.replace(/（.*$/, "").replace(/\(.*$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
-// 已有卡时从 assistant 正文推进度（模型不再重发 PLAN 头也能走）：裸 STEP 行 + 步骤关键词 + 序贯
-export function advancePlanK(prev: { title: string; steps: PlanStepK[] } | null, text: string): { title: string; steps: PlanStepK[] } | null {
-  if (!prev?.steps?.length) return prev;
-  const raw = String(text ?? "");
-  if (!raw.trim()) return prev;
-  const steps = prev.steps.map((s) => ({ ...s }));
-  let changed = false;
-  for (const line of raw.split("\n")) {
-    const m = /^\s*(?:\*\*)?\s*STEP\s*(\d+)\s*(done|doing|完成|进行中)?/i.exec(line);
-    if (!m) continue;
-    const idx = steps.findIndex((s) => s.n === Number(m[1]));
-    if (idx < 0) continue;
-    const mark = (m[2] ?? "").toLowerCase();
-    if (mark === "done" || mark === "完成") {
-      if (!steps[idx].done) { steps[idx] = { ...steps[idx], done: true, doing: false }; changed = true; }
-    } else if (mark === "doing" || mark === "进行中") {
-      if (!steps[idx].doing) { steps[idx] = { ...steps[idx], doing: true, done: false }; changed = true; }
-    }
-  }
-  if (!/STEP\s*\d+/i.test(raw) && !/PLAN[:：]/i.test(raw)) {
-    let hit = -1;
-    for (let i = 0; i < steps.length; i++) {
-      const key = cleanKeyK(steps[i].text);
-      if (key.length >= 4 && raw.includes(key)) hit = i;
-    }
-    if (hit >= 0 && !steps[hit].doing) {
-      steps[hit] = { ...steps[hit], doing: true, done: false };
-      changed = true;
-    }
-  }
-  const doingIdx = steps.reduce((acc, s, i) => (s.doing && !s.done ? i : acc), -1);
-  if (doingIdx > 0) {
-    for (let i = 0; i < doingIdx; i++) {
-      if (!steps[i].done) { steps[i] = { ...steps[i], done: true, doing: false }; changed = true; }
-    }
-  }
-  return changed ? { ...prev, steps } : prev;
-}
-export const planToLines = (p: { title: string; steps: PlanStepK[] }) => [
-  `PLAN: ${p.title}`,
-  ...p.steps.map((s) => `STEP ${s.n}${s.done ? " done" : s.doing ? " doing" : ""} ${s.text}`.replace(/\s+/g, " ").trim()),
-];
+// ---------- 拆分模块装配（PLAN-v12 E 组）：能力实现移至子模块，此处显式注入依赖（无模块级互相 import 成环） ----------
+// 看门狗：会话表/错误表/SSE 总线注入——强杀路径需 abort+dispose+error/done 终态帧+会话表摘除
+const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted } = createWatchdog({ sessions, lastErrorOf, emit });
+// 消息队列：仅注入会话表——drainQueue 需判活（会话被看门狗击杀/已重建时剩余消息留队列+WAL，重投不丢）
+const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal } = createTicketQueue({ sessions });
 
-// ---------- 工具声明 vs 实际注册对齐（防呆） ----------
-// 角色 role.tools 是声明（进 prompt + allowedToolNames 白名单），实际能不能用取决于 workspace.json mcp[] 是否启用对应扩展。
-// 工作区没启用时 pi 不会注册那些工具，模型看到 prompt 许诺却调不到 → 只能 curl 撒 SPA。把两边对齐：prompt 只列实际可用的，缺的显式告知。
-export function alignToolDecls(roleTools: (string | { name: string; ask?: boolean })[], actual: string[]): { available: string[]; missing: string[] } {
-  const declared = [...new Set(roleTools.map((x) => (typeof x === "string" ? x : x.name)).map((x) => (x === "bash" ? "safe_bash" : x)))];
-  const actualSet = new Set(actual);
-  return { available: declared.filter((t) => actualSet.has(t)), missing: declared.filter((t) => !actualSet.has(t)) };
-}
-export function unavailableToolsNote(missing: string[]): string {
-  return missing.length
-    ? `\n\n注意：以下工具在本工作区不可用（对应扩展/MCP 未启用），调用会报错，不要尝试：${missing.join("、")}。相关需求改用替代方案并向用户说明限制。`
-    : "";
-}
-
-// 全局会话（__global__ / 企微 / 独立会话）的角色提示词：专属角色用自己的 systemPrompt，通用角色保留兜底文案。
-//   修复：原先 isGlobal 分支无条件用通用文案，专属角色（prodlogbot/riskbot 等）的提示词在企微/全局会话里从未生效。
-export function isGenericGlobalRole(role: { general?: boolean; systemPrompt?: string }): boolean {
-  return !role.general && !role.systemPrompt;
-}
-
-// 专属角色在全局会话里的补充说明（cwd / 可用工具 / 缺失工具 / 只读与数据库边界）
-export function globalRoleBoundaryNote(role: { readOnly?: boolean; dbx?: unknown; tools?: unknown[] }, aligned: { available: string[]; missing: string[] }): string {
-  const lines = [`cwd=当前项目目录（钉定，勿越界）。`];
-  if (aligned.available.length) lines.push(`可用工具按角色边界：${aligned.available.join("、")}。`);
-  if (aligned.missing.length) lines.push(unavailableToolsNote(aligned.missing).trim());
-  if (role.readOnly) lines.push("本角色为只读角色，禁止修改任何文件（报告只能写到 docs/ 下）。");
-  if (role.dbx) lines.push("数据库访问只允许测试库的 SELECT/EXPLAIN；涉及写操作或生产库的步骤写进报告交给人工执行。");
-  return lines.join("\n");
-}
+// —— 拆出模块原导出面保留：kernel/routes/fanout/channels 经 agent 命名空间取用，调用方零改动 ——
+export { lastPlanOf, parsePlanText, mergePlanK, seqAdvanceK, advancePlanK, planToLines } from "./plan-card";
+export type { PlanStepK } from "./plan-card";
+export { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
+export { watchTouch, watchStop, watchArm, markAborted };
+export { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal };
+export { toImages, saveAttachment, lastActiveAt } from "./ticket-queue";
+export type { QueuedMsg } from "./ticket-queue";
+export { yxChildCache, syncYunxiaoStatus, autoPairRelated } from "./yunxiao-sync";
+export { lastUsageOf } from "./usage";
+export { pendingAsks, createAskUserTool } from "./ask-gate";
+export { maybeRetro } from "./retro";
 
 
-// ---------- 子代理看门狗（借鉴 Wa-PiAgent：所有事件都算进展）----------
-// 每会话记录最后进展时间与是否在工具执行中；setInterval 探活，无进展超档 → abort + error/done 终态帧
-// 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
-// 看门狗预算。默认：工具执行中 20 分钟 / 其余 2 分钟，每 30 秒巡检一次。
-// 环境变量只为测试缩短时间线而存在（集成测试里跑不了一轮 2 分钟）；生产不设置。
-const envMs = (name: string, dflt: number) => { const v = Number(process.env[name]); return Number.isFinite(v) && v > 0 ? v : dflt; };
-const WATCH_TOOL_MS = envMs("TEAM_PI_WATCH_TOOL_MS", 20 * 60_000);
-const WATCH_IDLE_MS = envMs("TEAM_PI_WATCH_IDLE_MS", 2 * 60_000);
-const WATCH_TICK_MS = envMs("TEAM_PI_WATCH_TICK_MS", 30_000);
-// 预算文案：按实际大小选单位（测试里预算可能是几百毫秒，此前写死「分钟」会显示成「0 分钟」）
-const fmtBudget = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms % 1000 ? 1 : 0)} 秒` : `${Math.round(ms / 60_000)} 分钟`;
-const watchMap = new Map<string, { last: number; inTool: boolean; timer: ReturnType<typeof setInterval>; accum: number }>();
-function watchStart(key: string): void {
-  watchStop(key);
-  watchMap.set(key, { last: Date.now(), inTool: false, accum: 0, timer: setInterval(() => {
-    const w = watchMap.get(key);
-    if (!w) return;
-    const budget = w.inTool ? WATCH_TOOL_MS : WATCH_IDLE_MS;
-    if (Date.now() - w.last < budget) return;
-    const sess = sessions.get(key);
-    watchStop(key);
-    const msg = `看门狗：${fmtBudget(budget)}无任何进展事件，判定僵死，已中断本会话`;
-    lastErrorOf.set(key, msg);
-    markAborted(key); // 中断收尾：收尾处理器不当作正常完成（不报 turn/不全勾计划卡）
-    emit({ key, type: "error", message: msg });
-    emit({ key, type: "done" });
-    try { sess?.abort(); } catch {}
-    try { sess?.dispose(); } catch {}
-    sessions.delete(key);
-  }, WATCH_TICK_MS) });
-}
-export function watchTouch(key: string, inTool?: boolean): void {
-  const w = watchMap.get(key);
-  if (!w) return;
-  w.last = Date.now();
-  if (inTool !== undefined) w.inTool = inTool;
-}
-export function watchStop(key: string): void {
-  const w = watchMap.get(key);
-  if (w) { clearInterval(w.timer); watchMap.delete(key); }
-}
-// v12: 看门狗每轮重武装——watchStart 只在新建会话时跑（runRole 内），复用会话第 2+ 轮无人看守：
-// 模型流静默断掉（无 error/agent_end，prompt Promise 永不落定）→ 永无终态帧，UI 转圈、槽位看着正常但会话僵尸（12-03 HLKCRM-4381 第二轮实测）。
-// 每轮获槽后调 watchArm：已有表则重置计时，没有则补 watchStart——静默断流 2min 无进展被 abort + error/done 终态帧兜底。
-export function watchArm(key: string): void {
-  const w = watchMap.get(key);
-  if (w) { w.last = Date.now(); w.inTool = false; w.accum = 0; return; }
-  watchStart(key);
-}
-// pi 1.8 破坏面适配：agent_settled 自带 {aborted}。但 agent_end 先于 agent_settled 到达且无 aborted 指示——
-// 本地 abort 入口先标记（看门狗强杀/主动停止/工单重启），收尾处理器据标记+1.8 字段判定中断收尾
-const abortedKeys = new Set<string>();
-export function markAborted(key: string): void { abortedKeys.add(key); }
 
-// agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
-type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
-export const pendingAsks = new Map<string, AskReq>();
-let askSeq = 0;
-// 云效子项查询缓存（工单号 → {items, at}），5 分钟
-export const yxChildCache = new Map<string, { at: number; items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>();
-// ponytail: 状态名 → 云效状态 identifier（探索者空间 Task 类型实测映射；Req 类可能不同，失败静默）
-// 状态名 -> 云效状态 identifier：团队事实，单一真相源在 yunxiao-team.ts
-const YX_STATUS_MAP: Record<string, string> = YUNXIAO_TEAM.statusIds;
-// ponytail: 直编云效状态 = 本地镜像 + REST 回写（PUT workitems/:id {status}，实测空 200 即成功）；不弹闸门（单字段状态流转低风险）
-export async function syncYunxiaoStatus(id: string, statusName: string): Promise<{ ok: boolean; message: string }> {
-  try {
-    if (!isYunxiaoTicketId(id) || !statusName) return { ok: false, message: "" };
-    const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
-    if (!tok) return { ok: false, message: "未配置 YUNXIAO_ACCESS_TOKEN" };
-    // 按工单所属工作区解析空间配置（不看进程级 env：那由最后建会话的工作区决定，多工作区会串）
-    const yx = resolveYunxiaoConfig(loadState().tickets[id]?.project, getCurrentWorkspace, WF_ROOT);
-    const org = yx.orgId;
-    const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
-    const base = yunxiaoApiBase(org);
-    const cond = (sn: string) => JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [sn] }]] });
-    let parentId = "";
-    for (const cat of ["Req", "Task"]) {
-      const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: yx.spaceId, category: cat, conditions: cond(id) }) })).json();
-      const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
-      parentId = found.find((x: any) => x.serialNumber === id)?.id ?? "";
-      if (parentId) break;
-    }
-    if (!parentId) return { ok: false, message: "云效未找到该工单" };
-    const sid = YX_STATUS_MAP[statusName] ?? statusName;
-    const res = await fetch(`${base}/workitems/${parentId}`, { method: "PUT", headers: H, body: JSON.stringify({ status: sid }) });
-    // 400 = 云效拒绝流转（同状态/非法迁移，云效状态机管辖）——明确报给 UI，不静默
-    if (res.status === 400) {
-      const detail = (await res.json().catch(() => ({})))?.errorMessage ?? "云效拒绝该状态流转";
-      return { ok: false, message: detail };
-    }
-    if (!res.ok && res.status !== 200 && res.status !== 204) return { ok: false, message: `回写失败 HTTP ${res.status}` };
-    yxChildCache.delete(id);
-    // ponytail: 顺手把云效侧负责人回填本地（看板「负责人」列的数据源——首次下拉回写后就有值）
-    try {
-      const w: any = await (await fetch(`${base}/workitems/${parentId}`, { headers: H })).json().then((d) => d?.workitem ?? d);
-      const name = w?.assignedTo?.name ?? "";
-      if (name) { const st = loadState(); if (st.tickets[id]) { st.tickets[id]!.yxAssignee = name; saveState(st); } }
-    } catch {}
-    return { ok: true, message: "" };
-  } catch (e: any) { return { ok: false, message: e.message }; }
-}
+
+
 // ponytail: 事件 key 带 #seq（路由用）；error/done 兜底帧在 /prompt 处构造时也需要
 export const ekey = (key: string) => curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
 // ponytail: 云效写草稿来源会话——写工具（yunxiao_create_task 等）发起时盖印，/yunxiao/confirm 回传 src 给 UI 路由续跑（此前回 UI selected，弹窗确认回错对话）
 let yunxiaoDraftSrc = "";
 // ponytail: 频道会话（wecom:*）按通用口径走，不做每轮记忆检索——频道消息是日志查询非项目纠偏
 export const isGlobalConv = (key: string) => key === "__global__" || key.startsWith("wecom:") || key.startsWith("sched:");
-export const createAskUserTool = (sessionKey: string) => ({
-  name: "ask_user",
-  label: "询问用户",
-  description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回；无人应答 90 秒则返回超时提示，此时停止等待，把问题写成文字让用户回复。",
-  parameters: {
-    type: "object" as const,
-    properties: {
-      question: { type: "string", description: "要问的问题（具体、可直接回答）" },
-      options: { type: "array", items: { type: "string" }, description: "候选项（1-4 个，可省略=自由输入）" },
-    },
-    required: ["question"],
-  },
-  async execute(_id: string, params: { question: string; options?: string[] }) {
-    const askId = `ask-${Date.now()}-${++askSeq}`;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        if (pendingAsks.delete(askId)) emit({ key: sessionKey, type: "ask", id: askId, event: "expired" });
-        resolve({ content: [{ type: "text", text: "[无人应答，已超时] 不要继续假设——把这个问题作为普通文字发给用户，等下一轮用户回复。" }], details: {}, isError: false });
-      }, 90_000);
-      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }), timer });
-      emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [] });
-    });
-  },
-});
 
 
-const yxPairLock = new Set<string>();
-export async function autoPairRelated(serial: string): Promise<string[]> {
-  if (yxPairLock.has(serial)) return [];
-  yxPairLock.add(serial);
-  try {
-    const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
-    if (!tok) return [];
-    // serial 是云效编号：先按编号找到本地工单拿它的工作区；找不到则用当前工作区
-    const proj = Object.values(loadState().tickets).find((t) => t.id === serial)?.project;
-    const yx = resolveYunxiaoConfig(proj, getCurrentWorkspace, WF_ROOT);
-    const org = yx.orgId;
-    const space = yx.spaceId;
-    const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
-    const base = yunxiaoApiBase(org);
-    const cond = JSON.stringify({ conditionGroups: [[{ className: "string", fieldIdentifier: "serialNumber", format: "input", operator: "CONTAINS", toValue: null, value: [serial] }]] });
-    const r: any = await (await fetch(`${base}/workitems:search`, { method: "POST", headers: H, body: JSON.stringify({ spaceId: space, category: "Req", conditions: cond }) })).json();
-    const found: any[] = Array.isArray(r) ? r : (r.workitems ?? r.items ?? []);
-    const selfId = found.find((x: any) => x.serialNumber === serial)?.id ?? "";
-    if (!selfId) return [];
-    const sibs: string[] = [];
-    for (const rel of await (await fetch(`${base}/workitems/${selfId}/relationRecords?relationType=SUB`, { headers: H })).json() ?? []) {
-      const w: any = await (await fetch(`${base}/workitems/${rel.resourceId}`, { headers: H })).json().then((d: any) => d?.workitem ?? d).catch(() => null);
-      if (w?.serialNumber) sibs.push(w.serialNumber);
-    }
-    const s = loadState();
-    const me = s.tickets[serial];
-    if (!me) return [];
-    const paired: string[] = [];
-    for (const sib of sibs) {
-      if (s.tickets[sib]) {
-        paired.push(sib);
-        const a = new Set(me.related ?? []); a.add(sib); me.related = [...a];
-        const o = s.tickets[sib];
-        const b = new Set(o.related ?? []); b.add(serial); o.related = [...b];
-      }
-    }
-    if (paired.length) { me.updatedAt = new Date().toISOString(); saveState(s); }
-    return paired;
-  } catch { return []; }
-  finally { yxPairLock.delete(serial); }
-}
+
 
 function resolveCwd(role: RoleCfg, t: Ticket): string {
   if (role.cwd === "$worktree") {
@@ -338,33 +97,8 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
 const { max: MAX_CONCURRENT, warning: concurrencyWarning } = parseConcurrency(process.env.AGENT_MAX_CONCURRENT, 2);
 if (concurrencyWarning) console.error(`[agent] ${concurrencyWarning}`);
 
-// ---------- 会话内 pending 消息队列（Hermes 消息队列卡片的内核侧）----------
-// busy 时插话入队，idle 后按序发出；UI 通过 /queue 查看/上移/删除
-interface QueuedMsg { id: string; text: string; image?: string }
-export const toImages = (image?: string) => image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
-// 粘贴图落盘桥接：data URI → attachments/<yyyymmdd>/<hhmmss>-<rand>.<ext>。
-// 为什么：①角色提示词要求视觉分析走 zai_vision_call（入参是本地路径/URL，收不了 base64）②模型侧 image content 之外，
-// 路径让工具通道也能拿到同一张图。返回 null = 落盘失败（不阻塞主通道，模型侧 image 仍发）。
-export function saveAttachment(image?: string): string | null {
-  if (!image) return null;
-  try {
-    const ext = image.startsWith("data:image/png") ? "png" : image.startsWith("data:image/gif") ? "gif" : image.startsWith("data:image/webp") ? "webp" : "jpg";
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
-    const name = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + Math.random().toString(36).slice(2, 6) + "." + ext;
-    const dir = join(ATTACH_DIR, day);
-    mkdirSync(dir, { recursive: true });
-    const target = join(dir, name);
-    writeFileSync(target, Buffer.from(image.replace(/^data:\w+\/\w+;base64,/, ""), "base64"));
-    return target;
-  } catch { return null; }
-}
 
-const queues = new Map<string, QueuedMsg[]>();
-const draining = new Set<string>();
 // ---------- 空闲会话回收（对齐 Wa IDLE_REAP_THRESHOLD_MS；我们 in-process 无保温窗，默认放宽到 10min，AGENT_IDLE_REAP_MS 可调）----------
-export const lastActiveAt = new Map<string, number>();
 export function reapIdleSessions(): string[] {
   const reapMs = Number(process.env.AGENT_IDLE_REAP_MS ?? 600_000);
   const out: string[] = [];
@@ -391,79 +125,7 @@ export function disposeSessionsOfRole(roleName: string, opts?: { skipStreaming?:
   }
   return n;
 }
-export function pendingQueue(key: string): QueuedMsg[] { if (!queues.has(key)) queues.set(key, []); return queues.get(key)!; }
-// ---------- 队列三段语义（对齐 Wa 2026-11-18）：停止=中断当前轮且队列暂停不续跑；立即=steerImmediate 单入口；清空=唯一下队入口 ----------
-const pausedDrains = new Set<string>();
-export const pauseQueue = (key: string) => { pausedDrains.add(key); }; // POST /stop 调
-export const resumeQueue = (key: string) => { pausedDrains.delete(key); }; // POST /queue/run 调
-export const isQueuePaused = (key: string) => pausedDrains.has(key);
-// ---------- pending WAL：排队消息落盘（对齐 Wa pending-messages，防 kernel 重启静默丢消息）----------
-// 只覆盖「排队等待」窗口：交付（appendHist 进历史）即删——历史已有文本，不自动重发防双回复。
-const PENDING_DIR = join(WF_ROOT, "pending");
-// WAL 读写全部走 wal-log.ts（按会话串行 + 原子写）。此前 walAppend 用 append、walRemove 用独立的读改写，
-// 两者交错时已确认的条目会复活、新入队的会丢（Wa 12-01 同根因事故，见 wal-log.test.ts 对照组）。
-const pendingFileOf = (key: string) => join(PENDING_DIR, walFileName(key));
-function walAppend(key: string, entry: QueuedMsg) { void walLogAppend(PENDING_DIR, key, { ...entry, key }); }
-function walRemove(key: string, id: string) { void walLogRemove(PENDING_DIR, key, id); }
 
-// 队列卡「移除」与 steer 摘除共用：内存 + WAL 同步删
-export function removeQueued(key: string, id: string) {
-  const q = pendingQueue(key);
-  const i = q.findIndex((x) => x.id === id);
-  if (i >= 0) q.splice(i, 1);
-  walRemove(key, id);
-}
-// 「清空」=唯一下队入口：内存 + WAL 整文件清（对齐 Wa：同步清 pending WAL）
-export function clearQueued(key: string) {
-  queues.set(key, []);
-  void walLogClear(PENDING_DIR, key);
-}
-// kernel 启动回灌：pending/*.jsonl → queues Map（Wa：进程重启后由 agent-manager 自动重投，同语义）
-export function restorePendingFromWal() {
-  if (!existsSync(PENDING_DIR)) return;
-  let n = 0;
-  try {
-    for (const f of readdirSync(PENDING_DIR)) {
-      if (!f.endsWith(".jsonl")) continue;
-      for (const e of walList(PENDING_DIR, f.slice(0, -".jsonl".length))) {
-        // 条目自带 key（文件名是清洗过的，不能反推）；没有 key 的坏条目跳过
-        const k = typeof e.key === "string" ? e.key : "";
-        if (!k || typeof e.id !== "string" || typeof e.text !== "string") continue;
-        pendingQueue(k).push({ id: e.id, text: e.text, ...(e.image ? { image: e.image as string } : {}) } as QueuedMsg);
-        n++;
-      }
-    }
-  } catch { }
-  if (n) console.log(`[wal] pending 队列已回灌 ${n} 条`);
-}
-export function drainQueue(key: string, session: AgentSession) {
-  if (draining.has(key)) return;
-  draining.add(key);
-  (async () => {
-    try { await session.waitForIdle(); } catch { draining.delete(key); return; }
-    for (;;) {
-      if (pausedDrains.has(key)) { draining.delete(key); return; } // 停止=暂停：剩余队列原地保留，等「立即」恢复
-      if (!sessions.get(key)) { draining.delete(key); break; } // 会话被看门狗击杀/已重建：剩余消息留在队列+WAL，下次入队或重启回灌时重投（绝不灌进死会话静默丢弃）
-      const next = pendingQueue(key).shift();
-      if (!next) break;
-      appendHist(key, "user", next.text, next.image);
-      lastPlanOf.delete(key); // 排队消息下队 = 新回合，不复用上一张计划
-      walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
-      lastActiveAt.set(key, Date.now());
-      // 发送前 kernel 轨压缩检查（双轨压缩；引擎轨阈值已对齐，这里达标多半引擎也会压，先压降另一轨空转）
-      await maybeCompactBeforeSend(key, session);
-      try { await session.prompt(next.text, next.image ? { images: [{ type: "image" as const, data: next.image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: next.image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] } : undefined); await session.waitForIdle(); } catch { /* 单条失败继续 */ }
-    }
-    draining.delete(key);
-  })();
-}
-// 入队唯一入口：内存 + WAL 同步（/prompt busy 插话用）
-export function enqueueQueued(key: string, text: string, image?: string) {
-  const entry: QueuedMsg = { id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`, text, image };
-  pendingQueue(key).push(entry);
-  walAppend(key, entry);
-  return entry.id;
-}
 
 // 并发闸的真身在 src/provider-pool.ts（独立模块，被单测直接覆盖）。这里只负责把事件接到 SSE 总线上。
 const pool = new ProviderPool({
@@ -526,35 +188,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   // ponytail: model 支持逗号 fallback 链（"glm-5.2:high,glm-5.3-flash:high"）——主模型缺失/下线自动落到下一个（DeepSeek 402 教训）；单串行为不变
   const chain = String(opts?.model ?? role.model).split(",").map((x) => x.trim()).filter(Boolean);
   const desiredThinking = opts?.thinking ?? (chain[0].includes(":") ? chain[0].split(":")[1] : "high");
-  const pickModel = (): { provider: string; id: string; from: string } => {
-    const scanProv = (id: string) => Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === id))?.[0];
-    for (const entry of chain) {
-      const [rawMid, th = desiredThinking] = entry.includes(":") ? entry.split(":") : [entry, desiredThinking];
-      // 兼容 provider 前缀（UI/wecom 传 "zai/glm-5.3-flash"）：①完整串本身是模型 id（合法含 / 的 id）→ 原样；
-      // ②前缀是已知 provider 且其下有此模型 → 按前缀选 provider、剥前缀；③裸 id 全局扫描；都不中试链下一段（不再默认 zai 拼成 zai/zai/...）
-      let prov: string | undefined;
-      let mid = rawMid;
-      const slash = rawMid.indexOf("/");
-      // 前缀是已知 provider → 永远按「provider/模型」语义解析（优先），防 models-store 里同名 id（如 vercel-ai-gateway 的 zai/glm-5.3-flash）抢配；
-      // 前缀不是已知 provider 才把完整串当模型 id 原样扫描
-      if (slash > 0 && scanProv(rawMid.slice(0, slash))) {
-        const pre = rawMid.slice(0, slash);
-        const bare = rawMid.slice(slash + 1);
-        if ((store as any)[pre]?.models?.some((m: any) => m.id === bare)) { prov = pre; mid = bare; }
-        else if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
-      } else if (slash > 0) {
-        const bare = rawMid.slice(slash + 1);
-        if (scanProv(bare)) { prov = scanProv(bare); mid = bare; }
-        else { prov = scanProv(rawMid); mid = rawMid; }
-      } else {
-        prov = scanProv(rawMid);
-      }
-      if (!prov || !levelsFor(store, prov, mid).includes(th)) continue;
-      return { provider: prov, id: mid, from: entry };
-    }
-    throw new Error(`模型链全部不可用: ${chain.join(" → ")}（models-store.json）`);
-  };
-  const picked = pickModel();
+  // 模型链 fallback 解析在 src/models.ts（pickModelFromStore，纯函数单测覆盖）
+  const picked = pickModelFromStore(store, chain, desiredThinking);
   const [roleModelId0] = chain[0].split(":");
   const roleProvider = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === roleModelId0))?.[0] ?? "zai";
   const desiredRef = `${picked.provider}/${picked.id}`;
@@ -626,49 +261,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       noExtensions: true,
       additionalExtensionPaths: enabledExtensions,
       additionalSkillPaths: enabledSkills,
-      // ponytail: inline extension 唯一职责 = tool_call 拦截（pi SDK 原生 block 机制，不包工具）
-      // ponytail: read 去重守卫——规范/文档/SKILL 同路径重复 read 直接 block 并告知已读过（实测全仓重复读 212 次，长会话注意力挤出后的机械重读烧 token+往返）
-      // 升级路径：若误伤多，改白名单（只拦 docs/ 与 skills）或按 mtime 失效
+      // ponytail: inline extension 唯一职责 = tool_call 拦截（pi SDK 原生 block 机制，不包工具）——工厂实现在 inline-extensions.ts
+      // ponytail: read 去重守卫——规范/文档/SKILL 同路径重复 read 直接 block（实测全仓重复读 212 次）；DBX 防线——仅 role.dbx 角色生效，判定在 security.ts
       extensionFactories: [
-        ...(askTools.size ? [{ name: "ask-gate", hidden: true, factory: (pi: any) => {
-        pi.on("tool_call", async (event: any) => {
-          if (!askTools.has(event.toolName)) return;
-          const answer = await new Promise<string>((resolve) => {
-            const askId = `askgate-${Date.now()}-${++askSeq}`;
-            // C2: ask 卡带上下文——工具入参截断 200 字 + 到期时间戳（UI 显示参数与倒计时，超时不静默）
-            const askDetail = (() => { try { return JSON.stringify((event as any).input ?? (event as any).args ?? {}); } catch { return "{}"; } })().slice(0, 200);
-            const askExpiresAt = Date.now() + 90_000;
-            const timer = setTimeout(() => { if (pendingAsks.delete(askId)) emit({ key, type: "ask", id: askId, event: "expired", expiresAt: askExpiresAt }); resolve("__timeout__"); }, 90_000);
-            pendingAsks.set(askId, { key, question: `放行工具调用 ${event.toolName}？`, options: ["允许", "拒绝"], resolve: (v: string) => resolve(v), timer });
-            emit({ key, type: "ask", id: askId, event: "new", question: `放行工具调用 ${event.toolName}？`, options: ["允许", "拒绝"], detail: askDetail, expiresAt: askExpiresAt });
-          });
-          if (answer === "允许") return;
-          return { block: true, reason: answer === "__timeout__" ? "用户 90 秒未应答，工具被拒。停止该操作，把需要确认的内容写成文字问用户。" : "用户拒绝了本次工具调用。不要重试同一操作，改为文字向用户说明。" };
-        });
-      } }] : []),
-        { name: "read-dedup", hidden: true, factory: (pi: any) => {
-          const seenDocs = new Set<string>(); // 会话内已读过的规范/文档路径
-          pi.on("tool_call", (event: any) => {
-            if (event.toolName !== "read") return;
-            const raw = String(event.input?.path ?? "");
-            const norm = raw.replace(/^\.\//, "").replace(/\\/g, "/");
-            if (!/(^|\/)(docs\/|skills\/|AGENTS\.md|CLAUDE\.md|README\.md|规范)/.test(norm) && !norm.endsWith("SKILL.md")) return;
-            if (seenDocs.has(norm)) {
-              return { block: true, reason: `本会话已读过 ${raw}（内容未变，全文就在上文）。直接引用已有内容继续，不要再 read；仅当怀疑文件已变更时才重读并说明变化点。` };
-            }
-            seenDocs.add(norm);
-          });
-        } },
-        // ponytail: DBX 防线——仅 role.dbx 配置了的角色生效（riskbot 等出报告角色）。判定逻辑在 security.ts（纯函数+单测）。
-        //   拦两类：写 SQL（含 WITH…DELETE / 注释伪装 / 多语句）与禁用连接（生产库；只传不透明 connection_id 也拒）
-        ...(role.dbx ? [{ name: "dbx-guard", hidden: true, factory: (pi: any) => {
-          const policy = role.dbx!;
-          pi.on("tool_call", (event: any) => {
-            const blocked = dbxCallBlocked(event.toolName, event.input ?? event.args ?? {}, policy);
-            if (!blocked) return;
-            return { block: true, reason: `ROLE_BOUNDARY: ${blocked}。本角色只能对测试库执行 SELECT/EXPLAIN——把需要写操作的步骤写进报告交给人工执行，不要换写法重试。` };
-          });
-        } }] : []),
+        ...(askTools.size ? [askGateExtension(key, askTools)] : []),
+        readDedupExtension(),
+        ...(role.dbx ? [dbxGuardExtension(role.dbx)] : []),
       ],
     });
     await resourceLoader.reload();
@@ -759,17 +357,9 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) {
           lastReplyOf.set(key, text); appendHist(key, "assistant", text);
-          // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容）
+          // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容——采样逻辑在 usage.ts sampleUsage）
           const u: any = (e.message as any)?.usage;
-          if (u) {
-            const prev = lastUsageOf.get(key) ?? {};
-            lastUsageOf.set(key, {
-              model: `${e.message.provider ?? ""}/${e.message.model ?? ""}`.replace(/^\//, "") || prev.model,
-              inTok: Number(u.input ?? u.inputTokens ?? u.promptTokens ?? prev.inTok ?? 0) || 0,
-              outTok: Number(u.output ?? u.outputTokens ?? u.completionTokens ?? prev.outTok ?? 0) || 0,
-              ms: prev.ms ?? 0,
-            });
-          }
+          if (u) lastUsageOf.set(key, sampleUsage(lastUsageOf.get(key), e.message));
           // 计划卡：message_end 全量解析 → 与 lastPlanOf 合并 → emit 合并后的完整步骤（UI 只画一张卡）
           // 兼容 markdown 加粗；泛化 1 步完成卡不覆盖多步主计划
           const parsed = parsePlanText(text);
@@ -812,8 +402,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       else if (e?.type === "agent_end" || e?.type === "agent_settled") {
       // pi 1.8 破坏面适配：agent_settled 自带 {aborted}。中断收尾（/stop、看门狗强杀、disposeSession）
       // 不当作正常完成——不报 turn 工时、不全勾计划卡；watchStop + done 终态帧照发（UI 解挂优先，重复 done UI 已兼容）
-      const aborted = e.type === "agent_settled" ? e.aborted === true : abortedKeys.has(key);
-      const w = watchMap.get(key);
+      const aborted = e.type === "agent_settled" ? e.aborted === true : isAborted(key);
+      const w = watchGet(key);
       if (!aborted && w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
       const usage = lastUsageOf.get(key);
       if (usage) lastUsageOf.set(key, { ...usage, ms: w?.accum ?? 0 });
@@ -828,7 +418,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         }
       }
       // settled 是运行收尾的最后一个事件，本地标记使命完成（下一轮正常收尾不受影响）
-      if (e.type === "agent_settled") abortedKeys.delete(key);
+      if (e.type === "agent_settled") clearAborted(key);
       watchStop(key); emit({ key: ekeyLine, type: "done" });
     }
     });
@@ -1141,43 +731,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   } finally { busyTickets.delete(id); }
 }
 
-// v7-F8：同 sprint 全部 deployed → 写一次性复盘任务并立即跑（state.retros 防重）
-function firstCompletedSprint(s: { tickets: Record<string, Ticket> }): string | null {
-  const map: Record<string, { total: number; done: number }> = {};
-  for (const t of Object.values(s.tickets)) {
-    if (!t.sprint || t.archived || t.id.startsWith("sched:") || t.id === "__global__" || t.id.startsWith("wecom:")) continue;
-    const e = map[t.sprint] ??= { total: 0, done: 0 };
-    e.total++;
-    if (t.stage === "deployed") e.done++;
-  }
-  for (const [sp, e] of Object.entries(map)) if (e.total > 0 && e.done === e.total) return sp;
-  return null;
-}
-export function maybeRetro(s: { tickets: Record<string, Ticket>; retros?: Record<string, string> }): string | null {
-  const sp = firstCompletedSprint(s);
-  if (!sp) return null;
-  s.retros ??= {};
-  if (s.retros[sp]) return null;
-  // 先建任务、再标记完成。顺序反过来的话：任务建成后被删/没建成，「已复盘」标记却已经落下，
-  // 复盘永远不会再来一次（生产 state.json 里 SPRINT-V62 / v38 就是这个形态：标记了，任务没了）。
-  try {
-    const tasks = loadSched();
-    const name = `retro:${sp}`;
-    tasks[name] = {
-      name,
-      cron: "* * * * *", // once 任务不看 cron；留合法值避免旧解析器报错
-      role: "analyst",
-      prompt: `迭代 ${sp} 已全部 deployed。请基于看板工单产物做一次迭代复盘：做了什么、卡在哪、下一迭代建议。不写代码，不推进工单。`,
-      enabled: true,
-      once: true, // 一次性：下一轮巡检即跑，跑完自动停。此前写 "0 0 1 1 *" 实际只在每年 1 月 1 日命中
-    };
-    saveSched(tasks);
-    s.retros[sp] = new Date().toISOString();
-    saveState(s as any);
-    console.log(`[retro] 迭代 ${sp} 已全部 deployed，复盘任务 ${name} 已登记（once）`);
-  } catch (e) { console.error(`[retro] 登记复盘任务失败（不标记完成，下次重试）:`, (e as Error).message); }
-  return sp;
-}
+
 
 // v7-F7：一键回修——机器装弹药，人扣扳机（不做无监督循环）
 export async function repairTicket(id: string): Promise<{ ok: boolean; attempts: number; message: string }> {

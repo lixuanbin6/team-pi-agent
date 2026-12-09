@@ -57,9 +57,9 @@ test("新回合不复用旧计划卡：send 清 plan、轮询不捞历史、hide
   expect(pc).toMatch(/i > lastU/);
   // 内核新回合删 lastPlanOf
   const agentRoute = repo("src/routes/agent.ts");
-  const agentCore = repo("src/core/agent.ts");
+  const queueCore = repo("src/core/ticket-queue.ts"); // PLAN-v12 E 组：drainQueue 自 core/agent.ts 拆至 ticket-queue.ts，守卫对象随代码走
   expect(agentRoute).toContain("lastPlanOf.delete(key)");
-  expect(agentCore).toMatch(/lastPlanOf\.delete\(key\).*排队消息下队/);
+  expect(queueCore).toMatch(/lastPlanOf\.delete\(key\).*排队消息下队/);
 });
 
 test("刷新恢复：Chat/ConvsPage 从 streaming 正文补抽计划", () => {

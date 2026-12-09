@@ -63,3 +63,42 @@ test("pickerModels：models 不是数组（配置写坏）→ 空列表，不抛
   expect(pickerModels(undefined as unknown as unknown[], () => ["off"])).toEqual([]);
   expect(pickerModels({ id: "x" } as unknown as unknown[], () => ["off"])).toEqual([]);
 });
+
+// ---- pickModelFromStore：模型链 fallback 解析（自 core/agent.ts runRole 内联拆出）----
+import { pickModelFromStore } from "./models";
+
+const store2 = {
+  zai: { models: [{ id: "glm-5.2", thinkingLevelMap: { off: "none", low: null, medium: null, high: "high", xhigh: null, max: "max" } }] },
+  vp: { models: [{ id: "other-model" }] },
+  vercel: { models: [{ id: "zai/glm-5.3-flash" }] }, // 目录里合法含 / 的模型 id
+} as any;
+
+test("pickModelFromStore：裸 id 全局扫描命中", () => {
+  expect(pickModelFromStore(store2, ["glm-5.2"], "high")).toEqual({ provider: "zai", id: "glm-5.2", from: "glm-5.2" });
+});
+
+test("pickModelFromStore：前缀是已知 provider → 按 provider/模型 语义剥前缀", () => {
+  expect(pickModelFromStore(store2, ["zai/glm-5.2"], "high")).toEqual({ provider: "zai", id: "glm-5.2", from: "zai/glm-5.2" });
+});
+
+test("pickModelFromStore：前缀不是已知 provider → 裸 id 全局扫描（不再默认拼 zai/zai）", () => {
+  expect(pickModelFromStore(store2, ["unknown/glm-5.2"], "high")).toEqual({ provider: "zai", id: "glm-5.2", from: "unknown/glm-5.2" });
+});
+
+test("pickModelFromStore：前缀是已知 provider 但其下无此模型 → 裸 id 兜底扫描", () => {
+  expect(pickModelFromStore(store2, ["vp/glm-5.2"], "high")).toEqual({ provider: "zai", id: "glm-5.2", from: "vp/glm-5.2" });
+});
+
+test("pickModelFromStore：完整串本身是目录里的合法含 / 模型 id（前缀非已知 provider）", () => {
+  expect(pickModelFromStore(store2, ["vercel/zai/glm-5.3-flash"], "high")).toEqual({ provider: "vercel", id: "zai/glm-5.3-flash", from: "vercel/zai/glm-5.3-flash" });
+});
+
+test("pickModelFromStore：条目自带 :thinking 覆盖 desiredThinking；档位不在映射 → 跳过落到链下一段", () => {
+  // glm-5.2 的 low 档映射为 null（不可用）→ 跳过；glm-4.7 无映射 → 全档可用
+  const s3 = { ...store2, zai: { models: [...store2.zai.models, { id: "glm-4.7", thinkingLevelMap: {} }] } } as any;
+  expect(pickModelFromStore(s3, ["glm-5.2:low", "glm-4.7:low"], "high")).toEqual({ provider: "zai", id: "glm-4.7", from: "glm-4.7:low" });
+});
+
+test("pickModelFromStore：链全部不可用 → throw 且文案带链与目录来源", () => {
+  expect(() => pickModelFromStore(store2, ["nope-a", "nope-b"], "high")).toThrow(/模型链全部不可用: nope-a → nope-b/);
+});
