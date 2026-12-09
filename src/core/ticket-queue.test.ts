@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { createTicketQueue, toImages, saveAttachment, lastActiveAt } from "./ticket-queue";
+import { createTicketQueue, toImages, saveAttachment, saveImageAttachment, sniffImageMime, lastActiveAt } from "./ticket-queue";
 import { lastPlanOf } from "./plan-card";
 import { loadHist } from "./history";
 import { WF_ROOT } from "./paths";
@@ -193,5 +193,27 @@ describe("附件与图片工具", () => {
     expect(existsSync(path!)).toBe(true);
     expect(readFileSync(path!).toString()).toBe("ABCDEF");
     expect(saveAttachment(undefined)).toBeNull();
+  });
+  test("CU-3 #3：sniffImageMime 魔数嗅探——png/jpeg/gif/webp，非图片拒绝", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const gif = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0, 0, 0, 0, 0]);
+    const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]);
+    expect(sniffImageMime(png)).toEqual({ mime: "image/png", ext: "png" });
+    expect(sniffImageMime(jpg)).toEqual({ mime: "image/jpeg", ext: "jpg" });
+    expect(sniffImageMime(gif)).toEqual({ mime: "image/gif", ext: "gif" });
+    expect(sniffImageMime(webp)).toEqual({ mime: "image/webp", ext: "webp" });
+    expect(sniffImageMime(Buffer.from("<svg>evil</svg>......"))).toBeNull(); // 伪装成图片的文本
+    expect(sniffImageMime(Buffer.alloc(4))).toBeNull();
+  });
+  test("CU-3 #3：saveImageAttachment——Buffer 落盘同名规则，非图片返回 null", async () => {
+    const { readFileSync, existsSync } = await import("node:fs");
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const path = saveImageAttachment(png);
+    expect(path).not.toBeNull();
+    expect(path!.includes("attachments")).toBe(true);
+    expect(existsSync(path!)).toBe(true);
+    expect(readFileSync(path!).equals(png)).toBe(true);
+    expect(saveImageAttachment(Buffer.from("not an image at all......"))).toBeNull();
   });
 });

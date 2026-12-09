@@ -11,6 +11,10 @@ class FakeClient implements Partial<WecomClientLike> {
   replies: { text: string }[] = [];
   sent: { chatId: string; body: any }[] = [];
   disconnects = 0;
+  downloadCalls: { url: string; aeskey?: string }[] = [];
+  downloadFails = false;
+  // 最小合法 PNG 头（saveImageAttachment 魔数嗅探要用）
+  static PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   private handlers: Record<string, ((arg: any) => void)[]> = {};
   on(ev: string, cb: (arg: any) => void) { (this.handlers[ev] ??= []).push(cb); return this; }
   connect() { (this.handlers["connected"] ?? []).forEach((cb) => cb(null)); return this; }
@@ -21,6 +25,11 @@ class FakeClient implements Partial<WecomClientLike> {
   async sendMessage(chatId: string, body: unknown) { this.sent.push({ chatId, body }); return {}; }
   async sendMediaMessage() { return {}; }
   async uploadMedia() { return { media_id: "media_1" }; }
+  async downloadFile(url: string, aesKey?: string) {
+    this.downloadCalls.push({ url, aeskey: aesKey });
+    if (this.downloadFails) throw new Error("download denied");
+    return { buffer: FakeClient.PNG, filename: "y.png" };
+  }
   emit(frame: any) { (this.handlers["message"] ?? []).forEach((cb) => cb(frame)); }
   trigger(ev: string, arg?: any) { (this.handlers[ev] ?? []).forEach((cb) => cb(arg)); }
 }
@@ -51,6 +60,14 @@ function setup(cfgOver?: Partial<ChannelConfig>) {
   ad.connect();
   return { ad, client, inbound, statuses };
 }
+
+// handleFrame 是 fire-and-forget 异步（图片要经 downloadFile）：轮询等待归一/提示落地，10s 上限防死等
+const until = async (fn: () => boolean, timeoutMs = 10_000): Promise<void> => {
+  for (const deadline = Date.now() + timeoutMs; Date.now() < deadline;) {
+    if (fn()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
 
 describe("ChannelAdapter 接口合规", () => {
   test("WecomAdapter 暴露接口全量面（含可选 pushFile）", () => {
@@ -92,14 +109,48 @@ describe("进站归一：企微帧 → InboundMessage（handler 不再读 frame 
     client.emit(noId); client.emit(noId);
     expect(inbound.length).toBe(2); // 第二个是哈希帧本身，重放被排重
   });
-  test("非文本消息不进归一模型（提示+限频由 Adapter 负责，非文本提示计 replyStream）", async () => {
+  test("语音/文件仍不进归一模型（CU-3 只开放图片；提示+限频由 Adapter 负责，提示计 replyStream）", async () => {
     const { client, inbound } = setup();
-    client.emit(frame({ msgtype: "image", msgid: "img1" }));
-    client.emit(frame({ msgtype: "image", msgid: "img2", chatId: "wr_g1" })); // 同 chat 限频
-    client.emit(frame({ msgtype: "image", msgid: "img3", chatId: "wr_g2" })); // 另一群独立限频
+    client.emit(frame({ msgtype: "voice", msgid: "v1" }));
+    client.emit(frame({ msgtype: "voice", msgid: "v2", chatId: "wr_g1" })); // 同 chat 限频
+    client.emit(frame({ msgtype: "voice", msgid: "v3", chatId: "wr_g2" })); // 另一群独立限频
     expect(inbound.length).toBe(0);
     const nudges = client.replies.filter((r) => r.text.includes("暂不支持该消息类型"));
     expect(nudges.length).toBe(2);
+  });
+  test("CU-3 #3：image 消息解密下载落盘后进归一模型（data=base64，path 指向 attachments）", async () => {
+    const { client, inbound } = setup();
+    client.emit(frame({ msgtype: "image", msgid: "img1", chatId: "wr_g9" }));
+    await until(() => inbound.length === 1);
+    expect(client.downloadCalls.length).toBe(1);
+    expect(client.downloadCalls[0].url).toBe("https://x/y.png");
+    expect(inbound.length).toBe(1);
+    expect(inbound[0].image).toBeDefined();
+    expect(inbound[0].image!.mimeType).toBe("image/png");
+    expect(inbound[0].image!.path).toContain("attachments");
+    expect(inbound[0].image!.data.length).toBeGreaterThan(0);
+    expect(inbound[0].text).toBe("");
+  });
+  test("CU-3 #3：mixed 图文混排 → 文字项 + 首图", async () => {
+    const { client, inbound } = setup();
+    const f = { headers: { req_id: "r" }, body: { msgid: "mix1", chattype: "group", chatid: "wr_m", from: { userid: "u" }, create_time: Date.now(), msgtype: "mixed", mixed: { msgItem: [
+      { msgtype: "text", text: { content: "看这张截图 @小助手" } },
+      { msgtype: "image", image: { url: "https://x/z.png", aeskey: "k1" } },
+    ] } } };
+    client.emit(f);
+    await until(() => inbound.length === 1);
+    expect(inbound.length).toBe(1);
+    expect(inbound[0].text).toContain("看这张截图");
+    expect(inbound[0].image?.mimeType).toBe("image/png");
+    expect(client.downloadCalls[0].aeskey).toBe("k1");
+  });
+  test("CU-3 #3：图片下载失败 → 限频提示，不进归一模型", async () => {
+    const { client, inbound } = setup();
+    client.downloadFails = true;
+    client.emit(frame({ msgtype: "image", msgid: "imgf1", chatId: "wr_f" }));
+    await until(() => client.replies.length > 0);
+    expect(inbound.length).toBe(0);
+    expect(client.replies[0].text).toContain("图片接收失败");
   });
   test("纯 @ 帧（剥空后无文本）不进归一模型", async () => {
     const { client, inbound } = setup();

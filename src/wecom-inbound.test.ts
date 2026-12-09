@@ -65,3 +65,30 @@ describe("createNudger：同一 chat 短时间只提醒一次（默认 60s）", 
     t += 61_000; expect(n.should("gA")).toBe(true); // 过窗重新提醒
   });
 });
+
+// ---------- CU-3 #3：图片提取（image / mixed 图文混排） ----------
+import { extractImage, extractMixedText } from "./wecom-inbound";
+
+describe("extractImage：图片消息提取（CU-3 #3）", () => {
+  test("image 消息 → url+aeskey；无 url 返回 null", () => {
+    expect(extractImage({ msgtype: "image", image: { url: "https://x/a.png", aeskey: "k" } })).toEqual({ url: "https://x/a.png", aeskey: "k" });
+    expect(extractImage({ msgtype: "image", image: { url: "https://x/a.png" } })).toEqual({ url: "https://x/a.png" });
+    expect(extractImage({ msgtype: "image" })).toBeNull();
+    expect(extractImage({ msgtype: "image", image: {} })).toBeNull();
+  });
+  test("mixed 图文混排 → 首个图片项；纯文本 mixed 返回 null", () => {
+    const mixed = { msgtype: "mixed", mixed: { msgItem: [
+      { msgtype: "text", text: { content: "看图" } },
+      { msgtype: "image", image: { url: "https://x/b.png", aeskey: "k2" } },
+    ] } };
+    expect(extractImage(mixed)).toEqual({ url: "https://x/b.png", aeskey: "k2" });
+    expect(extractMixedText(mixed)).toBe("看图");
+    expect(extractImage({ msgtype: "mixed", mixed: { msgItem: [{ msgtype: "text", text: { content: "纯文字" } }] } })).toBeNull();
+    expect(extractImage({ msgtype: "mixed" })).toBeNull();
+  });
+  test("语音/文件/文本不命中", () => {
+    expect(extractImage({ msgtype: "voice", voice: { content: "hi" } })).toBeNull();
+    expect(extractImage({ msgtype: "file", file: { url: "https://x/f" } })).toBeNull();
+    expect(extractImage({ msgtype: "text", text: { content: "hi" } })).toBeNull();
+  });
+});

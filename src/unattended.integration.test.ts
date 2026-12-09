@@ -311,6 +311,10 @@ describe("G-fix：POST /schedule patch 字段保全（真实路由处理器）",
 class FakeClient {
   replies: { frameReqId: string; text: string }[] = [];
   disconnects = 0;
+  // CU-3：downloadFile 通道（最小合法 PNG 头——saveImageAttachment 魔数嗅探要过）
+  static PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  downloadCalls: { url: string; aeskey?: string }[] = [];
+  downloadFails = false;
   private handlers: Record<string, ((arg: any) => void)[]> = {};
   on(ev: string, cb: (arg: any) => void) { (this.handlers[ev] ??= []).push(cb); return this; }
   connect() { (this.handlers["connected"] ?? []).forEach((cb) => cb(null)); return this; }
@@ -321,6 +325,11 @@ class FakeClient {
   async sendMessage() { return {}; }
   async sendMediaMessage() { return {}; }
   async uploadMedia() { return {}; }
+  async downloadFile(url: string, aesKey?: string) {
+    this.downloadCalls.push({ url, aeskey: aesKey });
+    if (this.downloadFails) throw new Error("download denied");
+    return { buffer: FakeClient.PNG, filename: "y.png" };
+  }
   emit(frame: any) { (this.handlers["message"] ?? []).forEach((cb) => cb(frame)); }
 }
 
@@ -397,24 +406,35 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     ch.disconnect();
   }, 30_000);
 
-  test("非文本消息回提示且同 chat 限频（连续发图只提醒一次）；无 msgid 用内容哈希兜底排重", async () => {
+  test("CU-3：图片消息进模型（下载落盘→回复）；语音仍拒收且回提示限频（同 chat 只提醒一次）；无 msgid 用内容哈希兜底排重", async () => {
     const client = new FakeClient();
     const { WecomAdapter } = await import("./channels/wecom-adapter");
     const ch = new WecomAdapter({ type: "wecom", name: CH, botId: "b", secret: "s", role: "assistant" }, [], client as any);
     ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
     ch.connect();
+    // CU-3 #3：图片不再拒收——下载落盘后进模型（假 LLM 回显文本，历史里应出现用户图消息与回复）
     const imgFrame = (msgid: string, chat = "wr_img") => ({
       headers: { req_id: `req_img_${msgid}` },
-      body: { msgid, aibotid: "bot1", chattype: "group", chatid: chat, from: { userid: "u_img" }, create_time: Date.now(), msgtype: "image", image: { url: "https://x/y.png" } },
+      body: { msgid, aibotid: "bot1", chattype: "group", chatid: chat, from: { userid: "u_img" }, create_time: Date.now(), msgtype: "image", image: { url: "https://x/y.png", aeskey: "aes_k" } },
     });
     client.emit(imgFrame("img_1"));
+    await settle(() => client.downloadCalls.length === 1, "图片下载");
+    await settle(() => loadHist(keyOf("wr_img")).some((m) => m.who === "assistant"), "图片消息首轮回复");
+    expect(loadHist(keyOf("wr_img")).some((m) => m.who === "user")).toBe(true);
+    expect(client.downloadCalls[0].aeskey).toBe("aes_k");
+    // 语音仍拒收：回「暂不支持」且同 chat 限频（连续只提醒一次）；另一群独立提醒
+    const voiceFrame = (msgid: string, chat = "wr_voice") => ({
+      headers: { req_id: `req_v_${msgid}` },
+      body: { msgid, aibotid: "bot1", chattype: "group", chatid: chat, from: { userid: "u_v" }, create_time: Date.now(), msgtype: "voice", voice: { content: "" } },
+    });
+    client.emit(voiceFrame("v_1"));
     await sleep(300);
-    client.emit(imgFrame("img_2")); // 同 chat 短时间第二张：限频，不回
+    client.emit(voiceFrame("v_2")); // 同 chat 限频，不回
     await sleep(300);
-    client.emit(imgFrame("img_3", "wr_img2")); // 另一个群：独立限频，回
+    client.emit(voiceFrame("v_3", "wr_voice2")); // 另一群独立限频，回
     await sleep(300);
     const nudges = client.replies.filter((r) => r.text.includes("暂不支持该消息类型"));
-    expect(nudges.length).toBe(2); // wr_img 一次 + wr_img2 一次；img_2 静默（限频）
+    expect(nudges.length).toBe(2); // wr_voice 一次 + wr_voice2 一次；v_2 静默（限频）
     // 无 msgid 的重投（msgid 缺失 → 内容哈希兜底排重）：同 chat 同载荷的文本帧重放，只进一次历史、只回一次
     const noId = { headers: { req_id: "req_n1" }, body: { aibotid: "bot1", chattype: "group", chatid: "wr_hash", from: { userid: "u_hash" }, create_time: 1700000000000, msgtype: "text", text: { content: "哈希兜底重放" } } };
     client.emit(noId);

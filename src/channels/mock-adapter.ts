@@ -2,7 +2,7 @@
 // 不进真实网络：connect 即 connected、出站全记 outbox、emitInbound 供测试驱动进站链路。
 // 真机隔离验证（自验④）：workspace.json channels[] 里配 type:"mock" 的频道即可在真实内核上验证
 // delta 重连 / 状态灯数据 / 测试发送，不碰真企微（对齐 WaPi WA_PI_CHANNELS_MOCK 思路，但走配置而非环境变量）。
-import type { ChannelAdapter, ChannelConfig, ChannelStatus, InboundMessage } from "./types";
+import type { ChannelAdapter, ChannelConfig, ChannelStatus, ChannelStreamHandle, InboundMessage } from "./types";
 
 export class MockAdapter implements ChannelAdapter {
   readonly type = "mock" as const;
@@ -10,6 +10,8 @@ export class MockAdapter implements ChannelAdapter {
   status: ChannelStatus = "disconnected";
   /** 出站记录：被动回复 { replyFrame: msg.raw, text, chatId }；主动推送 { chatId, text, replyFrame: null } */
   outbox: { replyFrame: unknown; text: string; chatId?: string; push?: boolean }[] = [];
+  /** CU-3 #1：流式记录（replyStreamStart 的增量/终态帧；stream: true，finish 标记终态） */
+  streamFrames: { text: string; finish: boolean; chatId?: string }[] = [];
   /** 文件回复/推送记录（replyFile / pushFile） */
   files: { path: string; chatId?: string; push?: boolean }[] = [];
   connectCount = 0;
@@ -42,6 +44,25 @@ export class MockAdapter implements ChannelAdapter {
   }
   async pushMessage(chatId: string, text: string): Promise<void> {
     this.outbox.push({ replyFrame: null, text, chatId, push: true });
+  }
+
+  // CU-3 #1：mock 流式——全量记入 streamFrames（finish 标记终态）；streamBroken=true 模拟被动通道故障（finish 落 push）
+  streamBroken = false;
+  replyStreamStart(msg: InboundMessage): ChannelStreamHandle | null {
+    return {
+      update: async (fullText: string) => {
+        if (this.streamBroken) throw new Error("mock stream broken");
+        this.streamFrames.push({ text: fullText, finish: false, chatId: msg.chatId });
+      },
+      finish: async (finalText: string) => {
+        if (!this.streamBroken) {
+          this.streamFrames.push({ text: finalText, finish: true, chatId: msg.chatId });
+          return { via: "passive" as const };
+        }
+        this.outbox.push({ replyFrame: null, text: finalText, chatId: msg.chatId, push: true });
+        return { via: "push" as const, error: "mock stream broken，主动通道兑底" };
+      },
+    };
   }
 
   /** 测试/验证驱动：注入一条进站消息（走完整 onMessage 链路 → manager 绑定的 handler） */

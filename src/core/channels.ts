@@ -8,12 +8,14 @@ import { loadSched, saveSched, isDue, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
-import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused } from "./agent";
+import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, toImages } from "./agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeChannelSecret } from "../wecom-secret";
 import { splitReplyAndFiles } from "../wecom-file-policy";
 import { safeDiffRoleConfig } from "../role-config";
 import type { ChannelAdapter, ChannelMessageHandler, InboundMessage, ReplyPayload } from "../channels/types";
+import { matchCommand, createCommandThrottle, HELP_TEXT, statusReply, unknownCommandReply, planNewLine } from "../channels/commands";
+import { startReplyStream, passiveWindowExpired } from "../channels/reply-stream";
 
 export const taskRunning = new Set<string>();
 // 频道文件发送：只认模型回复里显式写出的「📎文件: <绝对路径>」行，最多 3 个，能否发送由 Adapter 的策略（wecom-file-policy）校验。
@@ -24,6 +26,9 @@ async function replyWithAttachments(reply: (p: any) => Promise<void>, text: stri
   if (body) await reply(body.slice(0, 4000));
   for (const fp of files) await reply({ file: fp });
 }
+
+// CU-3 #3：InboundMessage.image → data URI（HistMsg.image / QueuedMsg.image / toImages 同口径）
+const dataUriOf = (img: NonNullable<InboundMessage["image"]>): string => `data:${img.mimeType};base64,${img.data}`;
 
 // ---------- 角色配置变更哨兵 ----------
 // 按「内容哈希」比对 roles.json，只重建真正变更的角色；新增一个角色不再中止其他工单正在跑的回合。
@@ -94,20 +99,58 @@ function scheduleQueuedReply(key: string, session: AgentSession, reply: (p: any)
 }
 
 export function makeChannelHandler(): ChannelMessageHandler {
+  const cmdThrottle = createCommandThrottle(); // CU-3 #2：指令限频（实例级——delta 重建 handler 时随新实例重置）
   return async (adapter: ChannelAdapter, msg: InboundMessage) => {
     const cfg = adapter.config;
-    // 回复合成：文本走被动应答通道（企微 replyStream），「📎文件:」行走文件通道（策略校验在 Adapter 内）
+    const msgAt = Date.now(); // 被动时效窗计时起点（CU-3 #1：超窗后被动通道不再尝试，直走主动兑底）
+    // 回复合成：文本走被动应答通道（企微 replyStream），「📎文件:」行走文件通道（策略校验在 Adapter 内）。
+    // CU-3 #1 超窗兑底：被动通道失败/超窗自动落主动 pushMessage（企微 Adapter 实现 pushMessage，无时效窗）。
     const reply = async (p: ReplyPayload): Promise<void> => {
-      if (typeof p === "string") await adapter.replyText(msg, p);
-      else await adapter.replyFile(msg, p.file);
+      if (!passiveWindowExpired(msgAt)) {
+        try {
+          if (typeof p === "string") return await adapter.replyText(msg, p);
+          return await adapter.replyFile(msg, p.file);
+        } catch { /* 被动失败 → 落主动 */ }
+      }
+      if (typeof p === "string") return await adapter.pushMessage(msg.chatId, p);
+      if (adapter.pushFile) return await adapter.pushFile(msg.chatId, p.file);
+      await adapter.replyText(msg, `⚠ 文件发送被拒（该渠道不支持主动发文件）：${p.file}`);
     };
     try {
+      // CU-3 #2：斜杠指令拦截（进站入口处；命中即回复并 return，不进模型会话、不落历史）。
+      // 「日志」前缀收编为指令但保留原路由语义（logbot 角色 + 查询串），落历史照旧。
+      const cmd = matchCommand(msg.text);
+      if (cmd && cmd.command !== "log") {
+        if (!cmdThrottle.should(msg.chatId, cmd.command)) return; // 窗口内重复指令静默忽略（防 /new 连点重建会话）
+        const tid0 = `${adapter.type}:${adapter.name}:${msg.chatId}`;
+        if (cmd.command === "help") { await reply(HELP_TEXT); return; }
+        if (cmd.command === "unknown") { await reply(unknownCommandReply(cmd.arg ?? "")); return; }
+        if (cmd.command === "status") {
+          const t = loadState().tickets[tid0];
+          const key0 = `${tid0}:${cfg.role}`;
+          const sess0 = sessions.get(key0);
+          await reply(statusReply({ channelName: cfg.name, ticket: t ? { id: t.id, stage: t.stage, alias: t.alias, owner: (t as { owner?: string }).owner } : undefined, roleName: cfg.role, busy: Boolean(sess0?.agent.state.isStreaming), queued: pendingQueue(key0).length }));
+          return;
+        }
+        if (cmd.command === "new") {
+          // 重置该聊天会话（对齐 POST /conversations/new 语义）：开新历史线，空闲会话销毁（下次消息重建）；流式中的会话切线不打断
+          const key0 = `${tid0}:${cfg.role}`;
+          const sess0 = sessions.get(key0);
+          const plan = planNewLine(Boolean(sess0?.agent.state.isStreaming));
+          const next = curSeq(key0) + 1;
+          writeHist(key0, next, { msgs: [] });
+          setActiveSeq(key0, next);
+          if (plan.disposeSession && sess0) disposeSession(key0);
+          await reply(`【${cfg.name}】会话已重置（新对话线 seq=${next}${plan.disposeSession ? "，旧会话已释放" : "，旧回合继续跑完不中断"}）`);
+          return;
+        }
+      }
       refreshRolesIfChanged();
-      // "日志 " 前缀强制走 logbot（覆盖频道默认角色，任何机器人都能查日志）
-      const isLog = msg.text.startsWith("日志");
+      // "日志 " 前缀强制走 logbot（覆盖频道默认角色，任何机器人都能查日志）——CU-3 收编为指令（matchCommand）
+      const isLog = cmd?.command === "log";
       const roleName = isLog ? "logbot" : cfg.role;
-      const query = isLog ? msg.text.slice(2).trim() : msg.text;
-      if (!query) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
+      const query = isLog ? (cmd?.arg ?? "") : msg.text;
+      if (isLog ? !query : (!query && !msg.image)) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
       // CU-1 #1：会话键加聊天维度——群聊按群隔离、私聊按人隔离。此前 tid 只含频道名，同频道所有群/私聊
       // 共用一个会话，跨人上下文互相可见（串味）。历史会话（旧 tid）不迁移：新映射自然开新会话。
       // CU-2：前缀 = 渠道 type——wecom 时与 CU-1 的 `wecom:{频道}:{chatId}` 逐字节一致（存量会话零迁移）；
@@ -133,17 +176,32 @@ export function makeChannelHandler(): ChannelMessageHandler {
       // 空闲后 drainQueue 按序交付（自带 waitForIdle + draining 去重）。不再走「steer 失败回退直发」——
       // 那条特例路径消息不落 WAL，内核重启即丢，与 Web 端标准不一致。
       if (session.agent.state.isStreaming || pendingQueue(key).length > 0 || isQueuePaused(key)) {
-        enqueueQueued(key, query);
+        enqueueQueued(key, query || "（请分析这张图片）", msg.image ? dataUriOf(msg.image) : undefined);
         drainQueue(key, session);
         await reply(`[${cfg.name}] ⏳ 上一条还在处理，本条已排队（完成后自动处理，重启不丢）`);
         scheduleQueuedReply(key, session, reply);
         return;
       }
-      appendHist(key, "user", msg.text); // 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）；排队路径由 drainQueue 交付时落，不重复落
-      await reply(`[${cfg.name}] 已收到，正在处理：${msg.text.slice(0, 100)}`);
+      // CU-3 #3：图片双通道（对齐 Web 端粘贴图）：模型侧 image content + 文本附落盘路径（路径型视觉工具同图可用）
+      const img = msg.image;
+      const imagePathNote = img?.path ? `\n\n[附件] 图片已保存: ${img.path}` : "";
+      const promptText = `${query || "（请分析这张图片）"}${imagePathNote}`;
+      appendHist(key, "user", msg.text, msg.image ? dataUriOf(msg.image) : undefined); // 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）；排队路径由 drainQueue 交付时落，不重复落
+      await reply(`[${cfg.name}] 已收到，正在处理：${(msg.text || "图片").slice(0, 100)}`);
+      // CU-3 #1：增量流式（500ms 节流，企微 replyStream 同 streamId 全量替换；不支持流式的渠道/消息自动降级整段回复）
+      const stream = img ? null : startReplyStream(adapter, msg, session); // 图片消息不开启流式（终态要附文件行，降级路径更稳）
       const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
-      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${query}`); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
-      await replyWithAttachments(reply, lastReplyOf.get(key) ?? "（无回复）");
+      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
+      const full = lastReplyOf.get(key) ?? "（无回复）";
+      if (stream) {
+        // 流式：终态全文经 finish 送达（超窗/失败已内落主动通道）；此处只补发「📎文件」行，不再重复整段正文
+        const { body, files } = splitReplyAndFiles(full);
+        const via = await stream.stop(body || "（无回复）");
+        for (const fp of files) await reply({ file: fp });
+        if (via.via === "failed") await reply((body || full).slice(0, 4000)); // 双通道全灭：最后再试一次普通回复
+      } else {
+        await replyWithAttachments(reply, full);
+      }
     } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
   };
 }

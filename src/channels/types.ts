@@ -15,6 +15,15 @@ export type ChatKind = "group" | "direct";
 /** 回复载荷：文本 或 文件（绝对路径；能否发送由各 Adapter 的文件策略校验） */
 export type ReplyPayload = string | { file: string };
 
+/** CU-3 #1：渠道流式回复句柄（replyStreamStart 创建；不支持流式的渠道返回 null 降级为整段回复）。
+ * update 发送【累积全文】——企微 replyStream 同 streamId 全量替换，不是追加差量 */
+export interface ChannelStreamHandle {
+  /** 增量更新（节流由调用方控制：core/channels 的 500ms 节流循环） */
+  update(fullText: string): Promise<void>;
+  /** 终态收尾。被动通道超窗/失败时实现内自动落主动推送兑底（CU-2 #4 语义），返回实际送达通道 */
+  finish(finalText: string): Promise<{ via: "passive" | "push" | "failed"; error?: string }>;
+}
+
 /** 渠道无关的进站消息：各适配器把平台帧归一成它——handler 不再读任何企微字段 */
 export interface InboundMessage {
   /** 平台消息唯一 id（排重用；无原生 id 时适配器用内容哈希兜底） */
@@ -26,6 +35,8 @@ export interface InboundMessage {
   userId: string;
   /** 归一后的文本（群聊 @提及 已由适配器剥离；非文本消息适配器自行提示，不进此模型） */
   text: string;
+  /** CU-3 #3：图片消息（适配器已下载解密；data=纯 base64 无前缀，path=落盘路径，落盘失败为 null）。无图消息缺省 */
+  image?: { data: string; mimeType: string; path: string | null };
   /** 平台原始帧（企微=WsFrame，被动回复的 req_id 从这里取；适配器自定义形状，handler 不解读） */
   raw: unknown;
 }
@@ -68,6 +79,9 @@ export interface ChannelAdapter {
   pushMessage(chatId: string, text: string): Promise<void>;
   /** 主动推送文件（可选降级：不实现 = 该渠道不支持主动发文件） */
   pushFile?(chatId: string, filePath: string): Promise<void>;
+  /** CU-3 #1：开启一次增量流式回复（可选降级：不实现或返回 null = 整段回复模式）。
+   * 每次 handler 回合调用一次；调用方负责节流（500ms）与 finish 收尾 */
+  replyStreamStart?(msg: InboundMessage): ChannelStreamHandle | null;
 }
 
 /** 消息处理器：manager 把 Adapter 与归一消息交给它（core/channels 的 makeChannelHandler 是唯一生产实现） */

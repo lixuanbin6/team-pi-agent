@@ -1,11 +1,14 @@
 // channels/wecom-adapter.ts — CU-2 #1：企微 ChannelAdapter 实现（原 channel-wecom.ts 的 WecomChannel 逻辑下放）。
 // 边界不变：不动 @wecom/aibot-node-sdk 包；进站帧在适配器内归一为 InboundMessage（排重/非文本提示/群 @剥离
 // 全在这里做完，handler 与 manager 不再读任何企微字段）；secret 支持 secretEnv 引用（H8）。
+// CU-3：图片消息接收（downloadFile 解密下载 → 魔数嗅探 → 落盘附件）+ 增量流式回复（replyStreamStart）。
 import { WSClient, generateReqId, type WsFrame } from "@wecom/aibot-node-sdk";
 import { readFileSync } from "node:fs";
 import { checkSendableFile } from "../wecom-file-policy";
-import { createDeduper, createNudger, inboundChatId, inboundMsgId, type InboundBody } from "../wecom-inbound";
-import type { ChannelAdapter, ChannelConfig, ChannelStatus, InboundMessage } from "./types";
+import { createDeduper, createNudger, inboundChatId, inboundMsgId, extractImage, extractMixedText, type InboundBody } from "../wecom-inbound";
+import { saveImageAttachment } from "../core/ticket-queue";
+import { PASSIVE_WINDOW_MS } from "./reply-stream";
+import type { ChannelAdapter, ChannelConfig, ChannelStatus, ChannelStreamHandle, InboundMessage } from "./types";
 
 // WSClient 用到的最小面（测试/隔离环境注入 fake 用；不改 SDK 包本身）。
 // CU-2：加宽了生命周期事件（connected/authenticated/disconnected/reconnecting/error）——状态灯四态的数据源。
@@ -23,6 +26,8 @@ export interface WecomClientLike {
   sendMessage(chatId: string, body: unknown): Promise<unknown>;
   sendMediaMessage(chatId: string, msgtype: string, mediaId: string): Promise<unknown>;
   uploadMedia(buf: Buffer, opts: { type: string; filename: string }): Promise<unknown>;
+  /** CU-3 #3：媒体下载 + AES 解密（SDK 原生通道；aesKey 取消息体 image.aeskey） */
+  downloadFile(url: string, aesKey?: string): Promise<{ buffer: Buffer; filename?: string }>;
 }
 // 工厂可替换：集成测试与真机隔离验证用 fake client，全链路不连真企微。
 const defaultClientFactory = (cfg: ChannelConfig): WecomClientLike => new WSClient({ botId: String(cfg.botId), secret: String(cfg.secret), maxReconnectAttempts: -1 }) as unknown as WecomClientLike;
@@ -79,9 +84,23 @@ export class WecomAdapter implements ChannelAdapter {
     const msgId = inboundMsgId(b, chatId);
     if (this.dedupe.seen(msgId)) return;
     const chatKind = b.chattype === "group" ? "group" : "direct";
-    // CU-1 #4：非文本消息不再静默丢弃——回提示，但同一 chat 短时间只提醒一次（防轰炸）
+    // CU-3 #3：图片消息（image / mixed 图文混排）不再拒收——解密下载落盘后进模型（对齐 Web 端粘贴图双通道）。
+    // 下载失败按 CU-1 #4 语义限频提示（不静默）。语音/文件/视频仍走「暂不支持」（接各通道时逐个开放）。
     if (b.msgtype !== "text") {
-      if (this.nudge.should(chatId)) void this.client.replyStream(frame, generateReqId("r"), "暂不支持该消息类型（当前仅支持文本）", true).catch(() => {});
+      const img = extractImage(b);
+      if (!img) {
+        if (this.nudge.should(chatId)) void this.client.replyStream(frame, generateReqId("r"), "暂不支持该消息类型（当前支持文本与图片）", true).catch(() => {});
+        return;
+      }
+      let text: string = b.msgtype === "mixed" ? extractMixedText(b) : "";
+      if (chatKind === "group") text = text.replace(/^@\S+\s*/, "");
+      try {
+        const { buffer } = await this.client.downloadFile(img.url, img.aeskey);
+        const path = saveImageAttachment(buffer);
+        await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), text, image: { data: buffer.toString("base64"), mimeType: path ? (path.endsWith(".png") ? "image/png" : path.endsWith(".gif") ? "image/gif" : path.endsWith(".webp") ? "image/webp" : "image/jpeg") : "image/png", path }, raw: frame });
+      } catch (e: any) {
+        if (this.nudge.should(chatId)) void this.client.replyStream(frame, generateReqId("r"), `图片接收失败：${String(e?.message ?? e).slice(0, 120)}`, true).catch(() => {});
+      }
       return;
     }
     let text: string = b.text?.content ?? "";
@@ -128,6 +147,34 @@ export class WecomAdapter implements ChannelAdapter {
     const mediaId = (media as any)?.media_id ?? (media as any)?.data?.media_id ?? (media as any);
     if (!mediaId || typeof mediaId !== "string") throw new Error(`uploadMedia 未返回 media_id: ${JSON.stringify(media).slice(0, 200)}`);
     await this.client.sendMediaMessage(chatId, "file", mediaId);
+  }
+
+  // CU-3 #1：增量流式回复句柄——同 streamId 全量替换（企微流式协议），节流由调用方（core/channels）控制。
+  // finish 时的超窗兑底：距消息接收超过 PASSIVE_WINDOW_MS 或被动发送失败 → 主动 sendMessage（CU-2 #4 语义的完整实现）。
+  replyStreamStart(msg: InboundMessage): ChannelStreamHandle | null {
+    if (!msg.chatId) return null; // 无聊天维度的消息没有主动通道兑底，不开启流式（finish 兑底无处可发）
+    const frame = msg.raw;
+    const streamId = generateReqId("s");
+    const startedAt = Date.now();
+    let broken = false; // 被动通道已失败（超窗/异常）：停发增量，finish 直走主动
+    const sendPassive = async (text: string, finish: boolean): Promise<void> => {
+      if (broken) throw new Error("passive broken");
+      if (!finish && Date.now() - startedAt > PASSIVE_WINDOW_MS) { broken = true; throw new Error("passive window expired"); }
+      await this.client.replyStream(frame, streamId, text, finish);
+    };
+    return {
+      update: async (fullText: string) => {
+        if (!fullText) return;
+        try { await sendPassive(fullText, false); } catch { broken = true; } // 增量失败静默：finish 统一兑底
+      },
+      finish: async (finalText: string): Promise<{ via: "passive" | "push" | "failed"; error?: string }> => {
+        const full = finalText || "（完成）";
+        try { await sendPassive(full, true); return { via: "passive" }; }
+        catch {}
+        try { await this.pushMessage(msg.chatId, full); return { via: "push", error: "被动超窗/失败，改主动通道" }; }
+        catch (e: any) { return { via: "failed", error: String(e?.message ?? e) }; }
+      },
+    };
   }
 
   // 文件安全解析：realpath 后必须落在允许的根内、且在 docs/ 目录下、是 .md 普通文件、不超限。

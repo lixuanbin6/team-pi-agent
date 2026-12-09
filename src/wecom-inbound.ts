@@ -64,6 +64,42 @@ export function createDeduper(opts?: DeduperOpts) {
   };
 }
 
+// ---------- CU-3 #3：图片消息提取（image / mixed 图文混排）----------
+// 提取只是「找到要下载的图」：下载与 AES 解密在 Adapter（要碰 SDK client），落盘进 core（saveImageAttachment）。
+// 这里保持纯逻辑：不 import SDK、不碰网络。
+export interface ImageRef { url: string; aeskey?: string }
+
+/** image 消息 → 单图；mixed 图文混排 → 首个图片项。其余（voice/file/video）返回 null（沿用非文本提示） */
+export function extractImage(b: InboundBody): ImageRef | null {
+  if (b.msgtype === "image") {
+    const img = b.image as { url?: unknown; aeskey?: unknown } | undefined;
+    if (img && typeof img.url === "string" && img.url) return { url: img.url, ...(typeof img.aeskey === "string" && img.aeskey ? { aeskey: img.aeskey } : {}) };
+    return null;
+  }
+  if (b.msgtype === "mixed") {
+    const items = (b.mixed as { msgItem?: unknown } | undefined)?.msgItem;
+    if (!Array.isArray(items)) return null;
+    for (const it of items) {
+      const img = (it as { msgtype?: string; image?: { url?: unknown; aeskey?: unknown } })?.image;
+      if (typeof img?.url === "string" && img.url) return { url: img.url, ...(typeof img.aeskey === "string" && img.aeskey ? { aeskey: img.aeskey } : {}) };
+    }
+    return null;
+  }
+  return null;
+}
+
+/** mixed 图文混排里的文字项（发送方「文字+截图」场景：文字进 prompt，图片走附件通道） */
+export function extractMixedText(b: InboundBody): string {
+  if (b.msgtype !== "mixed") return "";
+  const items = (b.mixed as { msgItem?: unknown } | undefined)?.msgItem;
+  if (!Array.isArray(items)) return "";
+  return items.map((it) => (it as { msgtype?: string; text?: { content?: string } }))
+    .filter((it) => it?.msgtype === "text" && typeof it.text?.content === "string")
+    .map((it) => it.text!.content)
+    .join("\n")
+    .trim();
+}
+
 export interface NudgerOpts { windowMs?: number; now?: () => number }
 
 /**

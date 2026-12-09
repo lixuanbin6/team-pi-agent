@@ -16,6 +16,36 @@ export const toImages = (image?: string) => image ? [{ type: "image" as const, d
 // 粘贴图落盘桥接：data URI → attachments/<yyyymmdd>/<hhmmss>-<rand>.<ext>。
 // 为什么：①角色提示词要求视觉分析走 zai_vision_call（入参是本地路径/URL，收不了 base64）②模型侧 image content 之外，
 // 路径让工具通道也能拿到同一张图。返回 null = 落盘失败（不阻塞主通道，模型侧 image 仍发）。
+
+// ---------- CU-3 #3：频道图片接收——魔数嗅探 + 落盘（对齐 Web 端粘贴图双通道模式 saveAttachment）----------
+/** 图片魔数嗅探：png / jpeg / gif / webp。非图片返回 null（落盘前拒绝，不信任扩展名） */
+export function sniffImageMime(buf: Buffer): { mime: string; ext: string } | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { mime: "image/png", ext: "png" };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { mime: "image/jpeg", ext: "jpg" };
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return { mime: "image/gif", ext: "gif" };
+  if (buf.slice(0, 4).toString("ascii") === "RIFF" && buf.slice(8, 12).toString("ascii") === "WEBP") return { mime: "image/webp", ext: "webp" };
+  return null;
+}
+
+/** 频道图片落盘：attachments/<yyyymmdd>/<hhmmss>-<rand>.<ext>（与 saveAttachment 同目录规则）。
+ * 返回 null = 非图片或落盘失败（不阻塞主流程：模型侧 image content 照发） */
+export function saveImageAttachment(buf: Buffer): string | null {
+  const sniff = sniffImageMime(buf);
+  if (!sniff) return null;
+  try {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+    const name = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + Math.random().toString(36).slice(2, 6) + "." + sniff.ext;
+    const dir = join(ATTACH_DIR, day);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, name);
+    writeFileSync(target, buf);
+    return target;
+  } catch { return null; }
+}
+
 export function saveAttachment(image?: string): string | null {
   if (!image) return null;
   try {
