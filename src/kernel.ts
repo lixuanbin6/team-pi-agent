@@ -25,6 +25,9 @@ import { agentRoutes } from "./routes/agent";
 import { fanoutRoutes } from "./routes/fanout";
 import { convsRoutes } from "./routes/convs";
 import { authRoutes } from "./routes/auth";
+import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
+import { withRouteParam } from "./routes/types";
+import { checkPluginUpdates, type PluginUpdateInfo } from "./core/plugins";
 
 // 兼容面保持：kernel-exports.test / 桌面壳仍从 kernel 取这些名字
 export { normalizeHistory } from "./core/history";
@@ -127,6 +130,9 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...convsRoutes(),
     ...channelsRoutes(),
     ...authRoutes(),
+    ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
+    // G7 动态参数路由：GET /mcp/servers/:name/tools（路由表是精确键，参数在 fetch 里解析后经 WeakMap 传递）
+    "GET /mcp/servers/:name/tools": mcpServerToolsRoute({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
 };
 
 // Task 0 安全网：路由清单快照出口（scripts/snapshot-routes.ts 消费；拆分前后 diff 必须一致）
@@ -167,11 +173,20 @@ if (import.meta.main) {
       // 操作者经 AsyncLocalStorage 注入请求上下文：advance 审计/分支命名/runRole 凭据解析全链路可取。
       const gate = authGate(req.method, url.pathname, req);
       if (!gate.pass) return gate.response;
-      const h = routes[key];
+      let pathReq = req;
+      let h = routes[key];
+      if (!h) {
+        // G7 动态参数路由：GET /mcp/servers/:name/tools
+        const m = /^\/mcp\/servers\/([^/]+)\/tools$/.exec(url.pathname);
+        if (m && req.method === "GET") {
+          const named = routes["GET /mcp/servers/:name/tools"];
+          if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(m[1])); }
+        }
+      }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。
       const rid = normalizeRequestId(req.headers.get(REQUEST_ID_HEADER)) ?? newRequestId();
-      const res = await runWithRequestId(rid, () => runWithOperator(gate.operator, () => h ? h(req) : Promise.resolve(new Response("not found", { status: 404 }))));
+      const res = await runWithRequestId(rid, () => runWithOperator(gate.operator, () => h ? h(pathReq) : Promise.resolve(new Response("not found", { status: 404 }))));
       const headers = new Headers(res.headers);
       headers.set(REQUEST_ID_HEADER, rid);
       // 只换头、不碰 body：SSE 的流式响应重新包一层会破坏流式
@@ -188,4 +203,27 @@ if (import.meta.main) {
   setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);
   await startChannels();
   startScheduler();
+  startPluginUpdateWatch();
 }
+
+// G7 #5：插件升级检测定时器——每周查 npm registry（dist-tag latest vs 已装版本），有新版写 notice
+// （复用 G4 的 SSE 提示通道 + activity 台账）。只提醒不自动升：POST /plugins/upgrade 人工确认后才动。
+let pluginUpdateTimer: ReturnType<typeof setInterval> | null = null;
+export function startPluginUpdateWatch(intervalMs = 7 * 86_400_000): void {
+  if (pluginUpdateTimer) return;
+  const check = async () => {
+    try {
+      const updates = await checkPluginUpdates();
+      const available = updates.filter((u: PluginUpdateInfo) => u.updateAvailable);
+      if (available.length) {
+        emit({ type: "notice", message: `插件升级可用：${available.map((u) => `${u.name} ${u.installed ?? "-"} → ${u.latest}`).join("、")}（只提醒不自动升，POST /plugins/upgrade 人工确认）`, plugins: available });
+        console.log(`[plugins] 升级提醒：${available.map((u) => u.name).join("、")}`);
+      } else if (updates.some((u) => u.error)) {
+        console.warn(`[plugins] 升级检测部分失败：${updates.filter((u) => u.error).map((u) => `${u.name}(${u.error})`).join("、")}`);
+      }
+    } catch (e) { console.error("[plugins] 升级检测失败（下轮重试）:", (e as Error).message); }
+  };
+  pluginUpdateTimer = setInterval(() => { void check(); }, intervalMs);
+  setTimeout(() => { void check(); }, 30_000).unref?.(); // 启动后 30s 首检（不阻塞启动）
+}
+export function stopPluginUpdateWatchForTest(): void { if (pluginUpdateTimer) { clearInterval(pluginUpdateTimer); pluginUpdateTimer = null; } }

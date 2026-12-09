@@ -1,9 +1,10 @@
 {
-  "generatedAt": "2026-12-09T14:31",
-  "routeCount": 96,
+  "generatedAt": "2026-12-09T14:41",
+  "routeCount": 106,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
+    "DELETE /mcp/servers",
     "DELETE /memory/item",
     "DELETE /providers",
     "DELETE /queue",
@@ -26,9 +27,12 @@
     "GET /knowledge/files",
     "GET /knowledge/index",
     "GET /mcp",
+    "GET /mcp/servers",
+    "GET /mcp/servers/:name/tools",
     "GET /memory/config",
     "GET /memory/list",
     "GET /models",
+    "GET /plugins",
     "GET /projects/scan",
     "GET /providers",
     "GET /providers/catalog",
@@ -61,6 +65,7 @@
     "POST /convs",
     "POST /fanout",
     "POST /mcp/reload",
+    "POST /mcp/servers",
     "POST /mcp/test",
     "POST /mcp/toggle",
     "POST /memory/add",
@@ -68,6 +73,11 @@
     "POST /meta",
     "POST /meta/yxsync",
     "POST /pin",
+    "POST /plugins/authorize",
+    "POST /plugins/check-updates",
+    "POST /plugins/install",
+    "POST /plugins/uninstall",
+    "POST /plugins/upgrade",
     "POST /projects/create",
     "POST /projects/delete",
     "POST /prompt",
@@ -106,6 +116,8 @@
     "normalizeHistory",
     "pinWorktree",
     "routeKeys",
-    "setTicketMeta"
+    "setTicketMeta",
+    "startPluginUpdateWatch",
+    "stopPluginUpdateWatchForTest"
   ]
 }
