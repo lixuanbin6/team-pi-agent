@@ -1,4 +1,4 @@
-// Toasts.tsx — U1 右下通知堆叠：info 4s / error 30s 自动消失；error 点击展开=保留（收起重新计 30s）
+// Toasts.tsx — U2 顶部居中实色语义底通知：info/warn 3s 自动消失；error 30s；error 点击展开=保留（收起重新计 30s）
 // 任务3：notify 默认级别从 error 改 info——普通操作提示不再是红色；error 也不再常驻（30s 后自动消失）
 import { useState } from "react";
 import type { Toast, ToastAction, ToastLevel } from "../lib";
@@ -9,12 +9,13 @@ export function useToasts() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const arm = (id: number, level: ToastLevel) => {
     clearTimeout(timers.get(id));
-    timers.set(id, setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), level === "error" ? 30000 : 4000));
+    // U2：常规 toast 3s 自灭（原 4s）；error 保留 30s 展开暂停逻辑（分级+定时逻辑不变，仅视觉+时长对齐）
+    timers.set(id, setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), level === "error" ? 30000 : 3000));
   };
   const notify = (text: string, level: ToastLevel = "info", action?: ToastAction) => {
     const id = ++toastSeq;
     setToasts((ts) => [...ts.slice(-4), { id, level, text, expanded: false, action }]); // ponytail: 最多同屏 5 条，再多覆盖最旧
-    arm(id, level); // info/warn 4s、error 30s 自动消失；error 展开时暂停（见 toggle）
+    arm(id, level); // info/warn 3s、error 30s 自动消失；error 展开时暂停（见 toggle）
   };
   const dismiss = (id: number) => { clearTimeout(timers.get(id)); timers.delete(id); setToasts((ts) => ts.filter((t) => t.id !== id)); };
   const toggle = (id: number) => setToasts((ts) => ts.map((t) => {

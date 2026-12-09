@@ -31,7 +31,7 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
     } catch (e: any) { onError(e.message); }
   };
 
-  return <Modal title="新建项目" onClose={onClose}>
+  return <Modal title="新建项目" onClose={onClose} lock>
     {!scan ? <p style={{ padding: 12 }}>加载中…</p> : <>
       <div className="proj-remote">
         <input placeholder="git 远程地址（填了走 repo 托管模式，自动 clone）" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)}/>

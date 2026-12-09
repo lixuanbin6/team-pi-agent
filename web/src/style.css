@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
 @import './styles/tokens.css';
 :root{font-family:var(--font-ui);color:var(--text-2);background:linear-gradient(180deg,var(--bg),var(--bg-grad)) fixed;}
-/* 设计令牌已抽到 styles/tokens.css（PLAN-UI-ALIGN U1）：暖灰画布/纯白卡/hairline/语义四组 soft/圆角阶梯/三档微影/聚焦光环；暗色走 :root[data-theme=dark] */*{box-sizing:border-box}body{margin:0;min-width:320px;font-variant-numeric:tabular-nums}button,input,textarea,select{font:inherit}button{color:var(--text-2);background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:8px 12px;cursor:pointer;transition:.12s}button:hover{background:var(--bg-hover);color:var(--text-1)}button:disabled{background:var(--bg-secondary,#252525);border-color:var(--border-light);color:var(--text-dim);cursor:not-allowed;opacity:1}input,textarea,select{color:var(--text-2);background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:10px 12px;outline:none;transition:.12s}input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:var(--ring)}input::placeholder,textarea::placeholder{color:var(--text-4)}code,pre{font-family:var(--font-mono)}
+/* 设计令牌已抽到 styles/tokens.css（PLAN-UI-ALIGN U1）：暖灰画布/纯白卡/hairline/语义四组 soft/圆角阶梯/三档微影/聚焦光环；暗色走 :root[data-theme=dark] */*{box-sizing:border-box}body{margin:0;min-width:320px;font-variant-numeric:tabular-nums}button,input,textarea,select{font:inherit}button{color:var(--text-2);background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 12px;cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease),color var(--dur) var(--ease)}button:hover{background:var(--bg-hover);color:var(--text-1)}button:disabled{background:var(--bg-secondary,#252525);border-color:var(--border-light);color:var(--text-dim);cursor:not-allowed;opacity:1}input,textarea,select{color:var(--text-2);background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:10px 12px;outline:none;transition:.12s}input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:var(--ring)}input::placeholder,textarea::placeholder{color:var(--text-4)}code,pre{font-family:var(--font-mono)}
 /* 键盘焦点：琥珀色 ring。文本输入除外——聚焦太频繁，由卡片边框/边框变色表达 */
 button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:focus-visible,a:focus-visible{outline:3px solid var(--accent-soft);outline-offset:1px}
 /* 细滚动条（深色界面里原生粗滚动条很扎眼） */
@@ -85,7 +85,7 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .tl-kid-status-edit.st-todo{color:var(--info);background:var(--info-soft)}
 .tl-kid-status-edit:hover{border-color:var(--border-light)}
 .tl-kid-user{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
-.ws-del:hover{color:var(--error);border-color:var(--error)}
+.ws-del:hover{color:var(--danger);border-color:var(--danger-border);background:var(--danger-soft)}
 .proj-remote{display:flex;gap:8px;margin-bottom:10px}.proj-remote input:first-child{flex:1}
 .conv-head{gap:6px}.conv-head .ws-add{padding:6px 9px}
 .turn-elapsed{color:var(--faint);font-size:11px;margin-left:8px;font-variant-numeric:tabular-nums}
@@ -126,8 +126,9 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .create-bar{display:flex;gap:8px;margin-bottom:18px;align-items:center}
 .create-bar input{width:170px}.create-bar input::placeholder{color:var(--text-4)}
 .create-bar input[style*="flex"],.create-bar input:nth-of-type(2){flex:1}
-.primary,.accent{background:var(--border-strong);border-color:var(--border-strong);color:var(--text-1)}
-.primary:hover,.accent:hover{background:var(--border-strong);opacity:.9}
+.primary,.accent{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:8px 16px;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.primary:hover,.accent:hover{background:var(--accent-hover);border-color:var(--accent-hover);transform:translateY(-1px);box-shadow:var(--shadow-1)}
+.primary:active,.accent:active{transform:translateY(0);box-shadow:none}
 /* 侧栏（只作用于 shell 的导航栏；chat/role 面板是独立 aside，不继承宽度） */
 .shell > aside{position:relative;width:225px;flex-shrink:0;background:var(--bg-sidebar);border-right:1px solid var(--border-light);display:flex;flex-direction:column;padding:18px 12px}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 20px}
@@ -239,9 +240,9 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .stop-btn{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
 .stop-btn:hover{background:var(--danger-border)}
 /* 发送：右对齐方形图标钮；禁用态退成暗格不出挑 */
-.send-btn{width:30px!important;min-width:30px!important;height:30px!important;border-radius:9px!important;padding:0!important;display:grid;place-items:center;font-size:14px;margin-left:auto;background:var(--bg-hover);border-color:var(--border-strong);color:var(--text-1);line-height:1}
-.send-btn:hover:not(:disabled){background:var(--border-strong);color:var(--text-bright)}
-.send-btn:disabled{background:transparent;border-color:var(--border-light);color:var(--text-4);opacity:1}
+.send-btn{width:30px!important;min-width:30px!important;height:30px!important;border-radius:var(--radius-pill)!important;padding:0!important;display:grid;place-items:center;font-size:14px;margin-left:auto;background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);line-height:1;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease)}
+.send-btn:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);transform:translateY(-1px)}
+.send-btn:disabled{background:var(--overlay-1);border-color:var(--border-light);color:var(--text-4);opacity:1;transform:none}
 /* 会话列表面板 */
 .conv-panel{border:1px solid var(--border-light);border-radius:10px;background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .conv-head{padding:10px;border-bottom:1px solid var(--border-light);display:grid;gap:8px}
@@ -328,7 +329,7 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .conv-group-del{margin-left:auto;border:0;background:none;color:var(--muted);cursor:pointer;font-size:12px;opacity:.5}
 .conv-group-del:hover{opacity:1;color:var(--danger)}
 .conv-group-head{display:flex;align-items:center;gap:6px}
-.danger-btn{border-color:var(--danger-bg);color:var(--danger)}
+.danger-btn{border-color:var(--danger-border);color:var(--danger);background:var(--danger-soft)}
 .danger-btn:hover{background:var(--danger-soft);color:var(--danger)}
 /* 供应商卡片 */
 .provider-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;max-width:1100px}
@@ -366,10 +367,10 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .confirm-input{width:100%}
 .confirm-btns{display:flex;justify-content:flex-end;gap:8px}
 .confirm-cancel{color:var(--muted)}
-.confirm-ok{background:var(--border-strong);border-color:var(--border-strong);color:var(--text-1)}
-.confirm-ok:hover{background:var(--border-strong);opacity:.9}
-.confirm-ok.danger{background:var(--danger-soft);border-color:var(--danger-border);color:var(--danger-deep)}
-.confirm-ok.danger:hover{background:var(--danger-border)}
+.confirm-ok{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:7px 16px;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.confirm-ok:hover{background:var(--accent-hover);border-color:var(--accent-hover);transform:translateY(-1px);box-shadow:var(--shadow-1)}
+.confirm-ok.danger{background:var(--danger-strong);border-color:var(--danger-strong);color:#fff}
+.confirm-ok.danger:hover{background:var(--danger-strong);filter:brightness(1.08)}
 /* 阶段产物弹层 */
 .artifacts-modal{width:min(720px,94vw)}
 .artifacts-modal details{border:1px solid var(--border-light);border-radius:8px;padding:10px 12px;background:var(--bg-card)}
@@ -567,13 +568,14 @@ header{padding-left:14px;padding-right:14px}
 .env-hint code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
 
 /* ---- v6.1：toast / 待审批徽章 / 事件时间线 ---- */
-.toast-stack{position:fixed;right:16px;bottom:16px;display:grid;gap:8px;z-index:1000;max-width:min(420px,80vw)}
-.toast{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.5;background:var(--bg-card);border:1px solid var(--border-light);box-shadow:var(--shadow-2);cursor:pointer}
+/* U2 视觉对齐：顶部居中 / 实色语义底（白字，token 保证对比度）/ 3s 自灭；分级+error 展开保留逻辑不变 */
+.toast-stack{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:grid;gap:8px;z-index:1500;max-width:min(480px,86vw);justify-items:center}
+.toast{display:flex;align-items:flex-start;gap:8px;padding:10px 13px;border-radius:var(--radius-md);font-size:12.5px;line-height:1.5;background:var(--toast-info-bg);color:var(--toast-fg);border:0;box-shadow:var(--shadow-2);cursor:pointer}
 .toast .toast-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
 .toast.expanded .toast-text{display:block;-webkit-line-clamp:unset}
-.toast.error{border-color:var(--danger-border);color:var(--danger)}
-.toast.warn{border-color:var(--warn-border);color:var(--warning)}
-.toast.info{border-color:var(--info-border);color:var(--info)}
+.toast.error{background:var(--toast-error-bg)}
+.toast.warn{background:var(--toast-warn-bg)}
+.toast.info{background:var(--toast-info-bg)}
 .toast-x{flex:0 0 auto;border:0;background:transparent;color:inherit;opacity:.6;font-size:14px;padding:0 2px;cursor:pointer}
 .toast-x:hover{opacity:1}
 .gate-badge{font-size:12px;padding:1px 7px;border-radius:8px;background:var(--warn-soft);color:var(--warning);border:1px solid var(--warn-border);white-space:nowrap}
@@ -623,7 +625,12 @@ header{padding-left:14px;padding-right:14px}
 .code-wrap:hover .code-copy{opacity:1}
 /* 计划卡 · 方向 2「工位仪表」（2026-11-13 用户选定）：PLAN kicker + 状态胶囊 + 3px 进度条 + 等宽 n/m + 百分比。
    历史消息（md.ts）与 SSE 实时卡（Chat.tsx）共用；完成态默认收成摘要，点头部 / 折角展开 */
-.plan-card{display:flex;flex-direction:column;max-width:min(560px,100%);margin:0 0 14px;background:var(--bg-card);border:1px solid var(--border);border-radius:10px;padding:11px 13px 8px}
+.plan-card{display:flex;flex-direction:column;max-width:min(560px,100%);margin:0 0 14px;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-md);padding:11px 13px 8px;box-shadow:var(--shadow-1);transition:opacity var(--dur) var(--ease)}
+/* U2：与 ProcessCard 基座同语言——折叠弱化 opacity-55，hover 恢复 */
+.plan-card:not(.open){opacity:.55}
+.plan-card:not(.open):hover{opacity:1}
+/* PLAN 图标块：CSS 三杠清单 glyph（字符串渲染路不能带 svg） */
+.plan-card .pcard-ic.plan-ic::before{content:"";width:11px;height:9px;background:repeating-linear-gradient(180deg,currentColor 0 2px,transparent 2px 3.5px)}
 .plan-card .in-head{display:flex;align-items:flex-start;gap:10px;width:100%;min-height:44px;text-align:left;background:none;border:0;padding:0;cursor:pointer;font:inherit;border-radius:8px}
 .plan-card .in-head:hover{background:var(--overlay-1)}
 .plan-card .in-head:focus-visible{outline:3px solid var(--accent-soft);outline-offset:1px}
@@ -983,3 +990,28 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 
 /* —— 第二批任务3 开关 pending 态：请求进行中不可再点、半透明示意 —— */
 .switch:disabled{opacity:.55;cursor:default}
+
+/* ==================== U2 组件语言 ==================== */
+/* ---- ProcessCard 统一基座：tone 图标块 + 标题 + 右侧 meta + chevron；折叠弱化 opacity-55 ----
+   应用于：对话工具调用（think-box 场景）、工单产物卡（stage-art）、PLAN 卡（plan-card 加 pcard 类） */
+.pcard{background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-md);box-shadow:var(--shadow-1);margin:0 0 10px;overflow:hidden;transition:opacity var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.pcard:hover{border-color:var(--border)}
+.pcard:not([open]){opacity:.55}   /* 折叠弱化：历史/收起的过程卡退后，扫读时凸出展开卡 */
+.pcard:not([open]):hover{opacity:1}
+.pcard-head{display:flex;align-items:center;gap:9px;padding:9px 12px;cursor:pointer;list-style:none;min-height:40px;user-select:none}
+.pcard-head::-webkit-details-marker{display:none}
+.pcard-ic{flex:none;width:24px;height:24px;border-radius:var(--radius-sm);display:grid;place-items:center;background:var(--overlay-1);color:var(--text-3)}
+.pcard-ic.tone-accent{background:var(--accent-soft);color:var(--accent)}
+.pcard-ic.tone-info{background:var(--info-soft);color:var(--info)}
+.pcard-ic.tone-success{background:var(--success-soft);color:var(--success)}
+.pcard-ic.tone-warn{background:var(--warn-soft);color:var(--warning)}
+.pcard-ic.tone-danger{background:var(--danger-soft);color:var(--danger)}
+.pcard-title{flex:1;min-width:0;font-size:var(--fs-title);font-weight:600;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.pcard-meta{font-style:normal;font-weight:400;font-size:var(--fs-caption);color:var(--faint);margin-left:8px}
+.pcard-right{flex:none;display:inline-flex;align-items:center;gap:6px}
+.pcard-chev{flex:none;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--text-4);transition:transform .18s var(--ease)}
+.pcard[open]>.pcard-head .pcard-chev{transform:rotate(180deg)}
+.pcard-body{padding:2px 12px 10px;font-size:12px;line-height:1.6;color:var(--text-2)}
+.pcard-body pre{white-space:pre-wrap;margin:6px 0 0;font-size:11.5px;line-height:1.6;color:var(--text-2);max-height:240px;overflow:auto}
+/* 语音兼容：老 think-box / stage-art 场景的 body 直接放 <pre> 不再另加 padding */
+.pcard.flush .pcard-body{padding:0}

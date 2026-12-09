@@ -20,7 +20,8 @@ export type Conv = { id: string; role: string; seq: number; project?: string; ch
 
 // —— 弹层基座（任务6）：内容节点一律 createElement/textContent（不拼 innerHTML，修复 uiPick 选项 HTML 注入）；
 // 全局 Esc 可关、Tab 焦点圈禁不逃逸、关闭后焦点归还触发处；多层叠加时只有最上层响应 Esc/Tab ——
-function modalShell(onClose: () => void): { overlay: HTMLDivElement; modal: HTMLDivElement; cleanup: () => void } {
+// U2 防丢输入：含输入框的弹窗（uiPrompt / 带搜索的 uiPick）点遮罩不关（opts.lock），ESC 仍关 ——
+function modalShell(onClose: () => void, opts?: { lock?: boolean }): { overlay: HTMLDivElement; modal: HTMLDivElement; cleanup: () => void } {
   const prevFocus = document.activeElement as HTMLElement | null;
   const overlay = document.createElement("div");
   overlay.className = "modal-overlay";
@@ -42,7 +43,7 @@ function modalShell(onClose: () => void): { overlay: HTMLDivElement; modal: HTML
   };
   document.addEventListener("keydown", onKey, true); // capture：先于页面快捷键（R/数字切页）触发，Esc 不会被抢走
   const cleanup = () => { document.removeEventListener("keydown", onKey, true); overlay.remove(); prevFocus?.focus?.(); };
-  overlay.addEventListener("click", (e) => { if (e.target === overlay && topmost()) onClose(); }); // 点遮罩关（不落在 modal 内就不算）
+  overlay.addEventListener("click", (e) => { if (e.target === overlay && topmost() && !opts?.lock) onClose(); }); // 点遮罩关（不落在 modal 内就不算）；lock=true 防丢输入不关（ESC 仍关）
   return { overlay, modal, cleanup };
 }
 
@@ -83,7 +84,7 @@ export function uiConfirm(message: string, opts?: { danger?: boolean }): Promise
 export function uiPrompt(message: string, defaultValue = ""): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
-    const { overlay, modal, cleanup } = modalShell(() => done(null));
+    const { overlay, modal, cleanup } = modalShell(() => done(null), { lock: true }); // U2：含输入框，点遮罩不关防丢输入
     function done(v: string | null) { if (settled) return; settled = true; cleanup(); resolve(v); }
     const input = document.createElement("input");
     input.className = "confirm-input";
@@ -103,7 +104,8 @@ export function uiPrompt(message: string, defaultValue = ""): Promise<string | n
 export function uiPick(message: string, options: { value: string; label: string }[]): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
-    const { overlay, modal, cleanup } = modalShell(() => done(null));
+    // U2：选项多时带搜索输入框——lock 防丢输入；无搜索（≤8 项）保持点遮罩即关
+    const { overlay, modal, cleanup } = modalShell(() => done(null), { lock: options.length > 8 });
     function done(v: string | null) { if (settled) return; settled = true; cleanup(); resolve(v); }
     let shown = options;
     const list = document.createElement("div");
