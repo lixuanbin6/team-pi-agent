@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 集成测试启动器：造隔离目录 → 选空闲端口 → 跑指定集成测试 → 清理。
-# 用法：scripts/run-integration.sh [exec-stage|watchdog|unattended|backfill] [-- <bun test 参数>]   （默认 exec-stage）
+# 用法：scripts/run-integration.sh [exec-stage|watchdog|unattended|backfill|extensions] [-- <bun test 参数>]   （默认 exec-stage）
 # 测试本体在非隔离目录下显示为 skip（见各测试文件头），这里是让它们真正运行的唯一入口。
 #
 # 清理不放在本脚本的 trap 里：下面以 it-runner.pl 结束运行，而清理必须发生在测试进程退出【之后】，
@@ -14,7 +14,8 @@ case "$MODE" in
   watchdog)   TEST_FILE="$ROOT/src/watchdog.integration.test.ts";   ISO_TAG="watchdog-it" ;;
   unattended) TEST_FILE="$ROOT/src/unattended.integration.test.ts"; ISO_TAG="unattended-it" ;;
   backfill)   TEST_FILE="$ROOT/src/session-backfill.integration.test.ts"; ISO_TAG="backfill-it" ;;
-  *) echo "unknown mode: $MODE (exec-stage | watchdog | unattended | backfill)" >&2; exit 2 ;;
+  extensions) TEST_FILE="$ROOT/src/extensions-load.integration.test.ts"; ISO_TAG="extensions-it" ;;
+  *) echo "unknown mode: $MODE (exec-stage | watchdog | unattended | backfill | extensions)" >&2; exit 2 ;;
 esac
 if [ $# -gt 0 ]; then shift; fi
 mkdir -p "$ROOT/.ekko-tmp"
