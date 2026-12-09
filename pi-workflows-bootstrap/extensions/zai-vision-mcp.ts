@@ -89,7 +89,7 @@ export default function zaiVision(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "zai_vision_call",
 		label: "视觉理解",
-		description: "调用一个视觉工具（先 zai_vision_list 看清单）。image_source 传本地图片路径或 URL。",
+		description: "调用一个视觉理解工具（先 zai_vision_list 看清单）。场景：截图诊断/UI 对图/图表分析。约束：image_source 传本地图片路径或 URL；tool 名先经 zai_vision_list 确认。禁止：盲传 tool 名；拿它读非图片内容。",
 		parameters: Type.Object({
 			tool: Type.String({ description: "工具名，如 analyze_image / diagnose_error_screenshot / ui_diff_check" }),
 			args: Type.Record(Type.String(), Type.Unknown(), { description: "工具参数，见各工具 schema" }),

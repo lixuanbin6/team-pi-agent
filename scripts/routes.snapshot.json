@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-01T07:51",
-  "routeCount": 85,
+  "generatedAt": "2026-12-09T11:03",
+  "routeCount": 86,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -55,6 +55,7 @@
     "POST /mcp/test",
     "POST /mcp/toggle",
     "POST /memory/add",
+    "POST /memory/search",
     "POST /meta",
     "POST /meta/yxsync",
     "POST /pin",

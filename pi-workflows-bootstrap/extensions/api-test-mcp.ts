@@ -70,7 +70,7 @@ export default function apiTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "api_login",
 		label: "测试环境登录",
-		description: "用项目配置的账号登录测试环境，返回是否成功（token 缓存后自动携带，一般无需手动调）。",
+		description: "用项目配置的账号登录测试环境（token 缓存后自动携带，一般无需手动调）。场景：api_call 返回 401 且 relogin 无效时手工重置会话。约束：仅测试环境（baseUrl 钉死在项目配置），凭据来自 .env。禁止：用它验证生产环境或非本项目环境。",
 		parameters: Type.Object({}),
 		execute: async () => {
 			await login();
@@ -81,7 +81,7 @@ export default function apiTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "api_call",
 		label: "测试环境接口调用",
-		description: `调用测试环境接口。path 是相对路径（自动拼 ${cfg.baseUrl}），host 不可改。返回 HTTP 状态码 + 响应体（截 8000 字）。`,
+		description: `调用测试环境接口做功能实测。场景：验证接口返回是否符合 Case 预期、复现报错。约束：只打测试环境（path 自动拼 ${cfg.baseUrl}，host 不可改）；method 限 GET/POST/PUT/DELETE；返回截 8000 字。禁止：高频批量遍历/压测接口（污染测试数据）、打生产环境。`,
 		parameters: Type.Object({
 			method: Type.String({ description: "GET/POST/PUT/DELETE" }),
 			path: Type.String({ description: "接口路径，如 /api/xxx/list" }),

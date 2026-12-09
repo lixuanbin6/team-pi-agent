@@ -7,7 +7,7 @@ import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appe
 import { upsert } from "../core/tickets";
 import { isConvId, convTicket, touchConv } from "../core/conv-store";
 import { WORKFLOW } from "../core/workflow";
-import { memCfgOf, memSearch, type MemCfg } from "../memory";
+import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
 import { emit, listeners, type Listener } from "../core/bus";
 import type * as Agent from "../core/agent";
@@ -136,13 +136,19 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
         // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）
+        // G4：续会话恢复/压缩后（memoryDirty）→ 本轮改注入完整 role-tuned 块（框架+日期）；
+        // 常规轮次仍按消息内容检索，但统一经 renderMemoryBlock 渲染（框架行 + 每条日期）。
         let memPrefix = "";
         if (!ag.isGlobalConv(key)) {
           const mc2 = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
           if (mc2) {
-            // ponytail: 检索不阻塞发送（3s 超时也嫌久）——与 prompt 竞速，慢了就本轮不带记忆
-            const hits = await Promise.race([memSearch(mc2, message.slice(0, 500), 4).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([] as never), 1200))]);
-            if (hits.length) memPrefix = `<memory-context>\n${hits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
+            if (ag.takeMemoryDirty(key)) {
+              memPrefix = await ag.buildMemoryBlock({ ticketId: id, roleName, project: t.project ?? getCurrentWorkspace() });
+            } else {
+              // ponytail: 检索不阻塞发送（3s 超时也嫌久）——与 prompt 竞速，慢了就本轮不带记忆
+              const hits = await Promise.race([memSearch(mc2, message.slice(0, 500), 4).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([] as never), 1200))]);
+              memPrefix = renderMemoryBlock(hits);
+            }
           }
         }
         // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果

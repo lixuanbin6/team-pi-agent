@@ -86,7 +86,7 @@ export default function codegraphExt(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "codegraph_explore",
 		label: "代码图谱探索",
-		description: "PRIMARY TOOL — 分析/开发/改代码前先调它。问题/符号名/文件名（自然语言或词组均可）→ 相关符号源码+调用关系+影响面（blast radius）一次返回，等价 Read 无需再开文件。查'谁调它/改它影响啥'也走这里。",
+		description: "PRIMARY TOOL — 代码图谱只读查询（符号源码+调用关系+影响面一次返回）。场景：分析/开发/改代码前先调它，查'谁调它/改它影响啥'也走这里，等价 Read 无需再开文件。约束：query 用符号名/文件名/短词组或自然语言；maxFiles 缺省 12。禁止：拿它做全文搜索或替代 bash grep 查非代码内容。",
 		parameters: Type.Object({
 			query: Type.String({ description: "符号名/文件名/短代码词组，或自然语言问题。如 'CommissionStep'、'账单计提流程 BillUserManual'、'mutateElement renderScene'" }),
 			maxFiles: Type.Optional(Type.Number({ description: "最多返回源码的文件数，默认 12" })),

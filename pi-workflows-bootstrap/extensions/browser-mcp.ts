@@ -86,7 +86,7 @@ export default function browserMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "browser_open",
 		label: "浏览器打开页面",
-		description: "用真实浏览器打开 URL（执行 JS 渲染），返回页面可交互快照。适合菜单点击后加载的 SPA 页面。",
+		description: "用真实浏览器打开 URL（执行 JS 渲染），返回页面可交互快照。场景：菜单点击后才加载的 SPA 页面、需要登录态的页面。约束：一次会话开的页面要收敛在目标任务域名内。禁止：批量爬取页面、拿它替代 prd_fetch 读静态文档（纯抓取更快）。",
 		parameters: Type.Object({ url: Type.String({ description: "页面 URL" }) }),
 		execute: async (_id: string, params: Record<string, unknown>) => {
 			// 0.0.86 起 browser_open 改名 browser_navigate，且快照不再内联（落盘 .playwright-mcp/*.yml 链接）；

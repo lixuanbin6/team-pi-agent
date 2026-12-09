@@ -100,6 +100,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       workspaceFile,
       reloadSessions: agent.reloadSessions, testMcp: agent.testMcp,
       disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => agent.disposeSessionsOfRole(roleName, opts),
+      disposeSessionsOfRoles: (roleNames: string[], opts?: { skipStreaming?: boolean }) => agent.disposeSessionsOfRoles(roleNames, opts),
       refreshProviderModelsAndReload: agent.refreshProviderModelsAndReload,
       runTask, memCfgCurrent,
     }),

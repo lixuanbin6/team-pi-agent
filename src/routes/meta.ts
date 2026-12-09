@@ -12,7 +12,7 @@ import { listWorkspaces } from "../core/workspace";
 import { listMcp } from "../mcp-config";
 import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
-import { readMemoryGlobal, readMemoryProject, type MemCfg } from "../memory";
+import { readMemoryGlobal, readMemoryProject, memSearch, type MemCfg } from "../memory";
 import type { RouteTable } from "./types";
 
 export interface MetaDeps {
@@ -57,11 +57,14 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0, src: draft ? d.getYunxiaoDraftSrc() : "" });
     },
 "GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
-    "GET /memory/config": () => {
+    "GET /memory/config": async () => {
       const p = readMemoryProject(d.workspaceFile());
       const url = readMemoryGlobal(MEMORY_GLOBAL_FILE).url;
       const mc = d.memCfgCurrent();
-      return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc) });
+      // F2-4：健康探测——复用 memSearch 通道（内置 3s 超时）ping 一条；server 停止时 UI 如实显示「不可达」
+      let healthy = false;
+      if (mc) { try { await memSearch(mc, "健康检查", 1); healthy = true; } catch { healthy = false; } }
+      return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc), healthy });
     },
 "GET /knowledge/index": () => {
       const ws = d.currentWorkspace();

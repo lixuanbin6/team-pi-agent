@@ -26,7 +26,8 @@ import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency } from "../provider-pool";
-import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
+import { memCfgOf, memSearch, memAdd, shouldRemember, renderMemoryBlock, memoryKindOf, type MemCfg, type MemHit } from "../memory";
+import { memoryQueryFor, injectsKnowledgeIndex } from "./memory-inject";
 import { memCfgFor } from "./mem0-wiring";
 import { isConvId, getConv } from "./conv-store";
 // PLAN-v12 E 组工程收尾：能力块拆至子模块（计划卡/工具对齐/看门狗/消息队列/云效回写/usage/ask 卡/复盘）。
@@ -76,6 +77,36 @@ export const isGlobalConv = (key: string) => key === "__global__" || key.startsW
 
 
 
+
+// ---------- G4 记忆注入治理：框架文字 + 每条日期 + 按角色裁剪 + 续会话/压缩后重注入 ----------
+// 构建完整记忆块（role-tuned query + 框架 + 日期渲染，统一走 memory.renderMemoryBlock）。
+// 冷启动首条 prompt 与「续会话/压缩后补注」共用，保证两条链路注入形状一致。
+export async function buildMemoryBlock(opts: { ticketId: string; roleName: string; project?: string; isGlobal?: boolean }): Promise<string> {
+  const ticketId = opts.ticketId;
+  const isGlobal = opts.isGlobal ?? (ticketId === "__global__" || ticketId.startsWith("wecom:") || ticketId.startsWith("sched:"));
+  const project = opts.project ?? ((): string => {
+    try {
+      if (isConvId(ticketId)) return getConv(ticketId)?.project ?? getCurrentWorkspace();
+      return loadState().tickets[ticketId]?.project ?? getCurrentWorkspace();
+    } catch { return getCurrentWorkspace(); }
+  })();
+  const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(project)); } catch { return null; } })();
+  if (!mc) return "";
+  const { query, limit } = memoryQueryFor(opts.roleName, isGlobal);
+  const hits: MemHit[] = await memSearch(mc, query, limit).catch(() => []);
+  return renderMemoryBlock(hits);
+}
+
+// 补注标记：续会话恢复（冷启动注入被跳过）与 compaction_end（记忆块被压掉）后置位；
+// 各 prompt 发送方在发送前经 memoryReinjectPrefix 消费（取走即清），空串=无需补注。
+const memoryDirty = new Set<string>();
+export const takeMemoryDirty = (key: string): boolean => { const on = memoryDirty.has(key); memoryDirty.delete(key); return on; };
+export async function memoryReinjectPrefix(key: string): Promise<string> {
+  if (!takeMemoryDirty(key)) return "";
+  const ticketId = key.slice(0, key.lastIndexOf(":"));
+  const roleName = key.slice(key.lastIndexOf(":") + 1);
+  try { return await buildMemoryBlock({ ticketId, roleName }); } catch { return ""; }
+}
 
 // G1-H1：cwd 支持 $env:VAR 占位——机器相关绝对路径（如 pi 角色的 dev 仓库）不进仓库配置，
 // 由 ~/.pi/workspaces/.env 注入（paths.ts 启动时加载）。未设置或非绝对路径 = 明确报错，不再回落。
@@ -128,9 +159,16 @@ export function reapIdleSessions(): string[] {
 // runRole 复用会话前先检查这里：脏了就 dispose 再重建，新 systemPrompt/工具集才真正生效。
 export const dirtySessions = new Set<string>();
 export function disposeSessionsOfRole(roleName: string, opts?: { skipStreaming?: boolean }): number {
+  return disposeSessionsOfRoles([roleName], opts);
+}
+// F2-2：多角色按名 dispose——技能 toggle 只重建「能看到该技能」的角色会话，不再全量 reloadSessions
+// （全量强杀会打断无关工单的流式任务；这里同样遵循 skipStreaming：流式中的标脏，空闲后复用时重建）
+export function disposeSessionsOfRoles(roleNames: string[], opts?: { skipStreaming?: boolean }): number {
+  const set = new Set(roleNames);
   let n = 0;
   for (const key of [...sessions.keys()]) {
-    if (!key.endsWith(`:${roleName}`)) continue;
+    const roleName = key.slice(key.lastIndexOf(":") + 1);
+    if (!set.has(roleName)) continue;
     const s = sessions.get(key);
     if (opts?.skipStreaming && s?.agent.state.isStreaming) { dirtySessions.add(key); continue; }
     disposeSession(key); n++;
@@ -269,9 +307,11 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     } else if (globalServers.length) {
       console.error(`[global-mcp] 配置了 ${globalServers.length} 个全局 MCP server，但扩展文件缺失：${globalMcpExt}`);
     }
-    const allSkills = loadSkillsList(workspaceName).filter((x) => x.enabled);
+    const allSkills = loadSkillsList(workspaceName);
     // ponytail: 角色 skills 白名单（缺省全量）——logbot 不该看到 yunxiao-defect-pull，技能也是上下文与边界
-    const enabledSkills = (role.skills ? allSkills.filter((x) => role.skills!.includes(x.name)) : allSkills).map((x) => x.path);
+    // F2-3：同名遮蔽的条目（shadowed:true）仍列出供 UI 展示，但不注入——每个名字只注入生效路径
+    const enabledSkills = (role.skills ? allSkills.filter((x) => role.skills!.includes(x.name)) : allSkills)
+      .filter((x) => x.enabled && !x.shadowed).map((x) => x.path);
     // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
     const askTools = new Set(role.tools.filter((x: any) => typeof x === "object" && x.ask).map((x: any) => x.name));
     // 引擎轨压缩预算：建会话前同步 compaction.modelOverrides（reserveTokens=0.2×window → 引擎触发点与 kernel 80% 判定重合）。
@@ -320,6 +360,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       writeHist(key, curSeq(key), hf);
     }
     const hadContext = sessionManager.buildSessionContext().messages.length > 0;
+    if (hadContext) memoryDirty.add(key); // G4：续会话恢复——冷启动注入被跳过，下一条 prompt 前补注记忆
     // 进程重启会吞掉 in-flight 工具的结果（toolCall 无 toolResult）。不补结果的话，pi 每次请求
     // 都对缺口注入合成错误 "No result provided"，模型会误判工具通道永久不可用而放弃重试。
     // 扫描全历史找未闭合的 toolCall（中断后可能已追加多条 user 消息，不能只看最后一条）。
@@ -371,7 +412,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 压缩事件日志 + 时间戳记录（批次 4 供排障）；SSE 透传给前端（未知类型 UI 忽略，web 不动）
       if (e?.type === "compaction_start" || e?.type === "compaction_end") {
         const rec = recordCompactionEvent(key, e);
-        if (rec) emit({ key: ekeyLine, type: "compaction", event: "end", reason: rec.reason, tokensBefore: rec.tokensBefore, aborted: rec.aborted, at: rec.at });
+        if (rec) { emit({ key: ekeyLine, type: "compaction", event: "end", reason: rec.reason, tokensBefore: rec.tokensBefore, aborted: rec.aborted, at: rec.at }); if (!rec.aborted) memoryDirty.add(key); } // G4：压缩后重注入（记忆块被压掉，防压缩后记忆丢失）
         else emit({ key: ekeyLine, type: "compaction", event: "start", reason: (e as any).reason });
       }
       if (e?.type === "message_end" && e.message?.role === "assistant") {
@@ -398,11 +439,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
             }
           }
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
+          // G4 写入分级：纠偏（correction）/约定（convention）标签随 metadata 落库（检索透传后注入可见）
           const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
           if (mc) {
             const userMsgs = loadHist(key).filter((m) => m.who === "user");
             const lastUser = userMsgs[userMsgs.length - 1]?.text ?? "";
-            if (lastUser && shouldRemember(lastUser)) memAdd(mc, lastUser, text, key.split(":")[0]).catch(() => {});
+            if (lastUser && shouldRemember(lastUser)) memAdd(mc, lastUser, text, key.split(":")[0], memoryKindOf(lastUser)).catch(() => {});
           }
         }
         if (e.message.errorMessage) {
@@ -450,18 +492,13 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       // 工具防呆：角色声明但本工作区没 provider（workspace.json mcp 未启用）→ prompt 只许诺实际可用的，缺的显式告知、日志可查
       const aligned = alignToolDecls(role.tools, session!.getActiveToolNames());
       if (aligned.missing.length) console.log(`[tools] ${key}（${roleName}）声明但本工作区未提供: ${aligned.missing.join("、")}——检查 workspace.json 的 mcp 配置`);
-      // 项目记忆：冷启动检索一次注入（每会话一次）；mem0 不可达静默跳过
-      const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
-      let memBlock = "";
-      if (mc) {
-        // ponytail: 全局对话用通用 query（避免召回工单调试记忆导致开场接旧话茬）；工单保持原 query
-        const q = ticketId === "__global__" ? "长期约定 偏好 项目配置" : `${roleName} ${role.displayName} 项目约定 纠偏 工作流`;
-        const mhits = await memSearch(mc, q, ticketId === "__global__" ? 4 : 6).catch(() => []);
-        if (mhits.length) memBlock = `<memory-context>\n${mhits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
-      }
-      // 功能知识索引：knowledge/_index.md 指向 repo 文档，agent 按条 read（渐进披露）
-      const kIdx = join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "knowledge", "_index.md");
-      const kBlock = existsSync(kIdx) ? `<knowledge-index>\n${readFileSync(kIdx, "utf8")}\n</knowledge-index>\n\n` : "";
+      // G4：记忆注入统一走 buildMemoryBlock（框架文字 + 每条日期 + role-tuned query/limit）
+      const memBlock = await buildMemoryBlock({ ticketId, roleName, project: t.project ?? getCurrentWorkspace(), isGlobal });
+      // G4 按角色裁剪：知识库全量索引只给开发/分析/审查流；logbot/tester 类不注入（~百行功能指针浪费窗口）
+      const kIdx = injectsKnowledgeIndex(roleName)
+        ? join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "knowledge", "_index.md")
+        : "";
+      const kBlock = kIdx && existsSync(kIdx) ? `<knowledge-index>\n${readFileSync(kIdx, "utf8")}\n</knowledge-index>\n\n` : "";
       // 计划纪律：模型收尾爱另发“PLAN: 执行计划 / STEP 1 done”，把多步主计划顶成 1/1 或留两张卡——同标题重发才能推进度
       const planDiscipline = "\n计划纪律：如果回复里用了 PLAN:/STEP 计划块，执行中每完成一步必须重发同一标题的完整 PLAN 块，已完成的步骤写 STEP n done，进行中写 STEP n doing；不要另起新标题的计划；收尾把全部步骤标 done。";
       await withAgentSlot(mProvider, () => session!.prompt(isGlobal
@@ -511,7 +548,8 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   lastErrorOf.delete(key);
   let promptError = "";
   await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查（前序产物全文内联，阶段会话水位涨得最快）
-  await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }).catch((e: any) => { promptError = e?.message ?? String(e); }));
+  const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
+  await withAgentSlot(session.agent.state.model.provider, () => session.prompt(`${memReinject}${ctx}\n\n执行本阶段职责，产出写入回复。`, { streamingBehavior: "followUp" }).catch((e: any) => { promptError = e?.message ?? String(e); }));
   try { await session.waitForIdle(); } catch (e: any) { promptError ||= e?.message ?? String(e); }
   const reply = lastReplyOf.get(key) ?? "";
   const isGate = cfg.gate === "review-pass" || cfg.gate === "test-pass";
@@ -734,7 +772,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(st2.tickets[id]!.project ?? getCurrentWorkspace())); } catch { return null; } })();
     if (mc) {
       const digest = Object.entries(st2.tickets[id]!.artifacts ?? {}).map(([k, v]: [string, any]) => `${k}: ${(v?.reply ?? "").slice(0, 400)}`).join("\n").slice(0, 2000);
-      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st2.tickets[id]!.project ?? getCurrentWorkspace()).catch(() => {});
+      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st2.tickets[id]!.project ?? getCurrentWorkspace(), "convention").catch(() => {});
     }
   }
   if (to === "deployed") saveState(st2);
@@ -779,7 +817,8 @@ export async function repairTicket(id: string): Promise<{ ok: boolean; attempts:
   const session = sessions.get(key);
   if (!session) throw new Error("developer 会话未建立");
   emit({ key: ekey(key), type: "model", source: "accepted", provider: session.agent.state.model.provider, model: session.agent.state.model.id, thinking: "" });
-  void withAgentSlot(session.agent.state.model.provider, () => runPromptSafe(key, session, `上一轮审查/测试 FAIL，请修复后重新走 done。\n\n失败摘要：\n${failSummary}`), key);
+  const memReinject = await memoryReinjectPrefix(key); // G4：补注记忆（若会话刚恢复/刚压缩）
+  void withAgentSlot(session.agent.state.model.provider, () => runPromptSafe(key, session, `${memReinject}上一轮审查/测试 FAIL，请修复后重新走 done。\n\n失败摘要：\n${failSummary}`), key);
   return { ok: true, attempts: attempts + 1, message: `已回修 ${attempts + 1}/2，developer 正在处理` };
 }
 
@@ -807,7 +846,8 @@ export async function selfTest() {
     console.assert(threw, "developer gated to developing stage");
     console.assert(cronMatches("*/30 * * * *", new Date("2026-08-26T10:30:00")), "cron */30");
     console.assert(!cronMatches("0 9 * * *", new Date("2026-08-26T10:30:00")), "cron 9am mismatch");
-    console.assert(!cronMatches("0 9 * * 1-5", new Date("2026-08-26T09:00:00")), "range not supported → false");
+    console.assert(cronMatches("0 9 * * 1-5", new Date("2026-08-26T09:00:00")), "range 1-5 supported (F2-1)");
+    console.assert(!cronMatches("0 9 * * 1-5", new Date("2026-08-29T09:00:00")), "range 1-5 excludes Sat");
     console.log("✓ selftest: bash filter + gates + stage-guard + cron");
   } finally {
     backup !== null ? writeFileSync(STATE_FILE, backup) : (() => {})();

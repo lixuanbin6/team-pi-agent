@@ -156,7 +156,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "tencent_docs_read",
 		label: "Tencent Docs (read-only)",
-		description: "Read a Tencent Docs PDR through MCP. Only read-only tools are permitted; document mutation is blocked.",
+		description: "读取腾讯文档（PDR/需求文档/交付 Case）全文（只读）。场景：需求评审、Case 编写前取原文。约束：仅接受 https://docs.qq.com 文档链接；返回正文截断上限见 MAX_RESULT_CHARS。禁止：当作文档编辑工具用——变更类工具被服务端阻断，写文档需求人工处理。",
 		parameters: Type.Object({
 			url: Type.String({ description: "A https://docs.qq.com document URL" }),
 		}),
@@ -188,7 +188,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "tencent_docs_create",
 		label: "Tencent Docs (create case xlsx → online sheet)",
-		description: "Generate a styled xlsx from rows (openpyxl), then import it to Tencent Docs as an online spreadsheet. Returns the online URL.",
+		description: "把验收 Case 行数组生成样式化在线表格（生成 xlsx → 导入腾讯文档），返回在线 URL。场景：交付阶段生成验收 Case 表。约束：rows 按列名约定（功能名称/功能点/步骤/验收结果/备注）；title 用工单号前缀命名。禁止：给非交付物内容建表（临时草稿用本地文件即可）。",
 		parameters: Type.Object({
 			title: Type.String({ description: "表格标题（如 HLKCRM-3809 交付Case）" }),
 			project_info: Type.Optional(Type.Record(Type.String(), Type.Unknown()), { description: "项目信息键值（所属项目组/项目经理/所属迭代/功能owner 等）" }),

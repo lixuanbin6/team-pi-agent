@@ -103,7 +103,7 @@ export default function elasticTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "testlog_search",
 		label: "测试环境日志搜索",
-		description: "测试环境 ES 原始查询（经 Kibana bsearch）。index 一般用 .ds-logs-spring-apps-*（业务日志唯一数据流，60 个服务用 message.service 过滤）。query_body 是 ES DSL JSON 字符串。",
+		description: "测试环境 ES 原始日志查询（只读，经 Kibana bsearch）。场景：联调/测试报错排查。约束：query_body 尽量带时间范围；多服务用 message.service 过滤；index 用 .ds-logs-spring-apps-*（业务日志唯一数据流）；query_body 是 ES DSL JSON 字符串。禁止：无范围全量深翻、超大 size 拉取。",
 		parameters: Type.Object({
 			index: Type.String({ description: "索引，如 .ds-logs-spring-apps-*" }),
 			query_body: Type.String({ description: "ES DSL JSON 字符串" }),
@@ -114,7 +114,7 @@ export default function elasticTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "testlog_search_trace",
 		label: "测试环境链路日志",
-		description: "测试环境按 traceId 查全链路应用日志（返回按时间排序的结构化 JSON）。测试环境无 nginx 网关日志。",
+		description: "测试环境按 traceId 查全链路应用日志（只读，返回按时间排序的结构化 JSON）。场景：跨服务链路定位（测试环境无 nginx 网关日志）。约束：trace_id 用真实链路 id；size 缺省 100。禁止：编造 traceId、替代 testlog_search 做关键字搜索。",
 		parameters: Type.Object({
 			trace_id: Type.String({ description: "链路 traceId" }),
 			size: Type.Optional(Type.Number({ description: "返回条数，默认 100" })),
@@ -125,7 +125,7 @@ export default function elasticTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "testlog_aggregate",
 		label: "测试环境日志聚合",
-		description: "测试环境 ES 聚合（不返回 hits），index 同 testlog_search。",
+		description: "测试环境 ES 聚合统计（只读，不返回 hits），index 同 testlog_search。场景：错误分布/频次统计。约束：agg_body 带时间范围；嵌套 ≤ 2 层。禁止：深嵌套多桶聚合、无时间范围全量聚合。",
 		parameters: Type.Object({
 			index: Type.String({ description: "索引" }),
 			agg_body: Type.String({ description: "聚合 DSL JSON 字符串" }),
@@ -136,7 +136,7 @@ export default function elasticTestMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "testlog_list_indices",
 		label: "测试环境索引列表",
-		description: "列出测试环境索引（按 _index 聚合）。",
+		description: "列出测试环境索引名（只读，按 _index 聚合）。场景：拿不准索引名时确认。约束：pattern 缺省 logs-*。禁止：反复调用探测——一次会话最多 1 次。",
 		parameters: Type.Object({ pattern: Type.Optional(Type.String({ description: "索引 pattern，默认 logs-*" })) }),
 		execute: call("list_indices"),
 	});

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync 
 import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
-import { loadSched, saveSched } from "../core/scheduler";
+import { loadSched, saveSched, validateCron } from "../core/scheduler";
 import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
@@ -12,7 +12,7 @@ import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
 import type { ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
-import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, type MemCfg } from "../memory";
+import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, type MemCfg } from "../memory";
 import type { RouteTable } from "./types";
 
 export interface AdminDeps {
@@ -25,6 +25,7 @@ export interface AdminDeps {
   runTask: (name: string) => Promise<unknown>;
   memCfgCurrent: () => MemCfg | null;
   disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => number; // markAgentDirty（v11 M2）
+  disposeSessionsOfRoles: (roleNames: string[], opts?: { skipStreaming?: boolean }) => number; // F2-2 技能 toggle 收敛影响面
 }
 
 export const adminRoutes = (d: AdminDeps): RouteTable => ({
@@ -170,7 +171,10 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
     "POST /schedule": async (req) => {
       const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
-      if (cron.trim().split(/\s+/).length !== 5) return Response.json({ error: "cron 需 5 字段" }, { status: 400 });
+      // F2-1：深度校验——字段数/步进 0（*/0→NaN 永不触发）/非数字/越界值/区间语法在保存入口拦住，
+      // 不再落盘后静默不跑（任务从建就死、UI 还显示 enabled 挺好）
+      const cronErr = validateCron(String(cron ?? ""));
+      if (cronErr) return Response.json({ error: `cron 非法：${cronErr}` }, { status: 400 });
       const tasks = loadSched();
       tasks[name] = { name, cron, role, prompt, enabled, title: title?.trim() || undefined, assignee: assignee?.trim() || undefined, planStart: planStart || undefined, planEnd: planEnd || undefined, status: status || undefined, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
       saveSched(tasks);
@@ -216,7 +220,12 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         const cur = new Set(readWorkspaceSkills(d.workspaceFile()).disabled);
         enabled ? cur.delete(name) : cur.add(name);
         writeWorkspaceSkills(d.workspaceFile(), [...cur]);
-        const n = d.reloadSessions();
+        // F2-2：收敛影响面——只重建「能看到该技能」的角色会话（skills 白名单含它，或未设白名单=全量）。
+        // 不再全量 reloadSessions（强杀所有会话、打断无关工单流式任务）；skipStreaming：流式中的标脏等空闲。
+        const affected = Object.entries(ROLES)
+          .filter(([, r]: any) => !r.skills?.length || r.skills.includes(name))
+          .map(([n]) => n);
+        const n = d.disposeSessionsOfRoles(affected, { skipStreaming: true });
         return Response.json({ name, enabled, reloadedSessions: n });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -358,19 +367,34 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         return Response.json({ ok: true, active: Boolean(d.memCfgCurrent()), reloadedSessions: d.reloadSessions() });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
-"GET /memory/list": async () => {
+"GET /memory/list": async (req) => {
       const mc = d.memCfgCurrent();
       if (!mc) return Response.json({ error: "记忆未启用（检查 mem0 地址与项目开关）" }, { status: 400 });
-      try { return Response.json({ scope: mc.scope, items: await memList(mc) }); }
+      // F2-5：分页参数（page/pageSize）——不再 500 条静默截断（切片在 memory.memList，含 total/hasMore）
+      const sp = new URL(req.url).searchParams;
+      try { return Response.json({ scope: mc.scope, ...(await memList(mc, { page: Number(sp.get("page")) || 1, pageSize: Number(sp.get("pageSize")) || 50 })) }); }
       catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
+    },
+    // F2-5：语义搜索路由（后端 memSearch 通道）——UI 接真检索，替换前端子串过滤
+    "POST /memory/search": async (req) => {
+      const mc = d.memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      try {
+        const { query, limit } = await req.json();
+        if (typeof query !== "string" || !query.trim()) return Response.json({ error: "query 必填" }, { status: 400 });
+        const lim = Number(limit) > 0 ? Math.min(Math.floor(Number(limit)), 20) : 6;
+        const hits = await memSearch(mc, query.trim(), lim);
+        return Response.json({ scope: mc.scope, hits });
+      } catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
     },
 "POST /memory/add": async (req) => {
       const mc = d.memCfgCurrent();
       if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
       try {
-        const { text } = await req.json();
+        const { text, kind } = await req.json();
         if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
-        await memAdd(mc, text.trim(), "");
+        // G4 写入分级：请求可指定 kind；未指定按内容判定（纠偏类词 → correction，其余 convention）
+        await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" ? kind : memoryKindOf(text));
         return Response.json({ ok: true });
       } catch (e: any) { return Response.json({ error: `写入失败：${e.message}` }, { status: 502 }); }
     },

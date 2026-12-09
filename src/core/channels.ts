@@ -8,7 +8,7 @@ import { loadSched, saveSched, isDue, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
-import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSessionsOfRole, watchArm } from "./agent";
+import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSessionsOfRole, watchArm, memoryReinjectPrefix } from "./agent";
 import { splitReplyAndFiles } from "../wecom-file-policy";
 import { safeDiffRoleConfig } from "../role-config";
 
@@ -100,7 +100,8 @@ export function makeWecomHandler(): WecomMessageHandler {
         }
         return;
       }
-      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, query); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
+      const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
+      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${query}`); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
       await replyWithAttachments(reply, lastReplyOf.get(key) ?? "（无回复）");
     } catch (e: any) { await reply(`[${cfg.name}] 处理失败：${e.message}`); }
   };
@@ -138,23 +139,43 @@ export async function runTask(name: string): Promise<SchedTask & { skipped?: boo
   const tasks = loadSched();
   const task = tasks[name];
   if (!task) throw new Error(`未知任务 ${name}`);
-  // 定时任务走 ops/explorer 等只读角色，无工单 → 门控跳过（runRole 的门控只拦写角色）
-  const fakeTicket = `sched:${name}`;
-  pinWorktree(fakeTicket, join(WF_ROOT, "projects", getCurrentWorkspace(), "repo"));
-  await runRole(fakeTicket, task.role);
-  const key = `${fakeTicket}:${task.role}`;
-  const session = sessions.get(key)!;
-  if (session.agent.state.isStreaming) await session.waitForIdle(); // 复用会话时上轮可能仍在流
-  await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, task.prompt); }, key); // 每轮武装：复用会话的定时任务轮也有僵死兜底
-  const reply = lastReplyOf.get(key) ?? "";
-  task.lastRun = { at: new Date().toISOString(), reply: reply.slice(0, 2000), ok: reply.length > 0 };
-  task.history = [{ at: task.lastRun.at, ok: task.lastRun.ok, reply: reply.slice(0, 800) }, ...(task.history ?? [])].slice(0, 10);
-  if (task.once) task.enabled = false; // 一次性任务：跑完即停。此前复盘任务靠 cron "0 0 1 1 *" 触发——全年只在 1 月 1 日命中
-  tasks[name] = task; saveSched(tasks);
-  // 企微通知——有 webhook 才发，失败不阻塞
-  const hook = process.env.WECOM_WEBHOOK;
-  if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
-  return task;
+  try {
+    // 定时任务走 ops/explorer 等只读角色，无工单 → 门控跳过（runRole 的门控只拦写角色）
+    const fakeTicket = `sched:${name}`;
+    pinWorktree(fakeTicket, join(WF_ROOT, "projects", getCurrentWorkspace(), "repo"));
+    await runRole(fakeTicket, task.role);
+    const key = `${fakeTicket}:${task.role}`;
+    const session = sessions.get(key)!;
+    if (session.agent.state.isStreaming) await session.waitForIdle(); // 复用会话时上轮可能仍在流
+    const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
+    await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${task.prompt}`); }, key); // 每轮武装：复用会话的定时任务轮也有僵死兜底
+    const reply = lastReplyOf.get(key) ?? "";
+    task.lastRun = { at: new Date().toISOString(), reply: reply.slice(0, 2000), ok: reply.length > 0 };
+    task.history = [{ at: task.lastRun.at, ok: task.lastRun.ok, reply: reply.slice(0, 800) }, ...(task.history ?? [])].slice(0, 10);
+    if (task.once) task.enabled = false; // 一次性任务：跑完即停。此前复盘任务靠 cron "0 0 1 1 *" 触发——全年只在 1 月 1 日命中
+    tasks[name] = task; saveSched(tasks);
+    // 企微通知——有 webhook 才发，失败不阻塞
+    const hook = process.env.WECOM_WEBHOOK;
+    if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
+    return task;
+  } catch (e) {
+    // F2-1：失败可见——历史落 ok:false + 企微告警。此前只在成功路径落 history/发通知，
+    // 坏任务（模型报错/会话建立失败）静默无痕，直到人去翻内核日志才发现定时任务早已连续失败。
+    const msg = ((e as Error)?.message ?? String(e)).slice(0, 800);
+    const at = new Date().toISOString();
+    try {
+      const cur = loadSched(); // 重新 load：不用外层快照整包覆盖（并发改动丢字段，同 finishArtifact 的坑）
+      if (cur[name]) {
+        cur[name].lastRun = { at, reply: `执行失败：${msg}`.slice(0, 2000), ok: false };
+        cur[name].history = [{ at, ok: false, reply: `执行失败：${msg}` }, ...(cur[name].history ?? [])].slice(0, 10);
+        saveSched(cur);
+      }
+    } catch (se) { console.error(`[sched:${name}] 失败历史落盘失败:`, (se as Error).message); }
+    const hook = process.env.WECOM_WEBHOOK;
+    if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] 定时任务【${name}】执行失败：${msg.slice(0, 500)}` } }) }).catch(() => {});
+    console.error(`[sched:${name}] 执行失败：${msg}`);
+    throw e;
+  }
   } finally { taskRunning.delete(name); }
 }
 

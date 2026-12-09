@@ -51,7 +51,7 @@ export default function zaiRemote(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: `${PREFIX}_call`,
 		label: `${pascal} 调用`,
-		description: `调用 ${PREFIX} 远程 MCP 的一个工具（先 ${PREFIX}_list_tools 看有哪些）`,
+		description: `调用 ${PREFIX} 远程 MCP 的一个工具（先 ${PREFIX}_list_tools 看有哪些）。场景：检索 ${pascal} 提供的资料。约束：tool 名与 args 结构必须先经 ${PREFIX}_list_tools 确认。禁止：未看清单盲传参数重试。`,
 		parameters: Type.Object({
 			tool: Type.String({ description: "工具名，如 search_doc" }),
 			args: Type.Record(Type.String(), Type.Unknown(), { description: "工具参数" }),
