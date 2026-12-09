@@ -9,7 +9,7 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 /* 云效写闸门确认卡：右下角浮层（同 toast-stack 定位），待确认琥珀呼吸点 / 窗口开放绿点 */
 .gate-float{position:fixed;right:16px;bottom:16px;z-index:1100;width:min(340px,80vw);display:grid;gap:10px;padding:14px 16px;background:var(--bg-card);border:1px solid var(--border-light);border-left:3px solid var(--amber);border-radius:10px;box-shadow:var(--shadow-2);font-size:13px}
 .gate-float.live{border-left-color:var(--success)}
-.setup-banner{position:sticky;top:0;z-index:900;display:block;padding:8px 16px;background:var(--amber);color:#fff;font-size:13px;text-align:center;cursor:pointer}
+.setup-banner{position:sticky;top:0;z-index:900;display:block;padding:8px 16px;background:var(--amber);color:var(--text-on-warn);font-size:13px;text-align:center;cursor:pointer}
 .gate-float-head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--text-bright)}
 .gate-float-head .toast-x{margin-left:auto}
 .gate-float-body{font-size:14px;line-height:1.55;color:var(--muted);word-break:break-all}
@@ -126,7 +126,7 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .create-bar{display:flex;gap:8px;margin-bottom:18px;align-items:center}
 .create-bar input{width:170px}.create-bar input::placeholder{color:var(--text-4)}
 .create-bar input[style*="flex"],.create-bar input:nth-of-type(2){flex:1}
-.primary,.accent{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:8px 16px;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.primary,.accent{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:8px 16px;white-space:nowrap;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 .primary:hover,.accent:hover{background:var(--accent-hover);border-color:var(--accent-hover);transform:translateY(-1px);box-shadow:var(--shadow-1)}
 .primary:active,.accent:active{transform:translateY(0);box-shadow:none}
 /* 侧栏（只作用于 shell 的导航栏；chat/role 面板是独立 aside，不继承宽度） */
@@ -194,7 +194,9 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 /* 对话：三栏 = 会话列表 / 主区 / 角色面板 */
 .chat-layout{display:grid;grid-template-columns:280px 1fr 240px;gap:14px;height:calc(100vh - 82px);padding-bottom:16px}
 .chat-main{border:1px solid var(--border-light);border-radius:10px;display:grid;grid-template-rows:auto 1fr auto;min-height:0;background:var(--bg)}
-.chat-meta{padding:11px 15px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:10px}
+.chat-meta{padding:11px 15px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:10px;flex-wrap:wrap;row-gap:6px}
+.chat-meta span,.chat-meta small,.chat-meta button{white-space:nowrap}
+.chat-meta .wt-link{flex:1 1 160px;min-width:120px}
 .chat-meta code{font-size:12px;font-weight:500}
 .chat-meta span{font-size:11px;background:var(--bg-card);color:var(--muted);border-radius:99px;padding:3px 9px}
 .chat-meta small{color:var(--faint)}
@@ -367,7 +369,7 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .confirm-input{width:100%}
 .confirm-btns{display:flex;justify-content:flex-end;gap:8px}
 .confirm-cancel{color:var(--muted)}
-.confirm-ok{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:7px 16px;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.confirm-ok{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent);border-radius:var(--radius-pill);padding:7px 16px;white-space:nowrap;font-weight:500;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
 .confirm-ok:hover{background:var(--accent-hover);border-color:var(--accent-hover);transform:translateY(-1px);box-shadow:var(--shadow-1)}
 .confirm-ok.danger{background:var(--danger-strong);border-color:var(--danger-strong);color:#fff}
 .confirm-ok.danger:hover{background:var(--danger-strong);filter:brightness(1.08)}
@@ -1098,3 +1100,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .rg-role{font-size:10.5px;color:var(--faint);white-space:nowrap}
 .rg-empty{padding:28px;text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--border-strong);border-radius:var(--radius-md)}
 @media(max-width:700px){.rg-row{grid-template-columns:14px minmax(0,1fr) 62px}.rg-row .tl-track-row,.rg-row .rg-stage-name,.rg-row .rg-age{display:none}}
+
+/* U2 补丁：紧凑语境下的 pill CTA（列表操作列/卡片动作行）——缩水平 padding 防竖排换行 */
+.tl-ops .accent,.ticket-actions .accent,.tl-ops .primary,.ticket-actions .primary{padding:4px 12px;font-size:12px}
+.gate-bar-actions .primary,.ask-input-row .primary,.modal-foot .primary{white-space:nowrap}
