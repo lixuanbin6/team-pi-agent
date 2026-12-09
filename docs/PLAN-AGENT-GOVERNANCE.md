@@ -71,12 +71,23 @@
 - 冲突处理：手动改 package.json 后 Dependabot PR 自动 rebase
 - 可选增强：kernel 定时任务加「每周 bun outdated 巡检」推送企微摘要（不依赖 GitHub App 的本地兑底）
 
-## 8. 待拍板子项
+## 8. 抓手 G7：插件与 MCP 动态管理（像 WaPi 一样装，P2/P3 级，前置=G1 双拷贝收敛）
+
+与 WaPi 的三个关键差异（in-process 模式）：热加载语义=新会话生效+活跃会话 dirtySessions 标脏重建（安装时提示影响面）；MCP 状态直接读自身配置（无需 shell out）；**插件=可拿 bash/dbx 权限的代码，供应链风险必须闸门管控**。
+
+设计：
+1. 扩展两区：内置区（bootstrap 17 个随版本分发）+ 动态区（WF_ROOT/extensions/，WebUI 安装落点）+ manifest 清单（来源/版本/授权角色/启用状态）
+2. 安装三通道：npm name@version / git URL / 本地路径；包名校验防注入；禁止 postinstall 脚本（--ignore-scripts）；安装确认卡预览工具清单与敏感权限面
+3. MCP 安装 UI 化：MCP 页升级「插件与连接器」——表单添加 server（env 脱敏显示）→ 测试连接 → 启用开关；终结手编 workspace.json
+4. 授权绑定：新工具默认不授权任何角色，需在授权角色编辑器勾选（权限进代码原则延伸）
+5. 升级检测：定时任务每周查 npm registry，推送升级提醒（**只提醒不自动升**，人工确认后一键升级+会话重建）
+
+## 9. 待拍板子项
 
 - [ ] light 档判断权：建票时人选（推荐）还是 LLM 自动建议+确认？
 - [ ] full 档的云效父子任务：保留自动创建，还是改为「developer 列清单 → ask_user 确认后创建」？（后者是「擅做主张」体感的最大减除项，建议改确认制）
 
-## 9. 批次与验收
+## 10. 批次与验收
 
 | 批次 | 内容 | 验收 |
 |---|---|---|
