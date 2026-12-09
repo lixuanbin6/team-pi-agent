@@ -10,13 +10,18 @@
 - **记忆污染**：注入无时间戳/来源（mem0 存了 metadata 检索时丢弃）；一次性纠偏即成永久约定（正则门禁、无 TTL）；仅冷启动注入一次（续会话/compact 后消失）且全角色无差别
 - **工具配置混乱**：幽灵工具（developer prompt 强制不存在的 codegraph_impact/callers；mem0_search 8 角色死声明、配置变量零注入）；reviewer/ops bash 空名单放行；MCP 三通道 + dbx 三处痕迹 + 扩展双拷贝漂移 + 4 个 .bak；知识库 _index.md 3 条重复/错节
 
-## 2. 抓手 G1：工具边界体检（半天，纯配置）
+## 2. 抓手 G0：全量体检报告（已完成 2026-12-09）
+
+体检报告：`docs/GOVERNANCE-AUDIT-2026-12-09.md`（逐角色四表交叉核对/硬编码 H1-H11/MCP consumer 矩阵/分级修复清单）。关键新发现：**submit_review 与 zread_* 是幽灵工具**（声明+prompt 强制但不存在）、hlk-touch 等 3 项目零 MCP 启用（FE-BE 前置）、runtime workspace.json 明文 secret（H8 安全项）、ops 的 ES 查询靠 bash curl 直连（修复路径：声明 testlog_* 后撤 bash）。
+
+## 3. 抓手 G1：工具边界修复（基于 G0 清单执行）
 
 - 删幽灵声明：common-develop 4 个 codegraph 死声明（或接线 codegraph-mcp 提供）、mem0_search 8 角色死声明（要么注入 MEM0_SEARCH_CONFIG 接线、要么删声明）——**developer prompt 强制工具与工具表必须一致**
 - reviewer/ops 的 bash 加 allowlist（readOnly 角色禁止全开放 bash；security.ts 空名单放行逻辑加告警）
 - dbx 防线推广：developer/pi/common-develop 的 dbx_execute_query 配 `role.dbx:{readOnlySql, denyConnections:["生产","prod"]}`（对齐 riskbot 现行配置）
 - analyst 的 nacos_call：移除或加只读过滤（readOnly 角色不应触达 publish_config）
 - 卫生：退役 dbx 三处痕迹并一、清理 .bak、扩展双拷贝定单一直源（仓库→WF_ROOT 同步脚本校验）
+- **G1 执行以 G0 报告「维度 4 修复清单」为准**：A 类（零风险 8 项）直接做；B 类（bash allowlist）先埋审计埋点采样 1-2 周再定名单，ops 先走「声明 testlog_* 后撤 bash」根治路径；C 类（nacos/dbx/reviewer/readOnly 语义）见 §6 待拍板
 
 ## 3. 抓手 G2：工具描述规范（半天）
 
