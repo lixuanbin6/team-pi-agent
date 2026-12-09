@@ -1,6 +1,6 @@
 # 智能体治理计划：工具边界 / 记忆注入 / 自主性分级（PLAN-AGENT-GOVERNANCE）
 
-> 状态：计划定稿（2026-12-09 诊断+设计，owner 已认可方向；§6 两个子项待拍板），**未实施**。
+> 状态：计划定稿（2026-12-09 诊断+设计，owner 已认可方向）。实施进度：G0/G1/G2/G4 已落地（批次 0-2）；**批次 3（2026-12-09）落地 G3 工单规模分档 + G6 dependabot**——G3 两个待拍板项已随实现拍板（见 §6）；G5 知识库清理、G7 未实施。
 > 背景：owner 反馈「三方工具和记忆知识库比较混乱」「想确认需求纯粹是个按钮，开发流程有时又擅做主张」。诊断结论：大头不是模型即兴，而是**流程替模型做主**（UI 硬编码每票下发三件套）+ 闸门缺口 + 记忆污染放大观感。
 
 ## 1. 诊断摘要（2026-12-09 调研确证，证据见会话记录）
@@ -44,6 +44,8 @@
 - Board「开始开发」按档分流下发指令；stageAction 文案微调
 - light 档 =「确认需求纯粹是个按钮」的落地：一条消息确认范围 → 直接实现 → 提交审查
 
+> **实施记录（批次 3，2026-12-09）**：已落地。Ticket.scale（缺省 full 不落盘，向后兼容旧票）；建票表单加规模选择器（人选，缺省 full）；workflow.json developing/cased 加 light 覆盖节（复用 risk 节分流模式，resolveStage 加 scale 参数，risk 票整体短路不吃 light）；developing 指令双通道（Board devKickoffPrompt 纯函数 + workflow light 节）同口径；reviewer 文档一致性豁免在 execStage ctx 注入 scaleStageNote（机器闸测试/编译证据不豁免）；cased light 指令跳过 tencent_docs_create 与功能卡；advance 闸门与状态机未动。
+
 ## 6. 抓手 G4：记忆注入治理（1 天）
 
 - 注入块加框架：「以下是历史记忆，可能过期，与用户当前指令冲突时以当前指令为准」；每条带日期（mem0 metadata.at 恢复透传）
@@ -66,7 +68,7 @@
 | 传递依赖安全告警 | Dependabot alerts 开启，按严重度处理 |
 
 落地：
-- `.github/dependabot.yml`：bun 生态（package.json）+ GitHub Actions，每周 schedule；packageRules 分组（dev 一组打包升 / prod 逐个 / pi+typebox+electron 进 ignore）
+- `.github/dependabot.yml`（**批次 3 已落地**）：bun 生态（package.json）+ GitHub Actions，每周 schedule；packageRules 分组（dev 一组打包升 / prod 逐个 / pi+typebox+electron 进 ignore，排除理由见文件内注释）；docs/INDEX.md 有摘要行
 - 合并闸门：verify.sh 全绿（已有 CI）；prod 依赖合并前跑 smoke.ts 冒烟
 - 冲突处理：手动改 package.json 后 Dependabot PR 自动 rebase
 - 可选增强：kernel 定时任务加「每周 bun outdated 巡检」推送企微摘要（不依赖 GitHub App 的本地兑底）
@@ -84,8 +86,8 @@
 
 ## 9. 待拍板子项
 
-- [ ] light 档判断权：建票时人选（推荐）还是 LLM 自动建议+确认？
-- [ ] full 档的云效父子任务：保留自动创建，还是改为「developer 列清单 → ask_user 确认后创建」？（后者是「擅做主张」体感的最大减除项，建议改确认制）
+- [x] light 档判断权：**已拍板（批次 3）——建票时人选**（建票表单规模选择器，缺省 full；LLM 建议后续批次再做）
+- [x] full 档的云效父子任务：**已拍板（批次 3）——改确认制**：developer 先起草父/子任务清单 → ask_user（选项=[确认创建, 需要修改]）确认后再创建（替换旧「直接创建」指令；workflow.json developing.prompt 与 Board 下发指令双通道同步）
 
 ## 10. 批次与验收
 

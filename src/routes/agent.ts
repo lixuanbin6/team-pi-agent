@@ -6,8 +6,10 @@ import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../c
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { upsert } from "../core/tickets";
 import { isConvId, convTicket, touchConv } from "../core/conv-store";
-import { WORKFLOW } from "../core/workflow";
-import { memCfgOf, memSearch, type MemCfg } from "../memory";
+import { auditHere } from "../core/audit";
+import { WORKFLOW, resolveStage, projectTypeOf, type TicketKind, type TicketScale } from "../core/workflow";
+import { contractInjectForTicket } from "../contract";
+import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
 import { emit, listeners, type Listener } from "../core/bus";
 import type * as Agent from "../core/agent";
@@ -53,8 +55,11 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
       try {
         const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
         const t = isConvId(id) ? convTicket(id) : upsert(id); // v11：c- 会话不落 state.json
-        const roleName = role ?? WORKFLOW[t.stage]?.role;
+        // 默认角色按分流后的绑定关系解析（PLAN-FE-BE-WORKFLOW P2.1）：前端工单 developing 默认落 fe-developer；
+        // 显式传 role 仍照常（门控在 runRole）——前端 UI 批次会把「开始开发」按钮的显式 developer 改为默认解析，后端先保证默认路径正确
+        const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, WORKFLOW[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        auditHere("prompt", `${id}:${roleName}`, message.slice(0, 100)); // A2：对话审计（operator 由 kernel 上下文注入）
         // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
         if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
         await ag.runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
@@ -76,6 +81,12 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
             ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${designHint}\n${ident}`
             : `${ident} 这是新工单，暂无前序产物——用户指令会指向具体任务，涉及需求内容时先查云效。`;
           injectPrefix = `${body}\n\n---\n\n`;
+          // P2.2 定向契约注入：前端工单 developing 阶段的首条消息带过滤后契约段（developing 非自动阶段不走 execStage，
+          // 对话首条注入是契约流转的真正通道；与 UI devKickoffPrompt 双通道同源）。契约未就绪也注入提示（先做页面骨架）
+          if (t.stage === "developing" && projectTypeOf(t.project) === "frontend") {
+            try { injectPrefix += `## 后端 API 契约（定向注入，consumers 含本端）\n${(await contractInjectForTicket(String(id))).text}\n\n---\n\n`; }
+            catch (e: any) { console.warn(`[contract] ${id} 契约注入失败（不阻断）:`, e?.message ?? e); }
+          }
           appendHist(key, "system", priorArts.length ? `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")} + 工单身份（随首条消息注入）` : `📎 已注入工单身份：${id}（随首条消息注入）`);
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出
@@ -86,7 +97,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           const oldSeq = curSeq(key);
           const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
           const decisions = keepDecisions ? (old?.decisions ?? []) : [];
-          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.slice(key.lastIndexOf(":") + 1), who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
           setActiveSeq(key, next);
           ag.disposeSession(key);
@@ -96,7 +107,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
               const arcDir = join(HIST_DIR, "archive");
               mkdirSync(arcDir, { recursive: true });
               const oldFile = histFile(key, oldSeq);
-              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.split(":")[0]}__${key.split(":")[1]}__${oldSeq}.${Date.now()}.json`));
+              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.slice(0, key.lastIndexOf(":")).replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_")}__${key.slice(key.lastIndexOf(":") + 1)}__${oldSeq}.${Date.now()}.json`));
             } catch { /* 挪不动就留着，只是列表多一条 */ }
           }
           return Response.json({ reply: "", cleared: true, seq: next });
@@ -136,13 +147,19 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
         // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）
+        // G4：续会话恢复/压缩后（memoryDirty）→ 本轮改注入完整 role-tuned 块（框架+日期）；
+        // 常规轮次仍按消息内容检索，但统一经 renderMemoryBlock 渲染（框架行 + 每条日期）。
         let memPrefix = "";
         if (!ag.isGlobalConv(key)) {
           const mc2 = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
           if (mc2) {
-            // ponytail: 检索不阻塞发送（3s 超时也嫌久）——与 prompt 竞速，慢了就本轮不带记忆
-            const hits = await Promise.race([memSearch(mc2, message.slice(0, 500), 4).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([] as never), 1200))]);
-            if (hits.length) memPrefix = `<memory-context>\n${hits.map((h) => `- ${h.memory}`).join("\n")}\n</memory-context>\n\n`;
+            if (ag.takeMemoryDirty(key)) {
+              memPrefix = await ag.buildMemoryBlock({ ticketId: id, roleName, project: t.project ?? getCurrentWorkspace() });
+            } else {
+              // ponytail: 检索不阻塞发送（3s 超时也嫌久）——与 prompt 竞速，慢了就本轮不带记忆
+              const hits = await Promise.race([memSearch(mc2, message.slice(0, 500), 4).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([] as never), 1200))]);
+              memPrefix = renderMemoryBlock(hits);
+            }
           }
         }
         // 异步执行：/prompt 立即返回，客户端通过 SSE 和 /history 轮询获取生成过程与结果

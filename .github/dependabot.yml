@@ -1,0 +1,34 @@
+# G6 依赖分级自动升级（设计：docs/PLAN-AGENT-GOVERNANCE.md §7）
+# 原则：升级自动化程度与破坏风险成反比。
+#   - devDependencies（vitest/testing-library/happy-dom/types 等）→ 一组打包升级（minor/patch），CI（verify.sh）绿即合；
+#     如需全自动：仓库 Settings → Actions → 勾选允许 Dependabot 自动合并（配合分支保护「要求状态检查」），此处不强制。
+#   - production 依赖（@wecom/aibot-node-sdk、marked、dompurify、react 系等）→ 不进组 = 逐个 PR；CI 绿 + 跑 src/smoke.ts 真机冒烟后手动合；major 手动评估。
+#   - 引擎/打包链依赖 → 进 ignore（理由见各条注释），人工专项评估，不做自动升级。
+# 合并闸门：verify.sh 全绿（CI 已强制）；prod 依赖合并前跑冒烟。手动改 package.json 后 Dependabot PR 自动 rebase。
+version: 2
+updates:
+  # bun 生态（package.json + bun.lock；仓库用 bun install，不用 npm/yarn）
+  - package-ecosystem: "bun"
+    directory: "/" # 仓库根的 package.json
+    schedule:
+      interval: "weekly" # 每周一检查一轮
+    open-pull-requests-limit: 10
+    groups:
+      # devDependencies 一组打包升级（只打包 minor/patch；dev 的 major 不匹配本组 → 落单人工看）
+      dev-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]
+    ignore:
+      # pi SDK 是引擎依赖：大版本语义变化会炸内核（0.84→1.8 教训，五批次专项才升完）——人工走 SDK 专项流程，锁 ~1.8.0
+      - dependency-name: "@earendil-works/pi-coding-agent"
+      # typebox：精确锁 1.3.27（双实例教训：多版本共存导致 schema 校验失效），升它必须人工评估
+      - dependency-name: "typebox"
+      # electron / electron-builder：打包链（桌面壳），升级需真机打包验证（app:build + 安装冒烟）后手动合
+      - dependency-name: "electron"
+      - dependency-name: "electron-builder"
+
+  # GitHub Actions 版本升级（.github/workflows/ 下的 actions/checkout、setup-bun 等，低风险）
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

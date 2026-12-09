@@ -1,17 +1,27 @@
 // provider-store.ts — pi 供应商/模型目录（models-store.json 只读目录 + auth.json 密钥读写）
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+// TEAM-DEPLOY A3：authPath 可注入（per-user auth：auth-{operator}.json；缺省 AUTH_FILE=legacy 兼容）
+import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, WF_ROOT } from "./paths";
 import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 
 export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; custom: boolean; models: { id: string; name: string; reasoning: boolean }[] }
+export interface ProviderStoreOpts { /** 密钥文件（A3 per-user：auth-{operator}.json）；缺省全局 auth.json */ authPath?: string }
 
-export function listProviders(): ProviderInfo[] {
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
-  const store = existsSync(MODELS_FILE) ? JSON.parse(readFileSync(MODELS_FILE, "utf8")) : {};
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+// F1-2：读路径容错——auth/models-store/models.json 任一损坏不再把 GET /providers、/providers/test 炸成 500，
+// 按空配置降级 + 日志留痕（修复文件后自动恢复）；写入路径仍fail-fast并带清晰错误信息。
+const readJsonSafe = (file: string, label: string): any => {
+  try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; }
+  catch (e) { console.error(`[provider] ${label}(${file}) 解析失败，已按空配置降级：${(e as Error).message}`); return {}; }
+};
+
+export function listProviders(opts?: ProviderStoreOpts): ProviderInfo[] {
+  const authPath = opts?.authPath ?? AUTH_FILE;
+  const auth = readJsonSafe(authPath, "auth.json");
+  const store = readJsonSafe(MODELS_FILE, "models-store.json");
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   const names = new Set([...Object.keys(auth), ...Object.keys(store), ...Object.keys(config.providers ?? {})]);
   return [...names].filter((n) => n !== "schemaVersion").map((name) => ({
     name,
@@ -23,15 +33,18 @@ export function listProviders(): ProviderInfo[] {
   }));
 }
 
-export function saveProviderKey(name: string, apiKey: string): void {
+export function saveProviderKey(name: string, apiKey: string, opts?: ProviderStoreOpts): void {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
+  const authPath = opts?.authPath ?? AUTH_FILE;
+  const auth = readJsonSafe(authPath, "auth.json");
   auth[name] = { type: "api_key", key: apiKey };
-  writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2));
+  writeFileSync(authPath, JSON.stringify(auth, null, 2));
+  // F1-2：auth 全是明文密钥，落盘后收紧为 0600（此前继承 umask，组/其他用户可读）。per-user 文件同样收紧
+  try { chmodSync(authPath, 0o600); } catch (e) { console.error(`[provider] auth chmod 失败：${(e as Error).message}`); }
 }
 
 export function writeCustomProviderConfig(name: string, baseUrl: string, models: ReturnType<typeof toStoredModels>, api: ProviderApi = "openai-completions") {
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   config.providers ??= {};
   const openAICompat = api === "openai-completions" ? {
     supportsFinishReason: false,
@@ -102,17 +115,18 @@ export function providerUsages(
 
 // 删除自定义供应商：目录（models-store）+ 密钥（auth）+ 自定义配置（models.json providers 节）一起摘。
 // 内置供应商（pi 注册表定义，无自定义配置节）拒删；未知供应商拒删。
-export function deleteProvider(name: string): { removed: string[] } {
+export function deleteProvider(name: string, opts?: ProviderStoreOpts): { removed: string[] } {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
-  if (!listProviders().some((x) => x.name === name)) throw new Error(`未知供应商 ${name}`);
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const authPath = opts?.authPath ?? AUTH_FILE;
+  if (!listProviders(opts).some((x) => x.name === name)) throw new Error(`未知供应商 ${name}`);
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   if (!config.providers?.[name]) throw new Error(`${name} 是内置供应商（由 pi 注册表定义），不可删除`);
   const removed: string[] = [];
   const store = loadStore(MODELS_FILE);
   if (store[name]) { delete store[name]; writeFileSync(MODELS_FILE, JSON.stringify(store, null, 2)); removed.push("模型目录"); }
-  if (existsSync(AUTH_FILE)) {
-    const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
-    if (auth[name]) { delete auth[name]; writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2)); removed.push("密钥"); }
+  if (existsSync(authPath)) {
+    const auth = JSON.parse(readFileSync(authPath, "utf8"));
+    if (auth[name]) { delete auth[name]; writeFileSync(authPath, JSON.stringify(auth, null, 2)); removed.push("密钥"); }
   }
   delete config.providers[name];
   writeFileSync(MODELS_CONFIG_FILE, JSON.stringify(config, null, 2));
@@ -161,15 +175,16 @@ export function pruneUnconfiguredProviders(): { pruned: string[]; skipped: { nam
   return { pruned: r.pruned, skipped: r.skipped };
 }
 
-export async function refreshProviderModels(name: string): Promise<{ endpoint: string; models: string[] }> {
-  const providers = listProviders();
+export async function refreshProviderModels(name: string, opts?: ProviderStoreOpts): Promise<{ endpoint: string; models: string[] }> {
+  const providers = listProviders(opts);
   const provider = providers.find((x) => x.name === name);
   if (!provider) throw new Error(`未知供应商 ${name}`);
   if (!provider.hasKey) throw new Error(`供应商 ${name} 未配置密钥`);
   if (!provider.baseUrl) throw new Error(`供应商 ${name} 未配置 baseUrl`);
   if (provider.api === "anthropic-messages") throw new Error("Anthropic Messages 没有标准模型列表接口，请手动添加模型");
 
-  const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+  const authPath = opts?.authPath ?? AUTH_FILE;
+  const auth = JSON.parse(readFileSync(authPath, "utf8"));
   const discovered = await discoverProviderModels(provider.baseUrl, auth[name].key, provider.api);
   const store = loadStore(MODELS_FILE);
   const stored = toStoredModels(name, discovered.baseUrl, discovered.models, provider.api);

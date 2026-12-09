@@ -1,39 +1,63 @@
-// v8-P2 自 panels.tsx 拆出：memory
+// v8-P2 自 panels.tsx 拆出：memory；治理批次2（F2-4/F2-5/G4）：healthy 探测条、语义搜索、服务端真分页、kind 徽标
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, base } from "../api";
+import { api, base, authHeaders } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
-  type MemCfgUi = { url: string; enabled: boolean; scope: string; resolvedScope: string; active: boolean };
-  type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string };
+  type MemCfgUi = { url: string; enabled: boolean; scope: string; resolvedScope: string; active: boolean; healthy: boolean };
+  type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; at?: string };
+  type MemPageUi = { items: MemItemUi[]; page: number; pageSize: number; total: number; hasMore: boolean };
+  const PER = 50; // 与后端默认一致；后端上限 2000（hasMore+total 提示该清理了）
   const [cfg, setCfg] = useState<MemCfgUi | null>(null);
   const [url, setUrl] = useState(""); const [scope, setScope] = useState("");
-  const [items, setItems] = useState<MemItemUi[] | null>(null);
+  const [list, setList] = useState<MemPageUi | null>(null); // 服务端分页（F2-5：不再前端全量+截断）
+  const [hits, setHits] = useState<MemItemUi[] | null>(null); // 语义搜索结果（非 null = 搜索态）
+  const [searching, setSearching] = useState(false);
   const [listErr, setListErr] = useState("");
   const [draft, setDraft] = useState(""); const [saving, setSaving] = useState(false);
-  const [query, setQuery] = useState(""); const [topic, setTopic] = useState("");
+  const [query, setQuery] = useState(""); const [q, setQ] = useState(""); // q=防抖后的生效关键词
+  const [topic, setTopic] = useState("");
   const [drawer, setDrawer] = useState(false);
   const [openId, setOpenId] = useState(""); const [armId, setArmId] = useState("");
-  const [page, setPage] = useState(1); // 分页：后端已回全量，这里只切窗口，不加假请求
+  const [page, setPage] = useState(1);
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const searchSeq = useRef(0); // 过期搜索响应丢弃（快打字时旧慢请求不覆盖新结果）
   const refresh = () => api<MemCfgUi>("/memory/config").then((c) => { setCfg(c); setUrl(c.url); setScope(c.scope); }).catch((e) => onError(e.message));
-  const loadList = async () => { setListErr(""); try { const r = await api<{ items: MemItemUi[] }>("/memory/list"); setItems(r.items); } catch (e: any) { setListErr(e.message); setItems([]); } };
+  const loadList = async (p: number) => {
+    setListErr("");
+    try { setList(await api<MemPageUi>(`/memory/list?page=${p}&pageSize=${PER}`)); }
+    catch (e: any) { setListErr(e.message); setList({ items: [], page: p, pageSize: PER, total: 0, hasMore: false }); }
+  };
   useEffect(() => {
-    refresh(); loadList();
-    const onWs = () => { setItems(null); refresh(); loadList(); }; // 工作区切换后 scope/列表要跟着换
+    refresh(); loadList(1);
+    const onWs = () => { setPage(1); setList(null); setHits(null); refresh(); loadList(1); }; // 工作区切换后 scope/列表要跟着换
     window.addEventListener("pi:refresh", onWs);
     return () => window.removeEventListener("pi:refresh", onWs);
   }, []);
-  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
-  const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
+  // 语义搜索（治理批次2）：400ms 防抖——替换原前端子串过滤
+  useEffect(() => { const t = setTimeout(() => setQ(query.trim()), 400); return () => clearTimeout(t); }, [query]);
+  useEffect(() => {
+    if (!q) { searchSeq.current++; setHits(null); setSearching(false); return; }
+    const seq = ++searchSeq.current;
+    setSearching(true);
+    api<{ hits: MemItemUi[] }>("/memory/search", { query: q, limit: 12 })
+      .then((r) => { if (seq === searchSeq.current) { setHits(r.hits); setSearching(false); } })
+      .catch((e: any) => { if (seq === searchSeq.current) { setListErr(e.message); setHits([]); setSearching(false); } });
+  }, [q]);
+  const goPage = (p: number) => {
+    setPage(p); loadList(p);
+    requestAnimationFrame(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
+  const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
   // unslop：安静两段删除——第一次点「删除」只 arm，再点「确认删除」才发请求；不再弹 uiConfirm 全屏框
   const remove = async (id: string) => {
-    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setItems((x) => (x ?? []).filter((i) => i.id !== id)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
+    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setHits((h) => (h ? h.filter((i) => i.id !== id) : h)); setList((l) => (l ? { ...l, items: l.items.filter((i) => i.id !== id), total: Math.max(0, l.total - 1) } : l)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
   };
   const add = async () => {
     if (!draft.trim() || saving) return;
     setSaving(true);
-    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(loadList, 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
+    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
   // 自动归类：抽取端写入【分类|功能】或【分类/功能】前缀；无标签的走正则兜底
   const topicOf = (m: string) => {
@@ -43,30 +67,22 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   };
   const featureOf = (m: string) => /^【[^|/】]+[|/]([^】]+)】/.exec(m)?.[1]?.trim() ?? "";
   const strip = (m: string) => m.replace(/^【[^】]+】\s*/, "");
-  const filtered = (items ?? []).filter((it) => { const q = query.trim().toLowerCase(); return (!q || it.memory.toLowerCase().includes(q)) && (!topic || topicOf(it.memory) === topic); });
-  // 分页窗口：50/页——300 条 6 页；搜索/分类变化回第 1 页；删到尾页空了夹回最后一页
-  const PER = 50;
-  const pages = Math.max(1, Math.ceil(filtered.length / PER));
-  const cur = Math.min(page, pages);
-  const start = (cur - 1) * PER;
-  const pageItems = filtered.slice(start, start + PER);
-  useEffect(() => { setPage(1); }, [query, topic]);
-  useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
-  const goPage = (p: number) => {
-    setPage(p);
-    requestAnimationFrame(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
+  const dateOf = (it: MemItemUi) => it.at || it.createdAt || ""; // G4：检索透传 at 优先，落库时间兕底
+  const src = hits ?? list?.items ?? []; // 搜索态=命中集，否则=当前页
+  const shown = src.filter((it) => !topic || topicOf(it.memory) === topic);
   const topics = useMemo(() => {
     const t = new Map<string, number>();
-    for (const it of items ?? []) { const k = topicOf(it.memory); t.set(k, (t.get(k) ?? 0) + 1); }
+    for (const it of src) { const k = topicOf(it.memory); t.set(k, (t.get(k) ?? 0) + 1); }
     return [...t.entries()].sort((a, b) => b[1] - a[1]);
-  }, [items]);
+  }, [src]);
+  const mem0Down = !!cfg?.active && cfg.healthy === false; // F2-4：ping 不通——注入与写入都不会生效
   return <section className="page">
     <div className="idx-head">
-      <h1>记忆<em>{items?.length ?? "—"}</em></h1>
-      <span className="idx-sub">{cfg ? (cfg.active ? "mem0 · 已启用" : "mem0 · 未启用") : "…"}</span>
+      <h1>记忆<em>{hits ? hits.length : list?.total ?? list?.items?.length ?? "—"}</em></h1>
+      <span className="idx-sub">{cfg ? (!cfg.active ? "mem0 · 未启用" : mem0Down ? "mem0 · 不可达" : "mem0 · 已启用") : "…"}</span>
       <button className="gear" aria-label="记忆设置" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>配置</button>
     </div>
+    {mem0Down && <p className="mem-health-bad" role="status">⚠️ mem0 不可达，记忆未生效</p>}
     {drawer && <div className="cfg-drawer">
       <button className={cfg?.active ? "switch on" : "switch"} aria-label="项目记忆开关" onClick={() => saveProject(!(cfg?.enabled ?? false), scope)}><i/></button>
       <span className={cfg?.active ? "pill ok" : "pill warn"}>{cfg?.active ? "已启用" : "未启用"}</span>
@@ -76,41 +92,45 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     </div>}
     <p className="spec-hint">会话冷启动注入；对话里含「记住 / 以后 / 纠正」的消息自动沉淀，也可在列表下方手动添加。按项目 scope 隔离。</p>
     <div className="tool wide">
-      <input aria-label="搜索记忆" placeholder="搜索记忆…" value={query} onChange={(e) => setQuery(e.target.value)}/>
+      <input aria-label="语义搜索记忆" placeholder="语义搜索记忆…（意思相近即可命中）" value={query} onChange={(e) => setQuery(e.target.value)}/>
     </div>
     {topics.length > 0 && <div className="cats">
-      <button className={topic === "" ? "on" : ""} onClick={() => setTopic("")}>全部<i>{items?.length ?? 0}</i></button>
+      <button className={topic === "" ? "on" : ""} onClick={() => setTopic("")}>{hits ? "命中" : "全部"}<i>{hits ? hits.length : list?.total ?? 0}</i></button>
       {topics.map(([k, n]) => <button key={k} className={topic === k ? "on" : ""} onClick={() => setTopic(topic === k ? "" : k)}>{k}<i>{n}</i></button>)}
     </div>}
     {listErr && <p className="pill warn">{listErr}</p>}
-    {items !== null && !filtered.length && !listErr && <p className="mem-empty">{query || topic ? "没有匹配的记忆" : "暂无记忆——对话里说「记住：…」或在下面手动添加"}</p>}
+    {searching && <p className="mem-empty">语义搜索中…</p>}
+    {!searching && q && hits !== null && !hits.length && !listErr && <p className="mem-empty">无语义匹配</p>}
+    {!q && list !== null && !list.total && !listErr && <p className="mem-empty">暂无记忆——对话里说「记住：…」或在下面手动添加</p>}
+    {!searching && shown.length === 0 && src.length > 0 && <p className="mem-empty">没有匹配该分类的记忆</p>}
     <div className="feed" ref={feedRef}>
-      {pageItems.map((it, i) => <div className={`frow${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>
-        <span className="no">{String(start + i + 1).padStart(2, "0")}</span>
+      {shown.map((it, i) => <div className={`frow${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>
+        <span className="no">{String(i + 1).padStart(2, "0")}</span>
+        {it.kind === "correction" && <span className="pill info mem-kind">纠偏</span>}
+        {it.kind === "convention" && <span className="pill ok mem-kind">约定</span>}
         <span className="tag">{topicOf(it.memory)}</span>
+        {dateOf(it) && <span className="mem-date">{dateOf(it).slice(0, 10)}</span>}
         <p className="txt">{strip(it.memory)}</p>
         <button className={`del${armId === it.id ? " arm" : ""}`} aria-label="删除这条记忆" onClick={(e) => { e.stopPropagation(); if (armId === it.id) { remove(it.id); setArmId(""); } else setArmId(it.id); }}>{armId === it.id ? "确认删除" : "删除"}</button>
         {openId === it.id && <div className="meta">
           {featureOf(it.memory) && <span>功能：{featureOf(it.memory)}</span>}
           <span>来源：{it.attributedTo === "assistant" ? "助手沉淀" : "用户/手动"}</span>
           {it.ticket ? <span>工单：{it.ticket}</span> : null}
-          {it.createdAt ? <span>写入：{new Date(it.createdAt).toLocaleString()}</span> : null}
+          {dateOf(it) ? <span>写入：{new Date(dateOf(it)).toLocaleString()}</span> : null}
           {cfg?.resolvedScope ? <span>scope：{cfg.resolvedScope}</span> : null}
           <span>id：{it.id}</span>
         </div>}
       </div>)}
     </div>
-    {pages > 1 && <nav className="pager" aria-label="记忆列表分页">
-      <button disabled={cur <= 1} onClick={() => goPage(cur - 1)}>← 上一页</button>
-      <span className="pg-ind">{cur} / {pages}</span>
-      <button disabled={cur >= pages} onClick={() => goPage(cur + 1)}>下一页 →</button>
-      <span className="pg-range">{start + 1}–{Math.min(start + PER, filtered.length)} / {filtered.length}</span>
+    {!hits && list && list.total > 0 && <nav className="pager" aria-label="记忆列表分页">
+      <button disabled={list.page <= 1} onClick={() => goPage(list.page - 1)}>← 上一页</button>
+      <span className="pg-ind">第 {list.page} 页</span>
+      <button disabled={!list.hasMore} onClick={() => goPage(list.page + 1)}>下一页 →</button>
+      <span className="pg-range">{(list.page - 1) * list.pageSize + 1}–{Math.min(list.page * list.pageSize, list.total)} / 共 {list.total}{list.hasMore ? "+" : ""} 条</span>
     </nav>}
     <div className="tool add-bar">
-      <input aria-label="手动添加记忆" placeholder="手动添加一条记忆，回车写入…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} disabled={!cfg?.active}/>
-      <button className="add primary" disabled={!draft.trim() || saving || !cfg?.active} onClick={add}>{saving ? "写入中…" : "添加"}</button>
+      <input aria-label="手动添加记忆" placeholder="手动添加一条记忆，回车写入…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} disabled={!cfg?.active || mem0Down}/>
+      <button className="add primary" disabled={!draft.trim() || saving || !cfg?.active || mem0Down} onClick={add}>{saving ? "写入中…" : "添加"}</button>
     </div>
   </section>;
 }
-
-// ponytail: mini md 渲染器——标题/表格/代码块/列表/粗体，覆盖设计文档的 90%；要 mermaid/嵌套再引 react-markdown

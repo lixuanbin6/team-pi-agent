@@ -6,8 +6,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn, type ChildProcess } from "node:child_process";
 
-const SERVER_CMD = process.env.ELASTIC_PROD_MCP_CMD ?? "/Users/lixb/Downloads/elastic_mcp/.venv/bin/python";
-const SERVER_ARGS = [process.env.ELASTIC_PROD_MCP_SCRIPT ?? "/Users/lixb/Downloads/elastic_mcp/server.py"];
+// H2：本机路径不进仓库（2026-12-09 G1 去默认值）——CMD/SCRIPT 必须经 ~/.pi/workspaces/.env 注入
+// （ELASTIC_PROD_MCP_CMD / ELASTIC_PROD_MCP_SCRIPT）；缺失时扩展不注册工具并报错，不再回落到某台机器的硬编码路径。
+const SERVER_CMD = process.env.ELASTIC_PROD_MCP_CMD ?? "";
+const SERVER_SCRIPT = process.env.ELASTIC_PROD_MCP_SCRIPT ?? "";
 const INIT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 60_000;
 const DEFAULT_APP_INDEX = "logs-spring_logs_hlk*";
@@ -23,7 +25,7 @@ class StdioMcp {
 
 	private ensureChild(): ChildProcess {
 		if (this.child && this.child.exitCode === null) return this.child;
-		const child = spawn(SERVER_CMD, SERVER_ARGS, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+		const child = spawn(SERVER_CMD, [SERVER_SCRIPT], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
 		child.stdout!.on("data", (chunk: Buffer) => {
 			this.buffer += chunk.toString();
 			let idx: number;
@@ -86,7 +88,12 @@ class StdioMcp {
 const mcp = new StdioMcp();
 
 export default function elasticProdMcp(pi: ExtensionAPI) {
+	if (!SERVER_CMD || !SERVER_SCRIPT) {
+		console.error("[elastic-prod-mcp] 缺少 ELASTIC_PROD_MCP_CMD / ELASTIC_PROD_MCP_SCRIPT 环境变量，本扩展不注册工具（在 ~/.pi/workspaces/.env 配置后重启内核）");
+		return;
+	}
 	// 白名单：只读查询（与 server.py 的 MCP 工具同名；search/aggregate 缺省 index 补 app 日志流）
+	// G2 三段式：描述 = 场景 + 约束 + 禁止（规范见 extensions/README.md）——只读查询；必须带时间范围；禁止无范围深翻。
 	const call = (name: string, defaults?: Record<string, unknown>) => async (_id: string, params: Record<string, unknown>) => {
 		try {
 			const args = { ...(defaults ?? {}), ...Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== "")) };
@@ -100,7 +107,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_search",
 		label: "生产环境日志搜索",
-		description: "生产环境 ES 原始查询。index 一般用 logs-spring_logs_hlk*（慧来客微服务日志，多服务用 message.service 过滤，缺省）或 logs-nginx_gateway_admin*（nginx 网关日志）。query_body 是 ES DSL JSON 字符串。",
+		description: "生产环境 ES 原始日志查询（只读）。场景：排查线上报错、验证发布后日志。约束：query_body 必须带时间范围（@timestamp range 过滤，如最近 1 小时）；多服务用 message.service 过滤；size ≤ 1000；index 用 logs-spring_logs_hlk*（慧来客微服务日志，缺省）或 logs-nginx_gateway_admin*（nginx 网关日志）；query_body 是 ES DSL JSON 字符串。禁止：不带时间范围的全量深翻、超大 size 拉取——会拖垮生产 ES。",
 		parameters: Type.Object({
 			index: Type.Optional(Type.String({ description: "索引，默认 logs-spring_logs_hlk*" })),
 			query_body: Type.String({ description: "ES DSL JSON 字符串" }),
@@ -111,7 +118,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_search_trace",
 		label: "生产环境链路日志",
-		description: "生产环境按 traceId 查全链路：应用日志（logs-spring_logs_hlk*）+ nginx 网关日志（logs-nginx_gateway_admin*），返回按时间排序的结构化 JSON。",
+		description: "生产环境按 traceId 查全链路日志（只读）：应用日志（logs-spring_logs_hlk*）+ nginx 网关日志（logs-nginx_gateway_admin*），返回按时间排序的结构化 JSON。场景：有真实 traceId（从报错响应/日志里取）时定位跨服务链路。约束：trace_id 必须是真实存在的链路 id，不要猜；size 缺省 100。禁止：无 traceId 凭空编造调用、用它替代 prodlog_search 做关键字搜索。",
 		parameters: Type.Object({
 			trace_id: Type.String({ description: "链路 traceId" }),
 			size: Type.Optional(Type.Number({ description: "返回条数，默认 100" })),
@@ -122,7 +129,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_aggregate",
 		label: "生产环境日志聚合",
-		description: "生产环境 ES 聚合（不返回 hits），index 同 prodlog_search。",
+		description: "生产环境 ES 聚合统计（只读，不返回 hits）。场景：统计错误码分布、QPS 趋势等汇总口径。约束：agg_body 必须带时间范围聚合；层级 ≤ 2 层嵌套桶；index 同 prodlog_search。禁止：深层多桶嵌套聚合、大 cardinality 子聚合、不带时间范围的全量聚合——生产 ES 拒绝深翻，违规会被限流。",
 		parameters: Type.Object({
 			index: Type.Optional(Type.String({ description: "索引，默认 logs-spring_logs_hlk*" })),
 			agg_body: Type.String({ description: "聚合 DSL JSON 字符串" }),
@@ -133,7 +140,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_list_indices",
 		label: "生产环境索引列表",
-		description: "列出生产环境索引（_cat/indices），pattern 默认 logs-*。",
+		description: "列出生产环境索引名（只读，_cat/indices）。场景：拿不准索引名时先看一眼再查。约束：pattern 缺省 logs-*。禁止：当作常规探测工具反复调用——一次会话最多查 1 次。",
 		parameters: Type.Object({ pattern: Type.Optional(Type.String({ description: "索引 pattern，默认 logs-*" })) }),
 		execute: call("list_indices"),
 	});
@@ -141,7 +148,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_nginx_slow_requests",
 		label: "生产网关慢请求",
-		description: "查生产 nginx 网关慢请求（logs-nginx_gateway_admin*，按 request_time 倒序）。",
+		description: "查生产 nginx 网关慢请求（只读，logs-nginx_gateway_admin*，按 request_time 倒序）。场景：定位慢接口/超时问题。约束：minutes 缺省最近 15 分钟，不要一次拉太久窗口；size ≤ 200。禁止：无时间窗口的全量翻取。",
 		parameters: Type.Object({
 			min_seconds: Type.Optional(Type.Number({ description: "最小耗时阈值（秒），默认 1.0" })),
 			minutes: Type.Optional(Type.Number({ description: "查询最近 N 分钟，默认 15" })),
@@ -154,7 +161,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_nginx_stats",
 		label: "生产网关统计",
-		description: "生产 nginx 网关最近 N 分钟请求统计（QPS/状态码/耗时分布）。",
+		description: "生产 nginx 网关最近 N 分钟请求统计（只读，QPS/状态码/耗时分布）。场景：发布后健康度观察、故障面评估。约束：minutes 缺省 15。禁止：超长窗口（>24h）统计——用 prodlog_aggregate 带时间范围做。",
 		parameters: Type.Object({
 			minutes: Type.Optional(Type.Number({ description: "统计最近 N 分钟，默认 15" })),
 			uri_keyword: Type.Optional(Type.String({ description: "URI 关键词过滤，为空不过滤" })),
@@ -165,7 +172,7 @@ export default function elasticProdMcp(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "prodlog_nginx_slow_to_trace",
 		label: "生产网关慢请求追链路",
-		description: "生产 nginx 慢请求 → 关联后端 traceId + 慢 SQL（app 日志同时间段匹配）。",
+		description: "生产 nginx 慢请求 → 关联后端 traceId + 慢 SQL（只读，app 日志同时间段匹配）。场景：从慢请求入口追到具体后端链路与 SQL。约束：minutes 缺省 15；先从 prodlog_nginx_slow_requests 拿到具体请求再追。禁止：无目标泛追全量请求。",
 		parameters: Type.Object({
 			min_seconds: Type.Optional(Type.Number({ description: "Nginx 请求耗时阈值（秒），默认 5.0" })),
 			minutes: Type.Optional(Type.Number({ description: "查询最近 N 分钟，默认 15" })),

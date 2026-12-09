@@ -44,6 +44,25 @@ export const memCfgOf = (globalFile: string, wsFile: string): MemCfg | null => {
 export const MEM_RECALL_RE = /记住|以后(都|别|请)|别再|下次(注意|记得)|纠正|注意[:：]|约定[:：]/;
 export const shouldRemember = (userText: string) => MEM_RECALL_RE.test(userText);
 
+// G4 写入分级：纠偏（correction，一次性上下文修复） vs 约定（convention，长期有效）。
+// 「不再/别再/纠正」类词 = 纠偏——这类记忆过期最快，注入时带日期提醒模型核对时效；
+// 其余命中门禁的按约定存（metadata.at 已带，检索透传后每条可见日期）。
+export const CORRECTION_RE = /不再|别再|不要再|纠正|以后别|下次别|说错了|不是这样|改口/;
+export type MemKind = "correction" | "convention";
+export const memoryKindOf = (userText: string): MemKind => CORRECTION_RE.test(userText) ? "correction" : "convention";
+
+// G4 注入框架：明示记忆可能过期且当前指令优先——防旧纠偏顶掉新约定（治理计划 §6）
+export const MEMORY_FRAMEWORK = "以下是历史记忆，可能过期，与用户当前指令冲突时以当前指令为准";
+export interface MemHit { id: string; memory: string; at?: string }
+
+// 统一渲染：框架行 + 每条带日期（metadata.at 恢复透传后）。agent.ts 冷启动与 routes/agent.ts 每轮共用，
+// 保证「带框架文字 + 日期」不会在某条注入链路里丢掉。空命中返回空串（不注入空块）。
+export function renderMemoryBlock(hits: MemHit[]): string {
+  if (!hits.length) return "";
+  const lines = hits.map((h) => `- ${h.memory}${h.at ? `（记忆于 ${h.at.slice(0, 10)}）` : ""}`);
+  return `<memory-context>\n${MEMORY_FRAMEWORK}\n${lines.join("\n")}\n</memory-context>\n\n`;
+}
+
 const mem0 = (url: string, path: string, method: string, body?: unknown, timeoutMs = 3000) =>
   fetch(`${url}${path}`, {
     method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
@@ -52,28 +71,39 @@ const mem0 = (url: string, path: string, method: string, body?: unknown, timeout
 
 // mem0 OSS REST server 契约（无 /v1 /v2 前缀）：POST /search、POST /memories、GET /memories、DELETE /memories/{id}
 // 官方文档 https://docs.mem0.ai/open-source/features/rest-api；server 路由有差异只改这 4 个函数
-export async function memSearch(cfg: MemCfg, query: string, limit = 6): Promise<{ id: string; memory: string }[]> {
+export async function memSearch(cfg: MemCfg, query: string, limit = 6): Promise<MemHit[]> {
   const r = await mem0(cfg.url, "/search", "POST", { query, filters: { user_id: cfg.scope }, limit });
-  return (r?.results ?? []).map((x: any) => ({ id: String(x.id), memory: String(x.memory ?? "").slice(0, 200) }));
+  // G4：metadata.at 恢复透传——mem0 存了写入时间但检索链路此前丢弃，注入块每条带日期靠它
+  return (r?.results ?? []).map((x: any) => ({ id: String(x.id), memory: String(x.memory ?? "").slice(0, 200), at: String(x.metadata?.at ?? x.created_at ?? "") || undefined }));
 }
-// 全量列表（UI 查看/清理）：GET /memories?user_id=<scope>；带回溯源（ticket/时间）供详情展示
-export async function memList(cfg: MemCfg, limit = 500): Promise<MemItem[]> {
-  const r = await mem0(cfg.url, `/memories?user_id=${encodeURIComponent(cfg.scope)}&limit=${limit}`, "GET");
-  return (Array.isArray(r) ? r : r?.results ?? []).map((x: any) => ({
+// 全量列表（UI 查看/清理）：GET /memories?user_id=<scope>；带回溯源（ticket/时间）供详情展示。
+// F2-5 分页：mem0 OSS REST 无 offset（server 侧只有 limit=top_k），按前 N*pageSize 条拉取后切片；
+// 不再 500 条静默截断（上限 2000：超过说明该清理记忆而不是继续翻页，UI 用 hasMore+total 提示）。
+export interface MemListOpts { page?: number; pageSize?: number }
+export interface MemListPage { items: MemItem[]; page: number; pageSize: number; total: number; hasMore: boolean }
+export async function memList(cfg: MemCfg, opts: MemListOpts = {}): Promise<MemListPage> {
+  const page = Math.max(1, Math.floor(Number(opts.page) || 1));
+  const pageSize = Math.min(200, Math.max(1, Math.floor(Number(opts.pageSize) || 50)));
+  const want = Math.min(page * pageSize, 2000);
+  const r = await mem0(cfg.url, `/memories?user_id=${encodeURIComponent(cfg.scope)}&limit=${want}`, "GET");
+  const all = (Array.isArray(r) ? r : r?.results ?? []).map((x: any) => ({
     id: String(x.id),
     memory: String(x.memory ?? x.data ?? "").slice(0, 300),
     ticket: x.metadata?.ticket || "",
     attributedTo: x.attributed_to || "",
-    createdAt: x.created_at || "",
+    createdAt: x.created_at || x.metadata?.at || "",
+    kind: (x.metadata?.kind === "correction" || x.metadata?.kind === "convention") ? x.metadata.kind : "",
   }));
+  return { items: all.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total: all.length, hasMore: all.length >= want };
 }
-export interface MemItem { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string }
-export async function memAdd(cfg: MemCfg, userText: string, replyText: string, ticket?: string) {
+export interface MemItem { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string }
+// kind：纠偏=一次性（correction）/ 约定=长期（convention）；metadata 带 at 日期，检索透传后注入块可见
+export async function memAdd(cfg: MemCfg, userText: string, replyText: string, ticket?: string, kind: MemKind = "convention") {
   // ponytail: add 走 LLM 抽取，实测 ~10s；3s 会把真实写入全掐死
   const messages: { role: string; content: string }[] = [{ role: "user", content: userText }];
   if (replyText) messages.push({ role: "assistant", content: replyText.slice(0, 2000) });
   await mem0(cfg.url, "/memories", "POST", {
-    messages, user_id: cfg.scope, metadata: { ticket: ticket ?? "", at: new Date().toISOString() },
+    messages, user_id: cfg.scope, metadata: { ticket: ticket ?? "", at: new Date().toISOString(), kind },
   }, 30_000);
 }
 export async function memDelete(cfg: MemCfg, id: string) {

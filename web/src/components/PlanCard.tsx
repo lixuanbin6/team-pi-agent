@@ -35,6 +35,7 @@ function pillOf(key: "done" | "doing" | "pending"): string {
 }
 
 // 卡内结构（头 / 进度条 / 步骤 / 折角）——React 与 HTML 字符串两条渲染路共用
+// U2：头部加 tone 图标块（CSS 绘制三杠清单 glyph，与 ProcessCard 基座同语言；字符串路不引 svg）
 function cardInner(title: string, steps: PlanStep[]): string {
   const ph = planPhase(steps);
   const rows = steps
@@ -46,6 +47,7 @@ function cardInner(title: string, steps: PlanStep[]): string {
     .join("");
   return (
     `<button class="in-head" aria-expanded="false">` +
+    `<span class="pcard-ic tone-accent plan-ic" aria-hidden="true"></span>` +
     `<span class="in-head-txt"><span class="in-kicker">PLAN</span><span class="in-title">${esc(title)}</span></span>${pillOf(ph.key)}</button>` +
     `<div class="in-track"><span class="in-bar"><i style="width:${ph.pct}%"></i></span>` +
     `<span class="in-frac"><b>${ph.done}</b>/${steps.length}</span><span class="in-pct">${ph.pct}%</span></div>` +
@@ -216,6 +218,7 @@ export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] })
   return (
     <div className={planCardClass(steps, open)} data-live="1">
       <button className="in-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="pcard-ic tone-accent plan-ic" aria-hidden="true" />
         <span className="in-head-txt">
           <span className="in-kicker">PLAN</span>
           <span className="in-title">{title}</span>

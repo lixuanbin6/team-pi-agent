@@ -1,6 +1,6 @@
 // ConvsPage.tsx — v11 独立会话页：c-* 会话域 UI（工单层零依赖；复用 MessageList/Composer/useStream/SSE 单例）
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, base } from "../api";
+import { api, base, authHeaders } from "../api";
 import { uiConfirm } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import type { PlanStep } from "./PlanCard";
@@ -10,6 +10,7 @@ import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
 import { relativeAge } from "../lib";
 import { exportChatMd } from "./chat/export-md";
+import { TokenCapsules } from "./chat/TokenCapsules";
 
 type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; count: number; updatedAt: string };
 type Cur = { id: string; role: string; seq: number };
@@ -122,18 +123,18 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   };
 
   const togglePin = async (c: ConvRow) => {
-    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, pinned: !c.pinned }) }); } catch (e: any) { return onError(e.message); }
+    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id, pinned: !c.pinned }) }); } catch (e: any) { return onError(e.message); }
     refreshConvs();
   };
   const renameConv = async (c: ConvRow) => {
     const title = prompt("会话标题", c.title ?? "");
     if (!title?.trim()) return;
-    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, title }) }); } catch (e: any) { return onError(e.message); }
+    try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id, title }) }); } catch (e: any) { return onError(e.message); }
     refreshConvs();
   };
   const deleteConv = async (c: ConvRow) => {
     if (!(await uiConfirm(`删除会话「${c.title ?? c.id}」？（移入回收站，可恢复）`, { danger: true }))) return;
-    try { await fetch(base + "/convs", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id }) }); } catch (e: any) { return onError(e.message); }
+    try { await fetch(base + "/convs", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id }) }); } catch (e: any) { return onError(e.message); }
     if (cur?.id === c.id) { setCur(null); setHistory([]); setPlan(null); localStorage.removeItem(LAST_CONV); }
     refreshConvs();
   };
@@ -237,10 +238,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     finally { sendingRef.current = false; refreshConvs(); }
   };
   const stop = async () => { if (!cur) return; try { await api("/stop", { id: cur.id, role: cur.role }); setBusy(false); } catch (e: any) { onError(e.message); } };
-  const refreshCtx = () => { if (!cur) return; api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(cur.id)}&role=${cur.role}`).then(setCtxUsage).catch(() => {}); };
   const onSteer = (text: string, msgId: string) => { if (!cur) return; api("/prompt", { id: cur.id, role: cur.role, message: text, steer: true, msgId }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueMove = (i: number, msgId: string) => { if (!cur) return; api("/queue/move", { id: cur.id, role: cur.role, msgId }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message)); };
-  const onQueueRemove = (msgId: string) => { if (!cur) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, role: cur.role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+  const onQueueRemove = (msgId: string) => { if (!cur) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: cur.id, role: cur.role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueRun = (msgId: string) => { if (!cur) return; api("/queue/run", { id: cur.id, role: cur.role, msgId }).then(() => setBusy(true)).catch((e: any) => onError(e.message)); };
   const onQueueClear = () => { if (!cur) return; api("/queue/clear", { id: cur.id, role: cur.role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
@@ -291,7 +291,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const row = convs.find((c) => c.id === cur.id);
     if (row && row.count === 0) {
       // 空会话：原地换角色（历史为空，换键无代价）
-      fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, role: r }) }).then(() => {
+      fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: cur.id, role: r }) }).then(() => {
         setCur({ ...cur, role: r });
         localStorage.setItem(LAST_CONV, `${cur.id}:${r}`);
         activeKey.current = `${cur.id}:${r}`;
@@ -340,6 +340,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         {cur && (busyMap[`${cur.id}:${cur.role}`] || busyMap[`${cur.id}:${cur.role}#${cur.seq}`]) && <span className="pill warn" title="该会话正在生成">⟳ 执行中</span>}
         {cur && <span>{roles[cur.role]?.displayName ?? cur.role}</span>}
         {activeModel && <span>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
+        <TokenCapsules usage={ctxUsage}/>
         <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(curRow?.title ?? cur?.id ?? "会话", history)}>导出 md</button>
         {!cur && <small className="wt-link">左侧选会话，或点「+ 新会话」开新话题</small>}
       </div>
@@ -354,10 +355,10 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
       <Composer
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
-        imgPreview={imgPreview} setImgPreview={setImgPreview} ctxUsage={ctxUsage} curModel={curModel}
+        imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={handleSetModel}
         thinking={thinking} setThinking={handleSetThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
-        onError={onError} stop={stop} onCtxRefresh={refreshCtx}
+        onError={onError} stop={stop}
       />
       {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
         <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>
@@ -373,7 +374,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       <select value={cur ? (curRow?.project ?? "") : newProject} onChange={(e) => {
         const v = e.target.value;
         setNewProject(v);
-        if (cur) fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: cur.id, project: v || null }) }).then(() => refreshConvs()).catch((e2: any) => onError(e2.message));
+        if (cur) fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: cur.id, project: v || null }) }).then(() => refreshConvs()).catch((e2: any) => onError(e2.message));
       }}>
         <option value="">默认（跟随当前工作区）</option>
         {wsProjects.map((p) => <option key={p} value={p}>{p}</option>)}

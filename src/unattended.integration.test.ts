@@ -3,14 +3,14 @@
 // 覆盖：
 //   C1  once 任务：登记后下一轮巡检即跑、跑完自动 enabled=false；maybeRetro 先建任务再标记。
 //   B5  角色变更时，正在流式的会话不被中止（标脏），空闲后复用时才重建；空闲会话立即回收。
-//   B4  startChannels 与 saveWecomChannels 用同一个处理器；处理器用频道独立会话、用户消息落历史、
+//   B4  startChannels 与 saveChannels 用同一个处理器；处理器用频道独立会话、用户消息落历史、
 //       不改写 t.project。
 //
 // 隔离：PI_WORKFLOWS_ROOT / TEAM_PI_AGENT_DIR 指向临时目录（scripts/run-integration.sh unattended）。
 // 不连真实企微：只取 makeWecomHandler() 返回的处理器，用假的 reply 回调驱动——handler 内部的
 // runRole / appendHist / loadState / refreshRolesIfChanged 全是真实实现，仅最外层传输被替换。
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ticket } from "./core/tickets";
 
@@ -38,8 +38,14 @@ const fakeLLM = Bun.serve({
       const chunk = { id: "x", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }] };
       return new Response("data: " + JSON.stringify(chunk) + NL + NL + "data: [DONE]" + NL + NL, { headers: { "content-type": "text/event-stream" } });
     };
-    if (userText.includes("HANG")) return new Promise<Response>((resolve) => { hangs.push({ release: (t) => resolve(sse(t)) }); });
-    return sse("回复:" + userText.slice(0, 40));
+    // HANG 判定只看最后一条 user 消息（本轮是否要求挂起）：排队交付轮的上下文里带着历史 "HANG" 字样，
+    // 全量拼接判定会把交付轮也挂死，永远不会回复。
+    const msgs = body.messages ?? [];
+    const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
+    const lastText = typeof lastUser?.content === "string" ? lastUser.content
+      : Array.isArray(lastUser?.content) ? lastUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "";
+    if (lastText.includes("HANG")) return new Promise<Response>((resolve) => { hangs.push({ release: (t) => resolve(sse(t)) }); });
+    return sse("回复:" + lastText.slice(0, 40)); // 回显最后一条 user 消息：每轮回复可区分（全量拼接会被系统注入占满截断窗口，各轮回复雷同）
   },
 });
 function flatten(msgs: any[]): string {
@@ -83,11 +89,22 @@ const channels = await import("./core/channels");
 const agent = await import("./core/agent");
 const { loadHist } = await import("./core/history");
 const { loadSched, saveSched, isDue } = await import("./core/scheduler");
+// 与 kernel 启动行为对齐：currentWorkspace 是进程级单选，kernel 启动时 selectWorkspace；
+// 不设的话 saveChannels 等真实路由读到空串，workspaceConfigFile("") 会指向不存在的 agents/workspace.json
+const { setCurrentWorkspace } = await import("./core/workspace");
+setCurrentWorkspace("demo");
 
-type Handler = (cfg: { name: string; role: string }, chatId: string, text: string, reply: (p: any) => Promise<void>) => Promise<void>;
-async function drive(handler: Handler, text: string, name = "测试频道"): Promise<string[]> {
+// CU-2：drive 助手改为归一消息链路——handler 消费 (adapter, msg)，回复经 Adapter.replyText/replyFile。
+// fake adapter 只暴露 handler 需要的面（config/replyText/replyFile/type/name）。
+let driveSeq = 0;
+async function drive(handler: (a: any, m: any) => Promise<void>, text: string, name = "测试频道", chatId = "u1", chatKind: "group" | "direct" = "direct"): Promise<string[]> {
   const replies: string[] = [];
-  await handler({ name, role: "assistant" }, "u1", text, async (p: any) => { replies.push(typeof p === "string" ? p : "FILE:" + p.file); });
+  const adapter: any = {
+    config: { type: "wecom", name, role: "assistant" }, type: "wecom", name,
+    replyText: async (_m: any, t: string) => { replies.push(t); },
+    replyFile: async (_m: any, f: string) => { replies.push("FILE:" + f); },
+  };
+  await handler(adapter, { msgId: `drive_${++driveSeq}`, chatId, chatKind, userId: chatId, text, raw: null });
   return replies;
 }
 function editRoles(mutate: (r: any) => void): void {
@@ -98,24 +115,27 @@ function editRoles(mutate: (r: any) => void): void {
 const deployedTicket = (id: string, sprint: string): Ticket => ({ id, stage: "deployed", updatedAt: new Date().toISOString(), sprint });
 
 describe("B4：企微处理器——启动与保存共用同一实现", () => {
-  test("用户消息落历史；会话 ticket 是频道名（不是 __global__）；不改写 t.project", async () => {
-    const replies = await drive(channels.makeWecomHandler(), "你好");
+  test("用户消息落历史；会话 ticket 是频道名+聊天维度（不是 __global__）；不改写 t.project；convs 标记私聊", async () => {
+    const replies = await drive(channels.makeChannelHandler(), "你好");
     const all = replies.join("|");
     expect(all).toContain("已收到");
     expect(all).toContain("回复:");
-    const key = "wecom:测试频道:assistant";
+    const key = "wecom:测试频道:u1:assistant"; // CU-1：tid 含聊天维度（私聊按人隔离）
     const userMsgs = loadHist(key).filter((x) => x.who === "user").map((x) => String(x.text));
     expect(userMsgs.some((t) => t.includes("你好"))).toBe(true);
     const st = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
-    expect(st.tickets["wecom:测试频道"]).toBeDefined();
+    expect(st.tickets["wecom:测试频道:u1"]).toBeDefined();
     expect(st.tickets["__global__"]).toBeUndefined();
-    expect(st.tickets["wecom:测试频道"].project).toBeUndefined(); // 不再被钉到「当前工作区」
-    expect(st.tickets["wecom:测试频道"].channel).toBe("测试频道");
-    expect(JSON.stringify(JSON.parse(readFileSync(join(ISO, "convs.json"), "utf8")))).toContain("测试频道");
+    expect(st.tickets["wecom:测试频道:u1"].project).toBeUndefined(); // 不再被钉到「当前工作区」
+    expect(st.tickets["wecom:测试频道:u1"].channel).toBe("测试频道");
+    const convs = JSON.parse(readFileSync(join(ISO, "convs.json"), "utf8"));
+    expect(convs["wecom:测试频道:u1"].chatKind).toBe("single");
+    expect(convs["wecom:测试频道:u1"].chatId).toBe("u1");
+    expect(JSON.stringify(convs)).toContain("测试频道");
   });
 
   test("「日志」前缀走 logbot 角色，而不是频道默认角色", async () => {
-    const all = (await drive(channels.makeWecomHandler(), "日志 报错", "运维频道")).join("|");
+    const all = (await drive(channels.makeChannelHandler(), "日志 报错", "运维频道")).join("|");
     // logbot 在隔离 roles.json 里不存在 → runRole 抛「未知角色 logbot」→ 回复「处理失败」
     // （若错误地走了频道默认角色，会正常回复「回复:日志 报错」——本用例要排除的正是这个）
     expect(all).not.toContain("回复:日志");
@@ -125,10 +145,10 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
 
 describe("B5：角色配置变更——不中止流式中的回合", () => {
   test("流式中的会话标脏不被中止；空闲后复用时才重建", async () => {
-    const p1 = drive(channels.makeWecomHandler(), "HANG-1", "流式频道");
+    const p1 = drive(channels.makeChannelHandler(), "HANG-1", "流式频道");
     for (let i = 0; i < 100 && hangs.length === 0; i++) await sleep(50);
     expect(hangs.length).toBe(1); // 模型请求已发出且挂起 → 会话 isStreaming
-    const key = "wecom:流式频道:assistant";
+    const key = "wecom:流式频道:u1:assistant";
     const before = agent.sessions.get(key)!;
     await sleep(200);
     expect(before.agent.state.isStreaming).toBe(true);
@@ -146,15 +166,15 @@ describe("B5：角色配置变更——不中止流式中的回合", () => {
     expect(agent.sessions.get(key)).toBe(before);           // 尚未复用：旧会话仍在
     expect(agent.dirtySessions.has(key)).toBe(true);
 
-    const replies = await drive(channels.makeWecomHandler(), "第二条", "流式频道"); // 复用 → 重建
+    const replies = await drive(channels.makeChannelHandler(), "第二条", "流式频道"); // 复用 → 重建
     expect(replies.join("|")).toContain("回复:");
     expect(agent.sessions.get(key)).not.toBe(before);
     expect(agent.dirtySessions.has(key)).toBe(false);
   }, 30_000);
 
   test("空闲会话在配置变更时立即回收", async () => {
-    await drive(channels.makeWecomHandler(), "先建会话", "空闲频道");
-    const key = "wecom:空闲频道:assistant";
+    await drive(channels.makeChannelHandler(), "先建会话", "空闲频道");
+    const key = "wecom:空闲频道:u1:assistant";
     expect(agent.sessions.get(key)).toBeDefined();
     editRoles((r) => { r.assistant.systemPrompt = "你是测试角色 v3。"; });
     channels.refreshRolesIfChanged();
@@ -162,8 +182,8 @@ describe("B5：角色配置变更——不中止流式中的回合", () => {
   });
 
   test("首次调用只记基线：不算「全部新增」，不回收任何会话", async () => {
-    await drive(channels.makeWecomHandler(), "基线前", "基线频道");
-    const key = "wecom:基线频道:assistant";
+    await drive(channels.makeChannelHandler(), "基线前", "基线频道");
+    const key = "wecom:基线频道:u1:assistant";
     const before = agent.sessions.get(key);
     channels.resetRoleSentinelForTest();
     expect(channels.refreshRolesIfChanged()).toEqual({ changed: [], added: [], removed: [] });
@@ -171,7 +191,7 @@ describe("B5：角色配置变更——不中止流式中的回合", () => {
   });
 
   test("配置写坏：不回收会话、基线不被污染；修好后按上次的好配置比对", async () => {
-    const key = "wecom:基线频道:assistant";
+    const key = "wecom:基线频道:u1:assistant";
     const before = agent.sessions.get(key);
     const good = readFileSync(join(ISO, "roles.json"), "utf8");
     writeFileSync(join(ISO, "roles.json"), "{ 这不是 JSON");
@@ -245,6 +265,375 @@ describe("C1：一次性任务——登记后下一轮巡检即跑，跑完即�
     expect(after.enabled).toBe(false);
     expect(after.history?.[0]?.ok).toBe(true);
   }, 60_000);
+});
+
+// G-fix（schedule patch 字段保全）：走真实 adminRoutes 处理器 + 隔离目录 fs 的端到端验证。
+// 立项场景：前端行内编辑走 POST /schedule 全量保存，旧实现按固定清单重建对象只回填 lastRun——
+// once 与 history 被抹：once 一次性任务被行内编辑后变常驻任务（且 UI 徽标消失、失败台账清零）。
+describe("G-fix：POST /schedule patch 字段保全（真实路由处理器）", () => {
+  const schedHandler = async (body: unknown) => {
+    const { adminRoutes } = await import("./routes/admin");
+    const routes = adminRoutes({
+      currentWorkspace: () => "demo", setCurrentWorkspace: () => {}, workspaceFile: () => join(ISO, "workspace.json"),
+      reloadSessions: () => 0, testMcp: async () => ({ ok: true, message: "" }),
+      refreshProviderModelsAndReload: async () => ({ endpoint: "", models: [] }),
+      runTask: async () => ({}), memCfgCurrent: () => null,
+      disposeSessionsOfRole: () => 0, disposeSessionsOfRoles: () => 0,
+    });
+    return routes["POST /schedule"]!(new Request("http://x/schedule", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  };
+
+  test("once 任务被行内编辑 patch：once 仍 true，history/lastRun 不丢", async () => {
+    saveSched({ "patch:ONCE": { name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true, once: true,
+      lastRun: { at: "2026-12-09T10:00:00", reply: "已跑", ok: true }, history: [{ at: "2026-12-09T10:00:00", ok: true, reply: "已跑" }] } });
+    // 行内编辑形态：前端 patch() 带全已知字段（含 once），服务端字段 history/lastRun 不在请求体里
+    const res = await schedHandler({ name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true, once: true, assignee: "新负责人" });
+    expect(res.status).toBe(200);
+    const t = loadSched()["patch:ONCE"]!;
+    expect(t.once).toBe(true);
+    expect(t.history?.length).toBe(1);
+    expect(t.lastRun?.ok).toBe(true);
+    expect(t.assignee).toBe("新负责人");
+  }, 30_000);
+
+  test("不带 once 的 patch 不再误清 once（旧实现重建对象丢字段）；坏 cron 仍被 400 拦住", async () => {
+    const res = await schedHandler({ name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true });
+    expect(res.status).toBe(200);
+    expect(loadSched()["patch:ONCE"]!.once).toBe(true);
+    const bad = await schedHandler({ name: "patch:ONCE", cron: "*/0 * * * *", role: "assistant", prompt: "x" });
+    expect(bad.status).toBe(400);
+  }, 30_000);
+});
+
+// WSClient 最小面 fake：记录 replyStream 回复，emit 驱动进站帧；
+// CU-2：多事件注册（adapter 还订阅 connected/disconnected 等）+ connect 触发 connected（状态灯链路可验证）。
+// 提升到模块层：CU-1（wecom 全链路）与 CU-2（delta 重连）两块验证共用。
+class FakeClient {
+  replies: { frameReqId: string; text: string }[] = [];
+  disconnects = 0;
+  // CU-3：downloadFile 通道（最小合法 PNG 头——saveImageAttachment 魔数嗅探要过）
+  static PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  downloadCalls: { url: string; aeskey?: string }[] = [];
+  downloadFails = false;
+  private handlers: Record<string, ((arg: any) => void)[]> = {};
+  on(ev: string, cb: (arg: any) => void) { (this.handlers[ev] ??= []).push(cb); return this; }
+  connect() { (this.handlers["connected"] ?? []).forEach((cb) => cb(null)); return this; }
+  disconnect() { this.disconnects++; (this.handlers["disconnected"] ?? []).forEach((cb) => cb("test-close")); }
+  async replyStream(headers: any, _id: string, content: string, _finish?: boolean) { this.replies.push({ frameReqId: String(headers?.headers?.req_id ?? ""), text: content }); return {}; }
+  async reply() { return {}; }
+  async replyMedia() { return {}; }
+  async sendMessage() { return {}; }
+  async sendMediaMessage() { return {}; }
+  async uploadMedia() { return {}; }
+  async downloadFile(url: string, aesKey?: string) {
+    this.downloadCalls.push({ url, aeskey: aesKey });
+    if (this.downloadFails) throw new Error("download denied");
+    return { buffer: FakeClient.PNG, filename: "y.png" };
+  }
+  emit(frame: any) { (this.handlers["message"] ?? []).forEach((cb) => cb(frame)); }
+}
+
+// ============================ CU-1 真机隔离验证（mock WSClient 全链路，不连真企微）============================
+// 覆盖验收 ④：群 A/群 B/私聊 C 三路会话互不串味；重放消息被排重；非文本提示+限频；忙碌插话入 WAL 交付后清；
+// GET 响应无明文 secret；save 合并语义（masked 不覆盖）。
+// 链路：FakeClient（充当 WSClient）→ WecomAdapter.connect（归一/排重/非文本提示）→ makeChannelHandler（会话映射/WAL 队列）→ 假 LLM。
+describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
+  const CH = "隔离频道";
+  const keyOf = (chatId: string) => `wecom:${CH}:${chatId}:assistant`;
+  let seq = 0;
+  const frame = (chatId: string, text: string, opts?: { group?: boolean; msgid?: string }) => ({
+    headers: { req_id: `req_${++seq}` },
+    body: { msgid: opts?.msgid ?? `msg_${++seq}`, aibotid: "bot1", chattype: opts?.group === false ? "single" : "group",
+      ...(opts?.group === false ? {} : { chatid: chatId }), from: { userid: opts?.group === false ? chatId : `user_${chatId}` },
+      create_time: Date.now(), msgtype: "text", text: { content: text } },
+  });
+  const settle = async (pred: () => boolean, what: string, timeoutMs = 20_000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) { if (pred()) return; await sleep(100); }
+    throw new Error(`settle 超时：${what}`);
+  };
+
+  test("群A/群B/私聊C 三路会话互不串味；群 @提及 剥离；convs 区分群/私聊", async () => {
+    const client = new FakeClient();
+    const { WecomAdapter } = await import("./channels/wecom-adapter");
+    const ch = new WecomAdapter({ type: "wecom", name: CH, botId: "b", secret: "s", role: "assistant" }, [], client as any);
+    ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
+    ch.connect();
+    client.emit(frame("wr_ga", "@小助手 群A问题"));
+    await settle(() => loadHist(keyOf("wr_ga")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群A 回复");
+    client.emit(frame("wr_gb", "群B问题"));
+    await settle(() => loadHist(keyOf("wr_gb")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群B 回复");
+    client.emit(frame("uc", "私聊问题", { group: false }));
+    await settle(() => loadHist(keyOf("uc")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "私聊C 回复");
+
+    // 三路历史互相不可见（治串味验收）
+    const userTexts = (k: string) => loadHist(k).filter((m) => m.who === "user").map((m) => String(m.text)).join("|");
+    expect(userTexts(keyOf("wr_ga"))).toContain("群A问题");
+    expect(userTexts(keyOf("wr_ga"))).not.toContain("群B问题");
+    expect(userTexts(keyOf("wr_gb"))).toContain("群B问题");
+    expect(userTexts(keyOf("wr_gb"))).not.toContain("私聊问题");
+    expect(userTexts(keyOf("uc"))).toContain("私聊问题");
+    expect(userTexts(keyOf("uc"))).not.toContain("群A问题");
+    // 群 @提及 剥离：进会话的文本不带 @前缀
+    expect(userTexts(keyOf("wr_ga"))).not.toContain("@小助手");
+    // 每路独立 ticket；convs 标记群/私聊
+    const st = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
+    expect(st.tickets["wecom:隔离频道:wr_ga"]).toBeDefined();
+    expect(st.tickets["wecom:隔离频道:wr_gb"]).toBeDefined();
+    expect(st.tickets["wecom:隔离频道:uc"]).toBeDefined();
+    const convs = JSON.parse(readFileSync(join(ISO, "convs.json"), "utf8"));
+    expect(convs["wecom:隔离频道:wr_ga"].chatKind).toBe("group");
+    expect(convs["wecom:隔离频道:uc"].chatKind).toBe("single");
+    ch.disconnect();
+  }, 30_000);
+
+  test("重放同 msgid 帧被排重：不产生新回复、不进会话历史", async () => {
+    const client = new FakeClient();
+    const { WecomAdapter } = await import("./channels/wecom-adapter");
+    const ch = new WecomAdapter({ type: "wecom", name: CH, botId: "b", secret: "s", role: "assistant" }, [], client as any);
+    ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
+    ch.connect();
+    const f = frame("wr_rd", "会被重放的消息", { msgid: "dup_msg_1" });
+    client.emit(f);
+    await settle(() => loadHist(keyOf("wr_rd")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "首轮回复");
+    const histBefore = loadHist(keyOf("wr_rd")).length;
+    const replyCountBefore = client.replies.length;
+    client.emit(f); // SDK 重投：同 msgid 原帧重放
+    client.emit(frame("wr_rd", "会被重放的消息", { msgid: "dup_msg_1" })); // 重建同 msgid 帧再放一次
+    await sleep(800);
+    expect(loadHist(keyOf("wr_rd")).length).toBe(histBefore); // 历史不变
+    expect(client.replies.length).toBe(replyCountBefore);      // 不重复回复
+    ch.disconnect();
+  }, 30_000);
+
+  test("CU-3：图片消息进模型（下载落盘→回复）；语音仍拒收且回提示限频（同 chat 只提醒一次）；无 msgid 用内容哈希兜底排重", async () => {
+    const client = new FakeClient();
+    const { WecomAdapter } = await import("./channels/wecom-adapter");
+    const ch = new WecomAdapter({ type: "wecom", name: CH, botId: "b", secret: "s", role: "assistant" }, [], client as any);
+    ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
+    ch.connect();
+    // CU-3 #3：图片不再拒收——下载落盘后进模型（假 LLM 回显文本，历史里应出现用户图消息与回复）
+    const imgFrame = (msgid: string, chat = "wr_img") => ({
+      headers: { req_id: `req_img_${msgid}` },
+      body: { msgid, aibotid: "bot1", chattype: "group", chatid: chat, from: { userid: "u_img" }, create_time: Date.now(), msgtype: "image", image: { url: "https://x/y.png", aeskey: "aes_k" } },
+    });
+    client.emit(imgFrame("img_1"));
+    await settle(() => client.downloadCalls.length === 1, "图片下载");
+    await settle(() => loadHist(keyOf("wr_img")).some((m) => m.who === "assistant"), "图片消息首轮回复");
+    expect(loadHist(keyOf("wr_img")).some((m) => m.who === "user")).toBe(true);
+    expect(client.downloadCalls[0].aeskey).toBe("aes_k");
+    // 语音仍拒收：回「暂不支持」且同 chat 限频（连续只提醒一次）；另一群独立提醒
+    const voiceFrame = (msgid: string, chat = "wr_voice") => ({
+      headers: { req_id: `req_v_${msgid}` },
+      body: { msgid, aibotid: "bot1", chattype: "group", chatid: chat, from: { userid: "u_v" }, create_time: Date.now(), msgtype: "voice", voice: { content: "" } },
+    });
+    client.emit(voiceFrame("v_1"));
+    await sleep(300);
+    client.emit(voiceFrame("v_2")); // 同 chat 限频，不回
+    await sleep(300);
+    client.emit(voiceFrame("v_3", "wr_voice2")); // 另一群独立限频，回
+    await sleep(300);
+    const nudges = client.replies.filter((r) => r.text.includes("暂不支持该消息类型"));
+    expect(nudges.length).toBe(2); // wr_voice 一次 + wr_voice2 一次；v_2 静默（限频）
+    // 无 msgid 的重投（msgid 缺失 → 内容哈希兜底排重）：同 chat 同载荷的文本帧重放，只进一次历史、只回一次
+    const noId = { headers: { req_id: "req_n1" }, body: { aibotid: "bot1", chattype: "group", chatid: "wr_hash", from: { userid: "u_hash" }, create_time: 1700000000000, msgtype: "text", text: { content: "哈希兜底重放" } } };
+    client.emit(noId);
+    await settle(() => loadHist(keyOf("wr_hash")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "哈希帧首轮回复");
+    const histBefore = loadHist(keyOf("wr_hash")).length;
+    const acks = client.replies.filter((r) => r.text.includes("哈希兜底重放")).length;
+    client.emit(noId); // 同载荷重放（无 msgid）
+    await sleep(800);
+    expect(loadHist(keyOf("wr_hash")).length).toBe(histBefore);
+    expect(client.replies.filter((r) => r.text.includes("哈希兜底重放")).length).toBe(acks); // 不重复回复
+    ch.disconnect();
+  }, 30_000);
+
+  test("忙碌插话入 WAL（重启可回灌）：排队 ack → 交付 → WAL 清、最终回复回推", async () => {
+    const client = new FakeClient();
+    const { WecomAdapter } = await import("./channels/wecom-adapter");
+    const { walFileName } = await import("./wal-log");
+    const ch = new WecomAdapter({ type: "wecom", name: CH, botId: "b", secret: "s", role: "assistant" }, [], client as any);
+    ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
+    ch.connect();
+    client.emit(frame("wr_wal", "HANG-wal首轮"));
+    await settle(() => hangs.length > 0, "首轮挂起（isStreaming）");
+    client.emit(frame("wr_wal", "排队消息WAL"));
+    await settle(() => client.replies.some((r) => r.text.includes("已排队")), "排队 ack");
+    // WAL 落盘：pending/<key>.jsonl 含该条（kernel 重启后 restorePendingFromWal 回灌的前提，机制单测见 ticket-queue.test.ts）
+    const walFile = join(ISO, "pending", walFileName(keyOf("wr_wal")));
+    expect(existsSync(walFile)).toBe(true);
+    expect(readFileSync(walFile, "utf8")).toContain("排队消息WAL");
+    hangs.shift()!.release("首轮完成");
+    // 交付：历史出现该用户消息、最终回复（假 LLM 回显排队文本）经 watcher 推回聊天窗口
+    await settle(() => loadHist(keyOf("wr_wal")).some((m) => m.who === "user" && String(m.text).includes("排队消息WAL")), "排队消息进历史");
+    await settle(() => client.replies.some((r) => r.text.includes("排队消息WAL")), "最终回复回推（含排队消息文本的回复）");
+    await settle(() => !existsSync(walFile) || !readFileSync(walFile, "utf8").includes("排队消息WAL"), "WAL 已清（交付即 ack）");
+    ch.disconnect();
+  }, 60_000);
+
+  test("GET /wecom-channels 脱敏（无明文、尾4位+masked）；save 合并语义（masked 不覆盖、secretEnv 不落盘、新频道缺凭据 400）", async () => {
+    const wsFile = join(ISO, "projects", "demo", "workspace.json");
+    const original = readFileSync(wsFile, "utf8");
+    writeFileSync(wsFile, JSON.stringify({ ...JSON.parse(original),
+      wecomChannels: [
+        { name: "敏频道", botId: "b1", secret: "supersecret12345", role: "assistant" },
+        { name: "环境变量频道", botId: "b2", secretEnv: "WE_COM_IT_ENVCH_SECRET", role: "assistant" },
+      ] }, null, 2) + "\n");
+    process.env.WE_COM_IT_ENVCH_SECRET = "envsecret6789";
+    try {
+      const { metaRoutes } = await import("./routes/meta");
+      const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+      const getRes = await routes["GET /wecom-channels"]!({} as Request);
+      const body = JSON.stringify(await getRes.json());
+      expect(body).not.toContain("supersecret12345");      // REST 响应无明文
+      expect(body).not.toContain("envsecret6789");
+      expect(body).toContain("***2345");                    // 尾 4 位回显
+      expect(body).toContain('"masked":true');
+      expect(body).toContain('"secretReady":true');         // env 已配置
+      expect(body).toContain("WE_COM_IT_ENVCH_SECRET");
+
+      // save：masked 回显 + 改角色 → secret 保留原值；env 频道原样回存 → secretEnv 通道不落盘。
+      // CU-2：保存后一次性迁移到 channels[]（旧 wecomChannels 键移除）；delta 重连（fake client 不连真企微）
+      const { setWecomClientFactory } = await import("./channels/wecom-adapter");
+      setWecomClientFactory(() => new FakeClient() as any); // reconcile 不连真企微
+      const save = (body_: any) => channels.saveChannels(new Request("http://x/channels/save", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body_) }));
+      const res = await save({ channels: [
+        { name: "敏频道", botId: "b1", secret: "***2345", role: "logbot", enabled: true },
+        { name: "环境变量频道", botId: "b2", secret: "", secretEnv: "WE_COM_IT_ENVCH_SECRET", role: "assistant", enabled: true },
+      ] });
+      expect(res.status).toBe(200);
+      const after = JSON.parse(readFileSync(wsFile, "utf8"));
+      expect(after.wecomChannels).toBeUndefined();       // 一次性迁移：旧键已移除
+      expect(after.channels[0].type).toBe("wecom");       // 新格式带 type 字段
+      const min = after.channels.find((c: any) => c.name === "敏频道");
+      expect(min.secret).toBe("supersecret12345"); // masked 未覆盖真实值
+      expect(min.role).toBe("logbot");              // 名字/角色可改
+      const envCh = after.channels.find((c: any) => c.name === "环境变量频道");
+      expect(envCh.secretEnv).toBe("WE_COM_IT_ENVCH_SECRET");
+      expect(envCh.secret).toBeUndefined();          // env 通道：secret 不落盘
+      // 全新频道缺凭据 → 400
+      const bad = await save({ channels: [{ name: "新频道", botId: "b3", secret: "", role: "assistant" }] });
+      expect(bad.status).toBe(400);
+      // 磁盘全文无明文（workspace.json 落盘约束）
+      const disk = readFileSync(wsFile, "utf8");
+      expect(disk).not.toContain("envsecret6789");
+    } finally {
+      writeFileSync(wsFile, original);
+      delete process.env.WE_COM_IT_ENVCH_SECRET;
+      const { setWecomClientFactory } = await import("./channels/wecom-adapter");
+      setWecomClientFactory(undefined); // 恢复默认工厂
+    }
+  }, 30_000);
+});
+
+// ============================ CU-2 真机隔离验证（mock Adapter 双频道：delta 重连/状态灯/测试发送/单频道启停）============================
+// 验收 ②③④：改 A 频道配置时 B 频道连接不断（同实例保持）；状态灯四态数据可查；测试发送经 pushMessage 可达；
+// 单频道启停只动该频道。type:"mock" 频道走真实 save/toggle/manager 链路，不碰真企微。
+describe("CU-2：真机隔离验证（mock Adapter 双频道实例）", () => {
+  const wsFile = join(ISO, "projects", "demo", "workspace.json");
+  const post = (path: string, body_: any) => new Request(`http://x${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body_) });
+  const save = (body_: any) => channels.saveChannels(post("/channels/save", body_));
+  const toggle = (name: string, enabled: boolean) => channels.toggleChannel(post("/channels/toggle", { name, enabled }));
+
+  test("delta 重连：改 A 频道配置时 B 频道连接不断（同实例）；删除 A 只断 A", async () => {
+    const { resetChannelsForTest, channelStatuses, adapterOf, pushToChannel } = await import("./channels/manager");
+    resetChannelsForTest();
+    const res1 = await save({ channels: [
+      { type: "mock", name: "甲频道", role: "assistant", enabled: true },
+      { type: "mock", name: "乙频道", role: "assistant", enabled: true },
+    ] });
+    expect(res1.status).toBe(200);
+    const r1 = await res1.json();
+    expect([...r1.connected].sort()).toEqual(["乙频道", "甲频道"].sort());
+    const A = adapterOf("甲频道") as any; const B = adapterOf("乙频道") as any;
+    expect((A as any).status).toBe("connected"); expect((B as any).status).toBe("connected");
+
+    // 只改 A 的角色 → A 重连（新实例），B 保持（同一实例、零断连）——核心验收
+    const res2 = await save({ channels: [
+      { type: "mock", name: "甲频道", role: "analyst", enabled: true },
+      { type: "mock", name: "乙频道", role: "assistant", enabled: true },
+    ] });
+    const r2 = await res2.json();
+    expect(r2.connected).toEqual(["甲频道"]);
+    expect(r2.kept).toEqual(["乙频道"]);
+    expect(r2.disconnected).toEqual([]);
+    expect(adapterOf("乙频道")).toBe(B);            // 同一实例 = 连接没断过
+    expect(B.disconnectCount).toBe(0);
+    expect(adapterOf("甲频道")!).not.toBe(A);        // A 是新实例
+    expect((adapterOf("甲频道") as any).connectCount).toBe(1);
+
+    // 状态灯数据：四态表里两频道都是 connected
+    const st = channelStatuses();
+    expect(st["甲频道"].status).toBe("connected");
+    expect(st["乙频道"].status).toBe("connected");
+    expect(st["甲频道"].at).toBeTruthy();
+
+    // 测试发送：pushMessage 主动通道路由到 A 的出站
+    await pushToChannel("甲频道", "wr_test", "你好呀");
+    expect((adapterOf("甲频道") as any).outbox[0]).toMatchObject({ chatId: "wr_test", text: "你好呀", push: true });
+    // 不存在的频道 → 抛错（路由层转 400）
+    await pushToChannel("不存在的频道", "c", "t").catch((e) => expect(e.message).toContain("未连接"));
+
+    // 删除 A（配置里不再出现）→ 只断 A，B 保持
+    const res3 = await save({ channels: [{ type: "mock", name: "乙频道", role: "assistant", enabled: true }] });
+    const r3 = await res3.json();
+    expect(r3.disconnected).toEqual(["甲频道"]);
+    expect(A.disconnectCount).toBe(1);
+    expect(adapterOf("乙频道")).toBe(B);
+  }, 30_000);
+
+  test("toggle 单频道启停只影响该频道；GET /channels 双读兼容 + alias 路由可用", async () => {
+    const { adapterOf, channelStatuses } = await import("./channels/manager");
+    // 前一用例末尾删掉了甲频道：重建双频道作为本用例基线
+    await save({ channels: [
+      { type: "mock", name: "甲频道", role: "assistant", enabled: true },
+      { type: "mock", name: "乙频道", role: "assistant", enabled: true },
+    ] });
+    const res = await toggle("乙频道", false);
+    const r = await res.json();
+    expect(r.disconnected).toEqual(["乙频道"]);
+    expect(adapterOf("乙频道")).toBeUndefined();
+    expect(channelStatuses()["乙频道"]).toBeUndefined();
+    expect(adapterOf("甲频道")).toBeDefined(); // 甲不受影响
+    const on = await toggle("乙频道", true);
+    expect((await on.json()).connected).toEqual(["乙频道"]);
+    // 不存在的频道 toggle → 404
+    expect((await toggle("幽灵频道", true)).status).toBe(404);
+    // GET /channels（新）与 GET /wecom-channels（别名）都可用；mock 频道透传脱敏层无异常
+    const { metaRoutes } = await import("./routes/meta");
+    const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+    const getRes = await routes["GET /channels"]!({} as Request);
+    const body = JSON.stringify(await getRes.json());
+    expect(body).toContain("甲频道");
+    expect(body).toContain('"type":"mock"');
+    const aliasRes = await routes["GET /wecom-channels"]!({} as Request);
+    expect(((await aliasRes.json()) as any).channels.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  test("wecom 频道 delta：仅改 A 的 secret 时 B 的 FakeClient 不被 disconnect（真 SDK 侧连接保持）", async () => {
+    const { setWecomClientFactory } = await import("./channels/wecom-adapter");
+    const { resetChannelsForTest } = await import("./channels/manager");
+    resetChannelsForTest();
+    const clients: any[] = [];
+    setWecomClientFactory(() => { const c = new FakeClient(); clients.push(c); return c as any; });
+    try {
+      await save({ channels: [
+        { name: "w甲", botId: "b1", secret: "sk1", role: "assistant", enabled: true },
+        { name: "w乙", botId: "b2", secret: "sk2", role: "assistant", enabled: true },
+      ] });
+      expect(clients.length).toBe(2);
+      const clientB = clients[1];
+      await save({ channels: [
+        { name: "w甲", botId: "b1", secret: "sk1-changed", role: "assistant", enabled: true },
+        { name: "w乙", botId: "b2", secret: "sk2", role: "assistant", enabled: true },
+      ] });
+      expect(clientB.disconnects).toBe(0); // B 的底层 WS 连接没被断过
+      expect(clients.length).toBe(3);      // A 换了新 client（重连）
+    } finally {
+      setWecomClientFactory(undefined);
+      resetChannelsForTest(); // 不影响后续用例
+    }
+  }, 30_000);
 });
 
 }

@@ -1,5 +1,5 @@
 // Toasts.test.tsx — vitest 组件测试（PLAN-v12 E 组 b）：右下通知堆叠
-// 覆盖行为：① notify 分级样式（info/warn/error 各自的 class）② info 4s / error 30s 自动消失（fake timers）
+// 覆盖行为：① notify 分级样式（info/warn/error 各自的 class）② info/warn 3s / error 30s 自动消失（fake timers；U2 视觉对齐 3s）
 // ③ error 点击展开=保留（自动消失暂停），收起后重新计 30s；附 × 立即关闭与 action 按钮执行后关闭
 // 挂载方式：真实 useToasts() hook + 真实 <Toasts/> 组件（不注入伪造 state），api 无涉——纯本地状态。
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
@@ -40,21 +40,21 @@ describe("Toasts", () => {
     expect(toast("error")).toHaveTextContent("发布失败");
   });
 
-  test("info 4s 自动消失：3999ms 还在，4000ms 消失", () => {
+  test("info 3s 自动消失：2999ms 还在，3000ms 消失（U2 对齐）", () => {
     const api = setup();
     notify(api, "已保存", "info");
-    act(() => { vi.advanceTimersByTime(3999); });
+    act(() => { vi.advanceTimersByTime(2999); });
     expect(toast("info")).not.toBeNull();
     act(() => { vi.advanceTimersByTime(1); });
     expect(toast("info")).toBeNull();
   });
 
-  test("error 30s 自动消失：4s（info 的档位）时仍在，30s 消失", () => {
+  test("error 30s 自动消失：3s（info 的档位）时仍在，30s 消失", () => {
     const api = setup();
     notify(api, "发布失败", "error");
-    act(() => { vi.advanceTimersByTime(4000); });
-    expect(toast("error")).not.toBeNull(); // error 不吃 4s 档
-    act(() => { vi.advanceTimersByTime(26000); }); // 累计 30s
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(toast("error")).not.toBeNull(); // error 不吃 3s 档
+    act(() => { vi.advanceTimersByTime(27000); }); // 累计 30s
     expect(toast("error")).toBeNull();
   });
 

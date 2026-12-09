@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const MCP_URL = "https://docs.qq.com/openapi/mcp";
@@ -155,7 +156,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "tencent_docs_read",
 		label: "Tencent Docs (read-only)",
-		description: "Read a Tencent Docs PDR through MCP. Only read-only tools are permitted; document mutation is blocked.",
+		description: "读取腾讯文档（PDR/需求文档/交付 Case）全文（只读）。场景：需求评审、Case 编写前取原文。约束：仅接受 https://docs.qq.com 文档链接；返回正文截断上限见 MAX_RESULT_CHARS。禁止：当作文档编辑工具用——变更类工具被服务端阻断，写文档需求人工处理。",
 		parameters: Type.Object({
 			url: Type.String({ description: "A https://docs.qq.com document URL" }),
 		}),
@@ -187,7 +188,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "tencent_docs_create",
 		label: "Tencent Docs (create case xlsx → online sheet)",
-		description: "Generate a styled xlsx from rows (openpyxl), then import it to Tencent Docs as an online spreadsheet. Returns the online URL.",
+		description: "把验收 Case 行数组生成样式化在线表格（生成 xlsx → 导入腾讯文档），返回在线 URL。场景：交付阶段生成验收 Case 表。约束：rows 按列名约定（功能名称/功能点/步骤/验收结果/备注）；title 用工单号前缀命名。禁止：给非交付物内容建表（临时草稿用本地文件即可）。",
 		parameters: Type.Object({
 			title: Type.String({ description: "表格标题（如 HLKCRM-3809 交付Case）" }),
 			project_info: Type.Optional(Type.Record(Type.String(), Type.Unknown()), { description: "项目信息键值（所属项目组/项目经理/所属迭代/功能owner 等）" }),
@@ -197,7 +198,10 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const { execFile } = await import("node:child_process");
 				const { tmpdir } = await import("node:os");
-				const script = "/Users/lixb/.pi/workspaces/pi-workflows/_shared/scripts/gen_case_xlsx.py";
+				// H3：脚本路径由扩展自身位置推导（本文件住在 <WF_ROOT>/_shared/extensions/，脚本在同层 scripts/）——
+				// 不再硬编码某台机器的 WF_ROOT 绝对路径；仓库 bootstrap 与运行时副本同构，两边都能推导到位。
+				const script = join(fileURLToPath(new URL("../scripts/gen_case_xlsx.py", import.meta.url)));
+				if (!existsSync(script)) throw new Error(`gen_case_xlsx.py 不存在：${script}（应在扩展同层 _shared/scripts/ 下）`);
 				const outPath = join(tmpdir(), `case-${Date.now()}.xlsx`);
 				// ponytail: execFile 无 input 选项（静默失败坑）——payload 落 json 文件走 argv
 				const jsonPath = join(tmpdir(), `case-${Date.now()}.json`);

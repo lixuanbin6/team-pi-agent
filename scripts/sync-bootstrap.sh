@@ -16,6 +16,11 @@ for pair in "${PAIRS[@]}"; do
     while IFS= read -r f; do
       rel="${f#"$BOOT/$b"/}"
       run="$RUN/$r/$rel"
+      # G1：runtime 无副本 = 仓库单源扩展（如 global-mcp.ts 内核从 bootstrap 直载），不算差异；--fix 也不该拿不存在的文件 cp（曾报 cp 错）
+      if [ ! -e "$run" ]; then
+        echo "SKIP: $b/$rel（runtime 无副本，仓库单源）"
+        continue
+      fi
       if ! diff -q "$f" "$run" >/dev/null 2>&1; then
         echo "DIFF: $b/$rel"
         diffs=$((diffs + 1))

@@ -103,33 +103,56 @@ export default function dbxNativeMcp(pi: ExtensionAPI) {
 		}
 	};
 
+	// ---- 注册编排（2026-12-03 重写：修「重试循环攥着 stale pi」导致 DBX 工具永远注册不上）----
+	// 背景：旧实现是模块级 IIFE + 40×30s 重试，闭包捕获的是某个会话的 pi。内核每次建会话都会重跑本工厂，
+	//   旧 IIFE 攥着旧 pi 继续重试 → 每次都抛 "extension ctx is stale" → 重试形同虚设；
+	//   且 cachedTools 只有「某次成功后」才有值，内核重启恰逢 DBX 不可达时缓存为空，之后每个会话都空手。
+	// 现在：
+	//   1) 工厂一进来就「同步」尝试一次 tools/list——DBX 在线时工具当场就位，不等后台循环；
+	//   2) 失败才进后台重试，且重试绑定本实例：session_shutdown 即停；捕获 stale 错误也停（不再打死句柄）；
+	//   3) 成功后回填进程级缓存 cachedTools，供后续会话在 DBX 短暂离线时同步注册。
+	let disposed = false;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
+	const stopRetry = () => { disposed = true; if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } };
+	pi.on("session_shutdown", () => stopRetry());
+
 	const loadAndRegister = async (): Promise<boolean> => {
+		if (disposed) return false;
 		try {
 			await ensureInit();
 			const list = await rpc({ jsonrpc: "2.0", id: Date.now(), method: "tools/list" });
 			const tools = (list.result?.tools ?? []) as DbxTool[];
 			const filtered = tools.filter((t) => READ_ONLY.test(t.name) || TRANSACTIONAL.test(t.name));
 			if (!filtered.length) throw new Error("DBX tools/list 返回空（只读+事务过滤后）");
-			cachedTools = filtered;
+			cachedTools = filtered;      // 回填进程级缓存
 			registerAll(filtered);
 			lastError = null;
 			return true;
 		} catch (e: any) {
 			lastError = e.message;
+			const stale = /stale|session replacement/i.test(String(e?.message ?? ""));
+			if (stale) { stopRetry(); return false; }   // 本实例已作废：停止，不再打 stale 句柄
 			console.error("[dbx-native] 加载失败（稍后自动重试）:", e.message);
 			return false;
 		}
 	};
 
-	(async () => {
-		// 有进程级缓存先注册（DBX 短暂离线/重启窗口期会话不空手），再后台刷新最新清单
-		if (cachedTools?.length) registerAll(cachedTools);
-		if (await loadAndRegister()) return;
-		// DBX 不在线：后台重试（30s × 40 ≈ 20 分钟）——恢复后同会话补注册
-		for (let i = 0; i < 40; i++) {
-			await new Promise((r) => setTimeout(r, 30_000));
+	const scheduleRetry = (attempt: number) => {
+		if (disposed || attempt >= 40) return;   // 30s × 40 ≈ 20 分钟
+		retryTimer = setTimeout(async () => {
+			retryTimer = null;
+			if (disposed) return;
 			if (await loadAndRegister()) return;
-		}
-		console.error("[dbx-native] 重试耗尽，本会话放弃注册。lastError:", lastError);
+			if (disposed) return;
+			scheduleRetry(attempt + 1);
+		}, 30_000);
+	};
+
+	// 1) 进程级缓存命中 → 同步注册（DBX 短暂离线/重启窗口期会话不空手）
+	if (cachedTools?.length) registerAll(cachedTools);
+	// 2) 同步尝试拉最新清单：成功即有工具；失败不阻塞会话建立，交给后台重试
+	void (async () => {
+		if (await loadAndRegister()) return;
+		scheduleRetry(1);
 	})();
 }

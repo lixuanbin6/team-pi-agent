@@ -11,8 +11,11 @@ import { WF_ROOT } from "./core/paths";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
 import { emit, REQUEST_ID_HEADER, newRequestId, normalizeRequestId, runWithRequestId } from "./core/bus";
+import { authGate, runWithOperator, authMode } from "./core/auth";
 import * as agent from "./core/agent";
-import { runTask, startScheduler, startChannels, saveWecomChannels } from "./core/channels";
+import { runTask, startScheduler, startChannels } from "./core/channels";
+import { channelsRoutes } from "./routes/channels";
+import { classifyPinDescribe } from "./pin-suggest";
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -21,6 +24,10 @@ import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
 import { fanoutRoutes } from "./routes/fanout";
 import { convsRoutes } from "./routes/convs";
+import { authRoutes } from "./routes/auth";
+import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
+import { withRouteParam } from "./routes/types";
+import { checkPluginUpdates, type PluginUpdateInfo } from "./core/plugins";
 
 // 兼容面保持：kernel-exports.test / 桌面壳仍从 kernel 取这些名字
 export { normalizeHistory } from "./core/history";
@@ -31,7 +38,7 @@ export { advance } from "./core/agent";
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full" }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
@@ -46,6 +53,13 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
     if (!["requirement", "risk"].includes(patch.kind)) throw new Error(`kind 只允许 requirement|risk（收到 ${patch.kind}）`);
     if (t.stage !== "picked") throw new Error(`kind 只允许在 picked 阶段设置（当前 ${t.stage}）`);
     (t as { kind?: string }).kind = patch.kind === "risk" ? "risk" : undefined;
+  }
+  // G3 工单规模分档：只允许 picked 阶段设置/改判（中途改档会与已产出物脱节——半路 light 升 full，
+  // 已跳过的云效任务/腾讯文档补不回来）。full 为缺省语义不落盘（state.json 不留冗余，向后兼容旧票）
+  if (patch.scale !== undefined) {
+    if (!["light", "full"].includes(patch.scale)) throw new Error(`scale 只允许 light|full（收到 ${patch.scale}）`);
+    if (t.stage !== "picked") throw new Error(`scale 只允许在 picked 阶段设置（当前 ${t.stage}）`);
+    (t as { scale?: string }).scale = patch.scale === "light" ? "light" : undefined;
   }
   // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
   if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {
@@ -64,6 +78,29 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
   s.tickets[id] = t; saveState(s);
   return t;
 }
+
+// G7 #5：插件升级检测定时器——每周查 npm registry（dist-tag latest vs 已装版本），有新版写 notice
+// （复用 G4 的 SSE 提示通道 + activity 台账）。只提醒不自动升：POST /plugins/upgrade 人工确认后才动。
+// 注意：必须位于 import.meta.main 块之前——main 块启动时同步调用本函数，let 声明若在块后是 TDZ（真机自验实锤）。
+let pluginUpdateTimer: ReturnType<typeof setInterval> | null = null;
+export function startPluginUpdateWatch(intervalMs = 7 * 86_400_000): void {
+  if (pluginUpdateTimer) return;
+  const check = async () => {
+    try {
+      const updates = await checkPluginUpdates();
+      const available = updates.filter((u: PluginUpdateInfo) => u.updateAvailable);
+      if (available.length) {
+        emit({ type: "notice", message: `插件升级可用：${available.map((u) => `${u.name} ${u.installed ?? "-"} → ${u.latest}`).join("、")}（只提醒不自动升，POST /plugins/upgrade 人工确认）`, plugins: available });
+        console.log(`[plugins] 升级提醒：${available.map((u) => u.name).join("、")}`);
+      } else if (updates.some((u) => u.error)) {
+        console.warn(`[plugins] 升级检测部分失败：${updates.filter((u) => u.error).map((u) => `${u.name}(${u.error})`).join("、")}`);
+      }
+    } catch (e) { console.error("[plugins] 升级检测失败（下轮重试）:", (e as Error).message); }
+  };
+  pluginUpdateTimer = setInterval(() => { void check(); }, intervalMs);
+  setTimeout(() => { void check(); }, 30_000).unref?.(); // 启动后 30s 首检（不阻塞启动）
+}
+export function stopPluginUpdateWatchForTest(): void { if (pluginUpdateTimer) { clearInterval(pluginUpdateTimer); pluginUpdateTimer = null; } }
 
 // ---------- HTTP（装配：域路由合并；仅 agent 三条 + 渠道保存保留在 kernel）----------
 const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
@@ -90,6 +127,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       clearQueued: agent.clearQueued, pauseQueue: agent.pauseQueue, resumeQueue: agent.resumeQueue, drainQueue: agent.drainQueue,
       advance: agent.advance, runRole: agent.runRole, autoPairRelated: agent.autoPairRelated,
       emit, setTicketMeta,
+      pinClassify: classifyPinDescribe, // P2.3 pin 智能拆票：LLM 建议通道（llm-client 复用现有 provider 配置）
       currentWorkspace: () => getCurrentWorkspace(),
       workspaceFile,
       repairTicket: agent.repairTicket,
@@ -100,6 +138,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       workspaceFile,
       reloadSessions: agent.reloadSessions, testMcp: agent.testMcp,
       disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => agent.disposeSessionsOfRole(roleName, opts),
+      disposeSessionsOfRoles: (roleNames: string[], opts?: { skipStreaming?: boolean }) => agent.disposeSessionsOfRoles(roleNames, opts),
       refreshProviderModelsAndReload: agent.refreshProviderModelsAndReload,
       runTask, memCfgCurrent,
     }),
@@ -112,7 +151,11 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...agentRoutes({ ag: agent }),
     ...fanoutRoutes(),
     ...convsRoutes(),
-    "POST /wecom-channels/save": (req) => saveWecomChannels(req),
+    ...channelsRoutes(),
+    ...authRoutes(),
+    ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
+    // G7 动态参数路由：GET /mcp/servers/:name/tools（路由表是精确键，参数在 fetch 里解析后经 WeakMap 传递）
+    "GET /mcp/servers/:name/tools": mcpServerToolsRoute({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
 };
 
 // Task 0 安全网：路由清单快照出口（scripts/snapshot-routes.ts 消费；拆分前后 diff 必须一致）
@@ -129,6 +172,11 @@ if (import.meta.main) {
    if (bind !== "127.0.0.1" && bind !== "::1" && bind !== "localhost") {
      console.warn(`[kernel] 监听 ${bind}：内核接口无鉴权，局域网内任何机器都可调用。仅建议在受控网络下使用。`);
    }
+   // TEAM-DEPLOY A1：鉴权模式横幅（off / bootstrap=无 operators.json / on）
+   const mode = authMode();
+   if (mode === "on") console.log(`[auth] 鉴权已开启（operators.json）；无 token 请求一律 401。`);
+   else if (mode === "bootstrap") console.warn(`[auth] TEAM_PI_AUTH 未关闭但 operators.json 缺失/无有效条目——鉴权未生效（单人模式）。创建 ${WF_ROOT}/operators.json（[{name,token}]，权限 600）后自动开启。`);
+   else console.log(`[auth] TEAM_PI_AUTH=off，鉴权关闭（单人调试模式）。`);
   Bun.serve({
     port: PORT,
     hostname: bind,
@@ -144,11 +192,24 @@ if (import.meta.main) {
         return await asset.exists() ? new Response(asset, { headers: { "content-type": contentType(file), "cache-control": file.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable" } }) : new Response("not found", { status: 404 });
       }
       const key = `${req.method} ${url.pathname}`;
-      const h = routes[key];
+      // TEAM-DEPLOY A1：鉴权闸（鉴权 on 时无/错 token 401；静态 UI 与 /auth/login 豁免）。
+      // 操作者经 AsyncLocalStorage 注入请求上下文：advance 审计/分支命名/runRole 凭据解析全链路可取。
+      const gate = authGate(req.method, url.pathname, req);
+      if (!gate.pass) return gate.response;
+      let pathReq = req;
+      let h = routes[key];
+      if (!h) {
+        // G7 动态参数路由：GET /mcp/servers/:name/tools
+        const m = /^\/mcp\/servers\/([^/]+)\/tools$/.exec(url.pathname);
+        if (m && req.method === "GET") {
+          const named = routes["GET /mcp/servers/:name/tools"];
+          if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(m[1])); }
+        }
+      }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。
       const rid = normalizeRequestId(req.headers.get(REQUEST_ID_HEADER)) ?? newRequestId();
-      const res = await runWithRequestId(rid, () => h ? h(req) : Promise.resolve(new Response("not found", { status: 404 })));
+      const res = await runWithRequestId(rid, () => runWithOperator(gate.operator, () => h ? h(pathReq) : Promise.resolve(new Response("not found", { status: 404 }))));
       const headers = new Headers(res.headers);
       headers.set(REQUEST_ID_HEADER, rid);
       // 只换头、不碰 body：SSE 的流式响应重新包一层会破坏流式
@@ -165,4 +226,6 @@ if (import.meta.main) {
   setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);
   await startChannels();
   startScheduler();
+  startPluginUpdateWatch();
 }
+

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync 
 import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
-import { loadSched, saveSched } from "../core/scheduler";
+import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
 import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
@@ -12,7 +12,9 @@ import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
 import type { ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
-import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, type MemCfg } from "../memory";
+import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, type MemCfg } from "../memory";
+import { currentOperator, authPathFor } from "../core/auth";
+import { auditHere } from "../core/audit";
 import type { RouteTable } from "./types";
 
 export interface AdminDeps {
@@ -25,6 +27,7 @@ export interface AdminDeps {
   runTask: (name: string) => Promise<unknown>;
   memCfgCurrent: () => MemCfg | null;
   disposeSessionsOfRole: (roleName: string, opts?: { skipStreaming?: boolean }) => number; // markAgentDirty（v11 M2）
+  disposeSessionsOfRoles: (roleNames: string[], opts?: { skipStreaming?: boolean }) => number; // F2-2 技能 toggle 收敛影响面
 }
 
 export const adminRoutes = (d: AdminDeps): RouteTable => ({
@@ -43,6 +46,8 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       // 规则：dbx 属安全边界，不采信前端提交值，只沿用磁盘上已有的；skills 正常透传。
       const prev = store[name] ?? {};
       const dbxFromDisk = (prev.dbx && typeof prev.dbx === "object") ? prev.dbx : undefined;
+      // G1：dbx 豁免注释（pi 角色「维护者职责豁免」）同为磁盘保全字段，前端不提交，丢了就无法解释豁免原因
+      const dbxExemptNoteFromDisk = typeof prev.dbxExemptNote === "string" ? prev.dbxExemptNote : undefined;
       store[name] = {
         displayName: role.displayName,
         ...(role.description ? { description: role.description } : {}),
@@ -55,6 +60,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         ...(role.general !== undefined ? { general: Boolean(role.general) } : {}),
         ...(Array.isArray(role.skills) && role.skills.length ? { skills: role.skills } : {}),
         ...(dbxFromDisk ? { dbx: dbxFromDisk } : {}),
+        ...(dbxExemptNoteFromDisk ? { dbxExemptNote: dbxExemptNoteFromDisk } : {}),
       };
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
@@ -165,11 +171,16 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, current: d.currentWorkspace() });
     },
     "POST /schedule": async (req) => {
-      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
+      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status, once } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
-      if (cron.trim().split(/\s+/).length !== 5) return Response.json({ error: "cron 需 5 字段" }, { status: 400 });
+      // F2-1：深度校验——字段数/步进 0（*/0→NaN 永不触发）/非数字/越界值/区间语法在保存入口拦住，
+      // 不再落盘后静默不跑（任务从建就死、UI 还显示 enabled 挺好）
+      const cronErr = validateCron(String(cron ?? ""));
+      if (cronErr) return Response.json({ error: `cron 非法：${cronErr}` }, { status: 400 });
       const tasks = loadSched();
-      tasks[name] = { name, cron, role, prompt, enabled, title: title?.trim() || undefined, assignee: assignee?.trim() || undefined, planStart: planStart || undefined, planEnd: planEnd || undefined, status: status || undefined, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
+      // mergeSchedPatch：prev 字段铺底再覆盖提交值——行内编辑/表单保存不再抹掉 once/history/lastRun
+      // （旧实现只回填 lastRun，once 被抹 = once 任务被编辑后变常驻任务）
+      tasks[name] = mergeSchedPatch(tasks[name], { name, cron, role, prompt, enabled, title, assignee, planStart, planEnd, status, once });
       saveSched(tasks);
       return Response.json(tasks[name]);
     },
@@ -213,7 +224,12 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         const cur = new Set(readWorkspaceSkills(d.workspaceFile()).disabled);
         enabled ? cur.delete(name) : cur.add(name);
         writeWorkspaceSkills(d.workspaceFile(), [...cur]);
-        const n = d.reloadSessions();
+        // F2-2：收敛影响面——只重建「能看到该技能」的角色会话（skills 白名单含它，或未设白名单=全量）。
+        // 不再全量 reloadSessions（强杀所有会话、打断无关工单流式任务）；skipStreaming：流式中的标脏等空闲。
+        const affected = Object.entries(ROLES)
+          .filter(([, r]: any) => !r.skills?.length || r.skills.includes(name))
+          .map(([n]) => n);
+        const n = d.disposeSessionsOfRoles(affected, { skipStreaming: true });
         return Response.json({ name, enabled, reloadedSessions: n });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -253,7 +269,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         } else if (!apiKey && !baseUrl && !models.length) {
           return Response.json({ error: "没有需要修改的字段（填 API Key 或 Base URL）" }, { status: 400 });
         }
-        if (apiKey) saveProviderKey(name, apiKey);
+        if (apiKey) saveProviderKey(name, apiKey, { authPath: authPathFor(currentOperator()) }); // A3：key 写本人 auth 文件（目录/模型配置仍团队共享）
         // 配置变更：新增必有；编辑时任一给了就按「新 baseUrl + 现存模型目录」重写（上下文/输出设置保留）
         const wantConfig = !existing || Boolean(baseUrl || models.length || (api && api !== existing.api));
         if (wantConfig) {
@@ -280,6 +296,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
           writeCustomProviderConfig(name, effBase, effModels, effApi);
         }
         d.reloadSessions();
+        auditHere("providers.write", String(name), `apiKey:${apiKey ? "set" : "unchanged"} baseUrl:${baseUrl ? "set" : "unchanged"} models:${models.length}`); // A2：providers 变更审计
         return Response.json({ ok: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -290,8 +307,9 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         if (!name) return Response.json({ error: "供应商名称必填" }, { status: 400 });
         const usages = providerUsages(String(name));
         if (usages.length) return Response.json({ error: `供应商 ${name} 正在被引用，先改掉：${usages.map((u) => `${u.where} ${u.detail}`).join("；")}` }, { status: 409 });
-        const r = deleteProvider(String(name));
+        const r = deleteProvider(String(name), { authPath: authPathFor(currentOperator()) }); // A3：密钥从本人 auth 文件摘
         d.reloadSessions();
+        auditHere("providers.delete", String(name), r.removed.join("、"));
         return Response.json({ ok: true, removed: r.removed });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -300,6 +318,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       try {
         const r = pruneUnconfiguredProviders();
         if (r.pruned.length) d.reloadSessions();
+        if (r.pruned.length) auditHere("providers.prune", "unconfigured", r.pruned.join("、"));
         return Response.json({ ok: true, pruned: r.pruned, skipped: r.skipped });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -307,23 +326,31 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       try {
         const { name } = await req.json();
         const result = await d.refreshProviderModelsAndReload(name);
+        auditHere("providers.models", String(name), `${result.models.length} 模型`);
         return Response.json({ ok: true, count: result.models.length, ...result });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /providers/test": async (req) => {
       const { name } = await req.json();
-      const p = listProviders().find((x) => x.name === name);
+      const authPath = authPathFor(currentOperator()); // A3：探测本人 key
+      const p = listProviders({ authPath }).find((x) => x.name === name);
       if (!p) return Response.json({ error: `未知供应商 ${name}` }, { status: 404 });
+      // F1-2：auth 损坏甄别必须前置——listProviders 已按空配置降级，不先拏坏损会被下面的「未配置密钥」误导成业务失败而非配置损坏
+      if (existsSync(authPath)) {
+        try { JSON.parse(readFileSync(authPath, "utf8")); }
+        catch (e: any) { return Response.json({ ok: false, message: `auth 文件已损坏：${e.message}（修复或删除该文件后重试）` }, { status: 400 }); }
+      }
       if (!p.hasKey || !p.baseUrl) return Response.json({ ok: false, message: !p.hasKey ? "未配置密钥" : "无 baseUrl" });
-      const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+      const key = existsSync(authPath) ? JSON.parse(readFileSync(authPath, "utf8"))[name]?.key : undefined; // 上方已验健康，不再抛
+      if (!key) return Response.json({ ok: false, message: "auth 里没有该供应商的密钥" }, { status: 400 });
       const t0 = Date.now();
       try {
         const baseUrl = p.baseUrl.replace(/\/$/, "");
         const model = p.models[0]?.id ?? "custom";
         const endpoint = p.api === "anthropic-messages" ? `${baseUrl}/messages` : p.api === "openai-responses" ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`;
         const headers: Record<string, string> = { "content-type": "application/json" };
-        if (p.api === "anthropic-messages") { headers["x-api-key"] = auth[name].key; headers["anthropic-version"] = "2023-06-01"; }
-        else headers.authorization = `Bearer ${auth[name].key}`;
+        if (p.api === "anthropic-messages") { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
+        else headers.authorization = `Bearer ${key}`;
         const body = p.api === "anthropic-messages"
           ? { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }
           : p.api === "openai-responses"
@@ -349,19 +376,34 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         return Response.json({ ok: true, active: Boolean(d.memCfgCurrent()), reloadedSessions: d.reloadSessions() });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
-"GET /memory/list": async () => {
+"GET /memory/list": async (req) => {
       const mc = d.memCfgCurrent();
       if (!mc) return Response.json({ error: "记忆未启用（检查 mem0 地址与项目开关）" }, { status: 400 });
-      try { return Response.json({ scope: mc.scope, items: await memList(mc) }); }
+      // F2-5：分页参数（page/pageSize）——不再 500 条静默截断（切片在 memory.memList，含 total/hasMore）
+      const sp = new URL(req.url).searchParams;
+      try { return Response.json({ scope: mc.scope, ...(await memList(mc, { page: Number(sp.get("page")) || 1, pageSize: Number(sp.get("pageSize")) || 50 })) }); }
       catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
+    },
+    // F2-5：语义搜索路由（后端 memSearch 通道）——UI 接真检索，替换前端子串过滤
+    "POST /memory/search": async (req) => {
+      const mc = d.memCfgCurrent();
+      if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
+      try {
+        const { query, limit } = await req.json();
+        if (typeof query !== "string" || !query.trim()) return Response.json({ error: "query 必填" }, { status: 400 });
+        const lim = Number(limit) > 0 ? Math.min(Math.floor(Number(limit)), 20) : 6;
+        const hits = await memSearch(mc, query.trim(), lim);
+        return Response.json({ scope: mc.scope, hits });
+      } catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
     },
 "POST /memory/add": async (req) => {
       const mc = d.memCfgCurrent();
       if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
       try {
-        const { text } = await req.json();
+        const { text, kind } = await req.json();
         if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
-        await memAdd(mc, text.trim(), "");
+        // G4 写入分级：请求可指定 kind；未指定按内容判定（纠偏类词 → correction，其余 convention）
+        await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" ? kind : memoryKindOf(text));
         return Response.json({ ok: true });
       } catch (e: any) { return Response.json({ error: `写入失败：${e.message}` }, { status: 502 }); }
     },

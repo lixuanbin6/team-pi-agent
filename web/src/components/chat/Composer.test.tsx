@@ -27,13 +27,13 @@ const groups: ModelGroup[] = [
 function baseProps(): ComposerProps {
   return {
     message: "", setMessage: vi.fn(), send: vi.fn(), busy: false,
-    imgPreview: "", setImgPreview: vi.fn(), ctxUsage: null,
+    imgPreview: "", setImgPreview: vi.fn(),
     curModel: { ...groups[0].models[0], provider: "anthropic" },
     activeModel: "anthropic/claude-opus-4-6",
     modelRef: "anthropic/claude-opus-4-6",
     setModelRef: vi.fn(), thinking: "high", setThinking: vi.fn(),
     groups, role: "developer", curSeq: 0,
-    onError: vi.fn(), stop: vi.fn(), onCtxRefresh: vi.fn(),
+    onError: vi.fn(), stop: vi.fn(),
   };
 }
 

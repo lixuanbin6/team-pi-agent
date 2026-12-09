@@ -12,9 +12,19 @@ export const readHistFile = (file: string): HistFile => {
   return Array.isArray(raw) ? { msgs: raw } : raw; // 旧版纯数组 → 无 title
 };
 
+// 会话 key 拆解（CU-1 后频道 key 有四段：wecom:频道:chatId:role）：末段是角色，其余整段是 ticket。
+// 此前按第一个冒号拆，多段 key 会让所有频道/群聊的历史互相覆盖到同一批文件。
+// 文件名清洗必须「单射」：不同 ticket 不得折叠出同一文件名。旧正则写坏（\\u 双反斜杠 → CJK 未保留，
+// 且逐字折叠后同长度中文名全部撞名——CU-1 隔离测试实锤：测试频道/空闲频道互开对方 sessionFile 串历史）。
+// 现规则：保留字母数字/_/-/CJK，其余折叠 _。存量文件全是 ASCII 名，零迁移影响。
+const splitKey = (key: string): [string, string] => {
+  const i = key.lastIndexOf(":");
+  return i <= 0 ? [key, ""] : [key.slice(0, i), key.slice(i + 1)];
+};
+
 export function histFile(key: string, seq = 1) {
-  const [ticket, roleName] = key.split(":");
-  const safe = ticket.replace(/[^a-zA-Z0-9_\-\\u4e00-\\u9fa5]/g, "_");
+  const [ticket, roleName] = splitKey(key);
+  const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
   // ponytail: seq=1 读旧版无后缀文件，兼容已有数据；写始终带后缀
   if (seq === 1) {
     const legacy = join(HIST_DIR, `${safe}__${roleName}.json`);
@@ -26,8 +36,8 @@ export function histFile(key: string, seq = 1) {
 const activeSeqOf = new Map<string, number>();
 export function maxSeqInDir(key: string): number {
   if (!existsSync(HIST_DIR)) return 0;
-  const [ticket, roleName] = key.split(":");
-  const safe = ticket.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const [ticket, roleName] = splitKey(key);
+  const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_"); // 与 histFile 同规则（prefix 扫描口径一致）
   const prefix = `${safe}__${roleName}__`;
   let max = 0;
   for (const f of readdirSync(HIST_DIR)) {
@@ -55,7 +65,7 @@ export function appendHist(key: string, who: string, text: string, image?: strin
   try { hf = readHistFile(file); } catch {}
   // v10 自动标题：首条用户消息前 24 字（已有标题/重命名/斜杠命令不覆盖；系统注入不算）
   const isFirstUser = who === "user" && !hf.msgs.some((m) => m.who === "user");
-  hf.msgs.push({ at: new Date().toISOString(), role: key.split(":")[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
+  hf.msgs.push({ at: new Date().toISOString(), role: splitKey(key)[1], who, text: text.slice(0, 65536), ...(image ? { image } : {}) } as any);
   if (isFirstUser && !hf.title && !text.trim().startsWith("/")) {
     hf.title = text.replace(/\s+/g, " ").trim().slice(0, 24) || undefined;
   }

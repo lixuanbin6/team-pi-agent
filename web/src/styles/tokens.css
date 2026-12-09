@@ -1,40 +1,189 @@
-/* v8-P5 设计令牌：暗色 #1a1a1a / amber / IBM Plex Mono——只此一份，style.css @import 引入 */
+/* ============================================================
+   设计令牌 · 单一真相源（PLAN-UI-ALIGN U1）
+   对齐 Wa-PiAgent 设计语言：暖灰画布 / 纯白卡 / hairline / 语义色四组带 -soft /
+   圆角阶梯 / 字阶 / 三档微影 / 聚焦光环。
+   - 光主题（默认）:root 按 §2 token 表全量落地；
+   - 暗色主题 :root[data-theme="dark"]（iOS 系深色盘，沿用 v8-P5 旧值，语义色换亮版）；
+   - color-scheme 与主题同步（原生控件滚动条/表单跟随）。
+   旧变量名（--text-bright/--warn/--amber/--bg-secondary…）全部保留为别名，
+   渐进替换期间 style.css 的 var() 引用不断链。
+   ============================================================ */
+
 :root {
+  color-scheme: light;
+
+  /* ---- 画布：暖灰渐变，永不纯白做底；卡片面是全页唯一纯白 ---- */
+  --bg: #f5f5f7;
+  --bg-grad: #f0f0f3;
+  --bg-card: #ffffff;
+  --bg-secondary: #fafafa;      /* 次级面 / 悬停 */
+  --bg-sidebar: #f7f7f8;
+  --bg-hover: #ececee;
+  --bg-input: #ffffff;
+  --code-bg: #f2f2f4;
+  --msg-bg: #f2f2f4;            /* 消息气泡底 */
+  --msg-mine: #e9f4ee;          /* 用户消息：品牌绿同源浅底 */
+  --msg-peer: #0e7a74;          /* 对方消息署名（暗色 #5fafaa 的亮色对） */
+  --link: #2e6fd6;              /* markdown 链接（暗色 #8ab0ff 的亮色对） */
+
+  /* ---- hairline 边框 ---- */
+  --border: #e5e5ea;
+  --border-light: #e5e5ea;
+  --border-strong: #d2d2d7;
+
+  /* ---- 文字三级 #1D1D1F / #6E6E73 / #A1A1A6（层级靠字重对比不靠字号跳） ---- */
+  --text-1: #1d1d1f;
+  --text-2: #1d1d1f;
+  --text-3: #6e6e73;
+  --text-4: #a1a1a6;
+  --text-bright: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --text-dim: #a1a1a6;
+
+  /* ---- 强调色：accent 6 选一（green 默认），brand 与 accent 同源，全页占比 <10% ---- */
+  --accent: #4ba26f;
+  --accent-hover: #3e8a5f;
+  --accent-soft: rgba(75, 162, 111, 0.14);
+  --text-on-accent: #ffffff;
+  --text-on-warn: #ffffff;      /* amber 实色面上的文字（亮色 amber 深→白字） */
+
+  /* ---- 语义色四组（主色只上文字/小面积）+ 各带 -soft 浅底变体 / 边框变体 ---- */
+  --success: #34a853;
+  --success-soft: rgba(52, 168, 83, 0.12);
+  --success-border: rgba(52, 168, 83, 0.35);
+  --warning: #b45309;
+  --warn: #b45309;
+  --amber: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.10);
+  --warn-border: rgba(180, 83, 9, 0.32);
+  --info: #3b82f6;
+  --info-faint: rgba(59, 130, 246, 0.06);
+  --info-soft: rgba(59, 130, 246, 0.12);
+  --info-border: rgba(59, 130, 246, 0.35);
+  --danger: #dc2626;
+  --error: #dc2626;
+  --danger-deep: #b91c1c;
+  --danger-bg: rgba(220, 38, 38, 0.10);
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --danger-border: rgba(220, 38, 38, 0.35);
+  --danger-strong: #dc2626;     /* 实色红（危险确认钮红底白字用，两主题一致保证对比度） */
+  --purple: #7e57c2;            /* 技能「专属」来源徽章 */
+  --purple-soft: rgba(126, 87, 194, 0.12);
+
+  /* ---- 覆盖层（深浅主题各自反色 alpha，替代散落的 rgba(255,255,255,x)） ---- */
+  --hover-overlay: rgba(0, 0, 0, 0.05);
+  --overlay-1: rgba(0, 0, 0, 0.04);
+  --overlay-2: rgba(0, 0, 0, 0.08);
+  --overlay-3: rgba(0, 0, 0, 0.14);
+  --scrim: rgba(0, 0, 0, 0.45);  /* 弹层遮罩，两主题通用 */
+
+  /* ---- 圆角阶梯 8/12/16/20/pill；气泡非对称（指向感） ---- */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --radius-bubble: 14px 4px 14px 14px;
+
+  /* ---- 字体：UI 本地化系统栈（MiSans 后补）+ mono 代码 ---- */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-display: 26px;
+  --fs-display-2: 22px;
+  --fs-title: 14px;
+  --fs-body: 14px;
+  --lh-body: 1.55;
+  --fs-caption: 11.5px;
+  --fs-label: 11px;
+  --fw-display: 800;
+  --fw-title: 700;
+  --ls-caps: 0.6px;
+
+  /* ---- 阴影：仅三档多层低透明度叠加（0.03-0.08）；聚焦光环代替边框加粗 ---- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.03), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 10px 28px rgba(0, 0, 0, 0.08);
+  --shadow-3: 0 6px 16px rgba(0, 0, 0, 0.06), 0 20px 48px rgba(0, 0, 0, 0.12);
+  --ring: 0 0 0 3px var(--accent-soft);
+
+  /* ---- Toast 实色语义底（顶栏居中通知用；两主题同值保证白字对比度） ---- */
+  --toast-info-bg: #2563eb;
+  --toast-warn-bg: #b45309;
+  --toast-error-bg: #dc2626;
+  --toast-fg: #ffffff;
+
+  /* ---- 动效 ---- */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur: 120ms;
+}
+
+/* ============================================================
+   暗色主题（iOS 系深色盘）：沿用 v8-P5 旧值，语义色换亮版
+   ============================================================ */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
   --bg: #1a1a1a;
+  --bg-grad: #161616;
+  --bg-card: #2a2a2a;
   --bg-secondary: #252525;
   --bg-sidebar: #202020;
-  --bg-card: #2a2a2a;
-  --bg-hover: #333;
+  --bg-hover: #333333;
   --bg-input: #2a2a2a;
   --code-bg: #1e1e1e;
-  --border: #3a3a3a;
-  --border-light: #333;
-  --muted: #a0a0a0;
-  --faint: #9a9a9a;
-  --accent: var(--text-2);
-  --accent-hover: var(--text-1);
-  --text-on-accent: var(--bg);
-  --info: #6ba3d6;
-  --success: #66bb6a;
-  --error: #ef5350;
-  --warning: var(--warn);
-  --amber: var(--warn);
   --msg-bg: #292929;
   --msg-mine: #2e2a23;
+  --msg-peer: #5fafaa;
+  --link: #8ab0ff;
+
+  --border: #3a3a3a;
+  --border-light: #333333;
+  --border-strong: #4a4a4a;
+
   --text-1: #f5f5f5;
   --text-2: #e0e0e0;
   --text-3: #bdbdbd;
   --text-4: #969696;
+  --text-bright: #ffffff;
+  --muted: #a0a0a0;
+  --faint: #9a9a9a;
   --text-dim: #9a9a9a;
-  --text-bright: #fff;
-  --border-strong: #4a4a4a;
-  --danger: #ef9a9a;
-  --danger-deep: #e06c75;
-  --danger-bg: #5c1a1a;
+
+  --accent: #4ba26f;
+  --accent-hover: #5cb47f;
+  --accent-soft: rgba(75, 162, 111, 0.18);
+  --text-on-accent: #ffffff;
+  --text-on-warn: #1a1a1a;      /* 暗色 amber 亮→深字 */
+
+  --success: #66bb6a;
+  --success-soft: rgba(102, 187, 106, 0.14);
+  --success-border: rgba(102, 187, 106, 0.35);
+  --warning: #ffb74d;
   --warn: #ffb74d;
+  --amber: #ffb74d;
+  --warn-soft: rgba(255, 183, 77, 0.10);
+  --warn-border: rgba(255, 183, 77, 0.32);
+  --info: #6ba3d6;
+  --info-faint: rgba(107, 163, 214, 0.05);
+  --info-soft: rgba(107, 163, 214, 0.14);
+  --info-border: rgba(107, 163, 214, 0.35);
+  --danger: #ef9a9a;
+  --error: #ef5350;
+  --danger-deep: #e06c75;
+  --danger-bg: rgba(224, 108, 117, 0.14);
+  --danger-soft: rgba(224, 108, 117, 0.14);
+  --danger-border: rgba(239, 83, 80, 0.40);
+  --danger-strong: #dc2626;
+  --purple: #b39ddb;
+  --purple-soft: rgba(179, 157, 219, 0.12);
   --hover-overlay: rgba(255, 255, 255, 0.08);
-  --info-soft: rgba(107, 163, 214, 0.12);
-  --warn-soft: rgba(255, 183, 77, 0.08);
-  --success-soft: rgba(102, 187, 106, 0.12);
-  --dur: 120ms;
+  --overlay-1: rgba(255, 255, 255, 0.05);
+  --overlay-2: rgba(255, 255, 255, 0.09);
+  --overlay-3: rgba(255, 255, 255, 0.15);
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.30);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 6px 16px rgba(0, 0, 0, 0.40), 0 20px 48px rgba(0, 0, 0, 0.55);
+  --ring: 0 0 0 3px var(--accent-soft);
 }

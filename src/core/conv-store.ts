@@ -8,6 +8,7 @@ import { readHistFile } from "./history";
 
 export interface Conv {
   id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; // 企微频道名（频道会话分组）
+  chatId?: string; chatKind?: "group" | "single"; // CU-1：会话按聊天维度隔离后，convs 展示区分群聊/私聊
   createdAt: string; updatedAt: string;
 }
 export const CONVS_FILE = join(WF_ROOT, "convs.json");
@@ -30,22 +31,28 @@ export function createConv(role: string, project?: string): Conv {
   return c[id];
 }
 
-// 频道会话 upsert（企微消息入口用）：id 固定 wecom:{频道名}，channel 字段供 UI 按频道分组
-export function upsertChannelConv(channel: string, role: string, project?: string): Conv {
-  const id = `wecom:${channel}`;
+// 频道会话 upsert（企微消息入口用）：CU-1 后 id 按聊天维度隔离（wecom:{频道}:{chatId}——群聊按群、私聊按人），
+// chatId/chatKind 供 UI 区分群聊/私聊；无 chat 的调用（保存频道的占位会话）退回旧 id wecom:{频道}。
+// 旧 tid 的会话/conv 不迁移：新映射自然开新会话，旧记录保留可查。
+export function upsertChannelConv(channel: string, role: string, project?: string, chat?: { id: string; group: boolean }): Conv {
+  const id = chat?.id ? `wecom:${channel}:${chat.id}` : `wecom:${channel}`;
+  const chatMeta = chat ? { chatId: chat.id, chatKind: chat.group ? ("group" as const) : ("single" as const) } : {};
   const c = load();
   const now = new Date().toISOString();
   const v = c[id];
-  if (v) { v.role = role; v.channel = channel; if (project) v.project = project; v.updatedAt = now; }
-  else c[id] = { id, role, channel, ...(project ? { project } : {}), createdAt: now, updatedAt: now };
+  if (v) { v.role = role; v.channel = channel; Object.assign(v, chatMeta); if (project) v.project = project; v.updatedAt = now; }
+  else c[id] = { id, role, channel, ...chatMeta, ...(project ? { project } : {}), createdAt: now, updatedAt: now };
   save(c);
   return c[id];
 }
 
 // 列表标题合并 history 自动标题（v10）：convs.json title 为空时取瘦历史 hf.title
-// 对齐 history.ts histFile 的键名规则：key=id:role 按冒号拆（频道会话 key=wecom:频道:角色 → ticket=wecom，roleName=频道名），只清洗 ticket 段
+// 对齐 history.ts histFile 的键名规则：key=id:role，末段是角色、其余整段是 ticket（频道会话 id 自带冒号：wecom:频道:chatId，CU-1）。
+// 清洗规则与 histFile 逐字节一致（保留 CJK 的单射规则），否则前缀匹配不上。
 const histPrefixOf = (id: string, role: string) => {
-  const [ticket, roleName] = `${id}:${role}`.split(":");
+  const parts = `${id}:${role}`.split(":");
+  const roleName = parts.pop()!;
+  const ticket = parts.join(":");
   const safe = ticket.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
   return `${safe}__${roleName}__`;
 };

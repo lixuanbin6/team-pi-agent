@@ -6,7 +6,8 @@ import { WF_ROOT } from "./paths";
 
 export const EVENTS_DIR = join(WF_ROOT, "events");
 const KEEP_DAYS = 7;
-const STRUCT = new Set(["model", "tool", "plan", "error", "done", "queue", "retry", "ask", "queue-start", "turn", "yunxiao-sync"]);
+const STRUCT = new Set(["model", "tool", "plan", "error", "done", "queue", "retry", "ask", "queue-start", "turn", "yunxiao-sync", "gate", "notice"]);
+// gate：TEAM-DEPLOY A2 人工闸确认/认领事件（operator 入事件流）；notice：G7 插件升级提醒（SSE 提示通道）
 
 export function logEvent(ev: Record<string, unknown>): void {
   if (!ev || typeof ev.type !== "string" || !STRUCT.has(ev.type)) return;

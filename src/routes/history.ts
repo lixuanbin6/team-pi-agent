@@ -7,6 +7,7 @@ import { STATE_FILE, HIST_DIR, MODELS_FILE } from "../core/paths";
 import { loadHist, readHistFile } from "../core/history";
 import { loadState } from "../core/tickets";
 import { queryEvents } from "../core/events";
+import { readAudit, AUDIT_FILE } from "../core/audit";
 import { ROLES } from "../core/workflow";
 import { loadStore } from "../models";
 import type { RouteTable } from "./types";
@@ -31,6 +32,12 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
         limit: Number(u.searchParams.get("limit") ?? "0") || undefined,
         type: u.searchParams.get("type") ?? undefined,
       }));
+    },
+    // TEAM-DEPLOY A2：审计尾读（operator/动作/对象/时间；?tail=N 默认 200，新→旧）。前端待对接：操作留痕面板
+    "GET /audit": (req) => {
+      const u = new URL(req.url);
+      const tail = Math.min(Math.max(Number(u.searchParams.get("tail") ?? "200") || 200, 1), 2000);
+      return Response.json({ file: AUDIT_FILE, entries: readAudit(tail) });
     },
     "GET /history": (req) => {
       const url = new URL(req.url);

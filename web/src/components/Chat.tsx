@@ -1,6 +1,6 @@
 // Chat.tsx — v8-P4 容器（ChatPage）：会话线管理/流式态/ask 卡；渲染拆 ConvPanel/MessageList/Composer/Bubble，SSE 拆 useStream
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, base } from "../api";
+import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
@@ -15,6 +15,7 @@ import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
 import { exportChatMd } from "./chat/export-md";
+import { TokenCapsules } from "./chat/TokenCapsules";
 
 export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; aliasMap: Record<string, string>; initialRole?: string }) {
   const { project, tickets: stateTickets, roles, busyList, onSelectTicket, onRefresh, onError } = useApp();
@@ -169,12 +170,12 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     const target = nonEmpty ?? mine[0];
     if (target) openConv(target);
   }, [convsReady, ticket?.id, convs, role]); // eslint-disable-line react-hooks/exhaustive-deps
-  const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？（移入回收站，可在会话面板底部「回收站」恢复）`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok && r.status !== 404) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { const rest = convs.filter((x) => x.id === c.id && x.role === role && x.seq !== c.seq && !x.channel); const next = rest.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; if (next) openConv(next); else { setHistory([]); setCurSeq(0); } } await refreshConvs(); await refreshTrash(); } catch (e: any) { onError(e.message); } };
-  const deleteConvGroup = async (label: string, items: Conv[]) => { if (!(await uiConfirm(`删除分组「${label}」下全部 ${items.length} 个会话？（移入回收站，可恢复）`, { danger: true }))) return; let ok = 0; for (const c of items) { try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); if (r.ok || r.status === 404) ok++; } catch {} } if (ticket && items.some((c) => c.id === ticket.id && c.role === role)) { setHistory([]); setCurSeq(0); } await refreshConvs(); await refreshTrash(); onError(`已删除 ${ok}/${items.length} 条`, "info"); };
+  const deleteConv = async (c: Conv) => { if (!(await uiConfirm(`删除会话 ${c.id}${c.seq > 1 ? ` #${c.seq}` : ""}？（移入回收站，可在会话面板底部「回收站」恢复）`, { danger: true }))) return; try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); const d = await r.json(); if (!r.ok && r.status !== 404) throw new Error(d.error ?? "删除失败"); if (ticket?.id === c.id && role === c.role && curSeq === c.seq) { const rest = convs.filter((x) => x.id === c.id && x.role === role && x.seq !== c.seq && !x.channel); const next = rest.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]; if (next) openConv(next); else { setHistory([]); setCurSeq(0); } } await refreshConvs(); await refreshTrash(); } catch (e: any) { onError(e.message); } };
+  const deleteConvGroup = async (label: string, items: Conv[]) => { if (!(await uiConfirm(`删除分组「${label}」下全部 ${items.length} 个会话？（移入回收站，可恢复）`, { danger: true }))) return; let ok = 0; for (const c of items) { try { const r = await fetch(base + "/conversations", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id, role: c.role, seq: c.seq }) }); if (r.ok || r.status === 404) ok++; } catch {} } if (ticket && items.some((c) => c.id === ticket.id && c.role === role)) { setHistory([]); setCurSeq(0); } await refreshConvs(); await refreshTrash(); onError(`已删除 ${ok}/${items.length} 条`, "info"); };
   const [trash, setTrash] = useState<{ file: string; id: string; role: string; seq: number }[]>([]);
   const refreshTrash = () => api<{ file: string; id: string; role: string; seq: number }[]>("/trash").then(setTrash).catch((e: any) => onError(e.message));
   useEffect(() => { refreshTrash(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const purgeConv = async (f: string) => { if (!(await uiConfirm("从回收站彻底删除？（不可恢复）", { danger: true }))) return; try { await fetch(base + "/trash", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: f }) }); await refreshTrash(); } catch (e: any) { onError(e.message); } };
+  const purgeConv = async (f: string) => { if (!(await uiConfirm("从回收站彻底删除？（不可恢复）", { danger: true }))) return; try { await fetch(base + "/trash", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ file: f }) }); await refreshTrash(); } catch (e: any) { onError(e.message); } };
   const restoreConv = async (f: string) => { try { const r = await api<{ id: string; role: string; seq: number }>("/trash/restore", { file: f }); await refreshConvs(); await refreshTrash(); await openConv({ id: r.id, role: r.role, seq: r.seq, count: 0, updatedAt: "", preview: "" }); } catch (e: any) { onError(e.message); } };
   const newConversation = async () => {
     // v10 通用对话零摩擦：未选工单 / 已在全局 → 直接开新话题线，不弹两层框；角色沿用当前
@@ -377,9 +378,22 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     try { await api("/pin", { id: ticket.id, worktree: w, project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
   const refreshCtx = () => { if (!ticket) return; api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch((e: any) => onError(e.message)); };
+  // U3 TokenCapsules：点占用胶囊编辑模型上下文长度（原 activeModel pill 内联逻辑提取，行为不变）
+  const editCtxWindow = async () => {
+    if (!curModel || !activeModel) return;
+    const prov = activeModel.split("/")[0];
+    const v = await uiPrompt(`修改 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? ""));
+    if (v === null) return;
+    try {
+      const pv = await api<import("../ui").Provider[]>("/providers");
+      const p = pv.find((x) => x.name === prov);
+      if (!p) throw new Error(`内置供应商 ${prov} 的上下文由 pi 注册表定义，请在供应商页自定义`);
+      await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
+    } catch (e: any) { onError(e.message); }
+  };
   const onSteer = (text: string, msgId: string) => { if (!ticket) return; api("/prompt", { id: ticket.id, role, message: text, steer: true, msgId }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueMove = (i: number, msgId: string) => { if (!ticket) return; api("/queue/move", { id: ticket.id, role, msgId }).then(() => setQueue((q) => { const n = [...q]; const [m] = n.splice(i, 1); n.unshift(m); return n; })).catch((e: any) => onError(e.message)); };
-  const onQueueRemove = (msgId: string) => { if (!ticket) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ticket.id, role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
+  const onQueueRemove = (msgId: string) => { if (!ticket) return; fetch(base + "/queue", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: ticket.id, role, msgId }) }).then(() => setQueue((q) => q.filter((x) => x.id !== msgId))).catch((e: any) => onError(e.message)); };
   const onQueueRun = (msgId: string) => { if (!ticket) return; api("/queue/run", { id: ticket.id, role, msgId }).then(() => setBusy(true)).catch((e: any) => onError(e.message)); };
   const onQueueClear = () => { if (!ticket) return; api("/queue/clear", { id: ticket.id, role }).then(() => setQueue([])).catch((e: any) => onError(e.message)); };
 
@@ -409,6 +423,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
             await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
           } catch (e: any) { onError(e.message); }
         }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
+        <TokenCapsules usage={ctxUsage} onEdit={editCtxWindow}/>
         <small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small>
         <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(aliasMap[ticket?.id ?? ""] ?? ticket?.id ?? "会话", history)}>导出 md</button>
       </div>
@@ -423,10 +438,10 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => scrollToBottom()}>↓</button>}
       <Composer
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticket}
-        imgPreview={imgPreview} setImgPreview={setImgPreview} ctxUsage={ctxUsage} curModel={curModel}
+        imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={pickModelRef}
         thinking={thinking} setThinking={setThinking} groups={groups} role={role} curSeq={curSeq}
-        onError={onError} stop={stop} onCtxRefresh={refreshCtx}
+        onError={onError} stop={stop}
       />
       {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
         <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>

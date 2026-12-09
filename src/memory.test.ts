@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   readMemoryGlobal, writeMemoryGlobal, readMemoryProject, writeMemoryProject,
-  memScope, memCfgOf, shouldRemember,
+  memScope, memCfgOf, shouldRemember, memoryKindOf, renderMemoryBlock, MEMORY_FRAMEWORK,
+  memSearch, memAdd, memList, type MemCfg,
 } from "./memory";
 
 const tmp = () => {
@@ -67,4 +68,112 @@ test("write signal gate: explicit intent hits, progress chatter does not", () =>
   expect(shouldRemember("已提交，等待验收")).toBe(false);
   expect(shouldRemember("两仓库已提交")).toBe(false);
   expect(shouldRemember("帮我看看这个报错")).toBe(false);
+});
+
+// ---------- G4：写入分级 / 注入框架与日期 / 检索链路 metadata.at 透传 ----------
+
+test("memoryKindOf: 不再/别再/纠正类词 → correction，其余命中门禁 → convention", () => {
+  expect(memoryKindOf("别再把 CONSOLE_LOG 打进生产")).toBe("correction");
+  expect(memoryKindOf("不要再在 init 里做 IO")).toBe("correction");
+  expect(memoryKindOf("纠正：这个接口返回的是 VO 不是 DTO")).toBe("correction");
+  expect(memoryKindOf("下次别用 root 账号跑迁移")).toBe("correction");
+  expect(memoryKindOf("记住：本项目 Oracle 分页必须用 FETCH NEXT")).toBe("convention");
+  expect(memoryKindOf("约定：提交前先跑 verify.sh")).toBe("convention");
+});
+
+test("renderMemoryBlock: 框架行 + 每条日期；空命中返回空串", () => {
+  expect(renderMemoryBlock([])).toBe("");
+  const block = renderMemoryBlock([
+    { id: "1", memory: "分页用 FETCH NEXT", at: "2026-12-09T10:00:00.000Z" },
+    { id: "2", memory: "老规矩：先跑 verify" }, // 无 at（老条目）→ 不带日期但不报错
+  ]);
+  expect(block).toContain("<memory-context>");
+  expect(block).toContain(MEMORY_FRAMEWORK);
+  expect(block).toContain("- 分页用 FETCH NEXT（记忆于 2026-12-09）");
+  expect(block).toContain("- 老规矩：先跑 verify\n");
+  expect(block.endsWith("</memory-context>\n\n")).toBe(true);
+});
+
+// mock mem0 OSS REST server：验证检索链路不再丢 metadata.at、写入带 kind、列表分页切片
+function mockMem0(opts: { searchResults?: any[]; allMemories?: any[] }) {
+  const added: any[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (req) => {
+      const u = new URL(req.url);
+      if (req.method === "POST" && u.pathname === "/search") {
+        return Response.json({ results: opts.searchResults ?? [] });
+      }
+      if (req.method === "POST" && u.pathname === "/memories") {
+        added.push(await req.json());
+        return Response.json({ ok: true });
+      }
+      if (req.method === "GET" && u.pathname === "/memories") {
+        const limit = Number(u.searchParams.get("limit") ?? 50);
+        return Response.json({ results: (opts.allMemories ?? []).slice(0, limit) });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  return { server, added, stop: () => server.stop(true) };
+}
+
+const memCfgOfUrl = (url: string): MemCfg => ({ url, enabled: true, scope: "demo" });
+
+test("memSearch: metadata.at 恢复透传（存了但检索链路丢弃——已修复）", async () => {
+  const m = mockMem0({
+    searchResults: [
+      { id: "a1", memory: "带时间戳的记忆", metadata: { at: "2026-12-08T09:30:00.000Z", kind: "convention" } },
+      { id: "a2", memory: "无 metadata 的老条目", created_at: "2026-12-01T00:00:00.000Z" },
+      { id: "a3", memory: "什么时间都没有" },
+    ],
+  });
+  try {
+    const hits = await memSearch(memCfgOfUrl(`http://127.0.0.1:${m.server.port}`), "测试");
+    expect(hits).toHaveLength(3);
+    expect(hits[0].at).toBe("2026-12-08T09:30:00.000Z");
+    expect(hits[1].at).toBe("2026-12-01T00:00:00.000Z"); // created_at 兼容回退
+    expect(hits[2].at).toBeUndefined();
+  } finally { m.stop(); }
+});
+
+test("memAdd: kind 写进 metadata（纠偏/约定分级）", async () => {
+  const m = mockMem0({});
+  try {
+    const url = `http://127.0.0.1:${m.server.port}`;
+    await memAdd(memCfgOfUrl(url), "别再直接改生产表", "", "HLKCRM-123", "correction");
+    await memAdd(memCfgOfUrl(url), "记住：提交前跑 verify", ""); // 缺省 convention
+    expect(m.added).toHaveLength(2);
+    expect(m.added[0].metadata.kind).toBe("correction");
+    expect(m.added[0].metadata.ticket).toBe("HLKCRM-123");
+    expect(typeof m.added[0].metadata.at).toBe("string"); // 约定/纠偏 metadata 都带日期
+    expect(m.added[1].metadata.kind).toBe("convention");
+  } finally { m.stop(); }
+});
+
+test("memList: page/pageSize 分页切片，不再 500 静默截断", async () => {
+  const all = Array.from({ length: 130 }, (_, i) => ({ id: String(i), memory: `记忆 ${i}`, metadata: { at: "2026-12-01T00:00:00.000Z", kind: i === 7 ? "correction" : "convention" } }));
+  const m = mockMem0({ allMemories: all });
+  try {
+    const url = memCfgOfUrl(`http://127.0.0.1:${m.server.port}`);
+    // mem0 OSS REST 无 offset：total=已取到的条数上限指示（服务端只会回 min(limit, 存量)），
+    // hasMore=服务端回满本轮请求（可能还有）——翻到回不满即真实见底，不再 500 硬截断静默丢
+    const p1 = await memList(url, { page: 1, pageSize: 50 });
+    expect(p1.items).toHaveLength(50);
+    expect(p1.items[0].id).toBe("0");
+    expect(p1.hasMore).toBe(true);
+    expect(p1.total).toBe(50);
+    const p2 = await memList(url, { page: 2, pageSize: 50 });
+    expect(p2.items.map((x) => x.id)).toEqual(Array.from({ length: 50 }, (_, i) => String(50 + i)));
+    expect(p2.total).toBe(100);
+    const p3 = await memList(url, { page: 3, pageSize: 50 });
+    expect(p3.items).toHaveLength(30); // 130 = 50+50+30：第 3 页拿到尾部
+    expect(p3.items[29].id).toBe("129");
+    expect(p3.hasMore).toBe(false);
+    expect(p3.total).toBe(130); // 回不满 → total 即真实总量
+    const p99 = await memList(url, { page: 99, pageSize: 50 });
+    expect(p99.items).toHaveLength(0); // 越界页安全
+    const kind7 = p1.items.find((x) => x.id === "7");
+    expect(kind7?.kind).toBe("correction"); // 分级标签在列表可见
+  } finally { m.stop(); }
 });

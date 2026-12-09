@@ -1,0 +1,71 @@
+// reply-stream.test.ts — CU-3 #1：流式节流判定（纯函数，注入时钟）与流式会话编排（订阅累积/节流发送/终态收尾）。
+// 不连真企微：句柄用 fake 记录 update/finish 调用。
+import { describe, expect, test } from "bun:test";
+import { createStreamThrottle, startReplyStream, passiveWindowExpired, STREAM_THROTTLE_MS, PASSIVE_WINDOW_MS } from "./reply-stream";
+
+describe("createStreamThrottle：节流判定（500ms 窗，注入时钟）", () => {
+  test("首帧立即放行；窗口内不再放行；过窗且有新内容才放行", () => {
+    let t = 1000;
+    const th = createStreamThrottle({ throttleMs: 500, now: () => t });
+    expect(th.shouldFlush(10)).toBe(true); // 首帧：lastFlushAt=0 → 立即
+    th.markFlushed(10);
+    t = 1200;
+    expect(th.shouldFlush(30)).toBe(false); // 窗口内（200ms < 500ms）有新内容也不发
+    t = 1550;
+    expect(th.shouldFlush(30)).toBe(true); // 过窗（550ms）
+    th.markFlushed(30);
+    expect(th.shouldFlush(30)).toBe(false); // 无新内容不发
+    expect(th.sentLength).toBe(30);
+  });
+  test("默认节流 500ms（对齐 WaPi STREAM_THROTTLE_MS）", () => {
+    expect(STREAM_THROTTLE_MS).toBe(500);
+    expect(PASSIVE_WINDOW_MS).toBeGreaterThan(0);
+  });
+});
+
+describe("startReplyStream：订阅累积 + 节流发送 + stop 收尾", () => {
+  test("delta 事件累积，节流循环发累积全文，stop 用终态全文 finish", async () => {
+    const updates: string[] = [];
+    const state: { finished: string | null } = { finished: null }; // 装箱：闭包内赋值，避免 TS CFA 收窄成 null
+    const handle = {
+      update: async (full: string) => { updates.push(full); },
+      finish: async (finalText: string) => { state.finished = finalText; return { via: "passive" as const }; },
+    };
+    const adapter = { replyStreamStart: () => handle } as any;
+    const subscribers: ((e: any) => void)[] = [];
+    const session = { subscribe: (cb: (e: any) => void) => { subscribers.push(cb); } };
+    const rs = startReplyStream(adapter, { msgId: "m", chatId: "c", chatKind: "direct", userId: "u", text: "", raw: null }, session);
+    expect(rs).not.toBeNull();
+    // 注入三段 delta（异步到达，模拟流式）
+    subscribers[0]({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "第一段" } });
+    subscribers[0]({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "第二段" } });
+    // 等节流循环至少跑一轮（STREAM_THROTTLE_MS=500ms——直接等真实时钟）
+    await new Promise((r) => setTimeout(r, 650));
+    expect(updates.length).toBeGreaterThanOrEqual(1);
+    expect(updates.at(-1)).toContain("第一段");
+    expect(updates.at(-1)).toContain("第二段");
+    const via = await rs!.stop("最终全文");
+    expect(via.via).toBe("passive");
+    expect(state.finished).toBe("最终全文"); // stop 的终态全文优先于增量累积（lastReplyOf 更权威）
+  }, 10_000);
+
+  test("渠道无 replyStreamStart 或返回 null → 降级（返回 null，走整段回复）", () => {
+    expect(startReplyStream({} as any, {} as any, { subscribe: () => {} })).toBeNull();
+    expect(startReplyStream({ replyStreamStart: () => null } as any, {} as any, { subscribe: () => {} })).toBeNull();
+  });
+
+  test("finish 抛错 → via=failed（不向调用方抛异常）", async () => {
+    const handle = { update: async () => {}, finish: async () => { throw new Error("push also failed"); } };
+    const rs = startReplyStream({ replyStreamStart: () => handle } as any, {} as any, { subscribe: () => {} });
+    const via = await rs!.stop("x");
+    expect(via.via).toBe("failed");
+    expect(via.error).toContain("push also failed");
+  });
+});
+
+describe("passiveWindowExpired：被动时效窗判定", () => {
+  test("窗内 false，超窗 true", () => {
+    expect(passiveWindowExpired(0, PASSIVE_WINDOW_MS - 1)).toBe(false);
+    expect(passiveWindowExpired(0, PASSIVE_WINDOW_MS + 1)).toBe(true);
+  });
+});

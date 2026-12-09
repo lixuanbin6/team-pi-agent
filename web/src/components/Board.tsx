@@ -1,31 +1,51 @@
 // Board.tsx — 工作流看板页（Task 4 自 App.tsx 拆出；列表/展开行/云效子项见 TicketList.tsx）
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
-import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
+import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, feKickoffPrompt, isFrontendProject, type Stage, type Ticket, type RelatedSummary, chatRoleFor } from "../model";;
 import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
 import { StageTrack } from "./StageTrack";
+import { ReqGroups } from "./ReqGroups";
 import { Ico } from "./icons";
 import { WorktreeModal } from "./WorktreeModal";
+import { PinSuggestModal } from "./PinSuggest";
+import { DeployedSummaryModal } from "./DeployedSummary";
 import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
+import { useAuth } from "../stores/auth";
 
 export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => void }) {
   const { project, state, selected, onSelect, onRefresh, onError } = useApp();
+  const me = useAuth((s) => s.operator); // TEAM-DEPLOY A4：当前操作者（认领/owner 徽标「我」标注）
   const loaded = useTicketStore((s) => s.loaded); // 任务1：首拉完成前看板列不出「暂无工单」
   const loadError = useTicketStore((s) => s.loadError);
   const [sprintFilter, setSprintFilter] = useState("");
   const [projView, setProjView] = useState<"current" | "all">("current"); // v7-O6 全部项目
-  const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("pi:board-view") as "list" | "board") ?? "list"); // ponytail: 默认列表（云效风），看板保留可切
-  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (projView === "all" || (t.project ?? project) === project) && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter))), [state, project, sprintFilter, projView]);
+  const [view, setView] = useState<"list" | "board" | "req">(() => ((localStorage.getItem("pi:board-view") as "list" | "board" | "req") ?? "list")); // ponytail: 默认列表（云效风）；U3+FE-BE：看板/需求组可切
+    // TEAM-DEPLOY A4：看板按人筛选（owner 认领地基）——全部 / 未认领 / 各操作者
+  const owners = useMemo(() => [...new Set(Object.values(state.tickets).map((t) => t.owner ?? "").filter(Boolean))].sort(), [state]);
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const visible = useMemo(() => Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !t.id.startsWith("wecom:") && t.id !== "__global__" && (projView === "all" || (t.project ?? project) === project) && !t.archived && (!sprintFilter || (t.sprint ?? "") === sprintFilter) && (!ownerFilter || (ownerFilter === "__none__" ? !t.owner : t.owner === ownerFilter)))), [state, project, sprintFilter, projView, ownerFilter]);
   const archived = useMemo(() => Object.values(state.tickets).filter((t) => t.archived && (projView === "all" || (t.project ?? project) === project)), [state, project, projView]);
   const doArchive = async (t: Ticket, on: boolean) => { try { await api("/meta", { id: t.id, archived: on }); await onRefresh(); } catch (e: any) { onError(e.message); } };
   const groups = useMemo(() => groupTickets(visible), [visible]);
   const sprints = useMemo(() => sprintsOf(Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.project ?? project) === project))), [state, project]);
   const [id, setId] = useState(""); const [worktree, setWorktree] = useState("");
-  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project }); setId(""); setWorktree(""); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
+  // U3 ⌘K 命令面板「新建工单」：切到看板后自动聚焦编号输入框，动线零停顿
+  const idInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focus = () => { setView("list"); setTimeout(() => idInputRef.current?.focus(), 50); };
+    window.addEventListener("pi:focus-create", focus);
+    return () => window.removeEventListener("pi:focus-create", focus);
+  }, []);
+  // G3：建票时选规模档（缺省 full 向后兼容）——light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档）
+  const [scale, setScale] = useState<"light" | "full">("full");
+  // FE-BE P2.3：pin 智能拆票入口弹窗；FE-BE P3：deployed 确认后关联票状态汇总
+  const [pinOpen, setPinOpen] = useState(false);
+  const [relsum, setRelsum] = useState<{ id: string; summary: RelatedSummary[] } | null>(null);
+  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, scale }); setId(""); setWorktree(""); setScale("full"); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
   // 新建工单：worktree 目录浏览器（P1-b 声明式 WorktreeModal，替代 innerHTML 拼接）
   const [wtPick, setWtPick] = useState<{ title: string; apply: (p: string) => void } | null>(null);
   const picker = () => setWtPick({ title: "选择工作树目录", apply: setWorktree });
@@ -36,6 +56,16 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   const cleanupWorktree = async (t: Ticket) => {
     if (!(await uiConfirm(`清理 ${t.id} 的 worktree？（目录与分支删除，MR 需已合并）`, { danger: true }))) return;
     try { await api("/worktree/cleanup", { id: t.id, confirm: true }); await onRefresh(); } catch (e: any) { onError(e.message); }
+  };
+  // TEAM-DEPLOY A4：工单认领/转让（POST /tickets/claim；缺省自认领，已被他人持有=接管转让，确认一次）
+  const claim = async (t: Ticket) => {
+    const target = t.owner && t.owner !== me ? t.owner : "";
+    if (target && !(await uiConfirm(`工单 ${t.id} 当前由 ${target} 认领，确认接管（转让给自己）？软约束——原 owner 会在事件流看到记录`))) return;
+    try {
+      const r = await api<{ ok: boolean; transferred: boolean; ticket: Ticket }>("/tickets/claim", { id: t.id, ...(target ? { owner: me } : {}) });
+      onError(r.transferred ? `已接管 ${t.id}（原 owner ${target}，事件流可追溯）` : `已认领 ${t.id}`, "info");
+      await onRefresh();
+    } catch (e: any) { onError(e.message); }
   };
   const goBack = async (t: Ticket) => {
     const to = prevStage(t.stage); if (!to) return;
@@ -76,9 +106,12 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       riskDoneTo = cls === "INDEX" ? "cased" : "developing";
       if (cls === "INDEX" ? !(await uiConfirm(`定性 INDEX：确认已按 DBA 建议稿执行索引变更？确认后进入修复复查（riskbot 自动对比前后指标）`, {})) : !(await uiConfirm(`定性 ${cls}：确认进入修复阶段？工单回到「开发中」（fixLoop），对话按钮将切到开发者，在 hotfix 分支修码`, {}))) return;
     }
-    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是"人拍板"）
+    // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是“人拍板”）
+    // G3：下游文案按 scale 分流——light 票无云效建任务，不误导
     const effects: Partial<Record<Stage, string>> = {
-      confirmed: "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动创建新对话（云效建子任务 + 开发）",
+      confirmed: t.scale === "light"
+        ? "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动新建 developer 对话（确认实现范围后直接开发，不建云效任务）"
+        : "工单进入开发队列；对话中的分析会自动存为 picked 产物；将自动新建 developer 对话（云效任务清单先确认再创建 + 开发）",
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
     // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
@@ -87,7 +120,11 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
     try {
-      await api("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm });
+      const adv = await api<{ ownerNotice?: string; relatedSummary?: RelatedSummary[] }>("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm });
+      // TEAM-DEPLOY A4：非 owner 推进——后端软约束提示（事件已记录），toast 展示即可
+      if (adv?.ownerNotice) onError(adv.ownerNotice, "warn");
+      // FE-BE P3：deployed 确认响应带 relatedSummary[] → 关联票状态汇总弹窗（软提示）
+      if (adv?.relatedSummary?.length) setRelsum({ id: t.id, summary: adv.relatedSummary });
       // 确认需求后：自动新建 developer 对话并注入任务（云效父/子任务 + 按设计开发），用户只需在该对话里下指令
       if (a.to === "done") onChat(t.id, t.kind === "risk" ? "riskbot" : "reviewer"); // risk 票跳 riskbot 看定性报告；需求票跳审查者对话
       if (riskDoneTo === "developing") onChat(t.id, "developer"); // 定性 CODE/BOTH：切开发者，hotfix 分支修码
@@ -99,10 +136,15 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
         if (t.kind === "risk") {
           // 风险票：advance 已自动触发 riskbot 四步诊断（execStage），这里只切到 riskbot 对话看实时进度
           onChat(t.id, "riskbot");
+        } else if (isFrontendProject(t.project ?? project)) {
+          // FE-BE §5C/P2.1 前端票：「开始开发」镜像 developing.frontend 指令；/prompt 不带 role——
+          // 后端按 project.type 自动落 fe-developer（显式传 developer 会顶掉分流）
+          onChat(t.id, "fe-developer");
+          await api("/prompt", { id: t.id, message: feKickoffPrompt() }).catch((e: any) => onError(e.message));
         } else {
-          // 开始开发：developer 进场，先起草云效父子任务（走写闸门等人工确认），确认后再按设计编码
+          // 开始开发（G3 按档分流）：light=确认范围后直接实现（不建云效任务）；full=云效父子任务清单先 ask_user 确认再创建（确认制，替换旧「直接创建」指令）。指令文案与 workflow.json developing 主/分档节同口径（devKickoffPrompt 纯函数，有单测）
           onChat(t.id, "developer");
-          await api("/prompt", { id: t.id, role: "developer", message: `两步任务：\n1) 在云效为本需求创建父任务（开发任务类型），再在其下创建后端子任务（拆分自 docs/ 设计文档）。写入需走 /yunxiao/confirm 闸门，起草后停下来等我确认。\n2) 等云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。` }).catch((e: any) => onError(e.message));
+          await api("/prompt", { id: t.id, role: "developer", message: devKickoffPrompt(t) }).catch((e: any) => onError(e.message));
         }
       }
       await onRefresh();
@@ -177,24 +219,26 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     try { await api("/meta", { id: t.id, ...fields }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
   return <section className="page board-page">
-    <div className="create-bar"><select aria-label="项目范围" value={projView} onChange={(e) => setProjView(e.target.value as "current" | "all")} className="think-select" title="v7-O6：切项目后旧工单不再消失"><option value="current">当前项目</option><option value="all">全部项目</option></select><select aria-label="迭代筛选" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} className="think-select"><option value="">全部迭代</option>{sprints.map((s) => <option key={s} value={s}>{s || "未分组"}</option>)}</select><span className="sprint-closure" title="迭代闭环度：已部署/总数，按项目">{(() => { // v6.2: 每迭代已部署占比
+    <div className="create-bar"><select aria-label="项目范围" value={projView} onChange={(e) => setProjView(e.target.value as "current" | "all")} className="think-select" title="v7-O6：切项目后旧工单不再消失"><option value="current">当前项目</option><option value="all">全部项目</option></select><select aria-label="迭代筛选" value={sprintFilter} onChange={(e) => setSprintFilter(e.target.value)} className="think-select"><option value="">全部迭代</option>{sprints.map((s) => <option key={s} value={s}>{s || "未分组"}</option>)}</select><select aria-label="负责人筛选" value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} className="think-select" title="TEAM-DEPLOY A4：按工单 owner 筛选（认领/转让后按人看板）"><option value="">全部负责人</option><option value="__none__">未认领</option>{owners.map((o) => <option key={o} value={o}>{o === me ? `${o}（我）` : o}</option>)}</select><span className="sprint-closure" title="迭代闭环度：已部署/总数，按项目">{(() => { // v6.2: 每迭代已部署占比
       const src = sprintFilter ? Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => (t.sprint ?? "") === sprintFilter)) : Object.fromEntries(Object.entries(state.tickets).filter(([, t]) => !sprintFilter && false));
       const scope = sprintFilter ? src : state.tickets;
       const byProj: Record<string, { done: number; total: number }> = {};
       for (const t of Object.values(scope)) { if (t.id.startsWith("sched:")) continue; const p = /-fe$|front|web/i.test(t.project ?? "") ? "前端" : "后端"; byProj[p] ??= { done: 0, total: 0 }; if (t.stage === "deployed") byProj[p]!.done++; byProj[p]!.total++; }
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
-    })()}</span><input aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="列表/看板视图切换" onClick={() => { const next = view === "list" ? "board" : "list"; setView(next); localStorage.setItem("pi:board-view", next); }}>{view === "list" ? "看板" : "列表"}</button></div>
-    {view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
+    })()}</span><input ref={idInputRef} aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="FE-BE P2.3 智能拆票：粘贴需求描述 → LLM 建议拆票（后端 1 + 前端 N）→ 人工确认批量建票并互联契约锚" onClick={() => setPinOpen(true)}>⚡ 智能拆票</button><select aria-label="视图切换" value={view} onChange={(e) => { const next = e.target.value as "list" | "board" | "req"; setView(next); localStorage.setItem("pi:board-view", next); }} className="think-select" title="列表=云效风工单表；看板=七阶段卡片；需求组=按 related[] 聚合的后端锚+前端成员进度网格"><option value="list">列表</option><option value="board">看板</option><option value="req">需求组</option></select></div>
+    {view === "req" ? <ReqGroups tickets={Object.values(visible)} busy={busy} onChat={onChat}/> : view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu} claim={claim} me={me}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
-        <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
+        <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.contractStale && <span className="contract-stale-badge" title="FE-BE P3：后端契约在本票开发期间有更新——重读最新契约核对后回炉 developing 即清除">⚠️ 契约已更新</span>}{t.owner
+          ? <span className="owner-badge" role="button" title={t.owner === me ? "我认领的工单（点按转让给自己=已是我的）" : `owner：${t.owner}（点按接管转让）`} onClick={(e) => { e.stopPropagation(); if (t.owner !== me) claim(t); }}>{t.owner === me ? "👤 我" : `👤 ${t.owner}`}</span>
+          : <button className="claim-btn" title="认领这张工单（认领后事件流/审计留痕）" onClick={(e) => { e.stopPropagation(); claim(t); }}>认领</button>}{t.pendingGate && !isBusy && <span className="gate-badge" title={`人工闸门：${STAGE_NAME[t.pendingGate.stage]} 待确认（自 ${new Date(t.pendingGate.requestedAt).toLocaleString()}）`}>⏎ 待确认</span>}{t.related?.length ? <span role="button" className="gate-badge" style={{ cursor: "pointer" }} title={`关联工单：${t.related.join("、")}（右键工单卡可改）`} onClick={(e) => { e.stopPropagation(); setRelated(t); }}>⇄ {t.related.join(" ")}</span> : ""}{yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}{(() => { const linkedBy = Object.values(state.tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return linkedBy.length ? <span className="gate-badge" title={`被关联：${linkedBy.join("、")}（对方可见本单上下文）`}>⛓ {linkedBy.join(" ")}</span> : ""; })()}</div>
         <div className="ticket-track"><StageTrack stage={t.stage}/></div>
         <p>{t.worktree ? (t.worktree.split("/").pop() === (t.alias ?? t.id) ? "✓ worktree 就绪" : t.worktree.split("/").pop()) : "未钉 worktree"}{t.worktree && !isSharedRepo(t) && t.worktree.split("/").pop() !== (t.alias ?? t.id) ? <em className="branch-tag" title={t.worktree}>{t.worktree.split("/").pop()}</em> : ""}</p>
         {isSharedRepo(t) && !isBusy && <button className="shared-warn" title="与其他工单共享 repo，点击创建独立 worktree 并行开发" onClick={(e) => { e.stopPropagation(); createWorktree(t); }}>共享工作区 · 点击隔离</button>}
         <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
         {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict === "PASS" ? "✓ PASS" : v.verdict === "FAIL" ? "✕ FAIL" : `${v.verdict ?? "产物"} ${STAGE_NAME[st as Stage] ?? st}`}</button>)}</div>}
-        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "执行中" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={(e) => { e.stopPropagation(); repair(t); }}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}{t.stage === "developing" && t.kind !== "risk" && <button className="ws-add" title="一键开发：developer 按设计要点在 worktree 实现" onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); api("/prompt", { id: t.id, role: "developer", message: `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}><Ico name="play"/></button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}><Ico name="back"/></button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}><Ico name="wt"/></button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}><Ico name="more"/></button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}><Ico name="trash"/></button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}><Ico name="archive"/></button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}><Ico name="close"/></button></div>
+        <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "执行中" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={(e) => { e.stopPropagation(); repair(t); }}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}{t.stage === "developing" && t.kind !== "risk" && <button className="ws-add" title={isFrontendProject(t.project ?? project) ? "一键开发：fe-developer 按契约在 worktree 实现（前端票）" : "一键开发：developer 按设计要点在 worktree 实现"} onClick={(e) => { e.stopPropagation(); const feKick = isFrontendProject(t.project ?? project); onChat(t.id, feKick ? "fe-developer" : "developer"); api("/prompt", { id: t.id, ...(feKick ? {} : { role: "developer" }), message: feKick ? feKickoffPrompt() : `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}><Ico name="play"/></button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}><Ico name="back"/></button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}><Ico name="wt"/></button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}><Ico name="more"/></button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}><Ico name="trash"/></button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}><Ico name="archive"/></button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}><Ico name="close"/></button></div>
       </article>; })}
       {loadError ? <div className="empty load-failed" role="alert">加载失败：{loadError}</div> : !loaded ? <div className="empty tl-loading">⟳ 加载中…</div> : !groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
     </div>)}</div>}
@@ -211,5 +255,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       </div>
     </div>}
     {wtPick && <WorktreeModal title={wtPick.title} apply={(p) => { wtPick.apply(p); setWtPick(null); }} onClose={() => setWtPick(null)} onError={onError}/>}
+    {pinOpen && <PinSuggestModal onClose={() => setPinOpen(false)} onCreated={() => { setPinOpen(false); onRefresh(); }} onError={onError}/>}
+    {relsum && <DeployedSummaryModal id={relsum.id} summary={relsum.summary} onClose={() => setRelsum(null)}/>}
   </section>;
 }

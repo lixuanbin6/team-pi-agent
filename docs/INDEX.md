@@ -18,6 +18,10 @@
 
 > 历史设计稿（DESIGN-v2~v11、PLAN-v12 全批次完成记录、v11-report）已归档至 `docs/archive/`，仅作演进史参考，不再是现行规范。
 
+## 工程闸门与依赖自动升级
+
+- 依赖自动升级：`.github/dependabot.yml`（G6，每周检查）——bun 生态 devDependencies 一组打包升（minor/patch，CI 绿即合）；production 逐个 PR（CI 绿 + smoke 冒烟后手动合）；**排除项**：`@earendil-works/pi-coding-agent`（引擎，锁 ~1.8.0，人工 SDK 专项）、`typebox`（锁 1.3.27，双实例教训）、`electron`/`electron-builder`（打包链，真机验证后手动合）；GitHub Actions 每周升。
+
 ## 跨计划待拍板汇总（悬而未决的决策，详见各计划原文）
 
 | 来源 | 待拍板项 |
