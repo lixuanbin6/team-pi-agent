@@ -344,7 +344,7 @@ describe("C2 集成：execStage 期间内核不被 git 命令阻塞", () => {
 
 describe("A3 集成：allowedRootsFor 推导", () => {
   test("projects/<ws>/workspace.json → 同级 repo；agents/<名>/ → 同级 repo；空输入不抛", async () => {
-    const { allowedRootsFor } = await import("./channel-wecom");
+    const { allowedRootsFor } = await import("./channels/config");
     expect(allowedRootsFor("/wf", "/wf/projects/demo/workspace.json")).toEqual([join("/wf/projects/demo", "repo")]);
     expect(allowedRootsFor("/wf", "/wf/agents/ops/workspace.json")).toEqual([join("/wf/agents/ops", "repo")]);
     expect(Array.isArray(allowedRootsFor("", ""))).toBe(true);

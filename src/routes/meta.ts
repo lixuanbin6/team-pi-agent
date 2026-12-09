@@ -12,7 +12,7 @@ import { listWorkspaces } from "../core/workspace";
 import { listMcp } from "../mcp-config";
 import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
-import { maskChannelForClient } from "../wecom-secret";
+import { maskChannelForClient, type ChannelSecretFields } from "../wecom-secret";
 import { readMemoryGlobal, readMemoryProject, memSearch, type MemCfg } from "../memory";
 import type { RouteTable } from "./types";
 
@@ -22,6 +22,15 @@ export interface MetaDeps {
   memCfgCurrent: () => MemCfg | null;    // 记忆生效配置（项目开关 × 全局 mem0 地址）
   getYunxiaoDraftSrc: () => string;      // 云效写草稿来源会话（/ask 代签发后确认回对对话）
 }
+
+// CU-2 #2：频道配置读取改 channels[]（旧 wecomChannels 双读兼容），逐条脱敏下发（H8-a 沿用）
+const listChannels = (d: MetaDeps): Response => {
+  try {
+    const ws = JSON.parse(readFileSync(workspaceConfigFile(d.currentWorkspace()), "utf8"));
+    const list: (ChannelSecretFields & Record<string, unknown>)[] = Array.isArray(ws.channels) ? ws.channels : Array.isArray(ws.wecomChannels) ? ws.wecomChannels : [];
+    return Response.json({ channels: list.map(maskChannelForClient) });
+  } catch { return Response.json({ channels: [] }); }
+};
 
 export const metaRoutes = (d: MetaDeps): RouteTable => ({
     "GET /roles": () => Response.json(ROLES),
@@ -48,14 +57,9 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
       return Response.json({ cfg: cfg0, credReady: ready });
     },
-    "GET /wecom-channels": () => {
-      // H8-a：secret 脱敏下发（尾 4 位 + masked 标记；secretEnv 通道回 secretReady）——REST 响应不出现明文
-      try {
-        const ws = JSON.parse(readFileSync(workspaceConfigFile(d.currentWorkspace()), "utf8"));
-        return Response.json({ channels: (ws.wecomChannels ?? []).map(maskChannelForClient) });
-      } catch { return Response.json({ channels: [] }); }
-    },
-    "GET /yunxiao/state": () => {
+    "GET /channels": () => listChannels(d),
+    "GET /wecom-channels": () => listChannels(d), // 兼容别名：dist 里旧面板/桌面壳仍打旧地址（CU-2 改名后的平滑过渡）
+"GET /yunxiao/state": () => {
       const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
       const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
       return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0, src: draft ? d.getYunxiaoDraftSrc() : "" });

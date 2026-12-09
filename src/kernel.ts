@@ -12,7 +12,8 @@ import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
 import { emit, REQUEST_ID_HEADER, newRequestId, normalizeRequestId, runWithRequestId } from "./core/bus";
 import * as agent from "./core/agent";
-import { runTask, startScheduler, startChannels, saveWecomChannels } from "./core/channels";
+import { runTask, startScheduler, startChannels } from "./core/channels";
+import { channelsRoutes } from "./routes/channels";
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -120,7 +121,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...agentRoutes({ ag: agent }),
     ...fanoutRoutes(),
     ...convsRoutes(),
-    "POST /wecom-channels/save": (req) => saveWecomChannels(req),
+    ...channelsRoutes(),
 };
 
 // Task 0 安全网：路由清单快照出口（scripts/snapshot-routes.ts 消费；拆分前后 diff 必须一致）
