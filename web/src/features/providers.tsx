@@ -1,8 +1,16 @@
 // v8-P2 自 panels.tsx 拆出：providers
+// TEAM-DEPLOY A3 个人化：登录后 GET /providers 只回本人已配 key 的供应商；「添加 key」改从共享目录
+// （GET /providers/catalog，无 key 信息）下拉选模板自动填 baseUrl/api/models；页头加本人 usage 聚合卡
+// （GET /providers/usage → totals/byModel/recent）。key 本身服务端从不下发，界面只显状态（脱敏展示）。
 import { useEffect, useRef, useState } from "react";
-import { api, base } from "../api";
-import type { Mcp, Provider, Role, Task } from "../ui";
-import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { api } from "../api";
+import type { Provider } from "../ui";
+import { uiConfirm, uiPrompt } from "../ui";
+
+interface UsageRun { at: string; model?: string; inTok?: number; outTok?: number; ms?: number }
+interface UsageSummary { operator: string; totals: { inTok: number; outTok: number; ms: number }; byModel: Record<string, { inTok: number; outTok: number; runs: number }>; recent: UsageRun[] }
+const fmtTok = (n?: number) => !n ? "0" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+
 export function Providers({ onError }: { onError: (e: string, level?: any) => void }) {
   const [items, setItems] = useState<Provider[]>([]);
   const [def, setDef] = useState<{ defaultProvider: string; defaultModel: string }>({ defaultProvider: "", defaultModel: "" });
@@ -12,7 +20,11 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   const [modelDraft, setModelDraft] = useState(""); const [discovering, setDiscovering] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [saving, setSaving] = useState(false); // 第二批任务3：保存提交中（禁用按钮防双击重复提交）
-  const refresh = () => api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); useEffect(() => { refresh(); refreshDef(); }, []);
+  // A3：共享模型目录（无 key 信息）——「添加 key」下拉数据源；选中即预填 baseUrl/api/models
+  const [catalog, setCatalog] = useState<Provider[]>([]);
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const refresh = () => { api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); api<UsageSummary>("/providers/usage").then(setUsage).catch(() => setUsage(null)); };
+  useEffect(() => { refresh(); refreshDef(); api<Provider[]>("/providers/catalog").then(setCatalog).catch(() => setCatalog([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((x) => setDef({ defaultProvider: x.defaultProvider, defaultModel: x.defaultModel })).catch(() => {});
   const patchForm = (p: Partial<NonNullable<typeof form>>) => setForm((x) => (x ? { ...x, ...p } : x));
   const openAdd = () => setForm({ mode: "add", name: "", key: "", url: "", api: "openai-completions", models: [] });
@@ -28,10 +40,8 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   const del = async (name: string) => {
     if (!(await uiConfirm(`删除供应商 ${name}？（模型目录、密钥与自定义配置一并移除，不可恢复）`, { danger: true }))) return;
     try {
-      const r = await fetch(base + "/providers", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
-      const d = await r.json().catch(() => ({}) as any);
-      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
-      onError(`${name} 已删除${Array.isArray(d.removed) && d.removed.length ? `（${d.removed.join("、")}）` : ""}`, "info");
+      const r = await api<{ removed?: string[] }>("/providers", { name }, { method: "DELETE" });
+      onError(`${name} 已删除${Array.isArray(r.removed) && r.removed.length ? `（${r.removed.join("、")}）` : ""}`, "info");
       window.dispatchEvent(new Event("pi:refresh"));
       await refresh();
     } catch (e: any) { onError(e.message); }
@@ -48,6 +58,12 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   };
   const setDefaultModel = async (provider: string, model: string) => { try { await api("/settings", { defaultProvider: provider, defaultModel: model }); await refreshDef(); } catch (e: any) { onError(e.message); } };
   const setDefaultProvider = async (provider: string) => { const first = configured.find((x) => x.name === provider)?.models[0]; try { await api("/settings", { defaultProvider: provider, defaultModel: first?.id ?? "" }); await refreshDef(); } catch (e: any) { onError(e.message); } };
+  // A3：目录下拉选中 → 预填名称/Base URL/API 格式/初始模型（key 仍需手填，目录不含任何凭据）
+  const pickCatalog = (name: string) => {
+    const hit = catalog.find((p) => p.name === name);
+    if (!hit || !form) return;
+    patchForm({ mode: "add", name: hit.name, url: hit.baseUrl ?? "", api: hit.api, models: hit.models.map((m) => ({ id: m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens })) });
+  };
   const save = async () => {
     if (!form || saving) return; // 提交中直接返回，杜绝双击重复提交
     const body: Record<string, unknown> = { name: form.name.trim(), baseUrl: form.url.trim(), api: form.api, models: form.models };
@@ -56,10 +72,31 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
     try { await api("/providers", body); closeForm(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
   return <section className="page">
-    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入 ~/.pi/agent/auth.json（pi 引擎真源）；模型目录来自 models-store.json。pi 注册表写入的未配置目录折叠在页尾。</p></div></div>
+    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入本人 auth 文件（多人模式各人各 key，互不可见）；模型目录来自共享 models-store.json。key 只写不显（脱敏）。</p></div></div>
+    {usage && <div className="usage-card" aria-label="我的用量">
+      <div className="usage-head"><strong>我的用量{usage.operator && usage.operator !== "legacy" ? ` · ${usage.operator}` : ""}</strong><span className="pill">本人成本聚合</span></div>
+      <div className="usage-totals">
+        <span>输入 <b>{fmtTok(usage.totals.inTok)}</b> tok</span>
+        <span>输出 <b>{fmtTok(usage.totals.outTok)}</b> tok</span>
+        <span>累计 <b>{Math.round(usage.totals.ms / 1000)}s</b></span>
+        <span>回合 <b>{Object.values(usage.byModel).reduce((a, b) => a + b.runs, 0)}</b></span>
+      </div>
+      {Object.keys(usage.byModel).length > 0 && <div className="usage-bymodel">
+        {Object.entries(usage.byModel).map(([m, v]) => <code key={m} className="usage-model" title={`${m}：输入 ${v.inTok} / 输出 ${v.outTok} tok · ${v.runs} 回合`}>{m} <em>{fmtTok(v.inTok + v.outTok)}tok/{v.runs}回合</em></code>)}
+      </div>}
+      {usage.recent?.length > 0 && <details className="usage-recent"><summary>近期回合（{usage.recent.length}）</summary>
+        <table><tbody>{usage.recent.slice(0, 10).map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString()}</td><td><code>{r.model ?? "-"}</code></td><td>{fmtTok(r.inTok)}→{fmtTok(r.outTok)} tok</td><td>{r.ms ? `${Math.round(r.ms / 1000)}s` : ""}</td></tr>)}</tbody></table>
+      </details>}
+    </div>}
     {form ? <div className="provider-form-shell">
       <div className="provider-form-head"><div><h2>{form.mode === "add" ? "添加模型供应商" : `编辑供应商 · ${form.name}`}</h2><p>{form.mode === "add" ? "配置一个自定义 API 端点和初始模型。" : "改地址/格式后模型目录保留；可增删模型或改上下文与输出。"}</p></div><button aria-label="关闭" onClick={closeForm}>×</button></div>
       <div className="provider-form-body">
+        {form.mode === "add" && catalog.length > 0 && <label><span>从共享目录添加（自动填模板）</span>
+          <select aria-label="共享目录供应商" value="" onChange={(e) => pickCatalog(e.target.value)}>
+            <option value="">选择目录项…（自动填 Base URL / API / 模型）</option>
+            {catalog.map((p) => <option key={p.name} value={p.name} disabled={configured.some((x) => x.name === p.name)}>{p.name}{configured.some((x) => x.name === p.name) ? "（已配置）" : ""}</option>)}
+          </select>
+        </label>}
         <label><span>名称（供应商 ID）</span><input placeholder="如：zhipu-glm" value={form.name} disabled={form.mode === "edit"} title={form.mode === "edit" ? "名称是供应商身份，不可改；如需换名请新建" : undefined} onChange={(e) => patchForm({ name: e.target.value })}/></label>
         <label><span>Base URL</span><input placeholder="https://api.example.com/v1" value={form.url} onChange={(e) => patchForm({ url: e.target.value })}/></label>
         <label><span>API Key</span><input type="password" placeholder={form.mode === "add" ? "输入 API Key" : "不填 = 保持现有 Key 不变"} value={form.key} onChange={(e) => patchForm({ key: e.target.value })}/></label>

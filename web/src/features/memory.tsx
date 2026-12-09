@@ -1,6 +1,6 @@
 // v8-P2 自 panels.tsx 拆出：memory；治理批次2（F2-4/F2-5/G4）：healthy 探测条、语义搜索、服务端真分页、kind 徽标
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, base } from "../api";
+import { api, base, authHeaders } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
@@ -48,16 +48,16 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     setPage(p); loadList(p);
     requestAnimationFrame(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
-  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
-  const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
+  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
+  const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
   // unslop：安静两段删除——第一次点「删除」只 arm，再点「确认删除」才发请求；不再弹 uiConfirm 全屏框
   const remove = async (id: string) => {
-    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setHits((h) => (h ? h.filter((i) => i.id !== id) : h)); setList((l) => (l ? { ...l, items: l.items.filter((i) => i.id !== id), total: Math.max(0, l.total - 1) } : l)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
+    try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setHits((h) => (h ? h.filter((i) => i.id !== id) : h)); setList((l) => (l ? { ...l, items: l.items.filter((i) => i.id !== id), total: Math.max(0, l.total - 1) } : l)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
   };
   const add = async () => {
     if (!draft.trim() || saving) return;
     setSaving(true);
-    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
+    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
   // 自动归类：抽取端写入【分类|功能】或【分类/功能】前缀；无标签的走正则兜底
   const topicOf = (m: string) => {

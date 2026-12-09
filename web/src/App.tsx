@@ -16,10 +16,13 @@ import { Ico } from "./components/icons";
 import { startSSE, onSSE, onSseDown } from "./lib/sse";
 import { getTheme, toggleTheme, type Theme } from "./theme";
 import { useUi } from "./stores/ui";
+import { useAuth, UNAUTHORIZED_EVENT } from "./stores/auth";
 import { useTicketStore } from "./stores/ticket";
 import { useConfigStore } from "./stores/config";
 import { useChatStore } from "./stores/chat";
 import { NAV, SETTINGS_SECTIONS, type Tab } from "./nav";
+import { LoginPage } from "./components/LoginPage";
+import { AuditModal } from "./features/audit";
 
 // tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
 const TAB_IDS = NAV.map((n) => n.id);
@@ -45,6 +48,11 @@ export default function App() {
   const setNeedSetup = useConfigStore((s) => s.setNeedSetup);
   const setSseDown = useChatStore((s) => s.setSseDown);
   const sseDown = useChatStore((s) => s.sseDown); // 任务2：断连横幅从 Chat 提升到 App 根组件——任意页断连都可见，恢复即消失
+  // TEAM-DEPLOY A1：登录态（token 在 localStorage；401 全局拦截 → 登录页；TEAM_PI_AUTH=off 永无 401 → 永不出现）
+  const operator = useAuth((s) => s.operator);
+  const authRequired = useAuth((s) => s.authRequired);
+  const setAuthRequired = useAuth((s) => s.setAuthRequired);
+  const [auditOpen, setAuditOpen] = useState(false);
 
   const [roleHack, setRoleHack] = useState(""); // 看板跳对话时指定角色（提交审查→reviewer）
   const [projModal, setProjModal] = useState(false);
@@ -94,6 +102,7 @@ export default function App() {
   useEffect(() => { refresh(); // eslint-disable-line react-hooks/exhaustive-deps
   }, []);
   // v8-P1 + P3：全局 SSE 单例——done/推进/云效回流轻拉 /state（getState 直写，不吃闭包 selected）
+  // TEAM-DEPLOY A4 / FE-BE P3：claim/非 owner 推进/contract-stale 事件即时拉 /state 刷徽标
   useEffect(() => {
     startSSE();
     const off = onSSE((d) => {
@@ -103,6 +112,14 @@ export default function App() {
     const offDown = onSseDown(setSseDown);
     return () => { off(); offDown(); };
   }, [pullState, setSseDown]);
+
+  // A1：任一请求 401 → 登录页（登录成功 location.reload() 全量重挂，SSE/轮询/store 全部带新 token 重建）
+  useEffect(() => {
+    const on401 = () => setAuthRequired(true);
+    window.addEventListener(UNAUTHORIZED_EVENT, on401);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, on401);
+  }, [setAuthRequired]);
+  const onLoggedIn = () => { location.reload(); }; // 干净重建：SSE、轮询、缓存全部带新 token 重来（登录是低频一次性动作）
 
   // v7-O4 并发仪表（5s 兜底轮询；SSE 不覆盖 /agents）
   useEffect(() => {
@@ -165,13 +182,15 @@ export default function App() {
   const ticket = state.tickets[selected];
   const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
   // v8-P3：AppContext 仍是唯一 useApp() 出口——内部值来自四店 + toasts，签名不变
+  // A1：401 后整页换成登录卡（其余 UI 不渲染，避免带错误身份误操作）
+  if (authRequired) return <LoginPage onLogin={onLoggedIn}/>;
+
   const ctx: AppCtx = { state, roles, project: ws.current, selected, onSelect: setSelected, busyList: state.busy ?? [], onRefresh: refresh, tickets: state.tickets, onSelectTicket: setSelected, refresh, onError };
 
   return <AppContext.Provider value={ctx}>
   <div className={`shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <aside>
-      <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? "›" : "‹"}</button></div>
-      <nav>{NAV.map((n, i) => [(n.id === "settings" ? <div className="nav-sep" key="sep-settings" role="presentation"/> : null),
+      <div className="brand"><span className="logo">π</span><div><strong>Team Pi</strong><small>Agent Workflow</small></div><button className="sidebar-toggle" aria-label={sidebarCollapsed ? "展开菜单" : "收起菜单"} title={sidebarCollapsed ? "展开菜单" : "收起菜单"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? "›" : "‹"}</button></div>      <nav>{NAV.map((n, i) => [(n.id === "settings" ? <div className="nav-sep" key="sep-settings" role="presentation"/> : null),
         <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span></button>])}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
@@ -179,6 +198,9 @@ export default function App() {
       <header>
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
+          {operator ? <span className="op-chip" title={`已登录：${operator}（操作留痕入审计日志）`}><span className="op-dot" aria-hidden="true"/>{operator}</span>
+            : <span className="op-chip anon" title="单人模式：TEAM_PI_AUTH=off 或未配置 operators.json（建好即自动开启鉴权）">单人模式</span>}
+          <button className="ws-add" aria-label="审计日志" title="审计日志：谁在何时对什么做了什么（尾读 200 条，新→旧）" onClick={() => setAuditOpen(true)}>⧉</button>
           <button className="ws-add" aria-label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} title={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} onClick={() => setThemeState(toggleTheme())}>{theme === "dark" ? "☀" : "☾"}</button>
           <button className="ws-add" aria-label="全局刷新" title="全局刷新（快捷键 R，输入框内不触发）" onClick={() => refresh()}>⟳</button>
           <label className="ws-picker">
@@ -207,6 +229,7 @@ export default function App() {
       {tab === "convs" && <ConvsPage onError={onError}/>}
       {tab === "settings" && <SettingsCenter section={settingsSec} onSection={goToSettings} roles={roles} onError={onError} onRefreshRoles={() => refresh()} />}
       {projModal && <ProjectModal onClose={() => setProjModal(false)} onError={onError} refresh={refresh}/>}
+      {auditOpen && <AuditModal onClose={() => setAuditOpen(false)} onError={onError}/>}
       <Toasts toasts={toasts} dismiss={dismiss} toggle={toggle}/>
       <CmdK open={cmdkOpen} onClose={() => setCmdkOpen(false)} deps={{
         tickets: state.tickets, project: ws.current,
