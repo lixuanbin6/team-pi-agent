@@ -21,6 +21,7 @@ export interface TicketDeps {
   resumeQueue: (key: string) => void;
   drainQueue: (key: string, session: AgentSession) => void;
   watchStop: (key: string) => void;
+  markAborted: (key: string) => void; // pi 1.8：中断收尾标记——收尾处理器据它跳过 turn/计划卡全勾（详见 core/agent.ts abortedKeys）
   disposeSession: (key: string) => void;
   advance: (id: string, to: any, confirm?: boolean) => Promise<any>;
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
@@ -140,7 +141,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       if (i < 0) return Response.json({ error: "消息不在队列" }, { status: 404 });
       const [m] = q.splice(i, 1); q.unshift(m);
       const session = d.sessions.get(key);
-      if (session?.agent.state.isStreaming) session.abort().catch(() => {});
+      if (session?.agent.state.isStreaming) { d.markAborted(key); session.abort().catch(() => {}); }
       if (session) d.drainQueue(key, session);
       return Response.json({ ok: true, running: m.text });
     },
@@ -286,6 +287,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       d.watchStop(key);
       if (!session.agent.state.isStreaming) { if (d.pendingQueue(key).length) d.pauseQueue(key); return Response.json({ ok: true, stopped: false }); }
       // ponytail: abort 等 idle 可能永等（provider 连接挂死不回包也不断开）——5s 竞速，超时强杀会话兜底
+      d.markAborted(key); // 先标记再 abort：agent_end 先于 agent_settled 到达，收尾判定依赖本地标记（1.8 才有 settled.aborted）
       const aborted = Promise.race([
         session.abort().then(() => true),
         new Promise<false>((r) => setTimeout(() => r(false), 5_000)),

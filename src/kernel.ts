@@ -85,7 +85,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...ticketsRoutes({
       sessions: agent.sessions, busyTickets: agent.busyTickets,
       lastReplyOf: agent.lastReplyOf, lastErrorOf: agent.lastErrorOf,
-      pendingQueue: agent.pendingQueue, watchStop: agent.watchStop, disposeSession: agent.disposeSession,
+      pendingQueue: agent.pendingQueue, watchStop: agent.watchStop, markAborted: agent.markAborted, disposeSession: agent.disposeSession,
       removeQueued: agent.removeQueued,
       clearQueued: agent.clearQueued, pauseQueue: agent.pauseQueue, resumeQueue: agent.resumeQueue, drainQueue: agent.drainQueue,
       advance: agent.advance, runRole: agent.runRole, autoPairRelated: agent.autoPairRelated,
