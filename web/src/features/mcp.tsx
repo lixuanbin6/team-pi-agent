@@ -147,7 +147,7 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
     setBusy(true); setError("");
     try {
       const r = await api<{ ok: boolean; plugin: PluginEntry; sensitive: string[]; scanned: boolean; note: string }>("/plugins/install", { source: source.trim() });
-      setInstalled(r.plugin); setSensitive(r.sensitive ?? []); setNote(r.note ?? "");
+      setInstalled({ ...r.plugin, scanned: r.scanned }); setSensitive(r.sensitive ?? []); setNote(r.note ?? "");
       const pre: Record<string, boolean> = {};
       for (const r2 of r.plugin.effectiveRoles ?? []) pre[r2] = true;
       setPicked(pre);
