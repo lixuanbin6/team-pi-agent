@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-09T14:27",
-  "routeCount": 94,
+  "generatedAt": "2026-12-09T14:31",
+  "routeCount": 96,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -13,6 +13,7 @@
     "GET /agents",
     "GET /apitest",
     "GET /artifacts",
+    "GET /audit",
     "GET /channels",
     "GET /channels/status",
     "GET /context",
@@ -87,6 +88,7 @@
     "POST /settings",
     "POST /skills/toggle",
     "POST /stop",
+    "POST /tickets/claim",
     "POST /trash/restore",
     "POST /wecom-channels/save",
     "POST /workspaces/select",

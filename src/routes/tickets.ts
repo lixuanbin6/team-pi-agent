@@ -5,7 +5,9 @@ import { join, resolve as pathResolve } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { WF_ROOT, HIST_DIR, PI_SESSION_DIR, projectConfigFile } from "../core/paths";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, writeHist } from "../core/history";
-import { loadState, saveState, upsert, pinWorktree } from "../core/tickets";
+import { loadState, saveState, upsert, pinWorktree, claimTicket } from "../core/tickets";
+import { currentOperator } from "../core/auth";
+import { audit } from "../core/audit";
 import { normalizePinSuggestion, starLink, classifyPinDescribe, type PinSuggestion } from "../pin-suggest";
 import { ensureWorktree } from "../core/worktree";
 import type { RouteTable } from "./types";
@@ -283,6 +285,24 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       delete s.tickets[id]; saveState(s);
       for (const [key, sess] of d.sessions) if (key.split(":")[0] === id) { sess.dispose(); d.sessions.delete(key); }
       return Response.json({ ok: true });
+    },
+    // TEAM-DEPLOY A4：工单 owner 认领/转让。缺省 owner=当前操作者（自认领）；显式传 owner=转让（软约束，不硬禁）。
+    // 认领事件进事件流（gate）+ 审计；看板数据（GET /state 的 tickets[*].owner）自然携带 owner，按人筛选由前端做
+    "POST /tickets/claim": async (req) => {
+      const { id, owner } = await req.json();
+      if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
+      const actor = currentOperator();
+      const target = owner === undefined || owner === null || owner === "" ? actor : String(owner);
+      try {
+        const t = claimTicket(String(id), target);
+        const transferred = target !== actor;
+        audit(actor, "claim", String(id), `owner=${t.owner}${transferred ? `（由 ${actor} 转让）` : "（自认领）"}`);
+        d.emit({ key: `${id}:system`, type: "gate", operator: actor, action: "claim", owner: t.owner, at: new Date().toISOString() });
+        return Response.json({ ok: true, ticket: t, transferred });
+      } catch (e: any) {
+        const status = /未知工单/.test(e.message) ? 404 : 400;
+        return Response.json({ error: e.message }, { status });
+      }
     },
     "POST /advance": async (req) => {
       const { id, to, confirm } = await req.json();

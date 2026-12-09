@@ -10,6 +10,7 @@ export interface Ticket {
   id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
   yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
+  owner?: string; // TEAM-DEPLOY A4：工单 owner（POST /tickets/claim 认领/转让；非 owner 推进仅提示不硬禁）
   kind?: "requirement" | "risk"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）
   scale?: "light" | "full"; // G3 工单规模分档：light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档/免文档一致性 FAIL），full=现状（缺省不落盘，向后兼容旧票）
   contractStale?: boolean; // P3 契约变更打标：契约锚的后端票契约段变更后，消费端前端票被打标（回炉 developing 即清除=人工确认已对齐）
@@ -57,6 +58,27 @@ export function setTicketArtifact(id: string, stage: string, artifact: Artifact)
   const s = loadState();
   s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
   saveState(s);
+}
+
+// ---------- TEAM-DEPLOY A4：工单 owner 认领 ----------
+/** 认领/转让：target 为空抛错（路由层缺省=当前操作者）。actor 只入审计，不限制谁能认领（软约束，团队互信优先） */
+export function claimTicket(id: string, owner: string): Ticket {
+  if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
+  const target = String(owner ?? "").trim();
+  if (!target) throw new Error("owner 必填（缺省传当前操作者 = 自认领；显式传他人 = 转让）");
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t) throw new Error(`未知工单 ${id}`);
+  t.owner = target;
+  t.updatedAt = new Date().toISOString();
+  saveState(s);
+  return t;
+}
+
+/** A4：非 owner 推进提示（纯函数，advance 调用）。软约束——只提示不硬禁，团队小互信为先；事件流可追溯 */
+export function ownerNoticeFor(t: { owner?: string }, operator: string): string | null {
+  if (!t.owner || !operator || operator === "legacy" || t.owner === operator) return null;
+  return `工单当前 owner 是 ${t.owner}，你（${operator}）正在推进——已照常执行（软约束，事件已记录）`;
 }
 
 export { join };

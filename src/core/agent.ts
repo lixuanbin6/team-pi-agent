@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
 import { readHistFile, histFile, curSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
-import { loadState, saveState, upsert, pinWorktree, type Ticket, type Artifact, type FileChange } from "./tickets";
+import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
 import { cronMatches } from "./scheduler";
 import { loadSkillsList } from "./skills";
@@ -711,7 +711,7 @@ export function queueFixLoopPrompt(id: string): { key: string; msgId: string; pr
   const msgId = enqueueQueued(key, prompt);
   return { key, msgId, prompt };
 }
-export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact }> {
+export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact; ownerNotice?: string }> {
   if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
   busyTickets.add(id);
   try {
@@ -723,6 +723,9 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   const operator = currentOperator();
   audit(operator, "advance", id, `${t.stage} → ${to}${confirm ? "（confirm）" : ""}${backward ? "（回退）" : ""}`);
   if (cfgGateIsHuman(to) && confirm) emit({ key: `${id}:system`, type: "gate", operator, action: "confirm", stage: to, from: t.stage, at: new Date().toISOString() });
+  // TEAM-DEPLOY A4：非 owner 推进——仅提示不硬禁（软约束），事件流记录（gate 事件）+ 响应带 ownerNotice
+  const ownerNotice = ownerNoticeFor(t, operator);
+  if (ownerNotice) emit({ key: `${id}:system`, type: "gate", operator, action: "advance-as-non-owner", stage: to, owner: (t as { owner?: string }).owner, at: new Date().toISOString() });
   const cfg = WORKFLOW[to];
   // 回退：退回的人工闸门阶段不需要 confirm（它本来就是往安全方向走）；回退不跑 execStage
   if (backward) {
@@ -738,7 +741,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
       console.log(`[fixLoop] ${id} 定性回修：${injected ? "已入队 developer 修码指令" : "无定性报告，未注入（人工介入）"}`);
     }
     tk.stage = to; tk.updatedAt = new Date().toISOString(); saveState(st);
-    return tk;
+    return ownerNotice ? { ...tk, ownerNotice } : tk;
   }
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
 
@@ -810,7 +813,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (effTo.auto && effTo.role) {
     const artifact = await execStage(id, to);
     if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {
-      return { ...t, artifact }; // 判 FAIL 不前移（stage 保持原阶段）：调用方看 verdict 自行回退/修复后重推
+      return ownerNotice ? { ...t, artifact, ownerNotice } : { ...t, artifact }; // 判 FAIL 不前移（stage 保持原阶段）：调用方看 verdict 自行回退/修复后重推
     }
   }
   // 修 read-modify-write 覆盖坑（5019 实测）：execStage 内部已 loadState/saveState 登记产物，
@@ -859,7 +862,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }
   }
   const s5 = loadState();
-  const ret = { ...s5.tickets[id]!, ...(cfg?.auto ? { artifact: s5.tickets[id]!.artifacts?.[to] } : {}) };
+  const ret = { ...s5.tickets[id]!, ...(cfg?.auto ? { artifact: s5.tickets[id]!.artifacts?.[to] } : {}), ...(ownerNotice ? { ownerNotice } : {}) };
   // P3.3 部署就绪提醒：deployed 闸确认时附 related[] 组内各票状态汇总（软提醒数据面，UI 决定怎么展示）
   const out = to === "deployed" ? { ...ret, relatedSummary: relatedSummaryOf(id) } : ret;
   return out as typeof ret & { relatedSummary?: ReturnType<typeof relatedSummaryOf> };
