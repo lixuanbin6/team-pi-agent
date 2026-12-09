@@ -162,6 +162,7 @@ function watchStart(key: string): void {
     watchStop(key);
     const msg = `看门狗：${fmtBudget(budget)}无任何进展事件，判定僵死，已中断本会话`;
     lastErrorOf.set(key, msg);
+    markAborted(key); // 中断收尾：收尾处理器不当作正常完成（不报 turn/不全勾计划卡）
     emit({ key, type: "error", message: msg });
     emit({ key, type: "done" });
     try { sess?.abort(); } catch {}
@@ -187,6 +188,10 @@ export function watchArm(key: string): void {
   if (w) { w.last = Date.now(); w.inTool = false; w.accum = 0; return; }
   watchStart(key);
 }
+// pi 1.8 破坏面适配：agent_settled 自带 {aborted}。但 agent_end 先于 agent_settled 到达且无 aborted 指示——
+// 本地 abort 入口先标记（看门狗强杀/主动停止/工单重启），收尾处理器据标记+1.8 字段判定中断收尾
+const abortedKeys = new Set<string>();
+export function markAborted(key: string): void { abortedKeys.add(key); }
 
 // agent 调 ask_user → SSE 推 ask 事件 → UI 右下角弹卡（选项/自定义输入）→ POST /ask 回答 → Promise 落定，agent 继续
 type AskReq = { key: string; question: string; options?: string[]; resolve: (v: string) => void; timer: NodeJS.Timeout };
@@ -470,7 +475,7 @@ export function agentsSnapshot() {
 // ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
 export function disposeSession(key: string) {
   const s = sessions.get(key);
-  if (s?.agent.state.isStreaming) void s.abort().catch(() => {});
+  if (s?.agent.state.isStreaming) { markAborted(key); void s.abort().catch(() => {}); }
   s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key);
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
@@ -787,18 +792,25 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         else if (ev?.type === "text_delta" && ev.delta) emit({ key: ekeyLine, type: "delta", text: String(ev.delta).slice(0, 200) });
       }
       else if (e?.type === "agent_end" || e?.type === "agent_settled") {
+      // pi 1.8 破坏面适配：agent_settled 自带 {aborted}。中断收尾（/stop、看门狗强杀、disposeSession）
+      // 不当作正常完成——不报 turn 工时、不全勾计划卡；watchStop + done 终态帧照发（UI 解挂优先，重复 done UI 已兼容）
+      const aborted = e.type === "agent_settled" ? e.aborted === true : abortedKeys.has(key);
       const w = watchMap.get(key);
-      if (w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
+      if (!aborted && w) { w.accum += Date.now() - w.last; w.last = Date.now(); }
       const usage = lastUsageOf.get(key);
       if (usage) lastUsageOf.set(key, { ...usage, ms: w?.accum ?? 0 });
-      emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
-      // 本轮结束：计划卡全勾（子任务完成要能体现）——模型没逐步标 done 也兜底
-      const lp = lastPlanOf.get(key);
-      if (lp && !lp.steps.every((s) => s.done)) {
-        const doneAll = { title: lp.title, steps: lp.steps.map((s) => ({ ...s, done: true, doing: false })) };
-        lastPlanOf.set(key, doneAll);
-        emit({ key: ekeyLine, type: "plan", lines: planToLines(doneAll) });
+      if (!aborted) {
+        emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
+        // 本轮结束：计划卡全勾（子任务完成要能体现）——模型没逐步标 done 也兜底
+        const lp = lastPlanOf.get(key);
+        if (lp && !lp.steps.every((s) => s.done)) {
+          const doneAll = { title: lp.title, steps: lp.steps.map((s) => ({ ...s, done: true, doing: false })) };
+          lastPlanOf.set(key, doneAll);
+          emit({ key: ekeyLine, type: "plan", lines: planToLines(doneAll) });
+        }
       }
+      // settled 是运行收尾的最后一个事件，本地标记使命完成（下一轮正常收尾不受影响）
+      if (e.type === "agent_settled") abortedKeys.delete(key);
       watchStop(key); emit({ key: ekeyLine, type: "done" });
     }
     });
