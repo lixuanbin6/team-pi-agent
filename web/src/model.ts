@@ -1,6 +1,10 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
-export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string };
+// TEAM-DEPLOY A4：owner（认领/转让，POST /tickets/claim；看板按人筛选）；FE-BE P3：contractStale 契约变更打标
+export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean };
+
+/** FE-BE P3：deployed 确认响应带 relatedSummary[]（关联票状态汇总，确认弹窗展示） */
+export interface RelatedSummary { id: string; alias?: string; project?: string; stage: Stage; contractStale?: boolean; verdict?: string }
 export type FileChange = { path: string; st: string; add?: number; del?: number };
 export type RunStat = { model?: string; inTok?: number; outTok?: number; ms?: number };
 
@@ -57,6 +61,24 @@ export function devKickoffPrompt(t: Pick<Ticket, "id" | "scale">): string {
     return `本工单为 light 档（轻量需求，不建云效任务）：\n1) 列出实现范围（改动文件清单 + 每个文件一句话改动点），调 ask_user 工具（问题=范围摘要，选项=[按范围实现, 需要调整]）等我确认——我点按范围实现后你再动手。\n2) 实现范围确认后：find docs/ 定位设计要点（文件名含 ${t.id}），read 理解后按确认范围直接实现；无设计文档时按工单描述实现。light 档不要创建云效父子任务。先回复第 1 步的范围清单。`;
   }
   return `两步任务：\n1) 在云效为本需求起草父任务（开发任务类型）与后端子任务清单（拆分自 docs/ 设计文档）——起草后先不要创建，调 ask_user 工具（问题=父子任务草稿摘要，选项=[确认创建, 需要修改]）等我确认；我点确认创建后你再写入云效。\n2) 云效任务建完后再开始编码：find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。先回复第 1 步的草稿清单。`;
+}
+
+/**
+ * FE-BE §5B/P2.1：project.type 分流的前端判定（纯前端可用面内，工作区 type 字段无 API——沿用
+ * 看板闭环度行的既有仓库名启发式：-fe 后缀 / front / web。仅影响「开始开发」按钮的指令文案与
+ * 对话跳转角色；后端 /prompt 不带 role 时按 workspace.json type 权威分流，此处判断错也不会
+ * 召唤错角色（只是文案镜像可能不贴），可接受。
+ */
+export const isFrontendProject = (project?: string): boolean => /-fe$|front|web/i.test(project ?? "");
+
+/**
+ * FE-BE P2.1：前端票「开始开发」指令——镜像 pi-workflows-bootstrap/workflow.json developing.frontend
+ * 的 prompt 节（与 devKickoffPrompt 同一套双通道镜像模式：后端 execStage 与 UI /prompt 下发同口径，
+ * 有单测看护）。前端票 /prompt 不带 role：后端按 project.type 自动落 fe-developer（resolveStage），
+ * 显式传 developer 会顶掉分流。
+ */
+export function feKickoffPrompt(): string {
+  return `两步任务（前端工单，不建云效父子任务——云效任务由后端契约锚票统一管理）：\n1) 列出本端实现范围（页面/组件/调用的契约端点清单）。上下文注入了「后端 API 契约」就严格按契约列；未注入（契约未就绪）则只规划页面骨架、路由与交互态并明确说明。调 ask_user 工具（问题=范围摘要，选项=[按范围实现, 需要调整]）请用户确认。\n2) 实现：按确认范围编码；只调用契约里 consumers 含本端的端点，超出契约的诉求先在回复中列出与后端对齐，不得擅自调用。改完跑本仓构建+lint 验证（命令见角色纪律），回复末尾附「✅ 验证」段。先回复第 1 步的范围清单。`;
 }
 
 // 回退：每个阶段的上一阶段（deployed 不可回退）

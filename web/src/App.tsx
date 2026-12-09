@@ -102,16 +102,18 @@ export default function App() {
   useEffect(() => { refresh(); // eslint-disable-line react-hooks/exhaustive-deps
   }, []);
   // v8-P1 + P3：全局 SSE 单例——done/推进/云效回流轻拉 /state（getState 直写，不吃闭包 selected）
-  // TEAM-DEPLOY A4 / FE-BE P3：claim/非 owner 推进/contract-stale 事件即时拉 /state 刷徽标
+  // TEAM-DEPLOY A4 / FE-BE P3：claim / contract-stale / notice 事件即时拉 /state（徽标即时刷新）
   useEffect(() => {
     startSSE();
     const off = onSSE((d) => {
       if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState();
       if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
+      if (d.type === "contract-stale") { pullState(); notify(String(d.message ?? "契约已更新"), "warn"); } // 契约变更打标：即时刷看板徽标 + 提醒
+      if (d.type === "notice") notify(String(d.message ?? ""), "info"); // G7：升级提醒等（只提醒不自动动）
     });
     const offDown = onSseDown(setSseDown);
     return () => { off(); offDown(); };
-  }, [pullState, setSseDown]);
+  }, [pullState, setSseDown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A1：任一请求 401 → 登录页（登录成功 location.reload() 全量重挂，SSE/轮询/store 全部带新 token 重建）
   useEffect(() => {

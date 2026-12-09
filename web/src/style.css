@@ -1159,3 +1159,30 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .usage-recent summary{font-size:12px;color:var(--text-3);cursor:pointer}
 .usage-recent table{width:100%;border-collapse:collapse;font-size:11.5px;margin-top:6px}
 .usage-recent td{padding:4px 8px;border-top:1px solid var(--border-light);color:var(--text-3);font-variant-numeric:tabular-nums}
+
+/* ---- FE-BE P2/P3（fe-be-ui 批次）：owner 徽章 / 契约徽章 / 拆票 / 关联票汇总 ---- */
+.owner-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--info);background:var(--info-soft);border:1px solid var(--info-border);border-radius:8px;padding:1px 7px;white-space:nowrap}
+.claim-btn{font-size:11px;padding:1px 8px;border-radius:8px;border:1px dashed var(--info-border);background:transparent;color:var(--info);cursor:pointer;white-space:nowrap}
+.claim-btn:hover{background:var(--info-soft)}
+.contract-stale-badge{display:inline-flex;align-items:center;font-size:11px;color:var(--warning);background:var(--warn-soft);border:1px solid var(--warn-border);border-radius:8px;padding:1px 7px;white-space:nowrap}
+
+/* 智能拆票弹窗 */
+.pin-modal{max-width:640px;width:min(92vw,640px);max-height:84vh;overflow:auto}
+.pin-modal .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.pin-describe{width:100%;box-sizing:border-box;min-height:88px;resize:vertical;padding:9px 11px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-input);color:var(--text-1);font-size:12.5px;font-family:inherit}
+.pin-sug-row{display:grid;grid-template-columns:130px minmax(120px,1fr) minmax(120px,1.4fr) minmax(120px,1fr) 14px;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--border-light)}
+.pin-sug-row:first-of-type{border-top:0}
+.pin-sug-row .pin-tag{font-size:11px;color:var(--text-3);white-space:nowrap}
+.pin-sug-row .pin-tag.backend{color:var(--accent);font-weight:600}
+.pin-sug-row input,.pin-sug-row select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border-strong);border-radius:7px;background:var(--bg-input);color:var(--text-1);font-size:12px}
+.pin-reason{font-size:12px;color:var(--text-3);background:var(--bg-secondary);border-radius:8px;padding:8px 10px;margin:10px 0}
+.pin-hint{font-size:11px;color:var(--text-4);margin:8px 0 0}
+.pin-error{font-size:12px;color:var(--danger);background:var(--danger-soft);border:1px solid var(--danger-border);border-radius:8px;padding:8px 10px;margin:10px 0}
+.pin-brief{grid-column:1/-1;font-size:11px;color:var(--text-4)}
+
+/* deployed 关联票状态汇总弹窗 */
+.relsum-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
+.relsum-table th{text-align:left;color:var(--text-3);font-weight:500;padding:7px 10px;border-bottom:1px solid var(--border);background:var(--bg-secondary)}
+.relsum-table td{padding:7px 10px;border-bottom:1px solid var(--border-light)}
+.relsum-table tr:last-child td{border-bottom:0}
+.relsum-id{font-family:var(--font-mono,monospace)}

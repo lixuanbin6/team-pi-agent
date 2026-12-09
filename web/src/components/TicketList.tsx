@@ -11,13 +11,14 @@ import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
-export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu }: {
+export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu, claim, me = "" }: {
   tickets: Record<string, Ticket>; busy: string[];
   onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void;
   pickerFor: (t: Ticket) => void; showArtifacts: (t: Ticket) => void;
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
   yxDrift: (t: Ticket) => boolean;
   openTicketMenu: (t: Ticket, extra?: { value: string; label: string }[]) => void;
+  claim?: (t: Ticket) => void; me?: string; // TEAM-DEPLOY A4：认领按钮 + 当前操作者（owner 徽标「我」标注）
 }) {
   const { selected, onSelect, onError } = useApp();
   const loaded = useTicketStore((s) => s.loaded); // 任务1：首拉完成前不出「暂无工单」
@@ -77,6 +78,10 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
           <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}${t.sprint ? " · 迭代 " + t.sprint : ""}`}>
             <span className="tl-name">
               {t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎ 待确认</span>}
+              {t.contractStale && <span className="contract-stale-badge" title="FE-BE P3：后端契约在本票开发期间有更新——重读最新契约核对后回炉 developing 即清除">⚠️ 契约已更新</span>}
+              {t.owner
+                ? <span className="owner-badge" role={claim && t.owner !== me ? "button" : undefined} title={t.owner === me ? "我认领的工单" : `owner：${t.owner}${claim ? "（点按接管转让）" : ""}`} onClick={(e) => { if (claim && t.owner !== me) { e.stopPropagation(); claim(t); } }}>{t.owner === me ? "👤 我" : `👤 ${t.owner}`}</span>
+                : claim && <button className="claim-btn" title="认领这张工单（认领后事件流/审计留痕）" onClick={(e) => { e.stopPropagation(); claim(t); }}>认领</button>}
               {yxDrift(t) && <span className="gate-badge yx-drift" title={`云效 ${t.yxStatus} 与本地 ${STAGE_NAME[t.stage]} 不一致`}>◌ 云效</span>}
               <span className="tl-title">{t.alias ?? t.id}</span>
               {(() => { const lb = Object.values(tickets).filter((x) => x.related?.includes(t.id)).map((x) => x.id); return lb.length ? <span className="gate-badge" title={`被关联：${lb.join("、")}`}>⛓ {lb.length}</span> : ""; })()}
