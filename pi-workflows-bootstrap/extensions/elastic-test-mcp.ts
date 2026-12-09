@@ -5,8 +5,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn, type ChildProcess } from "node:child_process";
 
-const SERVER_CMD = process.env.ELASTIC_TEST_MCP_CMD ?? "/Users/lixb/Downloads/elastic_mcp/.venv/bin/python";
-const SERVER_ARGS = [process.env.ELASTIC_TEST_MCP_SCRIPT ?? "/Users/lixb/Downloads/elastic_mcp/server_test.py"];
+// H2：本机路径不进仓库（2026-12-09 G1 去默认值）——CMD/SCRIPT 必须经 ~/.pi/workspaces/.env 注入
+// （ELASTIC_TEST_MCP_CMD / ELASTIC_TEST_MCP_SCRIPT）；缺失时扩展不注册工具并报错，不再回落到某台机器的硬编码路径。
+const SERVER_CMD = process.env.ELASTIC_TEST_MCP_CMD ?? "";
+const SERVER_SCRIPT = process.env.ELASTIC_TEST_MCP_SCRIPT ?? "";
 const INIT_TIMEOUT_MS = 30_000;
 const CALL_TIMEOUT_MS = 60_000;
 
@@ -21,7 +23,7 @@ class StdioMcp {
 
 	private ensureChild(): ChildProcess {
 		if (this.child && this.child.exitCode === null) return this.child;
-		const child = spawn(SERVER_CMD, SERVER_ARGS, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+		const child = spawn(SERVER_CMD, [SERVER_SCRIPT], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
 		child.stdout!.on("data", (chunk: Buffer) => {
 			this.buffer += chunk.toString();
 			let idx: number;
@@ -84,6 +86,10 @@ class StdioMcp {
 const mcp = new StdioMcp();
 
 export default function elasticTestMcp(pi: ExtensionAPI) {
+	if (!SERVER_CMD || !SERVER_SCRIPT) {
+		console.error("[elastic-test-mcp] 缺少 ELASTIC_TEST_MCP_CMD / ELASTIC_TEST_MCP_SCRIPT 环境变量，本扩展不注册工具（在 ~/.pi/workspaces/.env 配置后重启内核）");
+		return;
+	}
 	// 白名单：只读查询四件套
 	const call = (name: string) => async (_id: string, params: Record<string, unknown>) => {
 		try {

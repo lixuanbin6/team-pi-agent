@@ -1,6 +1,6 @@
 // scheduler.ts — 定时任务（收编 launchd ticket_watch；单阶段工作流 + cron 触发）
 // cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT, SCHED_FILE } from "./paths";
 import { getCurrentWorkspace } from "./workspace";
@@ -10,7 +10,9 @@ export interface SchedTask { name: string; cron: string; role: string; prompt: s
   once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
 export const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
-export const saveSched = (t: Record<string, SchedTask>) => writeFileSync(SCHED_FILE, JSON.stringify(t, null, 2));
+// F1-1：临时文件 + rename 原子写（对齐 conv-store/saveState 模式）——写中途 kill 不留半截文件，
+// 半截 JSON 会让 loadSched 在定时器回调里抛错（tick 已加防崩，但源头不产坏文件才是根治）。
+export const saveSched = (t: Record<string, SchedTask>) => { const tmp = SCHED_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(t, null, 2)); renameSync(tmp, SCHED_FILE); };
 
 export function cronMatches(cron: string, d: Date): boolean {
   const f = cron.trim().split(/\s+/);

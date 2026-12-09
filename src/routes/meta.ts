@@ -1,7 +1,7 @@
 // meta.ts — P0-a 只读路由·元数据域（roles/models/providers/settings/schedule/mcp/skills/workspaces/apitest/wecom-channels/yunxiao 读/memory-config/knowledge/projects-scan）
 // 纯移动自 kernel.ts routes 表；kernel 可变状态（currentWorkspace/云效草稿来源/memCfg）经 deps 注入，不 import kernel（防环）
-import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join, resolve as pathResolve } from "node:path";
+import { readFileSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import { join, resolve as pathResolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { AGENT_DIR, WF_ROOT, MODELS_FILE, MEMORY_GLOBAL_FILE, workspaceConfigFile } from "../core/paths";
 import { ROLES } from "../core/workflow";
@@ -74,9 +74,9 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
 "GET /knowledge/files": (req) => {
       const dir = new URL(req.url).searchParams.get("dir") ?? "";
       const base = knowledgeRepoBase(d.currentWorkspace());
-      const full = pathResolve(base, dir);
-      // ponytail: 路径必须落在 repo 内，防目录穿越
-      if (!full.startsWith(pathResolve(base))) return Response.json({ error: "路径越界" }, { status: 400 });
+      const full = safeInsideBase(base, dir);
+      // F1-3：前缀校验改为 realpath 后按路径分隔符比对，防 /repo-evil 与 symlink 逃逸
+      if (!full) return Response.json({ error: "路径越界" }, { status: 400 });
       if (!existsSync(full)) return Response.json({ files: [] });
       const files = readdirSync(full, { withFileTypes: true }).filter((x) => x.isFile() && x.name.endsWith(".md")).map((x) => x.name);
       return Response.json({ dir, files });
@@ -84,8 +84,8 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
 "GET /knowledge/file": (req) => {
       const p = new URL(req.url).searchParams.get("path") ?? "";
       const base = knowledgeRepoBase(d.currentWorkspace());
-      const full = pathResolve(base, p);
-      if (!full.startsWith(pathResolve(base)) || !full.endsWith(".md")) return Response.json({ error: "路径越界" }, { status: 400 });
+      const full = safeInsideBase(base, p);
+      if (!full || !p.endsWith(".md")) return Response.json({ error: "路径越界" }, { status: 400 });
       try { return Response.json({ path: p, content: readFileSync(full, "utf8").slice(0, 50_000) }); }
       catch { return Response.json({ error: "文件不可读" }, { status: 404 }); }
     },
@@ -111,4 +111,21 @@ const knowledgeRepoBase = (ws: string): string => {
     if (cfg.path && existsSync(cfg.path)) return cfg.path;
   } catch {}
   return join(WF_ROOT, "projects", ws, "repo");
+};
+
+// F1-3：穿越/symlink 双防线（导出供单测）。先按分隔符前缀比对（拒绝 /repo-evil 这类同前缀兄弟目录），
+// 再 realpathSync 解析真实路径复验（拒绝 base 内 symlink 指到 repo 外）。
+// 目标不存在时 realpath 会 ENOENT——此时不可能有 symlink 组件，词法归序结果已足够，按字面路径放行交由上层 existsSync 处理。
+export const safeInsideBase = (base: string, p: string): string | null => {
+  const baseAbs = pathResolve(base);
+  const full = pathResolve(baseAbs, p);
+  if (full !== baseAbs && !full.startsWith(baseAbs + sep)) return null;
+  try {
+    const realBase = realpathSync(baseAbs);
+    const real = realpathSync(full);
+    if (real !== realBase && !real.startsWith(realBase + sep)) return null;
+    return real;
+  } catch {
+    return full;
+  }
 };

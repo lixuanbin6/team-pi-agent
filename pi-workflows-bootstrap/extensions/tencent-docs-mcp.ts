@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const MCP_URL = "https://docs.qq.com/openapi/mcp";
@@ -197,7 +198,10 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const { execFile } = await import("node:child_process");
 				const { tmpdir } = await import("node:os");
-				const script = "/Users/lixb/.pi/workspaces/pi-workflows/_shared/scripts/gen_case_xlsx.py";
+				// H3：脚本路径由扩展自身位置推导（本文件住在 <WF_ROOT>/_shared/extensions/，脚本在同层 scripts/）——
+				// 不再硬编码某台机器的 WF_ROOT 绝对路径；仓库 bootstrap 与运行时副本同构，两边都能推导到位。
+				const script = join(fileURLToPath(new URL("../scripts/gen_case_xlsx.py", import.meta.url)));
+				if (!existsSync(script)) throw new Error(`gen_case_xlsx.py 不存在：${script}（应在扩展同层 _shared/scripts/ 下）`);
 				const outPath = join(tmpdir(), `case-${Date.now()}.xlsx`);
 				// ponytail: execFile 无 input 选项（静默失败坑）——payload 落 json 文件走 argv
 				const jsonPath = join(tmpdir(), `case-${Date.now()}.json`);

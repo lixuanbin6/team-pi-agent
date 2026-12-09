@@ -1,6 +1,6 @@
 // provider-store.ts — pi 供应商/模型目录（models-store.json 只读目录 + auth.json 密钥读写）
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, WF_ROOT } from "./paths";
 import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "../provider-models";
@@ -8,10 +8,17 @@ import { loadStore } from "../models";
 
 export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; custom: boolean; models: { id: string; name: string; reasoning: boolean }[] }
 
+// F1-2：读路径容错——auth/models-store/models.json 任一损坏不再把 GET /providers、/providers/test 炸成 500，
+// 按空配置降级 + 日志留痕（修复文件后自动恢复）；写入路径仍fail-fast并带清晰错误信息。
+const readJsonSafe = (file: string, label: string): any => {
+  try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; }
+  catch (e) { console.error(`[provider] ${label}(${file}) 解析失败，已按空配置降级：${(e as Error).message}`); return {}; }
+};
+
 export function listProviders(): ProviderInfo[] {
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
-  const store = existsSync(MODELS_FILE) ? JSON.parse(readFileSync(MODELS_FILE, "utf8")) : {};
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const auth = readJsonSafe(AUTH_FILE, "auth.json");
+  const store = readJsonSafe(MODELS_FILE, "models-store.json");
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   const names = new Set([...Object.keys(auth), ...Object.keys(store), ...Object.keys(config.providers ?? {})]);
   return [...names].filter((n) => n !== "schemaVersion").map((name) => ({
     name,
@@ -25,13 +32,15 @@ export function listProviders(): ProviderInfo[] {
 
 export function saveProviderKey(name: string, apiKey: string): void {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
-  const auth = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8")) : {};
+  const auth = readJsonSafe(AUTH_FILE, "auth.json");
   auth[name] = { type: "api_key", key: apiKey };
   writeFileSync(AUTH_FILE, JSON.stringify(auth, null, 2));
+  // F1-2：auth.json 全是明文密钥，落盘后收紧为 0600（此前继承 umask，组/其他用户可读）
+  try { chmodSync(AUTH_FILE, 0o600); } catch (e) { console.error(`[provider] auth.json chmod 失败：${(e as Error).message}`); }
 }
 
 export function writeCustomProviderConfig(name: string, baseUrl: string, models: ReturnType<typeof toStoredModels>, api: ProviderApi = "openai-completions") {
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   config.providers ??= {};
   const openAICompat = api === "openai-completions" ? {
     supportsFinishReason: false,
@@ -105,7 +114,7 @@ export function providerUsages(
 export function deleteProvider(name: string): { removed: string[] } {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error("供应商名仅限字母数字-_");
   if (!listProviders().some((x) => x.name === name)) throw new Error(`未知供应商 ${name}`);
-  const config = existsSync(MODELS_CONFIG_FILE) ? JSON.parse(readFileSync(MODELS_CONFIG_FILE, "utf8")) : { providers: {} };
+  const config = readJsonSafe(MODELS_CONFIG_FILE, "models.json");
   if (!config.providers?.[name]) throw new Error(`${name} 是内置供应商（由 pi 注册表定义），不可删除`);
   const removed: string[] = [];
   const store = loadStore(MODELS_FILE);

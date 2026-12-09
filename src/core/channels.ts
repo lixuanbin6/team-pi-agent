@@ -162,8 +162,13 @@ let schedTimer: ReturnType<typeof setInterval> | null = null;
 export function startScheduler(intervalMs = 60_000) {
   if (schedTimer) return;
   schedTimer = setInterval(() => {
+    // F1-1：loadSched 内部 JSON.parse，坏 schedule.json 直接 throw 在定时器回调里 = uncaught 崩内核。
+    // 记日志跳过本轮，下轮重试；修复文件后自动恢复。
+    let tasks: Record<string, SchedTask>;
+    try { tasks = loadSched(); }
+    catch (e) { console.error(`[scheduler] schedule.json 读取/解析失败，跳过本轮巡检：${(e as Error)?.message ?? e}`); return; }
     const now = new Date();
-    for (const [name, t] of Object.entries(loadSched())) {
+    for (const [name, t] of Object.entries(tasks)) {
       if (isDue(t, now)) runTask(name).catch((e) => console.error(`[sched:${name}]`, e.message));
     }
   }, intervalMs);

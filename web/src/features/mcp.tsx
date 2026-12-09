@@ -31,13 +31,13 @@ function ApiTestCard({ onError }: { onError: (e: string) => void }) {
       {cfg && <code>{cfg.baseUrl}{cfg.loginPath}</code>}
       {!cfg && <p>配置后 tester 角色可登录测试环境实测接口。账号密码写 ~/.pi/workspaces/.env（按项目命名，如 TEST_HLK_USER/TEST_HLK_PASS）。</p>}
       {editing ? <div className="apitest-form">
-        {F("baseUrl", "baseUrl", "https://develop.meiguanjia.net")}
+        {F("baseUrl", "baseUrl", "https://test-env.example.com")}
         {F("loginPath", "登录接口", "/api/auth/login")}
-        {F("userEnv", "账号环境变量名", "TEST_HLK_USER")}
-        {F("passEnv", "密码环境变量名", "TEST_HLK_PASS")}
-        {F("userKey", "账号字段名", "username（此项目用 mobile）")}
+        {F("userEnv", "账号环境变量名", "TEST_APP_USER")}
+        {F("passEnv", "密码环境变量名", "TEST_APP_PASS")}
+        {F("userKey", "账号字段名", "username")}
         {F("passKey", "密码字段名", "password")}
-        {F("extraBody", "额外登录参数(JSON)", '{"sn":"...","clientId":"touch","deviceType":"windows"}')}
+        {F("extraBody", "额外登录参数(JSON)", '{"key":"value"}')}
         {F("tokenField", "token字段路径", "data.token")}
         {F("probePath", "探活只读接口（可选）", "/api/xxx/detail")}
         <div style={{display:"flex",gap:8}}><button className="primary" onClick={save} disabled={saving}>{saving ? "保存中…" : "保存"}</button><button onClick={() => setEditing(false)}>取消</button></div>

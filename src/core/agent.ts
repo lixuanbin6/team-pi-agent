@@ -27,6 +27,7 @@ import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, type MemCfg } from "../memory";
+import { memCfgFor } from "./mem0-wiring";
 import { isConvId, getConv } from "./conv-store";
 // PLAN-v12 E 组工程收尾：能力块拆至子模块（计划卡/工具对齐/看门狗/消息队列/云效回写/usage/ask 卡/复盘）。
 // 本文件只留装配与编排：会话状态表在此，拆出模块经显式参数注入依赖，不反向 import 本文件（无环）。
@@ -76,7 +77,18 @@ export const isGlobalConv = (key: string) => key === "__global__" || key.startsW
 
 
 
+// G1-H1：cwd 支持 $env:VAR 占位——机器相关绝对路径（如 pi 角色的 dev 仓库）不进仓库配置，
+// 由 ~/.pi/workspaces/.env 注入（paths.ts 启动时加载）。未设置或非绝对路径 = 明确报错，不再回落。
+function resolveCwdEnv(role: { cwd?: string }): string | undefined {
+  if (!role.cwd?.startsWith("$env:")) return undefined;
+  const v = process.env[role.cwd.slice(5)] ?? "";
+  if (!v.startsWith("/")) throw new Error(`角色 cwd=${role.cwd}：环境变量未设置或非绝对路径（在 ~/.pi/workspaces/.env 配置后重启内核）`);
+  return v;
+}
+
 function resolveCwd(role: RoleCfg, t: Ticket): string {
+  const viaEnv = resolveCwdEnv(role);
+  if (viaEnv) return viaEnv;
   if (role.cwd === "$worktree") {
     if (!t.worktree) throw new Error(`工单 ${t.id} 未钉 worktree，写角色拒绝召唤（POST /pin 先钉）`);
     // 并行保护：写角色不允许钉在共享 repo 根（多工单互踩）——必须先 POST /worktree 建独立工作区
@@ -179,7 +191,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   }
 
   const cwd = isGlobal
-    ? ((): string => { if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(t.project ?? getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo"); })()
+    ? ((): string => { const viaEnv = resolveCwdEnv(role); if (viaEnv) return viaEnv; if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(t.project ?? getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo"); })()
     : resolveCwd(role, t);
   const key = `${ticketId}:${roleName}`;
   let session = sessions.get(key);
@@ -217,6 +229,16 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     const enabledExtensions = listMcp(wFile).filter((x) => x.enabled).map((x) => resolvePath(WF_ROOT, x.path));
     // 云效写扩展：空间配置经环境注入（yunxiao-write.ts 读取；写令牌走闸门，见 /yunxiao/confirm）
     const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
+    // G1-A1 mem0 接线：此前 12 处 mem0_search 声明全是死声明（配置变量零注入 → 工具永不注册）。
+    // 项目记忆启用时注入 MEM0_SEARCH_CONFIG（mem0-search.ts 工厂入口读 env 决定注册），并把扩展加进本会话加载表。
+    // 未启用时显式清空 env（进程级变量，前一个启用项目不能泄给禁用项目）；跨工作区并发首装存在与 YUNXIAO_SPACE_CONFIG 相同的进程级限制。
+    const mem0Cfg = memCfgFor(wFile);
+    process.env.MEM0_SEARCH_CONFIG = mem0Cfg ? JSON.stringify({ url: mem0Cfg.url, scope: mem0Cfg.scope }) : "";
+    if (mem0Cfg) {
+      const mem0Ext = join(import.meta.dir, "..", "..", "pi-workflows-bootstrap", "extensions", "mem0-search.ts");
+      if (existsSync(mem0Ext)) enabledExtensions.push(mem0Ext);
+      else console.error(`[mem0] 项目记忆已启用但扩展文件缺失：${mem0Ext}`);
+    }
     if (wsCfg.mcp?.some((x: McpConnector) => x.name === "yunxiao-write" && x.enabled) && wsCfg.yunxiao) {
       // 只给扩展用（yunxiao-write 在 jiti 的另一个模块实例里，只能经 env 拿配置）。
       // 内核自己不再读这个变量——内核侧按工单工作区解析，见 yunxiao-team.resolveYunxiaoConfig。
@@ -800,9 +822,13 @@ export async function testMcp(connector: McpConnector): Promise<{ ok: boolean; m
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   if (connector.env) headers.authorization = /^Bearer\s/i.test(process.env[connector.env]!) ? process.env[connector.env]! : `Bearer ${process.env[connector.env]}`;
   try {
-    const r = await fetch(connector.testUrl, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "team-pi-agent", version: "0.1.0" } } }) });
+    // F1-4：server 无响应时 10s 返回失败态而非永久挂起（此前 fetch 无 signal，挂死还占着 UI 测试按钮）
+    const r = await fetch(connector.testUrl, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "team-pi-agent", version: "0.1.0" } } }), signal: AbortSignal.timeout(10_000) });
     return r.ok ? { ok: true, message: `连接成功 (HTTP ${r.status})` } : { ok: false, message: `HTTP ${r.status}` };
-  } catch (e: any) { return { ok: false, message: e.message }; }
+  } catch (e: any) {
+    const msg = /timeout|timed out/i.test(String(e?.message ?? e?.name ?? "")) || e?.name === "TimeoutError" ? "连接超时（10s）——server 无响应" : e.message;
+    return { ok: false, message: msg };
+  }
 }
 
 export function reloadSessions(): number {

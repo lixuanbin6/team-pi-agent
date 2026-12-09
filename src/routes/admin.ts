@@ -43,6 +43,8 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       // 规则：dbx 属安全边界，不采信前端提交值，只沿用磁盘上已有的；skills 正常透传。
       const prev = store[name] ?? {};
       const dbxFromDisk = (prev.dbx && typeof prev.dbx === "object") ? prev.dbx : undefined;
+      // G1：dbx 豁免注释（pi 角色「维护者职责豁免」）同为磁盘保全字段，前端不提交，丢了就无法解释豁免原因
+      const dbxExemptNoteFromDisk = typeof prev.dbxExemptNote === "string" ? prev.dbxExemptNote : undefined;
       store[name] = {
         displayName: role.displayName,
         ...(role.description ? { description: role.description } : {}),
@@ -55,6 +57,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         ...(role.general !== undefined ? { general: Boolean(role.general) } : {}),
         ...(Array.isArray(role.skills) && role.skills.length ? { skills: role.skills } : {}),
         ...(dbxFromDisk ? { dbx: dbxFromDisk } : {}),
+        ...(dbxExemptNoteFromDisk ? { dbxExemptNote: dbxExemptNoteFromDisk } : {}),
       };
       writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
@@ -314,16 +317,22 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const { name } = await req.json();
       const p = listProviders().find((x) => x.name === name);
       if (!p) return Response.json({ error: `未知供应商 ${name}` }, { status: 404 });
+      // F1-2：auth.json 损坏甄别必须前置——listProviders 已按空配置降级，不先拏坏损会被下面的「未配置密钥」误导成业务失败而非配置损坏
+      if (existsSync(AUTH_FILE)) {
+        try { JSON.parse(readFileSync(AUTH_FILE, "utf8")); }
+        catch (e: any) { return Response.json({ ok: false, message: `auth.json 已损坏：${e.message}（修复或删除该文件后重试）` }, { status: 400 }); }
+      }
       if (!p.hasKey || !p.baseUrl) return Response.json({ ok: false, message: !p.hasKey ? "未配置密钥" : "无 baseUrl" });
-      const auth = JSON.parse(readFileSync(AUTH_FILE, "utf8"));
+      const key = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8"))[name]?.key : undefined; // 上方已验健康，不再抛
+      if (!key) return Response.json({ ok: false, message: "auth.json 里没有该供应商的密钥" }, { status: 400 });
       const t0 = Date.now();
       try {
         const baseUrl = p.baseUrl.replace(/\/$/, "");
         const model = p.models[0]?.id ?? "custom";
         const endpoint = p.api === "anthropic-messages" ? `${baseUrl}/messages` : p.api === "openai-responses" ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`;
         const headers: Record<string, string> = { "content-type": "application/json" };
-        if (p.api === "anthropic-messages") { headers["x-api-key"] = auth[name].key; headers["anthropic-version"] = "2023-06-01"; }
-        else headers.authorization = `Bearer ${auth[name].key}`;
+        if (p.api === "anthropic-messages") { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
+        else headers.authorization = `Bearer ${key}`;
         const body = p.api === "anthropic-messages"
           ? { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }
           : p.api === "openai-responses"

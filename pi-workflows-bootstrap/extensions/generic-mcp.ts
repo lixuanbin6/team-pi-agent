@@ -123,7 +123,7 @@ export default function genericMcp(pi: ExtensionAPI) {
 		pi.registerTool({
 			name: `${s.name}_call`,
 			label: `${s.name} 调用`,
-			description: `调用通用 MCP「${s.name}」的工具（透传，工具名先经 ${s.name}_list 查看）。写类工具（如 publish_config）自带服务端备份，仍请先确认目标 namespace/dataId。`,
+			description: `调用通用 MCP「${s.name}」的工具（透传，工具名先经 ${s.name}_list 查看）。写操作需显式确认；只读角色禁用。`,
 			parameters: Type.Object({
 				tool: Type.String({ description: "工具名（先 " + s.name + "_list 查看）" }),
 				args: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "工具参数（JSON 对象）" })),
