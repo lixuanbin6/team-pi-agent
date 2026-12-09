@@ -6,7 +6,8 @@ import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../c
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { upsert } from "../core/tickets";
 import { isConvId, convTicket, touchConv } from "../core/conv-store";
-import { WORKFLOW } from "../core/workflow";
+import { WORKFLOW, resolveStage, projectTypeOf, type TicketKind, type TicketScale } from "../core/workflow";
+import { contractInjectForTicket } from "../contract";
 import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
 import { emit, listeners, type Listener } from "../core/bus";
@@ -53,7 +54,9 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
       try {
         const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
         const t = isConvId(id) ? convTicket(id) : upsert(id); // v11：c- 会话不落 state.json
-        const roleName = role ?? WORKFLOW[t.stage]?.role;
+        // 默认角色按分流后的绑定关系解析（PLAN-FE-BE-WORKFLOW P2.1）：前端工单 developing 默认落 fe-developer；
+        // 显式传 role 仍照常（门控在 runRole）——前端 UI 批次会把「开始开发」按钮的显式 developer 改为默认解析，后端先保证默认路径正确
+        const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, WORKFLOW[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
         // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
         if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
@@ -76,6 +79,12 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
             ? `以下是本工单的前序产物摘要（含需求设计/审查结论），作为后续工作的上下文：\n\n${summary}\n\n${designHint}\n${ident}`
             : `${ident} 这是新工单，暂无前序产物——用户指令会指向具体任务，涉及需求内容时先查云效。`;
           injectPrefix = `${body}\n\n---\n\n`;
+          // P2.2 定向契约注入：前端工单 developing 阶段的首条消息带过滤后契约段（developing 非自动阶段不走 execStage，
+          // 对话首条注入是契约流转的真正通道；与 UI devKickoffPrompt 双通道同源）。契约未就绪也注入提示（先做页面骨架）
+          if (t.stage === "developing" && projectTypeOf(t.project) === "frontend") {
+            try { injectPrefix += `## 后端 API 契约（定向注入，consumers 含本端）\n${(await contractInjectForTicket(String(id))).text}\n\n---\n\n`; }
+            catch (e: any) { console.warn(`[contract] ${id} 契约注入失败（不阻断）:`, e?.message ?? e); }
+          }
           appendHist(key, "system", priorArts.length ? `📎 已注入前序产物：${priorArts.map(([st]) => st).join("、")} + 工单身份（随首条消息注入）` : `📎 已注入工单身份：${id}（随首条消息注入）`);
         }
         // Hermes 同款：运行中插话 → 进 kernel 队列（卡片可视化，可删/上移），idle 后按序发出

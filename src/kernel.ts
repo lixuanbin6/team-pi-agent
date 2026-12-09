@@ -14,6 +14,7 @@ import { emit, REQUEST_ID_HEADER, newRequestId, normalizeRequestId, runWithReque
 import * as agent from "./core/agent";
 import { runTask, startScheduler, startChannels } from "./core/channels";
 import { channelsRoutes } from "./routes/channels";
+import { classifyPinDescribe } from "./pin-suggest";
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -98,6 +99,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       clearQueued: agent.clearQueued, pauseQueue: agent.pauseQueue, resumeQueue: agent.resumeQueue, drainQueue: agent.drainQueue,
       advance: agent.advance, runRole: agent.runRole, autoPairRelated: agent.autoPairRelated,
       emit, setTicketMeta,
+      pinClassify: classifyPinDescribe, // P2.3 pin 智能拆票：LLM 建议通道（llm-client 复用现有 provider 配置）
       currentWorkspace: () => getCurrentWorkspace(),
       workspaceFile,
       repairTicket: agent.repairTicket,

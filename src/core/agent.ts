@@ -22,6 +22,7 @@ import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGl
 import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
+import { contractInjectForTicket } from "../contract";
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
@@ -538,6 +539,11 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     t.worktree ? `worktree: ${t.worktree}` : "",
     ...prior,
     prior.length ? "" : "（无前序产物——本工单跳过了分析，直接按工单号与代码现状推进）",
+    // P2.2 定向契约注入：前端工单 developing 阶段拉契约锚（related 后端票）的契约段、按本端 project 过滤注入；
+    // 未就绪时注入提示（先做页面骨架）——软依赖语义，不阻断阶段执行
+    ...(projectType === "frontend" && stage === "developing"
+      ? [`## 后端 API 契约（定向注入，consumers 含本端）\n${await contractInjectForTicket(id).catch((e: any) => `（契约注入失败：${String(e?.message ?? e)}）`)}`]
+      : []),
     effPrompt ? `\n## 本阶段执行指令\n${effPrompt}` : "",
     scaleNote ? `\n## 规模分档补注\n${scaleNote}` : "",
   ].filter(Boolean).join("\n\n");

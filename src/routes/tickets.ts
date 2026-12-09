@@ -6,6 +6,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { WF_ROOT, HIST_DIR, PI_SESSION_DIR, projectConfigFile } from "../core/paths";
 import { readHistFile, histFile, maxSeqInDir, curSeq, setActiveSeq, deleteActiveSeq, writeHist } from "../core/history";
 import { loadState, saveState, upsert, pinWorktree } from "../core/tickets";
+import { normalizePinSuggestion, starLink, classifyPinDescribe, type PinSuggestion } from "../pin-suggest";
 import { ensureWorktree } from "../core/worktree";
 import type { RouteTable } from "./types";
 
@@ -31,6 +32,8 @@ export interface TicketDeps {
   currentWorkspace: () => string;
   workspaceFile: () => string;
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
+  // pin 智能拆票（P2.3）：describe → LLM 分类建议；kernel 注入 classifyPinDescribe（单测可替身）
+  pinClassify?: (describe: string) => Promise<{ suggestion?: PinSuggestion; error?: string }>;
 }
 
 export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
@@ -152,10 +155,47 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /pin": async (req) => {
-      const { id, worktree, project, scale } = await req.json();
+      const { id, worktree, project, scale, describe, confirm, suggestion } = await req.json();
       // G3：建票时选规模档（light=轻量流程：不建云效任务/单文件设计要点/免腾讯文档）。非法值在这里拍 400，
       // 而不是让 setTicketMeta 的异常变成 500；中途（非 picked）改档不阻断建单——静默忽略
       if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
+      // P2.3 pin 智能拆票（第一段）：describe → LLM 分类建议，suggestOnly 不建票——路由知识进上下文、权限进代码：
+      // LLM 只建议（拆几票/各端 project/别名），人一键确认后经 confirm 分支批量建票
+      if (typeof describe === "string" && describe.trim() && !confirm) {
+        // deps 注入优先（单测替身）；缺省走真通道（llm-client 读现有 provider 配置）
+        const classify = d.pinClassify ?? classifyPinDescribe;
+        const out = await classify(describe.trim());
+        return Response.json({
+          suggestOnly: true,
+          suggestion: out.suggestion ?? null,
+          error: out.error,
+          hint: "人工确认/修正后携 confirm:true + suggestion 重发本接口即批量建票（related[] 星型互联指向后端契约锚）；云效子项号人工创建后回填各票 id，alias 可填子项号占位",
+        });
+      }
+      // P2.3 第二段：确认建票——不调 LLM（建议已由人工过目），校验后批量 upsert + 星型 related
+      if (confirm) {
+        const norm = normalizePinSuggestion(suggestion);
+        if (!norm.ok) return Response.json({ error: norm.error }, { status: 400 });
+        const sug = norm.suggestion;
+        const created: string[] = [];
+        for (const t of [sug.backend, ...sug.frontends].filter((x): x is NonNullable<typeof x> => Boolean(x))) {
+          upsert(t.id);
+          const s = loadState();
+          const tk = s.tickets[t.id]!;
+          tk.project = t.project;
+          tk.alias = t.alias?.trim() || t.alias || t.id;
+          tk.updatedAt = new Date().toISOString();
+          saveState(s);
+          created.push(t.id);
+        }
+        const anchor = sug.backend?.id;
+        if (anchor) {
+          const s = loadState();
+          starLink(s, anchor, sug.frontends.map((f) => f.id));
+          saveState(s);
+        }
+        return Response.json({ ok: true, suggestOnly: false, created, anchor: anchor ?? null, suggestion: sug, note: "已建票并互联；后续可在各票上继续 /pin 补钉 worktree、/advance 推进；契约锚 = 后端票" });
+      }
       const exist = loadState().tickets[id];
       if (exist && (exist.project ?? d.currentWorkspace()) !== (project ?? d.currentWorkspace())) {
         return Response.json({ error: `工单 ${id} 已属于项目 ${exist.project ?? d.currentWorkspace()}。同一需求在另一项目请用该端自己的云效子任务号建票（如前端 4088），再用「关联工单」互相绑定` }, { status: 409 });
