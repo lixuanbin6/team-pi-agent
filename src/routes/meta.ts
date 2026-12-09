@@ -12,6 +12,7 @@ import { listWorkspaces } from "../core/workspace";
 import { listMcp } from "../mcp-config";
 import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
+import { maskChannelForClient } from "../wecom-secret";
 import { readMemoryGlobal, readMemoryProject, memSearch, type MemCfg } from "../memory";
 import type { RouteTable } from "./types";
 
@@ -48,8 +49,11 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       return Response.json({ cfg: cfg0, credReady: ready });
     },
     "GET /wecom-channels": () => {
-      try { const ws = JSON.parse(readFileSync(workspaceConfigFile(d.currentWorkspace()), "utf8")); return Response.json({ channels: ws.wecomChannels ?? [] }); }
-      catch { return Response.json({ channels: [] }); }
+      // H8-a：secret 脱敏下发（尾 4 位 + masked 标记；secretEnv 通道回 secretReady）——REST 响应不出现明文
+      try {
+        const ws = JSON.parse(readFileSync(workspaceConfigFile(d.currentWorkspace()), "utf8"));
+        return Response.json({ channels: (ws.wecomChannels ?? []).map(maskChannelForClient) });
+      } catch { return Response.json({ channels: [] }); }
     },
     "GET /yunxiao/state": () => {
       const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;

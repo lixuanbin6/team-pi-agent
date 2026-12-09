@@ -8,7 +8,9 @@ import { loadSched, saveSched, isDue, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
-import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSessionsOfRole, watchArm, memoryReinjectPrefix } from "./agent";
+import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused } from "./agent";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { mergeChannelSecret } from "../wecom-secret";
 import { splitReplyAndFiles } from "../wecom-file-policy";
 import { safeDiffRoleConfig } from "../role-config";
 
@@ -59,9 +61,43 @@ export function resetRoleSentinelForTest(): void { rolesRaw = null; changedRoles
 // ---------- 企微消息处理：启动与保存频道共用同一个处理器 ----------
 // 此前两处各写一份且已分叉：保存频道后的回调用 __global__ 会话（所有频道混在一起）、不登记频道会话、
 // 用户消息不落历史、生成中直接 prompt 到忙碌会话失败后丢消息——直到重启内核才恢复。
-export type WecomMessageHandler = (cfg: { name: string; role: string }, _chatId: string, text: string, reply: (p: any) => Promise<void>) => Promise<void>;
+export type WecomMessageHandler = (
+  cfg: { name: string; role: string },
+  chatId: string,
+  text: string,
+  reply: (p: any) => Promise<void>,
+  meta?: { group: boolean }, // CU-1 #1：群聊/私聊标记（channel-wecom 传入；会话映射与 convs 展示用）
+) => Promise<void>;
+
+// CU-1 #3：排队消息交付完成后的频道回推——每 key 单飞（同 key 并发排队只推一次最终回复，防逐条轰炸）。
+// drainQueue 交付时已 appendHist 落历史；这里等「队列清空且回复值静止」后再推最后一轮回复。
+// 为什么要静止确认：drainQueue 的 shift 与 prompt 之间存在 idle 窗口，单次「idle+空」观察会把上一轮的
+// 旧回复提前推走；连续两次观察到同一回复值，才保证推的是排队消息自己的回合产出。
+const queuedReplyWatchers = new Map<string, Promise<void>>();
+function scheduleQueuedReply(key: string, session: AgentSession, reply: (p: any) => Promise<void>): void {
+  if (queuedReplyWatchers.has(key)) return; // 已有 watcher：等同一轮 drain 结束，共享一次最终推送
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const p = (async () => {
+    try {
+      let lastReply = lastReplyOf.get(key) ?? "";
+      let stable = 0;
+      for (let i = 0; i < 720; i++) { // 上限 ~12 分钟；队列空且回复值静止（连续两次一致）即认为 drain 结束
+        try { await session.waitForIdle(); } catch { return; }
+                if (pendingQueue(key).length) { stable = 0; await sleep(1000); continue; }
+        const cur = lastReplyOf.get(key) ?? "（无回复）";
+        if (cur !== lastReply) { lastReply = cur; stable = 0; await sleep(500); continue; } // 回复在演进：交付轮还在跑
+        stable++;
+        if (stable >= 2) { await replyWithAttachments(reply, cur); return; }
+        await sleep(500);
+      }
+    } catch { /* 回推失败不阻断主流程（历史里已有完整回复） */ }
+  })();
+  queuedReplyWatchers.set(key, p);
+  void p.catch(() => {}).then(() => { if (queuedReplyWatchers.get(key) === p) queuedReplyWatchers.delete(key); });
+}
+
 export function makeWecomHandler(): WecomMessageHandler {
-  return async (cfg, _chatId, text, reply) => {
+  return async (cfg, chatId, text, reply, meta) => {
     try {
       refreshRolesIfChanged();
       // "日志 " 前缀强制走 logbot（覆盖频道默认角色，任何机器人都能查日志）
@@ -69,8 +105,9 @@ export function makeWecomHandler(): WecomMessageHandler {
       const roleName = isLog ? "logbot" : cfg.role;
       const query = isLog ? text.slice(2).trim() : text;
       if (!query) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
-      // 频道独立会话 ticket（不混全局对话）；channel 标记供 UI 分组
-      const tid = `wecom:${cfg.name}`;
+      // CU-1 #1：会话键加聊天维度——群聊按群隔离、私聊按人隔离。此前 tid 只含频道名，同频道所有群/私聊
+      // 共用一个会话，跨人上下文互相可见（串味）。历史会话（旧 tid）不迁移：新映射自然开新会话。
+      const tid = `wecom:${cfg.name}:${chatId}`;
       const key = `${tid}:${roleName}`;
       if (changedRoles.has(roleName)) {
         // 角色配置刚变更：该频道会话开新线（旧对话含过时结论，不再污染新上下文）
@@ -81,25 +118,24 @@ export function makeWecomHandler(): WecomMessageHandler {
         console.log(`[wecom] ${key} 角色已更新，历史开新线 seq=${next}`);
       }
       await runRole(tid, roleName);
-      upsertChannelConv(cfg.name, roleName, getCurrentWorkspace()); // 会话页一等公民：频道对话写 convs.json（UI 按频道分组）
-      { const s = loadState(); const t = s.tickets[tid]; if (t) { t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name}`; saveState(s); } }
+      upsertChannelConv(cfg.name, roleName, getCurrentWorkspace(), chatId ? { id: chatId, group: Boolean(meta?.group) } : undefined); // 会话页一等公民：频道对话写 convs.json（按频道分组，区分群/私聊）
+      { const s = loadState(); const t = s.tickets[tid]; if (t) { t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name} · ${chatId}`; saveState(s); } }
       // 注意：不把 t.project 改写成「当前」工作区。runRole 用 t.project ?? getCurrentWorkspace() 兜底即可；
       // 此前那行会让频道会话在多工作区下被错误地钉到最后一个活跃工作区。
       const session = sessions.get(key);
       if (!session) { await reply(`[${cfg.name}] 会话未就绪，请稍后重试`); return; }
-      appendHist(key, "user", text); // 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）
-      await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
-      // 生成中插话走 steer（同任务内生效）；steer 失败（provider 不支持/竞态落定）回退排队直发——消息绝不静默丢
-      if (session.agent.state.isStreaming) {
-        try {
-          await session.steer(query);
-          await reply("⏳ 上一条还在处理，本条已并入当前任务");
-        } catch {
-          await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, query); }, key);
-          await replyWithAttachments(reply, lastReplyOf.get(key) ?? "（无回复）");
-        }
+      // CU-1 #3：忙碌或已有排队 → 入 ticket-queue 通用队列（内存 + pending WAL 同步落盘，重启回灌），
+      // 空闲后 drainQueue 按序交付（自带 waitForIdle + draining 去重）。不再走「steer 失败回退直发」——
+      // 那条特例路径消息不落 WAL，内核重启即丢，与 Web 端标准不一致。
+      if (session.agent.state.isStreaming || pendingQueue(key).length > 0 || isQueuePaused(key)) {
+        enqueueQueued(key, query);
+        drainQueue(key, session);
+        await reply(`[${cfg.name}] ⏳ 上一条还在处理，本条已排队（完成后自动处理，重启不丢）`);
+        scheduleQueuedReply(key, session, reply);
         return;
       }
+      appendHist(key, "user", text); // 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）；排队路径由 drainQueue 交付时落，不重复落
+      await reply(`[${cfg.name}] 已收到，正在处理：${text.slice(0, 100)}`);
       const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
       await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${query}`); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
       await replyWithAttachments(reply, lastReplyOf.get(key) ?? "（无回复）");
@@ -119,13 +155,24 @@ export async function startChannels() {
 export async function saveWecomChannels(req: Request): Promise<Response> {
   const { channels } = await req.json();
   if (!Array.isArray(channels)) return Response.json({ error: "channels 数组必填" }, { status: 400 });
-  for (const c of channels) if (!c.name || !c.botId || !c.secret || !c.role) return Response.json({ error: "每条频道需 name/botId/secret/role" }, { status: 400 });
+  for (const c of channels) if (!c.name || !c.botId || !c.role) return Response.json({ error: "每条频道需 name/botId/role" }, { status: 400 });
   const f = workspaceConfigFile(getCurrentWorkspace());
   const ws = (() => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } })();
-  ws.wecomChannels = channels.map((c: any) => ({ name: String(c.name), botId: String(c.botId), secret: String(c.secret), role: String(c.role), enabled: c.enabled !== false }));
+  const prev: any[] = Array.isArray(ws.wecomChannels) ? ws.wecomChannels : [];
+  // H8-b 合并语义：前端回传 masked secret（***xxx）或空值不覆盖真实值（按 name 继承盘上原值/secretEnv）；
+  // 显式新明文覆盖；secretEnv 通道只落 env 变量名，secret 不落盘。
+  const next: any[] = [];
+  for (const c of channels) {
+    const old = prev.find((p) => p.name === String(c.name));
+    const merged = mergeChannelSecret({ secret: c.secret, secretEnv: c.secretEnv }, old ? { secret: old.secret, secretEnv: old.secretEnv } : undefined);
+    if (!merged.ok) return Response.json({ error: `频道 ${c.name}：${merged.reason}` }, { status: 400 });
+    next.push({ name: String(c.name), botId: String(c.botId), role: String(c.role), enabled: c.enabled !== false,
+      ...(c.wsUrl ? { wsUrl: String(c.wsUrl) } : {}), ...merged.fields });
+  }
+  ws.wecomChannels = next;
   writeFileSync(f, JSON.stringify(ws, null, 2) + "\n");
   // 频道会话与频道配置同步——保存频道即建/刷新 convs.json 侧的频道会话（UI 会话页按频道分组立即可见）
-  for (const c of ws.wecomChannels) if (c.enabled !== false) upsertChannelConv(c.name, c.role, getCurrentWorkspace());
+  for (const c of next) if (c.enabled !== false) upsertChannelConv(c.name, c.role, getCurrentWorkspace());
   const { connectAll } = await import("../channel-wecom");
   // 与启动时同一个处理器：保存配置不改行为
   const connected = connectAll(WF_ROOT, f, makeWecomHandler());

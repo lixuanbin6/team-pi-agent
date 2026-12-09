@@ -86,7 +86,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           const oldSeq = curSeq(key);
           const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
           const decisions = keepDecisions ? (old?.decisions ?? []) : [];
-          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.split(":")[1], who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.slice(key.lastIndexOf(":") + 1), who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
           setActiveSeq(key, next);
           ag.disposeSession(key);
@@ -96,7 +96,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
               const arcDir = join(HIST_DIR, "archive");
               mkdirSync(arcDir, { recursive: true });
               const oldFile = histFile(key, oldSeq);
-              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.split(":")[0]}__${key.split(":")[1]}__${oldSeq}.${Date.now()}.json`));
+              if (existsSync(oldFile)) renameSync(oldFile, join(arcDir, `${key.slice(0, key.lastIndexOf(":")).replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_")}__${key.slice(key.lastIndexOf(":") + 1)}__${oldSeq}.${Date.now()}.json`));
             } catch { /* 挪不动就留着，只是列表多一条 */ }
           }
           return Response.json({ reply: "", cleared: true, seq: next });
