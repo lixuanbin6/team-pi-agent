@@ -2,7 +2,7 @@
 // 背景：maybeRetro 给复盘任务写的是 cron "0 0 1 1 *"——全年只在 1 月 1 日 00:00 命中一次。
 // 生产 state.json 里 SPRINT-V62 / v38 早已标记「已复盘」，schedule.json 里却根本没有 retro 任务。
 import { describe, expect, test } from "bun:test";
-import { isDue, cronMatches, validateCron } from "./scheduler";
+import { isDue, cronMatches, validateCron, mergeSchedPatch, type SchedTask } from "./scheduler";
 
 const at = (iso: string) => new Date(iso); // 周三 2026-12-09 10:07:00 本地时间
 
@@ -26,6 +26,43 @@ describe("isDue：本轮巡检该不该跑", () => {
   });
   test("once 任务跑完后（enabled=false）不再触发——不会被无限重复执行", () => {
     expect(isDue({ enabled: false, once: true, cron: "* * * * *" }, at("2026-12-09T10:08:00"))).toBe(false);
+  });
+});
+
+describe("mergeSchedPatch：POST /schedule patch 字段保全（once/history/lastRun 不丢）", () => {
+  const prev: SchedTask = {
+    name: "retro:V39", cron: "0 0 1 1 *", role: "pi", prompt: "复盘", enabled: true, once: true,
+    title: "迭代复盘", assignee: "lixb",
+    lastRun: { at: "2026-12-09T10:00:00", reply: "已复盘", ok: true },
+    history: [{ at: "2026-12-09T10:00:00", ok: true, reply: "已复盘" }],
+  };
+  // 立项场景回归：行内编辑（只改负责人）打在 once 任务上——前端 patch() 总是带全已知字段（见 schedule.tsx）
+  test("once 任务被 patch：once 仍为 true，history/lastRun 不丢", () => {
+    const next = mergeSchedPatch(prev, { name: prev.name, cron: prev.cron, role: prev.role, prompt: prev.prompt, enabled: true, once: true, title: prev.title, assignee: "新负责人", planStart: undefined, planEnd: undefined, status: undefined });
+    expect(next.once).toBe(true);                                  // 旧实现抹掉 once → 变常驻任务
+    expect(next.history).toEqual(prev.history);                    // 旧实现只回填 lastRun，history 清零
+    expect(next.lastRun).toEqual(prev.lastRun);
+    expect(next.assignee).toBe("新负责人");
+    expect(next.title).toBe("迭代复盘");
+  });
+  test("once 显式 false 可清（表单语义），缺省沿用 prev（旧前端不带 once 不再误清）", () => {
+    expect(mergeSchedPatch(prev, { ...prev, once: false }).once).toBe(false);
+    expect(mergeSchedPatch(prev, { ...prev }).once).toBe(true);
+    expect(mergeSchedPatch(prev, { ...prev, once: undefined }).once).toBe(true);
+  });
+  test("新建任务（无 prev）：字段照存，服务端字段不产空壳", () => {
+    const next = mergeSchedPatch(undefined, { name: "t1", cron: "*/30 * * * *", role: "ops", prompt: "p" });
+    expect(next).toEqual({ name: "t1", cron: "*/30 * * * *", role: "ops", prompt: "p", enabled: true });
+    expect("once" in next && next.once).toBeUndefined();
+    expect(next.history).toBeUndefined(); expect(next.lastRun).toBeUndefined();
+  });
+  test("已知字段缺席即清空（行内编辑总是带全已知字段，语义与旧实现一致）；未知字段保全", () => {
+    const weird = { ...prev, status: "进行中", planStart: "2026-12-01", futureField: { keep: true } } as SchedTask & { futureField?: object };
+    const next = mergeSchedPatch(weird, { name: weird.name, cron: weird.cron, role: weird.role, prompt: weird.prompt } as any);
+    expect(next.status).toBeUndefined();           // 提交未带 → 清（旧语义）
+    expect(next.planStart).toBeUndefined();
+    expect((next as any).futureField).toEqual({ keep: true });     // 未知字段铺底保全
+    expect(next.enabled).toBe(true);               // 缺省 enabled=true（旧语义）
   });
 });
 

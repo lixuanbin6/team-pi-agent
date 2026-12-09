@@ -247,4 +247,42 @@ describe("C1：一次性任务——登记后下一轮巡检即跑，跑完即�
   }, 60_000);
 });
 
+// G-fix（schedule patch 字段保全）：走真实 adminRoutes 处理器 + 隔离目录 fs 的端到端验证。
+// 立项场景：前端行内编辑走 POST /schedule 全量保存，旧实现按固定清单重建对象只回填 lastRun——
+// once 与 history 被抹：once 一次性任务被行内编辑后变常驻任务（且 UI 徽标消失、失败台账清零）。
+describe("G-fix：POST /schedule patch 字段保全（真实路由处理器）", () => {
+  const schedHandler = async (body: unknown) => {
+    const { adminRoutes } = await import("./routes/admin");
+    const routes = adminRoutes({
+      currentWorkspace: () => "demo", setCurrentWorkspace: () => {}, workspaceFile: () => join(ISO, "workspace.json"),
+      reloadSessions: () => 0, testMcp: async () => ({ ok: true, message: "" }),
+      refreshProviderModelsAndReload: async () => ({ endpoint: "", models: [] }),
+      runTask: async () => ({}), memCfgCurrent: () => null,
+      disposeSessionsOfRole: () => 0, disposeSessionsOfRoles: () => 0,
+    });
+    return routes["POST /schedule"]!(new Request("http://x/schedule", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  };
+
+  test("once 任务被行内编辑 patch：once 仍 true，history/lastRun 不丢", async () => {
+    saveSched({ "patch:ONCE": { name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true, once: true,
+      lastRun: { at: "2026-12-09T10:00:00", reply: "已跑", ok: true }, history: [{ at: "2026-12-09T10:00:00", ok: true, reply: "已跑" }] } });
+    // 行内编辑形态：前端 patch() 带全已知字段（含 once），服务端字段 history/lastRun 不在请求体里
+    const res = await schedHandler({ name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true, once: true, assignee: "新负责人" });
+    expect(res.status).toBe(200);
+    const t = loadSched()["patch:ONCE"]!;
+    expect(t.once).toBe(true);
+    expect(t.history?.length).toBe(1);
+    expect(t.lastRun?.ok).toBe(true);
+    expect(t.assignee).toBe("新负责人");
+  }, 30_000);
+
+  test("不带 once 的 patch 不再误清 once（旧实现重建对象丢字段）；坏 cron 仍被 400 拦住", async () => {
+    const res = await schedHandler({ name: "patch:ONCE", cron: "0 0 1 1 *", role: "assistant", prompt: "复盘", enabled: true });
+    expect(res.status).toBe(200);
+    expect(loadSched()["patch:ONCE"]!.once).toBe(true);
+    const bad = await schedHandler({ name: "patch:ONCE", cron: "*/0 * * * *", role: "assistant", prompt: "x" });
+    expect(bad.status).toBe(400);
+  }, 30_000);
+});
+
 }

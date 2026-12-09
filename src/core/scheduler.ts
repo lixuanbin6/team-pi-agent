@@ -10,6 +10,32 @@ export interface SchedTask { name: string; cron: string; role: string; prompt: s
   once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
 export const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
+
+/** POST /schedule 的 patch 字段集：前端编辑表单/行内编辑提交的已知字段（服务端字段不在其中） */
+export interface SchedPatch { name: string; cron: string; role: string; prompt: string; enabled?: boolean;
+  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string }
+
+/**
+ * POST /schedule 合并保存：prev 字段全量铺底，再覆盖本次提交的字段（mergeSchedPatch）。
+ * 背景（本函数立项原因）：旧实现按固定清单整包重建任务对象、只回填 lastRun——
+ * once 与 history 被静默抹掉：once 一次性任务被行内编辑（改负责人/日期/状态）后变常驻任务，
+ * history 失败台账清零（F2-1「失败可见」随之失明）。修复规则：
+ * - prev 的全部字段先铺底（once/history/lastRun 及未来新增字段不丢）；
+ * - 已知字段覆盖为提交值（表单/行内编辑总是带全已知字段，缺席即清空，语义不变）；
+ * - once 显式采信布尔值（false=可清），缺省沿用 prev（旧前端不带 once 时不再误清）；
+ * - history/lastRun 是服务端写字段，永不采信请求体，只回填 prev。
+ */
+export function mergeSchedPatch(prev: SchedTask | undefined, p: SchedPatch): SchedTask {
+  return {
+    ...(prev ?? {}),
+    name: p.name, cron: p.cron, role: p.role, prompt: p.prompt, enabled: p.enabled ?? true,
+    title: p.title?.trim() || undefined, assignee: p.assignee?.trim() || undefined,
+    planStart: p.planStart || undefined, planEnd: p.planEnd || undefined, status: p.status || undefined,
+    once: typeof p.once === "boolean" ? p.once : prev?.once,
+    history: prev?.history, lastRun: prev?.lastRun,
+  };
+}
+
 // F1-1：临时文件 + rename 原子写（对齐 conv-store/saveState 模式）——写中途 kill 不留半截文件，
 // 半截 JSON 会让 loadSched 在定时器回调里抛错（tick 已加防崩，但源头不产坏文件才是根治）。
 export const saveSched = (t: Record<string, SchedTask>) => { const tmp = SCHED_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(t, null, 2)); renameSync(tmp, SCHED_FILE); };

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync 
 import { join, resolve as pathResolve } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
-import { loadSched, saveSched, validateCron } from "../core/scheduler";
+import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
 import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
@@ -169,14 +169,16 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, current: d.currentWorkspace() });
     },
     "POST /schedule": async (req) => {
-      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status } = await req.json();
+      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status, once } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
       // F2-1：深度校验——字段数/步进 0（*/0→NaN 永不触发）/非数字/越界值/区间语法在保存入口拦住，
       // 不再落盘后静默不跑（任务从建就死、UI 还显示 enabled 挺好）
       const cronErr = validateCron(String(cron ?? ""));
       if (cronErr) return Response.json({ error: `cron 非法：${cronErr}` }, { status: 400 });
       const tasks = loadSched();
-      tasks[name] = { name, cron, role, prompt, enabled, title: title?.trim() || undefined, assignee: assignee?.trim() || undefined, planStart: planStart || undefined, planEnd: planEnd || undefined, status: status || undefined, ...(tasks[name]?.lastRun ? { lastRun: tasks[name].lastRun } : {}) };
+      // mergeSchedPatch：prev 字段铺底再覆盖提交值——行内编辑/表单保存不再抹掉 once/history/lastRun
+      // （旧实现只回填 lastRun，once 被抹 = once 任务被编辑后变常驻任务）
+      tasks[name] = mergeSchedPatch(tasks[name], { name, cron, role, prompt, enabled, title, assignee, planStart, planEnd, status, once });
       saveSched(tasks);
       return Response.json(tasks[name]);
     },
