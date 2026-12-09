@@ -22,6 +22,9 @@
     "role": "reviewer",
     "auto": true,
     "gate": "review-pass",
+    "frontend": {
+      "prompt": "前端工单审查（本端验证纪律取代后端 JDK8/mvn 流程）：\n【一、范围声明（输出开头）】列出本次 diff 涉及的文件/模块清单与 diff 基线，防止漏审。\n【二、设计逐条验收（核心）】read worktree 的 docs/ 设计要点（文件名含工单号），把「设计要点/行为承诺」逐条列出，逐条对照 diff 验收：已落实/部分落实/未落实/偏离设计。未落实或偏离记 P1，矛盾记 P0。\n【三、前端验证证据】①构建：hlk-touch 跑 npm run build-test、mini-program 跑 npm run build:mp-weixin，贴实际命令输出（built in / BUILD SUCCESS / 构建成功）；②lint：npm run lint 贴输出；禁止以「目测没问题」替代命令证据，PASS 必须附真实构建成功输出，否则机器闸自动判 FAIL。\n【四、契约一致性】对照产物末尾机器闸附录「契约一致性附录」逐条判定：超出契约的路径若是有意新增 → 说明理由并标 P1（等后端补契约）；误用未声明的端点 → P0。附录显示契约未就绪时，核对本票是否只做了页面骨架、有无擅自接口调用。\n【五、性能与规范】组件重复渲染、未清理的定时器/监听器、硬编码后端域名、违反仓库既有规范（命名/目录/状态管理）按 P0/P1/P2 分级。\n【输出格式】范围声明 → 设计逐条验收表 → 验证证据（构建/lint 实际输出原文）→ 契约一致性判定 → P0/P1/P2 清单。结尾单独一行 VERDICT: PASS 或 VERDICT: FAIL。禁止修改文件。"
+    },
     "risk": {
       "role": "reviewer",
       "auto": false,

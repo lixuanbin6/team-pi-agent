@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
-import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, type TicketKind, type TicketScale } from "./workflow";
+import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
 import { readHistFile, histFile, curSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
@@ -19,7 +19,7 @@ import { emit } from "./bus";
 import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
-import { resolveVerdict, gateFailNote } from "../stage-verdict";
+import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
 import { syncCompactionOverrides } from "./compaction-overrides";
@@ -220,9 +220,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   // 阶段门控：写角色只在 workflow 绑定阶段可召唤；只读角色全阶段可用
   // ponytail: __global__（不关联工单的对话）无阶段语义 → 跳过阶段门控；cwd 固定当前项目目录
   const isGlobal = isConvId(ticketId) || ticketId === "__global__" || ticketId.startsWith("wecom:");
-  // 门控按分流后的绑定关系判：risk 工单的 developing 绑的是 riskbot（risk 节覆盖），developer 只绑需求工单的 developing
+  // 门控按分流后的绑定关系判：risk 工单的 developing 绑的是 riskbot（risk 节覆盖），developer 只绑需求工单的 developing；
+  // 前端工单（project.type=frontend）的 developing 绑 fe-developer（frontend 覆盖节）——绑定判定必须带 projectType，
+  // 否则 fe-developer 会因「查不到绑定阶段」绕过阶段门控（PLAN-FE-BE-WORKFLOW P1/P2）
   const kindOf = (t as { kind?: TicketKind }).kind;
-  const stageBindsRole = (st: Stage) => resolveStage(kindOf, WORKFLOW[st]).role === roleName;
+  const ptOf = projectTypeOf(t.project);
+  const stageBindsRole = (st: Stage) => resolveStage(kindOf, WORKFLOW[st], (t as { scale?: TicketScale }).scale, ptOf).role === roleName;
   const boundStage = (Object.keys(WORKFLOW) as Stage[]).find(stageBindsRole);
   if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
@@ -516,9 +519,10 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
 export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const cfg = WORKFLOW[stage];
   const t = upsert(id);
-  // 阶段分流两层叠加：kind=risk 走 risk 节（优先）；scale=light 走 light 覆盖节（G3 分档）；其余走主配置
+  // 阶段分流三层叠加：kind=risk 走 risk 节（优先）；scale=light 走 light 覆盖节（G3 分档）；project.type=frontend 走 frontend 覆盖节；其余走主配置
   const scale = (t as { scale?: TicketScale }).scale;
-  const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg, scale);
+  const projectType = projectTypeOf(t.project);
+  const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg, scale, projectType);
   if (!eff.role) throw new Error(`阶段 ${stage} 无绑定角色`);
   const effPrompt = eff.prompt?.trim();
   const scaleNote = scaleStageNote(scale, stage); // G3：light 档 done 阶段文档一致性豁免条（拼进 ctx）
@@ -560,14 +564,18 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const resolved = resolveVerdict({ reply, error: lastErrorOf.get(key) ?? promptError }, isGate);
   let verdict = resolved.verdict;
   const failReason = verdict === "FAIL" ? resolved.reason : undefined;
-  // v4 §2 机器闸：reviewer 声称 PASS 但测试证据缺失/失败 → 强制 FAIL（生产与验收分离，不信口供信证据）
+  // v4 §2 机器闸：reviewer 声称 PASS 但测试证据缺失/失败 → 强制 FAIL（生产与验收分离，不信口供信证据）。
+  // P1 参数化：前端工单的验证证据是本端构建链（vite/uni 构建成功输出），不要求 mvn 的 Tests run 形态
   let gateNote = "";
   if (verdict === "PASS" && stage === "done" && (t as { kind: TicketKind }).kind !== "risk") {
-    const testsOk = /Tests run: \d+[^\n]*Failures: 0, Errors: 0/.test(reply);
-    const compiled = /BUILD SUCCESS/.test(reply);
-    if (!testsOk || !compiled) {
+    const evidenceOk = projectType === "frontend"
+      ? frontendBuildEvidence(reply)
+      : /Tests run: \d+[^\n]*Failures: 0, Errors: 0/.test(reply) && /BUILD SUCCESS/.test(reply);
+    if (!evidenceOk) {
       verdict = "FAIL";
-      gateNote = "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少有效测试/编译证据（需含 BUILD SUCCESS 与 Tests run: N, Failures: 0, Errors: 0）——自动判 FAIL，请补全验证证据。";
+      gateNote = projectType === "frontend"
+        ? "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少前端构建证据（需含本端构建命令的成功输出：built in / BUILD SUCCESS / 构建成功）——自动判 FAIL，请补全验证证据。"
+        : "\n\n---\n[机器闸] VERDICT 声称 PASS 但缺少有效测试/编译证据（需含 BUILD SUCCESS 与 Tests run: N, Failures: 0, Errors: 0）——自动判 FAIL，请补全验证证据。";
     }
   }
   // 未获得有效结论被判 FAIL（模型报错 / 空回复 / 没有 VERDICT 行）：把原因写进产物正文
@@ -738,8 +746,10 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   // 风险项工单：诊断完成（developing）后预建 worktree（hotfix 分支）——done 闸门确认 CODE 后可直接开工，不用回 picked 补环境
   const kindRisk = (loadState().tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
   if (kindRisk && to === "done") { try { ensureWorktree(id); } catch (e) { console.error(`[advance] risk 工单 ${id} 预建 worktree 失败（不阻断）:`, (e as Error).message); } }
-  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义；scale=light 只换指令不动自动性（G3）
-  const effTo = resolveStage((loadState().tickets[id] as { kind?: TicketKind }).kind, cfg, (loadState().tickets[id] as { scale?: TicketScale }).scale);
+  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义；
+  // scale=light 只换指令不动自动性（G3）；project.type=frontend 换角色/指令同样不动自动性（frontend 覆盖节）
+  const tkNow = loadState().tickets[id]!;
+  const effTo = resolveStage((tkNow as { kind?: TicketKind }).kind, cfg, (tkNow as { scale?: TicketScale }).scale, projectTypeOf(tkNow.project));
   if (effTo.auto && effTo.role) {
     const artifact = await execStage(id, to);
     if ((cfg.gate === "review-pass" || cfg.gate === "test-pass") && artifact.verdict === "FAIL") {

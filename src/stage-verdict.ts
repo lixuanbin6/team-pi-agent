@@ -47,3 +47,10 @@ export function resolveVerdict(input: VerdictInput, gate: boolean): VerdictResul
 export function gateFailNote(reason: string): string {
   return `\n\n---\n[机器闸] 未获得有效结论，自动判 FAIL：${reason}。工单停在当前阶段，请修复后重新提交。`;
 }
+
+// 前端 done 机器闸的构建证据判定（PLAN-FE-BE-WORKFLOW P1：reviewer 验证纪律按 project.type 参数化的机器层配套）。
+// 后端闸要 BUILD SUCCESS + Tests run；前端构建链是 vite/uni —— 成功输出的任一常见形态即可。
+// 与后端闸同一原则：不信口供信证据——声称 PASS 但没有任何构建成功输出 → 机器闸降级 FAIL。
+export function frontendBuildEvidence(reply: string): boolean {
+  return /built in\s*\d|BUILD SUCCESS|构建成功|编译成功|build complete/i.test(reply ?? "");
+}
