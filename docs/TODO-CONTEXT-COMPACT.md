@@ -1,5 +1,7 @@
 # 上下文压缩（auto-compact）待办
 
+> ✅ **2026-12-09 已兑现**：pi SDK 已升 1.8.0，双轨压缩已接入（引擎 compactionOverrides 对齐 80% 阈值 + kernel 发送前 shouldCompactBeforeSend 兜底，见 src/core/auto-compact.ts 与 src/core/compaction-overrides.ts，隔离管线实测证据见 docs/PLAN-SDK-UPGRADE.md）。以下为规划存档。
+
 > 模式：触发即做（同 TODO-MEMORY-UPGRADE.md）。三项条件任一满足即实施。
 
 **背景**：工单会话按 `ticketId:role` 长寿命复用，目前无上下文压缩管理，长工单会话迟早撞上下文墙。
