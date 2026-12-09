@@ -15,6 +15,14 @@
 
 > 历史设计稿（DESIGN-v2~v11、PLAN-v12 全批次完成记录、v11-report）已归档至 `docs/archive/`，仅作演进史参考，不再是现行规范。
 
+## 跨计划待拍板汇总（悬而未决的决策，详见各计划原文）
+
+| 来源 | 待拍板项 |
+|---|---|
+| FE-BE §7 | hlk-touch / mini-program 技术栈与验证手段；契约 JSON 段 schema；存量前端票迁移策略 |
+| GOVERNANCE §6 | light 档判断权（人选 vs LLM 建议+确认）；full 档云效父子任务改确认制（建议改） |
+| TEAM-DEPLOY §6 | 部署位置（内网 vs 公网）；首批用户名单与 token 签发；与 FE-BE 的实施顺序 |
+
 ## 触发即做 TODO（条件满足才实施）
 
 | 文档 | 触发条件 |
