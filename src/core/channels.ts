@@ -8,6 +8,7 @@ import { loadSched, saveSched, isDue, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
+import { audit } from "./audit";
 import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, toImages } from "./agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeChannelSecret } from "../wecom-secret";
@@ -117,6 +118,8 @@ export function makeChannelHandler(): ChannelMessageHandler {
       await adapter.replyText(msg, `⚠ 文件发送被拒（该渠道不支持主动发文件）：${p.file}`);
     };
     try {
+      // A2 审计：渠道消息全量落审计（actor = channel:频道:userId；命令也留痕）
+      audit(`channel:${cfg.name}:${msg.userId}`, "channel-message", `${adapter.type}:${adapter.name}:${msg.chatId}`, msg.text.slice(0, 100));
       // CU-3 #2：斜杠指令拦截（进站入口处；命中即回复并 return，不进模型会话、不落历史）。
       // 「日志」前缀收编为指令但保留原路由语义（logbot 角色 + 查询串），落历史照旧。
       const cmd = matchCommand(msg.text);

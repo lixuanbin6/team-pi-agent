@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-09T13:13",
-  "routeCount": 91,
+  "generatedAt": "2026-12-09T14:27",
+  "routeCount": 94,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -30,6 +30,8 @@
     "GET /models",
     "GET /projects/scan",
     "GET /providers",
+    "GET /providers/catalog",
+    "GET /providers/usage",
     "GET /queue",
     "GET /roles",
     "GET /schedule",
@@ -48,6 +50,7 @@
     "POST /apitest",
     "POST /apitest/test",
     "POST /ask",
+    "POST /auth/login",
     "POST /channels/save",
     "POST /channels/test-send",
     "POST /channels/toggle",

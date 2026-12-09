@@ -13,6 +13,8 @@ import type { ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
 import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, type MemCfg } from "../memory";
+import { currentOperator, authPathFor } from "../core/auth";
+import { auditHere } from "../core/audit";
 import type { RouteTable } from "./types";
 
 export interface AdminDeps {
@@ -267,7 +269,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         } else if (!apiKey && !baseUrl && !models.length) {
           return Response.json({ error: "没有需要修改的字段（填 API Key 或 Base URL）" }, { status: 400 });
         }
-        if (apiKey) saveProviderKey(name, apiKey);
+        if (apiKey) saveProviderKey(name, apiKey, { authPath: authPathFor(currentOperator()) }); // A3：key 写本人 auth 文件（目录/模型配置仍团队共享）
         // 配置变更：新增必有；编辑时任一给了就按「新 baseUrl + 现存模型目录」重写（上下文/输出设置保留）
         const wantConfig = !existing || Boolean(baseUrl || models.length || (api && api !== existing.api));
         if (wantConfig) {
@@ -294,6 +296,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
           writeCustomProviderConfig(name, effBase, effModels, effApi);
         }
         d.reloadSessions();
+        auditHere("providers.write", String(name), `apiKey:${apiKey ? "set" : "unchanged"} baseUrl:${baseUrl ? "set" : "unchanged"} models:${models.length}`); // A2：providers 变更审计
         return Response.json({ ok: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -304,8 +307,9 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         if (!name) return Response.json({ error: "供应商名称必填" }, { status: 400 });
         const usages = providerUsages(String(name));
         if (usages.length) return Response.json({ error: `供应商 ${name} 正在被引用，先改掉：${usages.map((u) => `${u.where} ${u.detail}`).join("；")}` }, { status: 409 });
-        const r = deleteProvider(String(name));
+        const r = deleteProvider(String(name), { authPath: authPathFor(currentOperator()) }); // A3：密钥从本人 auth 文件摘
         d.reloadSessions();
+        auditHere("providers.delete", String(name), r.removed.join("、"));
         return Response.json({ ok: true, removed: r.removed });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -314,6 +318,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       try {
         const r = pruneUnconfiguredProviders();
         if (r.pruned.length) d.reloadSessions();
+        if (r.pruned.length) auditHere("providers.prune", "unconfigured", r.pruned.join("、"));
         return Response.json({ ok: true, pruned: r.pruned, skipped: r.skipped });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -321,21 +326,23 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       try {
         const { name } = await req.json();
         const result = await d.refreshProviderModelsAndReload(name);
+        auditHere("providers.models", String(name), `${result.models.length} 模型`);
         return Response.json({ ok: true, count: result.models.length, ...result });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /providers/test": async (req) => {
       const { name } = await req.json();
-      const p = listProviders().find((x) => x.name === name);
+      const authPath = authPathFor(currentOperator()); // A3：探测本人 key
+      const p = listProviders({ authPath }).find((x) => x.name === name);
       if (!p) return Response.json({ error: `未知供应商 ${name}` }, { status: 404 });
-      // F1-2：auth.json 损坏甄别必须前置——listProviders 已按空配置降级，不先拏坏损会被下面的「未配置密钥」误导成业务失败而非配置损坏
-      if (existsSync(AUTH_FILE)) {
-        try { JSON.parse(readFileSync(AUTH_FILE, "utf8")); }
-        catch (e: any) { return Response.json({ ok: false, message: `auth.json 已损坏：${e.message}（修复或删除该文件后重试）` }, { status: 400 }); }
+      // F1-2：auth 损坏甄别必须前置——listProviders 已按空配置降级，不先拏坏损会被下面的「未配置密钥」误导成业务失败而非配置损坏
+      if (existsSync(authPath)) {
+        try { JSON.parse(readFileSync(authPath, "utf8")); }
+        catch (e: any) { return Response.json({ ok: false, message: `auth 文件已损坏：${e.message}（修复或删除该文件后重试）` }, { status: 400 }); }
       }
       if (!p.hasKey || !p.baseUrl) return Response.json({ ok: false, message: !p.hasKey ? "未配置密钥" : "无 baseUrl" });
-      const key = existsSync(AUTH_FILE) ? JSON.parse(readFileSync(AUTH_FILE, "utf8"))[name]?.key : undefined; // 上方已验健康，不再抛
-      if (!key) return Response.json({ ok: false, message: "auth.json 里没有该供应商的密钥" }, { status: 400 });
+      const key = existsSync(authPath) ? JSON.parse(readFileSync(authPath, "utf8"))[name]?.key : undefined; // 上方已验健康，不再抛
+      if (!key) return Response.json({ ok: false, message: "auth 里没有该供应商的密钥" }, { status: 400 });
       const t0 = Date.now();
       try {
         const baseUrl = p.baseUrl.replace(/\/$/, "");

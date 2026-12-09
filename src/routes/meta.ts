@@ -14,6 +14,8 @@ import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
 import { maskChannelForClient, type ChannelSecretFields } from "../wecom-secret";
 import { readMemoryGlobal, readMemoryProject, memSearch, type MemCfg } from "../memory";
+import { currentOperator, isLegacyOperator, authPathFor } from "../core/auth";
+import { usageSummary } from "../core/operator-usage";
 import type { RouteTable } from "./types";
 
 export interface MetaDeps {
@@ -42,7 +44,16 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
         models: pickerModels(v.models ?? [], (id) => levelsFor(store, provider, id)),
       })));
     },
-    "GET /providers": () => Response.json(listProviders()),
+    "GET /providers": () => {
+      // TEAM-DEPLOY A3：登录操作者只看到本人已配 key 的供应商（跨用户不可见）；legacy（单人模式）保持全量列表
+      const op = currentOperator();
+      const list = listProviders({ authPath: authPathFor(op) });
+      return Response.json(isLegacyOperator(op) ? list : list.filter((p) => p.hasKey));
+    },
+    // 共享模型目录（不含任何 key 信息）：登录用户挑「要配 key 的供应商」用（本人列表只含已配的）
+    "GET /providers/catalog": () => Response.json(listProviders().map((p) => ({ name: p.name, baseUrl: p.baseUrl, api: p.api, custom: p.custom, models: p.models }))),
+    // A3：本人 usage 汇总（总量/按模型/近期明细；legacy = 单人模式聚合）
+    "GET /providers/usage": () => Response.json({ operator: currentOperator(), ...usageSummary(currentOperator()) }),
     // pi 默认模型真源 = ~/.pi/agent/settings.json（Hermes config.yaml model.default 同形态）
     "GET /settings": () => {
       const s = existsSync(join(AGENT_DIR, "settings.json")) ? JSON.parse(readFileSync(join(AGENT_DIR, "settings.json"), "utf8")) : {};

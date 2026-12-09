@@ -15,3 +15,9 @@ dist/app-resources/
 .huashu-design/
 # 临时工作目录（隔离测试副本、截图工具链）
 .ekko-tmp/
+
+# TEAM-DEPLOY：一人一 token 条目表与 per-user key（多人模式下 WF_ROOT 指进仓库时的防线；正常在 ~/.pi 下）
+operators.json
+auth-*.json
+audit.log
+usage-*.json

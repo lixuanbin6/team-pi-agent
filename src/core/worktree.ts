@@ -4,6 +4,7 @@ import { existsSync, symlinkSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
+import { currentOperator } from "./auth";
 import { upsert, pinWorktree, type Ticket } from "./tickets";
 
 // 修复要点英文短名（hotfix 分支名用）：alias 里的 ASCII 片段转 slug（<3 字符的碎片丢弃，避免中英混排只剩 x/id 噪声）、
@@ -14,6 +15,23 @@ export function riskSlug(t: { alias?: string }): string {
   return s || "fix";
 }
 
+// TEAM-DEPLOY A2：操作者后缀（分支名 _lixb → _{operator}）。operator 缺省=legacy（历史行为原样：feature 骨干
+// 带 _lixb、wip 不带后缀——存量分支/远端零迁移）。legacy 名分支名安全（纯 [a-z0-9-_]），其他操作者名进 slug。
+export function operatorSlug(operator?: string | null): string {
+  return String(operator ?? "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32);
+}
+
+/** 分支名（纯函数，单测覆盖）：A2 身份渗透——_{operator} 后缀；legacy 缺省保持原行为 */
+export function branchNameFor(t: { sprint?: string; alias?: string; kind?: string; id?: string }, operator?: string | null, ticketId?: string): string {
+  const id = ticketId ?? t.id ?? "UNKNOWN";
+  const op = operatorSlug(operator) || "legacy";
+  if (t.kind === "risk") {
+    return op === "legacy" ? `hotfix/${riskSlug(t)}_lixb` : `hotfix/${riskSlug(t)}_${op}`;
+  }
+  if (t.sprint) return op === "legacy" ? `feature/${t.sprint}_${id}_lixb` : `feature/${t.sprint}_${id}_${op}`;
+  return op === "legacy" ? `feature/wip_${id}` : `feature/wip_${id}_${op}`;
+}
+
 export function ensureWorktree(id: string, project?: string): Ticket & { branch: string } {
   const t = upsert(id);
   if (t.stage === "deployed") throw new Error(`已部署工单不再创建工作区`);
@@ -21,12 +39,9 @@ export function ensureWorktree(id: string, project?: string): Ticket & { branch:
   const repoDir = join(WF_ROOT, "projects", pname, "repo");
   if (!existsSync(join(repoDir, ".git"))) throw new Error(`项目 ${pname} 无 repo（${repoDir}）`);
   const wtDir = join(WF_ROOT, "projects", pname, "worktrees", id);
-  // 分支名对齐团队规范：sprint 存在时 feature/{sprint}_{工单号}_lixb，否则 feature/wip_{工单号}
-  // 分支名对齐团队规范：sprint 存在时 feature/{sprint}_{工单号}_lixb，否则 feature/wip_{工单号}
-  //   风险项工单（kind=risk）走 hotfix/{修复要点英文}_lixb（用户规范 2026-12-07：要点取自工单 alias 的英文片段，不拼工单号）
-  const branch = (t as { kind?: string }).kind === "risk"
-    ? `hotfix/${riskSlug(t)}_lixb`
-    : t.sprint ? `feature/${t.sprint}_${id}_lixb` : `feature/wip_${id}`;
+  // 分支名对齐团队规范：sprint 存在时 feature/{sprint}_{工单号}_{操作者}，否则 feature/wip_{工单号}（A2：操作者后缀）
+  //   风险项工单（kind=risk）走 hotfix/{修复要点英文}_{操作者}（用户规范 2026-12-07：要点取自工单 alias 的英文片段，不拼工单号）
+  const branch = branchNameFor(t, currentOperator(), id);
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (args: string[], check = true): string => {
     try { return execFileSync("git", args, { cwd: repoDir, encoding: "utf8" }); }

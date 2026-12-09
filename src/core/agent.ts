@@ -16,6 +16,9 @@ import { loadSkillsList } from "./skills";
 import { getCurrentWorkspace } from "./workspace";
 import { refreshProviderModels } from "./provider-store";
 import { emit } from "./bus";
+import { authPathFor, currentOperator, isLegacyOperator } from "./auth";
+import { audit } from "./audit";
+import { recordOperatorUsage } from "./operator-usage";
 import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
@@ -46,6 +49,8 @@ import { maybeRetro } from "./retro";
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
 export const lastErrorOf = new Map<string, string>();
+// TEAM-DEPLOY A3：会话创建时的操作者——不同操作者不共用会话（key 各自的模型凭据，防跨用户用他人 key）
+const sessionOperator = new Map<string, string>();
 // ---------- 拆分模块装配（PLAN-v12 E 组）：能力实现移至子模块，此处显式注入依赖（无模块级互相 import 成环） ----------
 // 看门狗：会话表/错误表/SSE 总线注入——强杀路径需 abort+dispose+error/done 终态帧+会话表摘除
 const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted } = createWatchdog({ sessions, lastErrorOf, emit });
@@ -194,7 +199,7 @@ export function agentsSnapshot() {
 export function disposeSession(key: string) {
   const s = sessions.get(key);
   if (s?.agent.state.isStreaming) { markAborted(key); void s.abort().catch(() => {}); }
-  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key);
+  s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key); sessionOperator.delete(key);
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
@@ -213,6 +218,9 @@ export async function runPromptSafe(key: string, session: AgentSession, text: st
 export async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
   if (!role) throw new Error(`未知角色 ${roleName}（roles.json）`);
+  // TEAM-DEPLOY A3：操作者在请求上下文里（kernel 注入；频道/定时任务无请求 = legacy 单人模式）。
+  // 闭包捕获：subscribe 回调/异步链路里的 usage 归属不再依赖 ALS 存活。
+  const op = currentOperator();
   // v11 独立会话（c- 前缀）：不进 state.json——极简工单形状，stage 门控/cwd 走 isGlobal 分支
   const t = isConvId(ticketId)
     ? { id: ticketId, stage: "picked" as Stage, project: getConv(ticketId)?.project, updatedAt: "" }
@@ -248,6 +256,12 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   const roleProvider = Object.entries(store).find(([, v]: any) => (v.models ?? []).some((m: any) => m.id === roleModelId0))?.[0] ?? "zai";
   const desiredRef = `${picked.provider}/${picked.id}`;
   const [mProvider = roleProvider, mId] = splitModelRef(desiredRef);
+  // A3：key 缺失前置引导——登录操作者要用本人 key，目标供应商没有就明确报错（不再等模型调用 401 难懂）
+  if (!isLegacyOperator(op)) {
+    const ownAuthPath = authPathFor(op);
+    const own = (() => { try { return existsSync(ownAuthPath) ? JSON.parse(readFileSync(ownAuthPath, "utf8")) : {}; } catch { return {}; } })();
+    if (!own[mProvider]?.key) throw new Error(`你还没配置 API key：供应商 ${mProvider}（打开 WebUI 供应商页配置后重试；key 按用户隔离，不共用他人凭据）`);
+  }
   const levels = levelsFor(store, mProvider, mId);
   if (!levels.includes(desiredThinking)) throw new Error(`模型 ${desiredRef} 不支持思考档位 ${desiredThinking}，可选: ${levels.join("/")}`);
   if (picked.from !== chain[0] && !opts?.model) emit({ key, type: "error", message: `角色默认模型 ${chain[0]} 不可用，已回退到 ${picked.from}` });
@@ -255,6 +269,13 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
   if (session && dirtySessions.has(key)) {
     // 配置变更时正在流式被标脏的会话：现在要复用它了，先重建（旧会话还握着旧 systemPrompt/工具集）
     dirtySessions.delete(key);
+    disposeSession(key);
+    session = undefined;
+  }
+  // A3：不同操作者不共用会话——切人即重建（历史经 histFile 保留，只是凭据/上下文会话对象换新）。
+  // 对方正流式时不强杀（杀掉会丢它正在跑的任务），报错让后来者稍后再试。
+  if (session && sessionOperator.get(key) !== op) {
+    if (session.agent.state.isStreaming) throw new Error(`会话正被操作者「${sessionOperator.get(key) || "legacy"}」的任务占用，请稍后再试（不同操作者的模型凭据不共用）`);
     disposeSession(key);
     session = undefined;
   }
@@ -341,7 +362,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     const constrainedBash = toolNames.includes("bash");
     // ponytail: write → safe_write 同构 bash→safe_bash——readOnly 角色的 write 交给 docs 守卫版（否则 builtin write 无守卫可写任意路径）
     const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x === "write" ? "safe_write" : x);
-    const modelRuntime = await ModelRuntime.create({ authPath: AUTH_FILE, modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
+    const modelRuntime = await ModelRuntime.create({ authPath: authPathFor(op), modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
 
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
     const hFile = histFile(key, curSeq(key));
@@ -403,6 +424,7 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
     emit({ key, type: "model", source: "selected", provider: desiredModel.provider, model: desiredModel.id, thinking: desiredThinking });
     session = s;
     sessions.set(key, s);
+    sessionOperator.set(key, op); // A3：记录会话归属（复用前校验，跨操作者不共用凭据）
     // ponytail: 子代理看门狗（借鉴 Wa-PiAgent）——所有事件都算进展；无进展超档强杀并报 error
     // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
     watchStart(key);
@@ -424,9 +446,13 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) {
           lastReplyOf.set(key, text); appendHist(key, "assistant", text);
-          // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容——采样逻辑在 usage.ts sampleUsage）
+          // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容——采样逻辑在 usage.ts sampleUsage）+ A3 按操作者归档
           const u: any = (e.message as any)?.usage;
-          if (u) lastUsageOf.set(key, sampleUsage(lastUsageOf.get(key), e.message));
+          if (u) {
+            const sampled = sampleUsage(lastUsageOf.get(key), e.message);
+            lastUsageOf.set(key, sampled);
+            recordOperatorUsage(op, { model: sampled.model, inTok: sampled.inTok, outTok: sampled.outTok });
+          }
           // 计划卡：message_end 全量解析 → 与 lastPlanOf 合并 → emit 合并后的完整步骤（UI 只画一张卡）
           // 兼容 markdown 加粗；泛化 1 步完成卡不覆盖多步主计划
           const parsed = parsePlanText(text);
@@ -667,6 +693,9 @@ export const busyTickets = new Set<string>();
 // 已注入过产物摘要的会话（进程内一次性）
 export const sessionPromptedInjected = new Set<string>();
 
+/** 阶段是否人工闸门（在 WORKFLOW[to] 可用前判定用；advance 里 audit/gate 事件需要） */
+const cfgGateIsHuman = (to: Stage): boolean => WORKFLOW[to]?.gate === "human";
+
 /**
  * 风险票定性回修：向 developer 会话注入修码指令（入队，不直发）。
  * 结论与报告路径取自 developing 产物；developer 会话由路由层在 advance 后 drain
@@ -690,6 +719,10 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   const t = s.tickets[id] ?? upsert(id);
   const backward = PREV[t.stage]?.includes(to);
   if (!NEXT[t.stage]?.includes(to) && !backward) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
+  // TEAM-DEPLOY A2：操作者入审计（含人工闸确认）；确认事件进事件流（gate 类型，activity 台账可查）
+  const operator = currentOperator();
+  audit(operator, "advance", id, `${t.stage} → ${to}${confirm ? "（confirm）" : ""}${backward ? "（回退）" : ""}`);
+  if (cfgGateIsHuman(to) && confirm) emit({ key: `${id}:system`, type: "gate", operator, action: "confirm", stage: to, from: t.stage, at: new Date().toISOString() });
   const cfg = WORKFLOW[to];
   // 回退：退回的人工闸门阶段不需要 confirm（它本来就是往安全方向走）；回退不跑 execStage
   if (backward) {
@@ -924,7 +957,8 @@ export function reloadSessions(): number {
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
 // ponytail: core/provider-store 不碰 agent 状态——拆分前 refreshProviderModels 末尾原地 reloadSessions，包装保行为一致
 export async function refreshProviderModelsAndReload(name: string): Promise<{ endpoint: string; models: string[] }> {
-  const r = await refreshProviderModels(name);
+  // A3：按请求操作者刷新本人模型目录探测（key 各自的；legacy 走全局 auth.json）
+  const r = await refreshProviderModels(name, { authPath: authPathFor(currentOperator()) });
   reloadSessions();
   return r;
 }

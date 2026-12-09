@@ -11,6 +11,7 @@ import { WF_ROOT } from "./core/paths";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
 import { emit, REQUEST_ID_HEADER, newRequestId, normalizeRequestId, runWithRequestId } from "./core/bus";
+import { authGate, runWithOperator, authMode } from "./core/auth";
 import * as agent from "./core/agent";
 import { runTask, startScheduler, startChannels } from "./core/channels";
 import { channelsRoutes } from "./routes/channels";
@@ -23,6 +24,7 @@ import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
 import { fanoutRoutes } from "./routes/fanout";
 import { convsRoutes } from "./routes/convs";
+import { authRoutes } from "./routes/auth";
 
 // 兼容面保持：kernel-exports.test / 桌面壳仍从 kernel 取这些名字
 export { normalizeHistory } from "./core/history";
@@ -124,6 +126,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...fanoutRoutes(),
     ...convsRoutes(),
     ...channelsRoutes(),
+    ...authRoutes(),
 };
 
 // Task 0 安全网：路由清单快照出口（scripts/snapshot-routes.ts 消费；拆分前后 diff 必须一致）
@@ -140,6 +143,11 @@ if (import.meta.main) {
    if (bind !== "127.0.0.1" && bind !== "::1" && bind !== "localhost") {
      console.warn(`[kernel] 监听 ${bind}：内核接口无鉴权，局域网内任何机器都可调用。仅建议在受控网络下使用。`);
    }
+   // TEAM-DEPLOY A1：鉴权模式横幅（off / bootstrap=无 operators.json / on）
+   const mode = authMode();
+   if (mode === "on") console.log(`[auth] 鉴权已开启（operators.json）；无 token 请求一律 401。`);
+   else if (mode === "bootstrap") console.warn(`[auth] TEAM_PI_AUTH 未关闭但 operators.json 缺失/无有效条目——鉴权未生效（单人模式）。创建 ${WF_ROOT}/operators.json（[{name,token}]，权限 600）后自动开启。`);
+   else console.log(`[auth] TEAM_PI_AUTH=off，鉴权关闭（单人调试模式）。`);
   Bun.serve({
     port: PORT,
     hostname: bind,
@@ -155,11 +163,15 @@ if (import.meta.main) {
         return await asset.exists() ? new Response(asset, { headers: { "content-type": contentType(file), "cache-control": file.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable" } }) : new Response("not found", { status: 404 });
       }
       const key = `${req.method} ${url.pathname}`;
+      // TEAM-DEPLOY A1：鉴权闸（鉴权 on 时无/错 token 401；静态 UI 与 /auth/login 豁免）。
+      // 操作者经 AsyncLocalStorage 注入请求上下文：advance 审计/分支命名/runRole 凭据解析全链路可取。
+      const gate = authGate(req.method, url.pathname, req);
+      if (!gate.pass) return gate.response;
       const h = routes[key];
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。
       const rid = normalizeRequestId(req.headers.get(REQUEST_ID_HEADER)) ?? newRequestId();
-      const res = await runWithRequestId(rid, () => h ? h(req) : Promise.resolve(new Response("not found", { status: 404 })));
+      const res = await runWithRequestId(rid, () => runWithOperator(gate.operator, () => h ? h(req) : Promise.resolve(new Response("not found", { status: 404 }))));
       const headers = new Headers(res.headers);
       headers.set(REQUEST_ID_HEADER, rid);
       // 只换头、不碰 body：SSE 的流式响应重新包一层会破坏流式

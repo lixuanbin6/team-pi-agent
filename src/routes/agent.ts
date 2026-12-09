@@ -6,6 +6,7 @@ import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../c
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { upsert } from "../core/tickets";
 import { isConvId, convTicket, touchConv } from "../core/conv-store";
+import { auditHere } from "../core/audit";
 import { WORKFLOW, resolveStage, projectTypeOf, type TicketKind, type TicketScale } from "../core/workflow";
 import { contractInjectForTicket } from "../contract";
 import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
@@ -58,6 +59,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         // 显式传 role 仍照常（门控在 runRole）——前端 UI 批次会把「开始开发」按钮的显式 developer 改为默认解析，后端先保证默认路径正确
         const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, WORKFLOW[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        auditHere("prompt", `${id}:${roleName}`, message.slice(0, 100)); // A2：对话审计（operator 由 kernel 上下文注入）
         // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
         if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
         await ag.runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
