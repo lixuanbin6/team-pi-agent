@@ -1,6 +1,7 @@
 // kernel.ts — 团队 pi-agent：工单状态机 × 角色门控 × 会话钉 worktree
 // 设计文档: docs/DESIGN.md。分层：kernel(本文件，装配层) ← core(域模块：agent/channels/history/tickets/paths/workflow/scheduler/provider-store/skills/workspace/bus) ← routes(HTTP 域路由) ← pi SDK(引擎)
 // P0 重构后本文件只保留：装配（routes 合并 + Bun.serve + 启动钩子）、setTicketMeta、workspace 单例桥、兼容再导出。
+import "./load-env";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { contentType, uiFile } from "./static-ui";
