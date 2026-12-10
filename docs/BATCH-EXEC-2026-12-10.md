@@ -1,6 +1,6 @@
 # 六计划剩余项 · 分批执行清单（BATCH-EXEC）
 
-> 状态：**批次 0–3 已完成并提交（2026-12-10）；批次 4 等 owner 拍板；2.6 字体自托管与 3.4 测试替身改造转后续**。本文 = 六份现行计划逐条落地核对后的「剩余项总账」，对应 owner 指令「都做按批次执行」。
+> 状态：**批次 0–3 已完成并提交（2026-12-10）；批次 4 等 owner 拍板；2.6 字体自托管待 owner 拍板**。本文 = 六份现行计划逐条落地核对后的「剩余项总账」，对应 owner 指令「都做按批次执行」。
 > 每批闸门全绿后独立提交，并在文末「实施记录」登记；完成的条目把 `[ ]` 改 `[x]`。
 
 ## 规格摘要
@@ -81,7 +81,7 @@
 - [x] 任务 3.2 拆票清单带 project / consumers 结构化字段。验收：fanout 子任务可按端过滤。
 - [x] 任务 3.3 存量票补 related 迁移脚本（默认 dry-run）。验收：dry-run 输出预览，确认后才写入。
 
-- [ ] 任务 3.4 `agent-guard-chain.test.ts` 去掉进程级 mock（迁入隔离集成套件）——**本轮未完成**：第一次改写（合并模块 + query 串缓存槽 + 金丝雀）会让全量 `bun test` 跑不完，已还原到已提交版本；留后续批次用隔离套件方案重做
+- [x] 任务 3.4 `agent-guard-chain.test.ts` 去掉进程级 mock——已完成：迁为隔离集成套件 `guard-chain`（`src/guard-chain.integration.test.ts`，真引擎、无替身），`run-integration.sh` 与 `verify.sh` 各接入一步，旧文件删除
 - [x] 任务 3.5 `saveProviderTestResult` 改临时文件 + rename 原子写，防并发互覆（批次 2 审查项）
 - [x] 任务 3.6 `schedule-history.jsonl` 轮转上限（按大小或条数），读侧不全量加载（批次 2 审查项）
 
@@ -139,10 +139,11 @@
   - 审查结论：必须修 1 处（预览链接 XSS）已修；另修补跑重复执行、SSE 帧泄漏内网地址；其余建议项转任务 3.4–3.6。
   - 闸门：`bash scripts/verify.sh --web` 全部通过（含三套隔离集成测试、路由快照 110 条、前端 69 测试）；`dist/ui` 已重新构建并独立提交。
   - 运行时发布：本批未改随包分发的扩展，无需同步运行时；**内核侧改动需 owner 重启内核后生效**。
-- **批次 3（2026-12-10 17:10）**：已完成并提交（3.4 除外，转后续批次）。
+- **批次 3（2026-12-10 17:10；3.4 于 17:50 补做）**：已完成并提交。
   - 3.1 契约硬闸：`contract.ts` 新增纯函数 `extractApiPathsWithSource` / `nearestContractEndpoint` / `contractGateDecision`；done 阶段「契约已就绪 + 实际调用契约外端点」直接改写为 FAIL，结论带依据（端点、文件:行、契约里最接近的端点）；契约未就绪或需人判断的保持软附录。证据口径只认非测试、非 mock 源码里的显式调用（注释与纯字符串声明不算——审查发现的系统性误判已修）。逃生口 `contractWaiver`：`POST /meta` 设置时记录确认人与时间并落审计；回炉 developing 时作废并发 `contract-waiver-voided` 通知（不静默撕毁人工决定）。逃生口目前只有接口入口，页面按钮未做。
   - 3.2 结构化字段：工单与拆票建议带可选 `consumers`（消费端，归一口径与契约一致），fanout 子任务带可选 `project`（所属端）/`consumers`；需求聚合卡可按端筛选，拆票弹窗显示消费端；`POST /tickets` 也走归一（防字符串落盘把页面搞崩）。
   - 3.3 迁移脚本：`scripts/backfill-related.ts`（默认 dry-run；`--apply` 前快照 + 原子写；对 `~/.pi` 的硬护栏改用真实路径比对，符号链接绕过已堵）+ 自测 `scripts/backfill-related.test.sh`（28 项）。**未对真实数据执行**，需要时由 owner 指定数据目录运行。
   - 3.5 `saveProviderTestResult` 改临时文件 + rename 原子写；3.6 执行记录超 1MB 自动轮转（老一半进 `.old`），读侧按块从尾部读、多字节字符跨块不撕裂（审查发现的静默损坏已修）。
   - 审查结论：必须修 3 处（尾读撕裂、护栏符号链接绕过、硬闸误判）已修；另补逃生口追责、回炉通知、建票归一。
   - 闸门：`bash scripts/verify.sh --web` 全部通过（全量单测 661、三套隔离集成、路由快照、前端 70 测试）；`dist/ui` 已重新构建并独立提交。
+  - 3.4（补做）：放弃「让替身恢复」的思路，改为迁入隔离集成套件 `guard-chain`（`src/guard-chain.integration.test.ts`，独立进程 + 临时目录 + 真引擎，4 个用例原样保留），`run-integration.sh` 新增套件、`verify.sh` 新增一步，旧测试文件删除，仓库内不再有针对引擎包的进程级 mock。验收：隔离套件 4 pass；非隔离全量 `bun test` 657 pass / 7 skip、4 秒结束；`verify.sh --web` 全部通过。

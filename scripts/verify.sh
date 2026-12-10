@@ -3,7 +3,7 @@
 #
 # 用法：scripts/verify.sh [--web] [--no-integration]
 #   --web             额外跑前端组件测试（vitest）+ 构建到临时目录（验证 web/ 能打包；不写 dist/，见下）
-#   --no-integration  跳过三套集成测试（只想快速看单测/类型时用）
+#   --no-integration  跳过四套集成测试（只想快速看单测/类型时用）
 #
 # 退出码：0 = 全部通过；1 = 有步骤失败。所有步骤都会跑完再退出（一次看全问题），
 # 某一步失败不会被后面的步骤掩盖——每步的退出码单独记录并打印。
@@ -58,10 +58,11 @@ step "typecheck (tsc --noEmit，含 src/ 与 web/)" "$BUN" x tsc --noEmit -p tsc
 step "unit tests (bun test；集成测试在非隔离目录下显示为 skip)" "$BUN" test
 
 if [ "$DO_INTEGRATION" -eq 1 ]; then
-  # 三套集成测试各自在独立的隔离目录 + 随机端口下运行，互不影响，也不碰生产。
+  # 四套集成测试各自在独立的隔离目录 + 随机端口下运行，互不影响，也不碰生产。
   step "integration: exec-stage (B1 审查闸门 / C2 git 异步 / A3 文件根)" bash scripts/run-integration.sh exec-stage
   step "integration: watchdog (B2 工具结束后的看门狗预算)" bash scripts/run-integration.sh watchdog
   step "integration: unattended (B4 企微处理器 / B5 角色变更 / C1 一次性任务)" bash scripts/run-integration.sh unattended
+  step "integration: guard-chain (任务 3.4：runRole 调用上下文 × nacos-guard 真装配，无引擎替身)" bash scripts/run-integration.sh guard-chain
 fi
 
 # 路由清单 + kernel 导出面快照：防止重构时路由被重复键静默覆盖、或桌面壳引用的导出消失。
