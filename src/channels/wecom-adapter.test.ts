@@ -166,11 +166,11 @@ describe("出站：replyText/replyFile/pushMessage", () => {
     await ad.replyText(inbound[0], "回复正文");
     expect(client.replies[0].text).toBe("回复正文");
   });
-  test("replyFile：docs/.md 放行走 uploadMedia+replyMedia；越界路径被拒并回提示", async () => {
+  test("replyFile：docs/.md 放行走 uploadMedia+replyMedia；越界路径被拒且用户侧静默（不暴露内部策略）", async () => {
     const { ad, client, inbound } = setup();
     client.emit(frame({ text: "hi" }));
     await ad.replyFile(inbound[0], "/etc/passwd.md"); // 非 docs/ → 拒绝（fail-closed）
-    expect(client.replies[0].text).toContain("文件发送被拒绝");
+    expect(client.replies).toHaveLength(0); // 不再回「⚠ 文件发送被拒绝」——正文是主交付物，附件被拒只记日志
   });
   test("pushMessage 走主动通道 sendMessage（markdown），与进站帧无关", async () => {
     const { ad, client } = setup();

@@ -119,7 +119,9 @@ export class WecomAdapter implements ChannelAdapter {
     const frame = msg.raw;
     const resolved = await this.resolveFile(filePath);
     if (!resolved.ok) {
-      await this.client.replyStream(frame, generateReqId("r"), `⚠ 文件发送被拒绝：${resolved.reason}`, true);
+      // 模型误附📎行（非 .md/路径不合规）：不向终端用户暴露内部策略——正文才是主交付物，附件只是附带。
+      // 拒绝原因记日志供运维排查（角色卡已有「默认不发文件」纪律，此处是兵底）。
+      console.warn(`[wecom-adapter] 📎 附件被策略拒绝（用户侧静默）：${filePath} → ${resolved.reason}`);
       return;
     }
     try {
