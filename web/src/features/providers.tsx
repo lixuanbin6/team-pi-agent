@@ -4,11 +4,12 @@
 // （GET /providers/usage → totals/byModel/recent）。key 本身服务端从不下发，界面只显状态（脱敏展示）。
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { Provider } from "../ui";
+import type { Provider, ProviderPreset } from "../ui";
 import { uiConfirm, uiPrompt } from "../ui";
 
 interface UsageRun { at: string; model?: string; inTok?: number; outTok?: number; ms?: number }
 interface UsageSummary { operator: string; totals: { inTok: number; outTok: number; ms: number }; byModel: Record<string, { inTok: number; outTok: number; runs: number }>; recent: UsageRun[] }
+type LastTest = NonNullable<Provider["lastTest"]>;
 const fmtTok = (n?: number) => !n ? "0" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 
 export function Providers({ onError }: { onError: (e: string, level?: any) => void }) {
@@ -22,9 +23,14 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   const [saving, setSaving] = useState(false); // 第二批任务3：保存提交中（禁用按钮防双击重复提交）
   // A3：共享模型目录（无 key 信息）——「添加 key」下拉数据源；选中即预填 baseUrl/api/models
   const [catalog, setCatalog] = useState<Provider[]>([]);
+  // F3：厂商预设目录 + 最近一次连接测试结果（服务端持久化；测试后即时更新）
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [lastTests, setLastTests] = useState<Record<string, LastTest>>({});
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const refresh = () => { api<Provider[]>("/providers").then(setItems).catch((e) => onError(e.message)); api<UsageSummary>("/providers/usage").then(setUsage).catch(() => setUsage(null)); };
-  useEffect(() => { refresh(); refreshDef(); api<Provider[]>("/providers/catalog").then(setCatalog).catch(() => setCatalog([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { refresh(); refreshDef(); api<Provider[]>("/providers/catalog").then(setCatalog).catch(() => setCatalog([])); api<ProviderPreset[]>("/providers/presets").then(setPresets).catch(() => setPresets([])); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // 持久化的 lastTest 只作初值——本地刚测过的更新不被刷新覆盖
+  useEffect(() => { setLastTests((m) => { const next = { ...m }; for (const p of items) if (p.lastTest && !next[p.name]) next[p.name] = p.lastTest; return next; }); }, [items]);
   const refreshDef = () => api<{ defaultProvider: string; defaultModel: string }>("/settings").then((x) => setDef({ defaultProvider: x.defaultProvider, defaultModel: x.defaultModel })).catch(() => {});
   const patchForm = (p: Partial<NonNullable<typeof form>>) => setForm((x) => (x ? { ...x, ...p } : x));
   const openAdd = () => setForm({ mode: "add", name: "", key: "", url: "", api: "openai-completions", models: [] });
@@ -33,7 +39,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
   // 已配置（有密钥或自定义）进主列表；pi 注册表写入的无密钥目录条目折叠到底部，避免刷屏
   const configured = items.filter((p) => p.hasKey || p.custom);
   const unconfigured = items.filter((p) => !p.hasKey && !p.custom);
-  const test = async (name: string) => { setStatus((x) => ({ ...x, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string }>("/providers/test", { name }); setStatus((x) => ({ ...x, [name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); } catch (e: any) { onError(e.message); } };
+  const test = async (name: string) => { setStatus((x) => ({ ...x, [name]: "测试中…" })); try { const r = await api<{ ok: boolean; message: string; at?: string; total?: number; passed?: number; models?: LastTest["models"] }>("/providers/test", { name }); setStatus((x) => ({ ...x, [name]: `${r.ok ? "✓" : "✕"} ${r.message}` })); if (r.at && r.total != null && r.passed != null && r.models) setLastTests((x) => ({ ...x, [name]: { at: r.at!, total: r.total!, passed: r.passed!, models: r.models! } })); } catch (e: any) { onError(e.message); } };
   const fetchModels = async (name: string) => { setStatus((x) => ({ ...x, [name]: "获取模型中…" })); try { const r = await api<{ count: number; endpoint: string }>("/providers/models", { name }); setStatus((x) => ({ ...x, [name]: `✓ 已获取 ${r.count} 个模型` })); await refresh(); } catch (e: any) { onError(e.message); } };
   const addManualModel = () => { const id = modelDraft.trim(); if (id && form && !form.models.some((m) => m.id === id)) patchForm({ models: [...form.models, { id }] }); setModelDraft(""); };
   const discover = async () => { if (!form) return; setDiscovering(true); try { const r = await api<{ baseUrl: string; models: string[] }>("/providers/discover", { baseUrl: form.url, apiKey: form.key, api: form.api }); patchForm({ url: r.baseUrl, models: r.models.map((id) => ({ id })) }); } catch (e: any) { onError(e.message); } finally { setDiscovering(false); } };
@@ -64,6 +70,12 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
     if (!hit || !form) return;
     patchForm({ mode: "add", name: hit.name, url: hit.baseUrl ?? "", api: hit.api, models: hit.models.map((m) => ({ id: m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens })) });
   };
+  // F3：厂商预设选中 → 预填（同目录下拉；表单仍可改）
+  const pickPreset = (name: string) => {
+    const hit = presets.find((x) => x.name === name);
+    if (!hit || !form) return;
+    patchForm({ mode: "add", name: hit.name, url: hit.baseUrl, api: hit.api, models: hit.models.map((id) => ({ id })) });
+  };
   const save = async () => {
     if (!form || saving) return; // 提交中直接返回，杜绝双击重复提交
     const body: Record<string, unknown> = { name: form.name.trim(), baseUrl: form.url.trim(), api: form.api, models: form.models };
@@ -91,6 +103,12 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
     {form ? <div className="provider-form-shell">
       <div className="provider-form-head"><div><h2>{form.mode === "add" ? "添加模型供应商" : `编辑供应商 · ${form.name}`}</h2><p>{form.mode === "add" ? "配置一个自定义 API 端点和初始模型。" : "改地址/格式后模型目录保留；可增删模型或改上下文与输出。"}</p></div><button aria-label="关闭" onClick={closeForm}>×</button></div>
       <div className="provider-form-body">
+        {form.mode === "add" && presets.length > 0 && <label><span>厂商预设（自动填模板）</span>
+          <select aria-label="厂商预设" value="" onChange={(e) => pickPreset(e.target.value)}>
+            <option value="">选择预设…（自动填 Base URL / API / 常用模型）</option>
+            {presets.map((x) => <option key={x.name} value={x.name} title={x.evidence}>{x.name} · {x.baseUrl}</option>)}
+          </select>
+        </label>}
         {form.mode === "add" && catalog.length > 0 && <label><span>从共享目录添加（自动填模板）</span>
           <select aria-label="共享目录供应商" value="" onChange={(e) => pickCatalog(e.target.value)}>
             <option value="">选择目录项…（自动填 Base URL / API / 模型）</option>
@@ -123,6 +141,10 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
       </div>
       <div className="chips">{p.models.map((m) => <code key={m.id} title={`${m.id} · 上下文 ${m.contextWindow ?? "?"}${m.maxTokens ? ` · 输出 ${m.maxTokens}` : ""}（点击改上下文）`} className={`ctx-chip ${def.defaultProvider === p.name && def.defaultModel === m.id ? "is-default" : ""}`} onClick={async () => { const v = await uiPrompt(`修改 ${p.name}/${m.id} 上下文长度（tokens）`, String(m.contextWindow ?? "")); if (v === null) return; try { await api("/providers", { name: p.name, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === m.id ? { ...x, contextWindow: Number(v) || undefined } : x) }); await refresh(); } catch (e: any) { onError(e.message); } }}>{m.name}{m.reasoning ? " ✦" : ""}{m.contextWindow ? <em>{Math.round(m.contextWindow / 1000)}k</em> : ""}{def.defaultProvider === p.name && def.defaultModel === m.id && <i className="default-tag">默认</i>}</code>)}</div>
       <p className="test-line">{status[p.name] ?? ""}</p>
+      {lastTests[p.name] && <details className="last-test">
+        <summary>上次测试：{new Date(lastTests[p.name].at).toLocaleString()} · 通过 {lastTests[p.name].passed}/{lastTests[p.name].total}</summary>
+        <table className="last-test-models"><tbody>{lastTests[p.name].models.map((m) => <tr key={m.id}><td><code>{m.id}</code></td><td>{m.ok ? "✓" : "✕"}</td><td>{m.ms != null ? `${m.ms}ms` : ""}</td><td>{m.error ?? ""}</td></tr>)}</tbody></table>
+      </details>}
       <div className="provider-links">
         {def.defaultProvider === p.name
           ? <span className="plink disabled">当前默认</span>

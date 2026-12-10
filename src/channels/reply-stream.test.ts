@@ -88,7 +88,7 @@ describe("CU-3 #4：超上限回复分片（流式终态 stop + 后续片补发�
     expect(finishFrames[0].text + adapter.outbox.map((o) => o.text).join("")).toBe(text);
   });
 
-  test("补发片被动通道失败 → 落主动 pushMessage；单片失败不阻塞后续片", async () => {
+  test("补发片被动失败 → 落主动；主动首试失败 → 退避后主动重试一次成功（不记丢失）", async () => {
     const pushed: string[] = [];
     let replyCalls = 0;
     let pushCalls = 0;
@@ -98,13 +98,57 @@ describe("CU-3 #4：超上限回复分片（流式终态 stop + 后续片补发�
       replyText: async () => { replyCalls++; throw new Error("passive dead"); },
       pushMessage: async (_c: string, t: string) => { if (pushCalls++ === 0) throw new Error("push fail once"); pushed.push(t); },
     } as any;
-    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} });
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} }, { sleep: async () => {} }); // 注入零等待时间源
     const text = "a".repeat(9000); // 3 片
     const via = await rs!.stop(text);
     expect(via.via).toBe("passive");
+    expect(via.partial).toBeUndefined(); // 重试成功 → 无丢失片、无 partial
     expect(replyCalls).toBe(2); // 两片都先试被动
-    expect(pushed.length).toBe(1); // 第 2 片 push 也失败被跳过（记日志），第 3 片照发
-    expect(pushed[0]).toBe("a".repeat(1000));
+    expect(pushed.length).toBe(2); // 第 2 片 push 首试失败 → 主动重试一次成功；第 3 片首试即成
+    expect(pushed.join("")).toBe("a".repeat(4000) + "a".repeat(1000));
+  });
+
+  test("任务 2.7：双灭片重试一次仍失败 → 记「第 i/n 片丢失」+ partial 信息正确，via 保持 finish 原值", async () => {
+    let pushCalls = 0;
+    const errs: string[] = [];
+    const origErr = console.error;
+    console.error = (m: any) => errs.push(String(m));
+    const handle = { update: async () => {}, finish: async () => ({ via: "passive" as const }) };
+    const adapter = {
+      replyStreamStart: () => handle,
+      replyText: async () => { throw new Error("passive dead"); },
+      pushMessage: async () => { pushCalls++; throw new Error("push dead"); },
+    } as any;
+    const sleeps: number[] = [];
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} }, { sleep: async (ms) => { sleeps.push(ms); } });
+    const text = "a".repeat(9000); // 3 片：首片 finish，第 2/3 片双灭
+    try {
+      const via = await rs!.stop(text);
+      expect(via.via).toBe("passive"); // 首片已发：绝不升级为 failed
+      expect(via.partial).toEqual({ firstChunkSent: true, lostChunks: [2, 3], total: 3 });
+    } finally { console.error = origErr; }
+    expect(pushCalls).toBe(4); // 每张双灭片：首试 + 主动重试各一次
+    expect(sleeps).toEqual([300, 300]); // 每张双灭片退避一次（默认 300ms，时间源可注入）
+    expect(errs.some((m) => m.includes("第 2/3 片丢失"))).toBe(true);
+    expect(errs.some((m) => m.includes("第 3/3 片丢失"))).toBe(true);
+  });
+
+  test("任务 2.7：首片成功 + 后续片全灭 → via 非 failed（守护：调用方不触发 replyChunks 全量重发）", async () => {
+    const handle = { update: async () => {}, finish: async () => ({ via: "passive" as const }) };
+    const adapter = {
+      replyStreamStart: () => handle,
+      replyText: async () => { throw new Error("passive dead"); },
+      pushMessage: async () => { throw new Error("push dead"); },
+    } as any;
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} }, { sleep: async () => {} });
+    const via = await rs!.stop("a".repeat(5000)); // 2 片
+    let fullResend = 0; // 模拟 handler（core/channels）：via=failed 才走全量兑底
+    if (via.via === "failed") fullResend++;
+    expect(fullResend).toBe(0); // 守护现有语义：补发全灭不触发全量重发（否则与已送达首片重复）
+    expect(via.via).toBe("passive");
+    expect(via.partial!.firstChunkSent).toBe(true);
+    expect(via.partial!.lostChunks).toEqual([2]);
+    expect(via.partial!.total).toBe(2);
   });
 
   test("finish 失败 → 后续片一律不补发（避免与调用方全量兑底重复发送）", async () => {
@@ -123,6 +167,7 @@ describe("CU-3 #4：超上限回复分片（流式终态 stop + 后续片补发�
     const via = await rs!.stop("a".repeat(9000));
     expect(via.via).toBe("failed");
     expect(via.error).toContain("all dead");
+    expect(via.partial).toBeUndefined(); // 首片未发：不带 partial（failed 语义交由调用方全量兑底）
     expect(replied).toHaveLength(0);
     expect(pushed).toHaveLength(0);
   });

@@ -110,3 +110,12 @@ export async function memDelete(cfg: MemCfg, id: string) {
   await mem0(cfg.url, `/memories/${encodeURIComponent(id)}`, "DELETE");
 }
 
+/** F3 记忆添加失败原因脱敏：SSE 帧对所有客户端可见——抹掉 mem0 内网地址/URL/密钥类 token，只留短分类原因；完整错误进服务端日志 */
+export function sanitizeMemError(message: string): string {
+  return message
+    .replace(/https?:\/\/\S+/gi, "<mem0>")                      // URL（含内网地址/端口/路径）
+    .replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, "<mem0>")     // 裸 IP(:端口)
+    .replace(/\b(?:sk|key|token|secret|bearer)[-_=][\w.-]{6,}/gi, "<key>") // 密钥类 token
+    .replace(/\s+/g, " ").trim().slice(0, 80);
+}
+

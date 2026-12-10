@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
-import { loadSched, saveSched, isDue, type SchedTask } from "./scheduler";
+import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
@@ -289,9 +289,12 @@ export async function toggleChannel(req: Request): Promise<Response> {
   return Response.json({ ok: true, ...r });
 }
 
-export async function runTask(name: string): Promise<SchedTask & { skipped?: boolean }> {
+// F3（任务 2.1）：opts.catchUp/plannedAt 供错过补跑——ExecutionRecord 记录计划触发时间与补跑标记；普通巡检/手动运行不传（plannedAt=本次开始时间），行为不变。
+export async function runTask(name: string, opts: { catchUp?: boolean; plannedAt?: string } = {}): Promise<SchedTask & { skipped?: boolean }> {
   if (taskRunning.has(name)) return { ...loadSched()[name], skipped: true };
   taskRunning.add(name);
+  const startedAt = new Date();
+  const plannedAt = opts.plannedAt ?? startedAt.toISOString();
   try {
   const tasks = loadSched();
   const task = tasks[name];
@@ -308,9 +311,11 @@ export async function runTask(name: string): Promise<SchedTask & { skipped?: boo
     await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${task.prompt}`); }, key); // 每轮武装：复用会话的定时任务轮也有僵死兜底
     const reply = lastReplyOf.get(key) ?? "";
     task.lastRun = { at: new Date().toISOString(), reply: reply.slice(0, 2000), ok: reply.length > 0 };
-    task.history = [{ at: task.lastRun.at, ok: task.lastRun.ok, reply: reply.slice(0, 800) }, ...(task.history ?? [])].slice(0, 10);
+    task.history = [{ at: task.lastRun.at, ok: task.lastRun.ok, reply: reply.slice(0, 800), ...(opts.catchUp ? { catchUp: true } : {}) }, ...(task.history ?? [])].slice(0, 10);
     if (task.once) task.enabled = false; // 一次性任务：跑完即停。此前复盘任务靠 cron "0 0 1 1 *" 触发——全年只在 1 月 1 日命中
     tasks[name] = task; saveSched(tasks);
+    // F3：ExecutionRecord 追加落盘（schedule-history.jsonl 一行一记录；落盘失败只记日志不阻断）
+    appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: task.lastRun.ok, catchUp: opts.catchUp === true });
     // 企微通知——有 webhook 才发，失败不阻塞
     const hook = process.env.WECOM_WEBHOOK;
     if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
@@ -324,9 +329,10 @@ export async function runTask(name: string): Promise<SchedTask & { skipped?: boo
       const cur = loadSched(); // 重新 load：不用外层快照整包覆盖（并发改动丢字段，同 finishArtifact 的坑）
       if (cur[name]) {
         cur[name].lastRun = { at, reply: `执行失败：${msg}`.slice(0, 2000), ok: false };
-        cur[name].history = [{ at, ok: false, reply: `执行失败：${msg}` }, ...(cur[name].history ?? [])].slice(0, 10);
+        cur[name].history = [{ at, ok: false, reply: `执行失败：${msg}`, ...(opts.catchUp ? { catchUp: true } : {}) }, ...(cur[name].history ?? [])].slice(0, 10);
         saveSched(cur);
       }
+      appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: false, error: msg.slice(0, 300), catchUp: opts.catchUp === true });
     } catch (se) { console.error(`[sched:${name}] 失败历史落盘失败:`, (se as Error).message); }
     const hook = process.env.WECOM_WEBHOOK;
     if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] 定时任务【${name}】执行失败：${msg.slice(0, 500)}` } }) }).catch(() => {});
@@ -339,6 +345,9 @@ export async function runTask(name: string): Promise<SchedTask & { skipped?: boo
 let schedTimer: ReturnType<typeof setInterval> | null = null;
 export function startScheduler(intervalMs = 60_000) {
   if (schedTimer) return;
+  // F3（任务 2.1）：内核启动错过补跑——「上次应触发点已过」的启用任务补一次（每任务最多一次，防风暴；once 从未运行过的也在此兑现）。
+  // fire-and-forget：补跑是补量动作，失败只记日志，不阻断调度器启动。
+  void reconcileMissedTasks({ run: runTask }).catch((e) => console.error(`[scheduler] 错过补跑失败：${(e as Error)?.message ?? e}`));
   schedTimer = setInterval(() => {
     // F1-1：loadSched 内部 JSON.parse，坏 schedule.json 直接 throw 在定时器回调里 = uncaught 崩内核。
     // 记日志跳过本轮，下轮重试；修复文件后自动恢复。

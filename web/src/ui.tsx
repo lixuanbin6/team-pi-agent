@@ -3,11 +3,15 @@ import { api, base } from "./api";
 import type { Ticket } from "./model";
 export type Role = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
-export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] };
+export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; nextRunAt?: string | null; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] };
+// F3（任务 2.1）：逐次执行记录（GET /schedule/history 返回，页面「最近执行」展开）
+export type ExecRecord = { task: string; plannedAt: string; startedAt: string; endedAt: string; ok: boolean; error?: string; catchUp?: boolean };
 
 export type Mcp = { name: string; path: string; enabled: boolean; env?: string; envReady: boolean };
 
-export type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; custom?: boolean; models: { id: string; name: string; reasoning: boolean; contextWindow?: number; maxTokens?: number }[] };
+export type Provider = { name: string; hasKey: boolean; baseUrl?: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; custom?: boolean; models: { id: string; name: string; reasoning: boolean; contextWindow?: number; maxTokens?: number }[]; lastTest?: { at: string; total: number; passed: number; models: { id: string; ok: boolean; ms?: number; error?: string }[] } };
+// F3：厂商预设（GET /providers/presets）——新建供应商表单自动填模板
+export type ProviderPreset = { name: string; baseUrl: string; api: Provider["api"]; models: string[]; evidence: string };
 
 export type ModelGroup = { provider: string; models: { id: string; name: string; reasoning: boolean; levels: string[]; contextWindow?: number; maxTokens?: number }[] };
 

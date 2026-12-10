@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { commandAllowed, dbxSqlAllowed, dbxCallBlocked, nacosCallBlocked, pickGlobalMcpServers } from "./security";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { commandAllowed, dbxSqlAllowed, dbxCallBlocked, nacosCallBlocked, pickGlobalMcpServers, NACOS_READONLY_TOOLS, NACOS_READONLY_TOOLS_SOURCE } from "./security";
 
 const reviewer = { bashAllowlist: ["mvn *", "git diff*", "git log*", "git status*"] };
 const developer = { bashDenylist: ["git push*", "git reset --hard*", "rm -rf*"] };
@@ -279,4 +281,38 @@ test("nacos guard 只认 nacos_call 网关：nacos_list / 其他 generic 网关�
   expect(nacosCallBlocked("nacos_list", {})).toBeNull();
   expect(nacosCallBlocked("api_test_call", { tool: "publish_config" })).toBeNull();
   expect(nacosCallBlocked("read", { path: "x" })).toBeNull();
+});
+
+// ---- 白名单来源锚定（批次 1 审查项 / BATCH-EXEC 任务 2.8）：白名单与机器可读清单可校验、可审计 ----
+// 快照在仓库内 docs/nacos-mcp-tools.snapshot.json（从 nacos-mcp server.py TOOLS 数组逐字转录，离线快照，
+// 不发起任何网络调用）；服务端将来新增/变更工具时，改白名单必须显式改快照+这里的硬编码七元组（防静默漂移）。
+test("nacos 白名单来源锚定：恰为 7 个具名工具，与具名来源常量、仓库内快照三方一致", () => {
+  // ① 硬编码断言：白名单恰为这 7 个（任何增删都会打红这条测试，迫使显式评审）
+  expect([...NACOS_READONLY_TOOLS].sort()).toEqual([
+    "get_config", "get_history", "get_service_instances", "list_configs",
+    "list_namespaces", "list_services", "list_subscribers",
+  ]);
+  expect(NACOS_READONLY_TOOLS).toHaveLength(7);
+  // ② 来源常量完备：server 名/快照路径/上游路径/获取方式/获取日期都有且非空
+  expect(NACOS_READONLY_TOOLS_SOURCE.server).toBe("nacos-mcp");
+  for (const k of ["manifest", "upstream", "method", "fetchedAt"] as const) {
+    expect(String((NACOS_READONLY_TOOLS_SOURCE as Record<string, unknown>)[k]).trim()).not.toBe("");
+  }
+  // ③ 白名单 vs 仓库内机器可读快照：只读集合 1:1；写类工具一个都不在白名单内
+  const snap = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "nacos-mcp-tools.snapshot.json"), "utf8")) as {
+    server: string; source: { fetchedAt: string; method: string; symbol: string };
+    tools: { name: string; access: "read" | "write" }[]; readOnlyTools: string[]; writeTools: string[];
+  };
+  expect(snap.server).toBe(NACOS_READONLY_TOOLS_SOURCE.server);
+  expect(snap.readOnlyTools).toHaveLength(7);
+  expect([...NACOS_READONLY_TOOLS].sort()).toEqual([...snap.readOnlyTools].sort());
+  // 快照自身完备：每个工具都有归属，且只读/写分类与清单一致（快照被手改坏也能被发现）
+  const names = snap.tools.map((t) => t.name);
+  expect(new Set(names).size).toBe(names.length); // 无重复
+  expect(names.sort()).toEqual([...snap.readOnlyTools, ...snap.writeTools].sort());
+  for (const w of snap.writeTools) expect(NACOS_READONLY_TOOLS).not.toContain(w); // publish_config 等写操作永不入白名单
+  for (const t of snap.tools) expect(t.access === "read" ? NACOS_READONLY_TOOLS.includes(t.name) : !NACOS_READONLY_TOOLS.includes(t.name)).toBe(true);
+  // 取证元数据快照与常量同源（日期格式 + 转录方式说明）
+  expect(snap.source.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(snap.source.symbol).toBe("TOOLS");
 });

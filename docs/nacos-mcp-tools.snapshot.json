@@ -1,0 +1,31 @@
+{
+  "$comment": "nacos-mcp 只读白名单（src/security.ts NACOS_READONLY_TOOLS）的来源锚定快照。批次 1 审查项 / BATCH-EXEC 任务 2.8：白名单必须与 server 实际工具清单可校验、可审计——改白名单必须同步改本快照与本注释指向的测试（显式变更，杜绝静默漂移）。测试：src/security.test.ts 的 nacos 白名单来源锚定一组。",
+  "server": "nacos-mcp",
+  "serverVersion": "1.0.0",
+  "source": {
+    "upstream": "/Users/lixb/workspace/nacos-mcp/server.py",
+    "symbol": "TOOLS",
+    "method": "读取 server.py 源码 TOOLS 数组逐字转录（与 MCP tools/list 响应同源；快照时不发起网络调用）",
+    "fetchedAt": "2026-12-10"
+  },
+  "tools": [
+    { "name": "list_namespaces", "access": "read", "description": "列出所有命名空间及配置数" },
+    { "name": "list_configs", "access": "read", "description": "列出命名空间下配置(dataId+group)列表" },
+    { "name": "get_config", "access": "read", "description": "读取一条配置的完整内容" },
+    { "name": "publish_config", "access": "write", "description": "发布配置（发布前自动备份旧内容到本地，保留最近20份）" },
+    { "name": "get_history", "access": "read", "description": "查配置变更历史（时间/操作人/内容长度）" },
+    { "name": "list_services", "access": "read", "description": "列出命名空间下注册的服务" },
+    { "name": "get_service_instances", "access": "read", "description": "查看服务的实例列表(ip/port/健康/元数据)" },
+    { "name": "list_subscribers", "access": "read", "description": "查看客户端订阅记录" }
+  ],
+  "readOnlyTools": [
+    "list_namespaces",
+    "list_configs",
+    "get_config",
+    "get_history",
+    "list_services",
+    "get_service_instances",
+    "list_subscribers"
+  ],
+  "writeTools": ["publish_config"]
+}

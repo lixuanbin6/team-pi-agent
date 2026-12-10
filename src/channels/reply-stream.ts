@@ -9,6 +9,8 @@ import { chunkByBytes, CHANNEL_TEXT_CHUNK_BYTES } from "./chunk";
 export const STREAM_THROTTLE_MS = Number(process.env.TEAM_PI_STREAM_THROTTLE_MS ?? 500);
 /** 企微被动回复时效窗：超过后被动通道（replyStream 带 req_id）大概率失败——直接走主动通道 */
 export const PASSIVE_WINDOW_MS = Number(process.env.TEAM_PI_STREAM_WINDOW_MS ?? 120_000);
+/** 补发片双灭（被动+主动首试均失败）后的主动通道重试退避（ms）；批次 1 任务 2.7 */
+export const CHUNK_RETRY_BACKOFF_MS = Number(process.env.TEAM_PI_CHUNK_RETRY_BACKOFF_MS ?? 300);
 /** 流式正文单片上限（CU-3 #4 分片：对齐 chunk.ts CHANNEL_TEXT_CHUNK_BYTES；保留旧导出名向后兼容） */
 export const STREAM_TEXT_LIMIT = CHANNEL_TEXT_CHUNK_BYTES;
 
@@ -34,9 +36,27 @@ export function createStreamThrottle(opts?: { throttleMs?: number; now?: () => n
   };
 }
 
+/** 补发片 partial 信息：首片已发但部分后续片双灭丢失时随 stop 结果返回（供上层/日志判断缺口；不改变 via 语义） */
+export interface ReplyStreamPartial {
+  /** 首片是否已发（finish 成功即 true；首片未发走 via=failed 路径，不带 partial） */
+  firstChunkSent: boolean;
+  /** 丢失片序号（1-based，含首片计数：2=第一张补发片） */
+  lostChunks: number[];
+  /** 终态分片总数 */
+  total: number;
+}
+
+export interface ReplyStreamStopResult {
+  via: "passive" | "push" | "failed";
+  error?: string;
+  /** 丢失片清单：仅在首片已发且存在双灭丢失片时返回；此时 via 保持 finish 原值——绝不因补发失败变 failed
+   *  （failed 会触发调用方 replyChunks 全量重发，与已送达的首片重复）；缺口由 partial 带出供上层/日志判断 */
+  partial?: ReplyStreamPartial;
+}
+
 export interface ReplyStreamSession {
   /** 节流循环已在后台跑；回合结束时必须 stop（终态全文从 lastReplyOf 取，比增量累积更权威） */
-  stop(finalText: string): Promise<{ via: "passive" | "push" | "failed"; error?: string }>;
+  stop(finalText: string): Promise<ReplyStreamStopResult>;
 }
 
 /**
@@ -44,7 +64,12 @@ export interface ReplyStreamSession {
  * 返回 null = 渠道不支持流式（走原整段回复路径）。
  * 注意：仅订阅，不调用 session.prompt——发送仍是 handler 主流程（runPromptSafe），这里只是旁路观察。
  */
-export function startReplyStream(adapter: ChannelAdapter, msg: InboundMessage, session: { subscribe(cb: (e: any) => void): unknown }): ReplyStreamSession | null {
+export function startReplyStream(
+  adapter: ChannelAdapter,
+  msg: InboundMessage,
+  session: { subscribe(cb: (e: any) => void): unknown },
+  opts?: { retryBackoffMs?: number; sleep?: (ms: number) => Promise<void> }, // 任务 2.7：重试退避与时间源可注入（测试零等待）
+): ReplyStreamSession | null {
   const start = adapter.replyStreamStart;
   if (!start) return null;
   const handle: ChannelStreamHandle | null = start.call(adapter, msg);
@@ -64,6 +89,8 @@ export function startReplyStream(adapter: ChannelAdapter, msg: InboundMessage, s
     return await adapter.pushMessage(msg.chatId, t);
   };
   const throttle = createStreamThrottle();
+  const retryBackoffMs = Math.max(0, opts?.retryBackoffMs ?? CHUNK_RETRY_BACKOFF_MS);
+  const sleep = opts?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const timer = setInterval(() => {
     if (done || sending || !throttle.shouldFlush(acc.length)) return;
     sending = true;
@@ -84,10 +111,22 @@ export function startReplyStream(adapter: ChannelAdapter, msg: InboundMessage, s
       const chunks = chunkByBytes(finalText || acc || "（无回复）");
       try {
         const via = await handle.finish(chunks[0] ?? "（无回复）");
+        // 任务 2.7：补发片被动+主动双灭 → 主动通道短退避后重试一次；仍失败记「第 i/n 片丢失」并写入 partial。
+        // 首片已发即不算 failed（failed 会触发调用方全量重发，与已送达内容重复）——缺失片经 partial 带出。
+        const lostChunks: number[] = [];
         for (let i = 1; i < chunks.length; i++) {
           try { await sendChunkText(chunks[i]); }
-          catch (e: any) { console.error(`[reply-stream] 回复分片 ${i + 1}/${chunks.length} 补发失败：${String(e?.message ?? e).slice(0, 200)}`); }
+          catch {
+            try {
+              if (retryBackoffMs > 0) await sleep(retryBackoffMs);
+              await adapter.pushMessage(msg.chatId, chunks[i]);
+            } catch (e: any) {
+              lostChunks.push(i + 1); // 1-based 片序（1=首片）
+              console.error(`[reply-stream] 第 ${i + 1}/${chunks.length} 片丢失：补发被动+主动+重试均失败（首片已发，整体不算 failed，见 partial）：${String(e?.message ?? e).slice(0, 200)}`);
+            }
+          }
         }
+        if (lostChunks.length > 0) return { ...via, partial: { firstChunkSent: true, lostChunks, total: chunks.length } }; // 展开 finish 结果（{via,error?}），追加 partial
         return via;
       }
       catch (e: any) { return { via: "failed" as const, error: e?.message ?? String(e) }; }

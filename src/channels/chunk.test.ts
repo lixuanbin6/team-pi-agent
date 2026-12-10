@@ -138,6 +138,44 @@ describe("chunkByBytes：自定义小窗口（边界规则同构验证）", () =
   });
 });
 
+describe("chunkByBytes：防御分支（单码点超限 / segMax<=0）", () => {
+  const expectLossless = (text: string, chunks: string[]) => expect(chunks.join("")).toBe(text); // 硬不变量：拼接无损
+
+  test("单个码点就超过分片上限：独占成片、不切它不丢字符（maxBytes=2 放不下 3 字节汉字）", () => {
+    const chunks = chunkByBytes("你", 2);
+    expect(chunks).toEqual(["你"]); // 整字独占一片（片可超限：总字节不丢优先于片上限）
+    expectLossless("你", chunks);
+    expect(chunks.join("").includes("\uFFFD")).toBe(false); // 无码点损坏
+    // 多个超限码点：各自独占成片
+    const emoji = chunkByBytes("\u{1F600}\u{1F601}\u{1F602}", 3); // 每个emoji 4字节 > 3字节窗口
+    expect(emoji).toEqual(["\u{1F600}", "\u{1F601}", "\u{1F602}"]);
+    expectLossless("\u{1F600}\u{1F601}\u{1F602}", emoji);
+    // 混合：超限码点与可切分 ASCII 相邻，超限码点仍独占、其余正常切
+    const mixed = chunkByBytes("ab你cd", 2);
+    expectLossless("ab你cd", mixed);
+    expect(mixed.some((c) => c.includes("你"))).toBe(true);
+  });
+
+  test("maxBytes 小到容纳不了换行符（segMax<=0）：不死循环、不丢字符，整行独占成片", () => {
+    // maxBytes=1，eol=\n（1 字节）→ segMax = 1-1 = 0：若实现失当会死循环/死字符
+    const text = "abc\ndef";
+    const chunks = chunkByBytes(text, 1);
+    expectLossless(text, chunks); // 终止且拼接无损 = 不死循环不丢字符
+    expect(chunks.join("").includes("\uFFFD")).toBe(false);
+    // 换行容纳不了的行整行独占成片（含换行）；末行无换行 segMax=1：单字节字符逐字成片（正常路径）
+    expect(chunks).toEqual(["abc\n", "d", "e", "f"]);
+    // 多字节字符在 segMax<=0 同款窗口：整字独占，无损坏
+    const cn = chunkByBytes("你\n他", 1);
+    expectLossless("你\n他", cn);
+    expect(cn.join("").includes("\uFFFD")).toBe(false);
+    // 压力一点：长文本 × 极小窗口，终止 + 无损 + 无损坏
+    const long = Array.from({ length: 50 }, (_, i) => (i % 2 ? "你" : "ab")).join("\n");
+    const lots = chunkByBytes(long, 1);
+    expectLossless(long, lots);
+    expect(lots.length).toBeGreaterThan(10);
+  });
+});
+
 describe("replyChunks：最终整段发送路径接线（core/channels）", () => {
   test("5000 字中文：多次发送、按序、各片拼接后等于原文", async () => {
     const { replyChunks } = await import("../core/channels");

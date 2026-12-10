@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { onSSE } from "../lib/sse";
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   type MemCfgUi = { url: string; enabled: boolean; scope: string; resolvedScope: string; active: boolean; healthy: boolean };
   type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; at?: string };
@@ -15,6 +16,10 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   const [searching, setSearching] = useState(false);
   const [listErr, setListErr] = useState("");
   const [draft, setDraft] = useState(""); const [saving, setSaving] = useState(false);
+  // F3 记忆：抽取阶段态（后端 /memory/add 经 SSE 总线广播 排队→抽取中→完成/失败）；nonce 隔离多端，只认自己那单
+  const [addStage, setAddStage] = useState<"" | "queued" | "extracting" | "done" | "failed">("");
+  const [addErr, setAddErr] = useState("");
+  const addSeq = useRef("");
   const [query, setQuery] = useState(""); const [q, setQ] = useState(""); // q=防抖后的生效关键词
   const [topic, setTopic] = useState("");
   const [drawer, setDrawer] = useState(false);
@@ -48,7 +53,21 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     setPage(p); loadList(p);
     requestAnimationFrame(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
+  // F3：抽取阶段态——只接自己那单（reqId 匹配）；别人的添加帧不接管本地按钮（多端互不串台）
+  useEffect(() => onSSE((d: any) => {
+    if (d?.type !== "memory-add" || !addSeq.current || d.reqId !== addSeq.current) return;
+    if (d.stage === "failed") setAddErr(String(d.reason ?? "写入失败")); // 后端已脱敏（不含地址/密钥）
+    if (d.stage === "done" || d.stage === "failed") addSeq.current = ""; // 终态后不再接后续帧
+    setAddStage(d.stage);
+  }), []);
   const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
+  // F3：scope 变更前弹确认——说明影响面（切范围后旧记忆不可见但不删除）；取消则回显原值不改
+  const saveScopeWithConfirm = async () => {
+    if (!cfg || scope === cfg.scope) return;
+    const desc = (s: string) => s || `继承项目名 ${cfg.resolvedScope || ""}`;
+    const ok = await uiConfirm(`确认修改记忆 scope？影响面：改后记忆注入与手动添加都切到新范围（${desc(cfg.scope)} → ${desc(scope)}），旧范围的已有记忆不会迁移、将不再可见（不删除）；跨项目共享的内容也随之切换。`, { danger: false });
+    if (ok) saveProject(cfg.enabled, scope); else setScope(cfg.scope);
+  };
   const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
   // unslop：安静两段删除——第一次点「删除」只 arm，再点「确认删除」才发请求；不再弹 uiConfirm 全屏框
   const remove = async (id: string) => {
@@ -56,8 +75,9 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   };
   const add = async () => {
     if (!draft.trim() || saving) return;
-    setSaving(true);
-    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim() }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
+    setSaving(true); setAddErr(""); setAddStage("queued");
+    addSeq.current = Math.random().toString(36).slice(2, 10);
+    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim(), reqId: addSeq.current }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setAddStage("done"); addSeq.current = ""; setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { setAddStage("failed"); setAddErr(e.message); addSeq.current = ""; onError(e.message); } finally { setSaving(false); }
   };
   // 自动归类：抽取端写入【分类|功能】或【分类/功能】前缀；无标签的走正则兜底
   const topicOf = (m: string) => {
@@ -87,7 +107,7 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
       <button className={cfg?.active ? "switch on" : "switch"} aria-label="项目记忆开关" onClick={() => saveProject(!(cfg?.enabled ?? false), scope)}><i/></button>
       <span className={cfg?.active ? "pill ok" : "pill warn"}>{cfg?.active ? "已启用" : "未启用"}</span>
       <label>mem0<input placeholder="http://127.0.0.1:8050" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={saveGlobal}/></label>
-      <label>scope<input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={() => saveProject(cfg?.enabled ?? false, scope)}/></label>
+      <label>scope<input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={saveScopeWithConfirm}/></label>
       <p className="cfg-note">{cfg?.resolvedScope ? (scope ? `生效 ${cfg.resolvedScope}` : `生效 ${cfg.resolvedScope}（继承项目名）`) : "填写 mem0 地址并打开开关后生效"}</p>
     </div>}
     <p className="spec-hint">会话冷启动注入；对话里含「记住 / 以后 / 纠正」的消息自动沉淀，也可在列表下方手动添加。按项目 scope 隔离。</p>
@@ -130,7 +150,8 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     </nav>}
     <div className="tool add-bar">
       <input aria-label="手动添加记忆" placeholder="手动添加一条记忆，回车写入…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} disabled={!cfg?.active || mem0Down}/>
-      <button className="add primary" disabled={!draft.trim() || saving || !cfg?.active || mem0Down} onClick={add}>{saving ? "写入中…" : "添加"}</button>
+      <button className="add primary" disabled={!draft.trim() || saving || !cfg?.active || mem0Down} onClick={add}>{addStage === "done" ? "已完成" : addStage === "failed" ? "写入失败" : saving ? (addStage === "extracting" ? "抽取中…" : "排队中…") : "添加"}</button>
+      {addStage === "failed" && addErr && <span className="pill warn" role="status">✕ {addErr}</span>}
     </div>
   </section>;
 }

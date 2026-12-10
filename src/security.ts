@@ -227,6 +227,17 @@ export const NACOS_READONLY_TOOLS = [
   "list_namespaces", "list_configs", "get_config", "get_history",
   "list_services", "get_service_instances", "list_subscribers",
 ]; // 与 nacos-mcp server.py 的只读工具清单 1:1 对齐；publish_config 是唯一的写操作
+// 白名单来源锚定（批次 1 审查项 / BATCH-EXEC 任务 2.8）：来源做成可校验、可审计——机器可读快照在本仓库
+// docs/nacos-mcp-tools.snapshot.json（含来源路径/获取方式/获取日期，从 server.py TOOLS 数组逐字转录），
+// 一致性由 src/security.test.ts 的「nacos 白名单来源锚定」测试比对；改白名单必须显式同步快照+测试，
+// 服务端新增工具不会静默进白名单（fail-closed 保持）。
+export const NACOS_READONLY_TOOLS_SOURCE = {
+  server: "nacos-mcp",
+  manifest: "docs/nacos-mcp-tools.snapshot.json", // 仓库内离线快照（机器可读，含取证元数据）
+  upstream: "/Users/lixb/workspace/nacos-mcp/server.py", // server 源码 TOOLS 数组（tools/list 同源）
+  method: "读取 server.py TOOLS 数组逐字转录（快照时不发起网络调用）",
+  fetchedAt: "2026-12-10",
+} as const;
 export function nacosCallBlocked(toolName: string, params: Record<string, unknown>): string | null {
   if (toolName !== "nacos_call") return null; // nacos_list / 其他 generic 网关 / 非只读角色路径均不受影响
   const target = String(params.tool ?? "").trim();

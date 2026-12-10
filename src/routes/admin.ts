@@ -1,20 +1,22 @@
 // admin.ts — P0-b 写路由·管理配置域（roles/apitest/projects/schedule/mcp/skills/settings/providers/memory/workspaces-select）
 // 纯移动自 kernel.ts routes 表；kernel 状态（currentWorkspace 单例/reloadSessions/testMcp/记忆配置）经 deps 注入
-import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync } from "node:fs";
-import { join, resolve as pathResolve } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync } from "node:fs";
+import { join, resolve as pathResolve, dirname } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
-import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders } from "../core/provider-store";
+import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders, sampleProviderModels, saveProviderTestResult, type ProviderTestResult } from "../core/provider-store";
 import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
 import type { ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
-import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, type MemCfg } from "../memory";
+import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, sanitizeMemError, type MemCfg } from "../memory";
 import { currentOperator, authPathFor } from "../core/auth";
 import { auditHere } from "../core/audit";
+import { emit } from "../core/bus";
+import { knowledgeIndexFile, contentHash, diffSummary } from "./meta";
 import type { RouteTable } from "./types";
 
 export interface AdminDeps {
@@ -343,24 +345,37 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       if (!p.hasKey || !p.baseUrl) return Response.json({ ok: false, message: !p.hasKey ? "未配置密钥" : "无 baseUrl" });
       const key = existsSync(authPath) ? JSON.parse(readFileSync(authPath, "utf8"))[name]?.key : undefined; // 上方已验健康，不再抛
       if (!key) return Response.json({ ok: false, message: "auth 里没有该供应商的密钥" }, { status: 400 });
-      const t0 = Date.now();
-      try {
-        const baseUrl = p.baseUrl.replace(/\/$/, "");
-        const model = p.models[0]?.id ?? "custom";
-        const endpoint = p.api === "anthropic-messages" ? `${baseUrl}/messages` : p.api === "openai-responses" ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`;
-        const headers: Record<string, string> = { "content-type": "application/json" };
-        if (p.api === "anthropic-messages") { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
-        else headers.authorization = `Bearer ${key}`;
-        const body = p.api === "anthropic-messages"
-          ? { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }
-          : p.api === "openai-responses"
-            ? { model, input: "hi", max_output_tokens: 1 }
-            : { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 };
-        const r = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
-        const contentType = r.headers.get("content-type") ?? "";
-        const validJson = contentType.includes("json");
-        return Response.json({ ok: r.ok && validJson, message: validJson ? `HTTP ${r.status} (${Date.now() - t0}ms)` : `HTTP ${r.status} 但返回 ${contentType || "非 JSON"}，请检查 baseUrl` });
-      } catch (e: any) { return Response.json({ ok: false, message: e.message }); }
+      // F3：抽样最多 3 个模型（首/中/末；不足 3 个全测），逐模型最小请求，逐个报 ok/延迟/错误摘要
+      const baseUrl = p.baseUrl.replace(/\/$/, "");
+      const endpoint = p.api === "anthropic-messages" ? `${baseUrl}/messages` : p.api === "openai-responses" ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`;
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (p.api === "anthropic-messages") { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
+      else headers.authorization = `Bearer ${key}`;
+      const bodyOf = (model: string) => p.api === "anthropic-messages"
+        ? { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 }
+        : p.api === "openai-responses"
+          ? { model, input: "hi", max_output_tokens: 1 }
+          : { model, messages: [{ role: "user", content: "hi" }], max_tokens: 1 };
+      const models = await Promise.all(sampleProviderModels(p.models).map(async (id) => {
+        const t0 = Date.now();
+        try {
+          const r = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(bodyOf(id)), signal: AbortSignal.timeout(15000) });
+          const contentType = r.headers.get("content-type") ?? "";
+          const validJson = contentType.includes("json");
+          const ok = r.ok && validJson;
+          return { id, ok, ms: Date.now() - t0, ...(ok ? {} : { error: (validJson ? `HTTP ${r.status}` : `HTTP ${r.status} 但返回 ${contentType || "非 JSON"}，请检查 baseUrl`).slice(0, 160) }) };
+        } catch (e: any) { return { id, ok: false, ms: Date.now() - t0, error: String(e.message ?? e).slice(0, 160) }; }
+      }));
+      const passed = models.filter((m) => m.ok).length;
+      const result: ProviderTestResult = { at: new Date().toISOString(), total: models.length, passed, models };
+      // F3：结果持久化——按供应商存最近一次（含时间戳），GET /providers 经 listProviders 透出；落盘失败不拦测试返回
+      try { saveProviderTestResult(String(name), result); } catch (e: any) { console.error(`[provider] 测试结果落盘失败：${(e as Error).message}`); }
+      const failNote = models.find((m) => !m.ok)?.error;
+      return Response.json({
+        ok: passed > 0 && passed === models.length,
+        message: `${passed}/${models.length} 个模型通过${passed > 0 && passed < models.length ? `；首个失败：${failNote ?? ""}` : !passed && failNote ? `：${failNote}` : ""}`,
+        ...result,
+      });
     },
 "PUT /memory/global": async (req) => {
       const { url } = await req.json();
@@ -400,11 +415,24 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const mc = d.memCfgCurrent();
       if (!mc) return Response.json({ error: "记忆未启用" }, { status: 400 });
       try {
-        const { text, kind } = await req.json();
+        const { text, kind, reqId } = await req.json();
         if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
         // G4 写入分级：请求可指定 kind；未指定按内容判定（纠偏类词 → correction，其余 convention）
-        await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" ? kind : memoryKindOf(text));
-        return Response.json({ ok: true });
+        // F3 记忆：抽取阶段态经现成 SSE 总线广播（排队→抽取中→完成/失败）；reqId 由前端生成回传，只认自己的流（多端互不串台）。
+        // memAdd 走 LLM 抽取实测 ~10s，响应契约不变：抽取完成才回 {ok:true}（旧客户端无感）。
+        const stageEv = (stage: string, extra: Record<string, unknown> = {}) => emit({ key: "memory", type: "memory-add", stage, scope: mc.scope, reqId: typeof reqId === "string" ? reqId : undefined, at: Date.now(), ...extra });
+        stageEv("queued");
+        stageEv("extracting");
+        try {
+          await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" ? kind : memoryKindOf(text));
+          stageEv("done");
+          return Response.json({ ok: true, stage: "done" });
+        } catch (e: any) {
+          // 审查：帧对所有客户端可见——只带 stage/reqId + 脱敏短原因（不含地址/密钥）；完整错误只进服务端日志（HTTP 响应仍回本人，同旧）
+          console.error(`[memory] 手动添加抽取失败（scope=${mc.scope}）：${e?.message ?? e}`);
+          stageEv("failed", { reason: sanitizeMemError(String(e?.message ?? e)) });
+          return Response.json({ error: `写入失败：${e.message}` }, { status: 502 });
+        }
       } catch (e: any) { return Response.json({ error: `写入失败：${e.message}` }, { status: 502 }); }
     },
 "DELETE /memory/item": async (req) => {
@@ -414,6 +442,24 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
       try { await memDelete(mc, id); return Response.json({ ok: true }); }
       catch (e: any) { return Response.json({ error: `删除失败：${e.message}` }, { status: 502 }); }
+    },
+    // F3：知识库 _index.md 全文保存（textarea 编辑入口）。冲突检测：打开时的内容指纹 ≠ 磁盘现值 → 409，
+    // 带回磁盘现文与差异概要（+新增/-删除行），前端提示重新加载——绝不静默覆盖他人改动。
+    "PUT /knowledge/index": async (req) => {
+      try {
+        const { content, hash } = await req.json();
+        if (typeof content !== "string" || typeof hash !== "string") return Response.json({ error: "content 与 hash 必填" }, { status: 400 });
+        const file = knowledgeIndexFile(d.currentWorkspace()); // 路径解析走 safeInsideBase 双防线，越界 400
+        if (!file) return Response.json({ error: "路径越界" }, { status: 400 });
+        const cur = existsSync(file) ? readFileSync(file, "utf8") : "";
+        const curHash = contentHash(cur);
+        if (hash !== curHash) return Response.json({ error: "索引已被其他修改更新，请重新加载后再保存", currentHash: curHash, current: cur, diff: diffSummary(cur, content) }, { status: 409 });
+        mkdirSync(dirname(file), { recursive: true }); // 首次保存时 knowledge/ 目录可能还不存在
+        const tmp = file + ".tmp"; // 原子写：临时文件 + rename（对齐 saveSched 模式），写中途 kill 不留半截文件
+        writeFileSync(tmp, content);
+        renameSync(tmp, file);
+        return Response.json({ ok: true, hash: contentHash(content) });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /workspaces/select": async (req) => {
       const { name } = await req.json();

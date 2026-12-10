@@ -94,3 +94,30 @@ describe("knowledgeIndexBlock：developer 按工单相关过滤知识索引", ()
     expect(knowledgeIndexBlock("developer", "  \n  ")).toBe("");
   });
 });
+
+describe("knowledgeIndexBlock：items≤1 无从过滤全量回退分支", () => {
+  test("单条目索引（无空行分隔，items=1）：带工单上下文也全量回退，不误删内容", () => {
+    // 条目间无空行 → split(/\n\s*\n/) 只有一块 → items.length===1，无从按相关性过滤
+    const single = "- [登录](src/auth/login.md)：账号密码登录与 session 签发\n- [支付回调](src/pay/callback.md)：验签";
+    const full = `<knowledge-index>\n${single}\n</knowledge-index>\n\n`;
+    expect(knowledgeIndexBlock("developer", single, { title: "登录", project: "hlkcrm" })).toBe(full); // 逐字全量
+    expect(knowledgeIndexBlock("fe-developer", single, { title: "支付回调" })).toBe(full); // fe 同口径
+  });
+
+  test("零条目索引（全是 # 结构段，items=0）：全量回退，结构段原样保留", () => {
+    const onlyHeaders = "## 功能索引\n\n### 后端\n";
+    const full = `<knowledge-index>\n${onlyHeaders}\n</knowledge-index>\n\n`;
+    expect(knowledgeIndexBlock("developer", onlyHeaders, { title: "登录" })).toBe(full);
+  });
+
+  test("单条目回退与两台条目相关路径的边界：恰好 2 条目时不再走 items≤1 分支", () => {
+    // 2 条目且都命中 → 全命中逐字全量（走 hits===items 分支，不是 items≤1 分支）——两条路径输出一致但归属不同
+    const two = "- [登录](a.md)：登录\n\n- [支付](b.md)：支付";
+    expect(knowledgeIndexBlock("developer", two, { title: "登录 支付" }))
+      .toBe(`<knowledge-index>\n${two}\n</knowledge-index>\n\n`);
+    // 2 条目只中 1 条 → 走过滤路径：只留命中条目（证明 items≥2 时过滤真实生效）
+    const filtered = knowledgeIndexBlock("developer", two, { title: "登录" });
+    expect(filtered).toContain("登录");
+    expect(filtered).not.toContain("支付");
+  });
+});

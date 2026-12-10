@@ -19,7 +19,7 @@ export async function api<T>(path: string, body?: unknown, opts?: ApiOpts): Prom
   const data = await r.json().catch(() => ({ error: r.statusText }));
   if (!r.ok) {
     if (r.status === 401) window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT)); // A1：全局拦截（登录请求自身 401 也会派发，App 已在登录页时无害）
-    const err = new Error(data.error ?? `HTTP ${r.status}`) as Error & { status?: number }; err.status = r.status; throw err;
+    const err = new Error(data.error ?? `HTTP ${r.status}`) as Error & { status?: number; body?: unknown }; err.status = r.status; err.body = data; throw err; // body：非 2xx 时保留完整响应载荷（知识库索引 409 冲突提示需要 current/diff）
   }
   return data as T;
 }

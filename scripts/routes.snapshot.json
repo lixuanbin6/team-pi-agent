@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-09T14:41",
-  "routeCount": 106,
+  "generatedAt": "2026-12-10T08:02",
+  "routeCount": 110,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -23,6 +23,7 @@
     "GET /events",
     "GET /fanout",
     "GET /history",
+    "GET /knowledge/docs-scan",
     "GET /knowledge/file",
     "GET /knowledge/files",
     "GET /knowledge/index",
@@ -36,10 +37,12 @@
     "GET /projects/scan",
     "GET /providers",
     "GET /providers/catalog",
+    "GET /providers/presets",
     "GET /providers/usage",
     "GET /queue",
     "GET /roles",
     "GET /schedule",
+    "GET /schedule/history",
     "GET /settings",
     "GET /skills",
     "GET /state",
@@ -106,6 +109,7 @@
     "POST /worktree/cleanup",
     "POST /yunxiao/confirm",
     "POST /yunxiao/discard",
+    "PUT /knowledge/index",
     "PUT /memory/global",
     "PUT /memory/project"
   ],

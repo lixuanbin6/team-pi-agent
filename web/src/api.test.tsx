@@ -57,4 +57,13 @@ describe("api()（A1 鉴权通道）", () => {
     expect(call[1].method).toBe("DELETE");
     expect(call[1].body).toBe(JSON.stringify({ name: "dbx" }));
   });
+
+  test("非 2xx 错误携带完整响应载荷（body：知识库索引 409 冲突提示需要 current/diff）", async () => {
+    const payload = { error: "索引已被其他修改更新，请重新加载后再保存", currentHash: "h9", current: "disk", diff: { added: 1, removed: 0 } };
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(payload), { status: 409 }))));
+    const err: any = await api("/knowledge/index", { content: "x", hash: "y" }, { method: "PUT" }).catch((e) => e);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe(payload.error);
+    expect(err.body).toEqual(payload);
+  });
 });

@@ -34,6 +34,8 @@ export const ATTACH_DIR = join(WF_ROOT, "attachments");
 
 // ---------- scheduler ----------
 export const SCHED_FILE = join(WF_ROOT, "schedule.json");
+// F3（任务 2.1）：逐次执行记录（ExecutionRecord）追加落盘——与 schedule.json 同目录，JSONL 一行一记录
+export const SCHED_HIST_FILE = join(WF_ROOT, "schedule-history.jsonl");
 
 // ---------- 工作区持久化 ----------
 export const WS_CURRENT_FILE = join(WF_ROOT, "current-workspace");

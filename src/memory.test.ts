@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import {
   readMemoryGlobal, writeMemoryGlobal, readMemoryProject, writeMemoryProject,
   memScope, memCfgOf, shouldRemember, memoryKindOf, renderMemoryBlock, MEMORY_FRAMEWORK,
-  memSearch, memAdd, memList, type MemCfg,
+  memSearch, memAdd, memList, sanitizeMemError, type MemCfg,
 } from "./memory";
 
 const tmp = () => {
@@ -176,4 +176,15 @@ test("memList: page/pageSize 分页切片，不再 500 静默截断", async () =
     const kind7 = p1.items.find((x) => x.id === "7");
     expect(kind7?.kind).toBe("correction"); // 分级标签在列表可见
   } finally { m.stop(); }
+});
+
+// F3 审查：memory-add SSE 帧对所有客户端可见——失败原因必须脱敏（不含内网地址/密钥），完整错误只进服务端日志
+test("sanitizeMemError: 抹 URL/IP/密钥，留短分类原因", () => {
+  expect(sanitizeMemError("fetch failed: http://10.2.3.4:8050/memories timeout")).not.toContain("10.2.3.4");
+  expect(sanitizeMemError("fetch failed: http://10.2.3.4:8050/memories timeout")).toContain("<mem0>");
+  expect(sanitizeMemError("connect ECONNREFUSED 192.168.1.7:8050")).toBe("connect ECONNREFUSED <mem0>");
+  expect(sanitizeMemError("auth failed sk-live-abcdef1234567890")).not.toContain("abcdef1234567890");
+  expect(sanitizeMemError("auth failed sk-live-abcdef1234567890")).toContain("<key>");
+  expect(sanitizeMemError("  mem0   502  Bad Gateway  ")).toBe("mem0 502 Bad Gateway"); // 无敏感信息时保留原语义
+  expect(sanitizeMemError("x".repeat(500)).length).toBeLessThanOrEqual(80); // 短原因
 });

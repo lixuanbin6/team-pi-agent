@@ -533,6 +533,32 @@ header{padding-left:14px;padding-right:14px}
 .kb-modal .kb-table th{background:var(--bg-secondary);color:var(--text-2)}
 .kb-modal code{background:var(--code-bg);padding:1px 5px;border-radius:4px;font-size:11px}
 .kb-modal pre code{background:transparent;padding:0}
+/* F3：_index.md 编辑/导入/冲突/截断 */
+.kb-doc a{color:var(--accent)}
+.idx-actions{margin-left:auto;display:flex;gap:8px}
+.idx-actions button{padding:5px 10px;font-size:12px}
+.kb-edit-modal{width:min(760px,94vw)}
+.kb-editor{width:100%;min-height:46vh;resize:vertical;font-family:var(--font-mono);font-size:12px;line-height:1.6}
+.kb-edit-foot{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.kb-hint{font-size:11px;color:var(--faint)}
+.kb-conflict{border:1px solid var(--amber);background:var(--warn-soft);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--text-2)}
+.kb-conflict p{margin:0}
+.kb-conflict-act{display:flex;gap:8px;margin-top:8px}
+.kb-conflict-act button{padding:4px 10px;font-size:12px}
+.kb-truncated{margin:0;font-size:11px;color:var(--amber)}
+.kb-import-modal{width:min(720px,94vw)}
+.kb-import-bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.kb-import-bar select,.kb-import-bar input{font-size:12px;padding:6px 8px;min-width:160px}
+.kb-import-list{max-height:50vh;overflow:auto;display:grid;gap:2px;border:1px solid var(--border-light);border-radius:8px;padding:6px}
+.kb-import-row{display:flex;gap:8px;padding:5px 4px;border-radius:6px;cursor:pointer;align-items:flex-start}
+.kb-import-row:hover{background:var(--bg-hover)}
+.kb-import-row.dup{opacity:.6}
+.kb-import-row input[type=checkbox]{width:auto;margin-top:3px}
+.kb-imp-main{display:grid;gap:1px;min-width:0}
+.kb-imp-title{font-size:12.5px;color:var(--text-bright);font-weight:600}
+.kb-dup-tag{font-style:normal;font-weight:400;font-size:10.5px;color:var(--amber);margin-left:6px}
+.kb-imp-path{font-size:11px;color:var(--muted)}
+.kb-imp-sum{font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kb-section{margin-bottom:12px}
 .kb-section>summary{cursor:pointer;font-size:13px;font-weight:600;padding:10px 14px;background:var(--bg-card);border:1px solid var(--border-light);border-radius:10px;list-style:none;display:flex;align-items:center;gap:8px}
 .kb-section>summary::before{content:"▸";color:var(--faint);transition:.12s}

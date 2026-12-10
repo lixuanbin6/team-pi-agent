@@ -7,7 +7,31 @@ import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, WF_ROOT } from "
 import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "../provider-models";
 import { loadStore } from "../models";
 
-export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; custom: boolean; models: { id: string; name: string; reasoning: boolean }[] }
+export interface ProviderInfo { name: string; hasKey: boolean; baseUrl?: string; api: ProviderApi; custom: boolean; models: { id: string; name: string; reasoning: boolean }[]; lastTest?: ProviderTestResult }
+
+// ---------- F3 连接测试：抽样 + 结果持久化 ----------
+// 结果按供应商存最近一次（models-store.json 该供应商条目的 lastTest 节，带时间戳）；GET /providers 经 listProviders 透出。
+export interface ProviderTestModelResult { id: string; ok: boolean; ms?: number; error?: string }
+export interface ProviderTestResult { at: string; total: number; passed: number; models: ProviderTestModelResult[] }
+
+/** 抽样：最多 3 个模型（首/中/末，偶数取中位偏后），去重保序；无目录回退 ["custom"]（保持旧连通性探测行为） */
+export function sampleProviderModels(models: { id: string }[]): string[] {
+  if (!models.length) return ["custom"];
+  if (models.length <= 3) return models.map((m) => m.id);
+  return [...new Set([models[0].id, models[Math.floor(models.length / 2)].id, models[models.length - 1].id])];
+}
+
+/** 纯函数：把一次测试结果并进 store 副本（不落盘，不改入参）——单测只允许走这里，杜绝写穿生产 models-store */
+export function planApplyTestResult(store: Record<string, any>, name: string, result: ProviderTestResult): Record<string, any> {
+  return { ...store, [name]: { ...(store[name] ?? {}), lastTest: result } };
+}
+
+/** 生产执行器：读真源 → 纯函数 → 落盘（与 refreshProviderModels 同款写法） */
+export function saveProviderTestResult(name: string, result: ProviderTestResult): void {
+  const store = loadStore(MODELS_FILE);
+  writeFileSync(MODELS_FILE, JSON.stringify(planApplyTestResult(store, name, result), null, 2));
+}
+
 export interface ProviderStoreOpts { /** 密钥文件（A3 per-user：auth-{operator}.json）；缺省全局 auth.json */ authPath?: string }
 
 // F1-2：读路径容错——auth/models-store/models.json 任一损坏不再把 GET /providers、/providers/test 炸成 500，
@@ -30,6 +54,8 @@ export function listProviders(opts?: ProviderStoreOpts): ProviderInfo[] {
     api: (config.providers?.[name]?.api ?? store[name]?.models?.[0]?.api ?? "openai-completions") as ProviderApi,
     custom: Boolean(config.providers?.[name]),
     models: (store[name]?.models ?? config.providers?.[name]?.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, reasoning: Boolean(m.reasoning), contextWindow: m.contextWindow, maxTokens: m.maxTokens })),
+    // F3：最近一次连接测试结果（无则缺省——后向兼容，旧客户端忽略该字段）
+    lastTest: store[name]?.lastTest,
   }));
 }
 

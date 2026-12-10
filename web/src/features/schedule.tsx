@@ -1,16 +1,25 @@
 // v8-P2 自 panels.tsx 拆出：schedule；治理批次2（F2-1）：cron 人话翻译/once 徽标/失败可见/单操作列/表单错误内联展示
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
-import type { Mcp, Provider, Role, Task } from "../ui";
+import type { ExecRecord, Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { cronToText } from "./cron-text";
+
+// F3（任务 2.1）：任务行「最近执行」展开——schedule-history.jsonl 逐次记录（与 history 失败台账互补：带起止时间/计划触发点/补跑标记）
+const ExecList = ({ name, execs }: { name: string; execs: ExecRecord[] }) => {
+  const recs = execs.filter((e) => e.task === name).slice(0, 8);
+  if (!recs.length) return null;
+  return <details><summary>最近执行 {recs.length} 条</summary>{recs.map((e, i) => <details key={i}><summary>{e.ok ? "✓" : "✕"}{e.catchUp ? "〔补跑〕" : ""} {new Date(e.startedAt).toLocaleString()}{e.error ? ` · ${e.error.slice(0, 60)}` : ""}</summary><pre>{`计划: ${new Date(e.plannedAt).toLocaleString()}\n结束: ${new Date(e.endedAt).toLocaleString()}${e.error ? `\n错误: ${e.error}` : ""}`}</pre></details>)}</details>;
+};
 export function Schedule({ roles, onError }: { roles: Record<string, Role>; onError: (e: string) => void }) {
   const [tasks, setTasks] = useState<Record<string, Task>>({}); const [running, setRunning] = useState("");
   const [saving, setSaving] = useState(false); // 第二批任务3：表单保存提交中（禁用按钮防双击）
   const [formErr, setFormErr] = useState(""); // 治理批次2：后端 400 的人话错误（如 cron 深度校验）内联展示
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
+  const [execs, setExecs] = useState<ExecRecord[]>([]); // F3：逐次执行记录（页面「最近执行」）
   const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string } | null>(null);
-  const refresh = () => api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message));
+  // F3：任务列表（含 nextRunAt）+ 最近执行记录；执行记录拉取失败静默（辅助信息，不打断主列表）
+  const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); };
   useEffect(() => { refresh(); }, []);
   // 第二批任务3：开关乐观更新——点击立即变，失败回滚（以服务端为准）并 toast
   const toggle = (t: Task) => {
@@ -38,6 +47,8 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
 <div className="list">{Object.values(tasks).map((t) => <article className="row-card" key={t.name}><button className={t.enabled ? "switch on" : "switch"} disabled={!!toggling[t.name]} onClick={() => toggle(t)} aria-label={`${t.name} 开关`}><i/></button><div className="row-body"><div><strong>{t.name}</strong>{t.title && <span title={t.title}> · {t.title}</span>}<span className="pill">{roles[t.role]?.displayName ?? t.role}</span>
 {/* F2-1：once 任务徽标替代 cron；普通任务展示人话翻译（悬停看原文），复杂形态回原文 */}
 {t.once ? <span className="pill sched-once" title="一次性：下次巡检即执行一次，跑完自动停用">一次性</span> : <code className="sched-cron" title={t.cron}>{cronToText(t.cron) ?? t.cron}</code>}
+{/* F3：下次触发时间（禁用/once/非法 cron 时后端回 null，不显示） */}
+{t.nextRunAt && <span className="pill sched-next" title="下次触发时间">下次：{new Date(t.nextRunAt).toLocaleString()}</span>}
 {/* F2-1：失败可见——history 最近一条（或 lastRun）ok=false 时卡片亮 danger 提示，悬停看失败回复 */}
 {(t.history?.[0] ?? t.lastRun)?.ok === false && <span className="pill danger sched-fail" title={(t.history?.[0] ?? t.lastRun)?.reply}>上次运行失败</span>}</div>
 {/* ponytail: 负责人=文本 blur 存，计划起止=原生 date 选即存，状态=下拉选即存——列序与表头一致 */}
@@ -48,7 +59,8 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   <span className="sm-cell"><select className={t.status === "已完成" ? "st-done" : t.status === "进行中" ? "st-doing" : t.status === "已阻塞" ? "st-block" : ""} defaultValue={t.status ?? ""} onChange={(e) => patch(t, { status: e.target.value })}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select></span>
 </div>
 <p>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "✕"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}
-{!!t.history?.length && <details><summary>历史 {t.history.length} 条</summary>{t.history.map((h, i) => <details key={i}><summary>{h.ok ? "✓" : "✕"} {new Date(h.at).toLocaleString()}</summary><pre>{h.reply}</pre></details>)}</details>}</div><div className="row-actions"><button onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button><button onClick={() => openForm(t)}>编辑</button><button className="danger-btn" onClick={() => del(t)}>删除</button></div></article>)}</div></section>;
+{!!t.history?.length && <details><summary>历史 {t.history.length} 条</summary>{t.history.map((h, i) => <details key={i}><summary>{h.ok ? "✓" : "✕"}{h.catchUp ? "〔补跑〕" : ""} {new Date(h.at).toLocaleString()}</summary><pre>{h.reply}</pre></details>)}</details>}
+<ExecList name={t.name} execs={execs} /></div><div className="row-actions"><button onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button><button onClick={() => openForm(t)}>编辑</button><button className="danger-btn" onClick={() => del(t)}>删除</button></div></article>)}</div></section>;
 }
 
 // 项目记忆页（mem0；设计见 docs/DESIGN-MEMORY.md）：配置卡 + 记忆库（手动添加/搜索/分类/详情/分页/删除）

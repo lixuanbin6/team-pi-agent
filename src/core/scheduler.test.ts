@@ -1,10 +1,15 @@
 // scheduler.test.ts — C1 一次性任务语义（纯函数）
 // 背景：maybeRetro 给复盘任务写的是 cron "0 0 1 1 *"——全年只在 1 月 1 日 00:00 命中一次。
 // 生产 state.json 里 SPRINT-V62 / v38 早已标记「已复盘」，schedule.json 里却根本没有 retro 任务。
-import { describe, expect, test } from "bun:test";
-import { isDue, cronMatches, validateCron, mergeSchedPatch, type SchedTask } from "./scheduler";
+// F3（任务 2.1）：追加 nextCronRun（nextRunAt）/ missedCronRun + 补跑编排 / ExecutionRecord 落盘与读取。
+import { describe, expect, test, afterAll } from "bun:test";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isDue, cronMatches, validateCron, mergeSchedPatch, nextCronRun, missedCronRun, planMissedReconcile, reconcileMissedTasks, appendExecRecord, readExecRecords, type SchedTask } from "./scheduler";
 
 const at = (iso: string) => new Date(iso); // 周三 2026-12-09 10:07:00 本地时间
+const isoOf = (iso: string) => new Date(iso).toISOString(); // 断言用：与本地时区解耦
 
 describe("isDue：本轮巡检该不该跑", () => {
   test("普通任务：enabled + cron 命中 → 跑", () => {
@@ -125,5 +130,137 @@ describe("cronMatches：区间/步进支持（旧 matcher 区间永假、坏值�
   test("逗号列表与区间混用", () => {
     expect(cronMatches("5,35 2-4 * * *", d("2026-08-26T03:35:00"))).toBe(true);
     expect(cronMatches("5,35 2-4 * * *", d("2026-08-26T05:35:00"))).toBe(false);
+  });
+});
+
+// ---------- F3（任务 2.1）：nextRunAt / 错过补跑 / ExecutionRecord ----------
+
+describe("nextCronRun：下次触发时间（严格晚于基准，非法 cron → null）", () => {
+  test("分钟步进 */30：10:07 → 10:30；整点命中后严格后推 → 11:00", () => {
+    expect(nextCronRun("*/30 * * * *", at("2026-12-09T10:07:00"))!.getTime()).toBe(at("2026-12-09T10:30:00").getTime());
+    expect(nextCronRun("*/30 * * * *", at("2026-12-09T10:30:00"))!.getTime()).toBe(at("2026-12-09T11:00:00").getTime());
+  });
+  test("每分钟：带秒的基准秒归零后严格后推（10:07:30 → 10:08:00）", () => {
+    expect(nextCronRun("* * * * *", at("2026-12-09T10:07:30"))!.getTime()).toBe(at("2026-12-09T10:08:00").getTime());
+  });
+  test("固定工作日：周三之后 → 下周一 09:00（跨多日日级跳跃）", () => {
+    expect(nextCronRun("0 9 * * 1", at("2026-12-09T10:00:00"))!.getTime()).toBe(at("2026-12-14T09:00:00").getTime());
+  });
+  test("weekday 7（周日双表示）：周三之后 → 周日 09:00", () => {
+    expect(nextCronRun("0 9 * * 7", at("2026-12-09T10:00:00"))!.getTime()).toBe(at("2026-12-13T09:00:00").getTime());
+  });
+  test("年度 cron 0 0 1 1 *：12 月 → 次年 1/1 00:00（月级跳跃覆盖闰年跨度）", () => {
+    expect(nextCronRun("0 0 1 1 *", at("2026-12-09T10:00:00"))!.getTime()).toBe(at("2027-01-01T00:00:00").getTime());
+    expect(nextCronRun("0 0 1 2 *", at("2026-03-05T10:00:00"))!.getTime()).toBe(at("2027-02-01T00:00:00").getTime()); // 2 月且跨年
+  });
+  test("小时步进 30 */2：09:40 → 10:30（时不命中跳下个偶数整点）", () => {
+    expect(nextCronRun("30 */2 * * *", at("2026-12-09T09:40:00"))!.getTime()).toBe(at("2026-12-09T10:30:00").getTime());
+  });
+  test("逗号 + 区间：5,35 2-4 从 03:35 → 04:05（严格后推）", () => {
+    expect(nextCronRun("5,35 2-4 * * *", at("2026-12-09T03:35:00"))!.getTime()).toBe(at("2026-12-09T04:05:00").getTime());
+  });
+  test("日域单数字：0 9 31 * * 从 12/09 → 12/31 09:00（日内逐天试）", () => {
+    expect(nextCronRun("0 9 31 * *", at("2026-12-09T10:00:00"))!.getTime()).toBe(at("2026-12-31T09:00:00").getTime());
+  });
+  test("非法 cron → null（*/0、非数字、字段数不够）", () => {
+    expect(nextCronRun("*/0 * * * *", at("2026-12-09T10:00:00"))).toBeNull();
+    expect(nextCronRun("abc * * * *", at("2026-12-09T10:00:00"))).toBeNull();
+    expect(nextCronRun("0 9 * *", at("2026-12-09T10:00:00"))).toBeNull();
+  });
+});
+
+describe("missedCronRun：错过判定（假 now；存在 上次运行 < t ≤ now 的触发点才算错过）", () => {
+  const cron = "0 9 * * 1"; // 每周一 09:00
+  test("上次运行周一 08:55，now 周一 10:00 → 错过周一 09:00", () => {
+    expect(missedCronRun(cron, "2026-12-14T08:55:00", at("2026-12-14T10:00:00"))!.getTime()).toBe(at("2026-12-14T09:00:00").getTime());
+  });
+  test("上次运行就是 09:00 那次（09:30 完成），now 同一窗口 → 未错过（下次在下周一）", () => {
+    expect(missedCronRun(cron, "2026-12-14T09:30:00", at("2026-12-14T10:00:00"))).toBeNull();
+  });
+  test("上次运行上周一 09:05，now 本周一 10:00 → 错过本周一 09:00", () => {
+    expect(missedCronRun(cron, "2026-12-07T09:05:00", at("2026-12-14T10:00:00"))!.getTime()).toBe(at("2026-12-14T09:00:00").getTime());
+  });
+  test("从未运行：24h 回看窗内有触发点 → 错过；窗外 → null（防老任务风暴）", () => {
+    expect(missedCronRun(cron, undefined, at("2026-12-14T10:00:00"))!.getTime()).toBe(at("2026-12-14T09:00:00").getTime()); // 周一 10:00，回看窗含 09:00
+    expect(missedCronRun(cron, undefined, at("2026-12-15T10:00:00"))).toBeNull(); // 周二 10:00，窗内无周一 09:00
+  });
+  test("lastRunAt 在未来（时钟偏斜）/坏时间戳 → 按 24h 回看，不误判", () => {
+    expect(missedCronRun(cron, "2026-12-14T11:00:00", at("2026-12-14T10:00:00"))).toBeNull();
+    expect(missedCronRun(cron, "not-a-date", at("2026-12-14T10:00:00"))!.getTime()).toBe(at("2026-12-14T09:00:00").getTime());
+  });
+});
+
+describe("planMissedReconcile + reconcileMissedTasks：补跑编排（假 now + 注入 run）", () => {
+  const base: SchedTask = { name: "a", cron: "0 9 * * 1", role: "r", prompt: "p", enabled: true };
+  const ran = (n: string): SchedTask => ({ ...base, name: n, lastRun: { at: "2026-12-14T08:55:00", reply: "", ok: true } });
+  test("计划：错过/once 未运行进计划；未错过/禁用/once 已运行/非法 cron 不进", () => {
+    const plan = planMissedReconcile({
+      missed: ran("missed"), notMissed: { ...base, name: "notMissed", lastRun: { at: "2026-12-14T09:30:00", reply: "", ok: true } },
+      disabled: { ...ran("disabled"), enabled: false }, onceFresh: { ...base, name: "onceFresh", once: true },
+      onceDone: { ...base, name: "onceDone", once: true, lastRun: { at: "2026-12-13T09:00:00", reply: "", ok: true } },
+      badCron: { ...ran("badCron"), cron: "*/0 * * * *" },
+    }, at("2026-12-14T10:00:00"));
+    expect(plan).toEqual([{ name: "missed", plannedAt: isoOf("2026-12-14T09:00:00") }, { name: "onceFresh" }]);
+  });
+  test("编排：顺序补跑、cron 带 catchUp/plannedAt、once 不带标记、失败继续、返回成功清单", async () => {
+    const calls: [string, { catchUp?: boolean; plannedAt?: string } | undefined][] = [];
+    const run = async (name: string, o?: { catchUp?: boolean; plannedAt?: string }) => { calls.push([name, o]); if (name === "boom") throw new Error("boom"); };
+    const tasks = { boom: ran("boom"), fine: ran("fine"), onceFresh: { ...base, name: "onceFresh", once: true } };
+    const { ran: done, skipped } = await reconcileMissedTasks({ run, now: at("2026-12-14T10:00:00"), tasks });
+    expect(calls.map((c) => c[0])).toEqual(["boom", "fine", "onceFresh"]); // 顺序执行；boom 失败不阻断
+    expect(calls[0][1]).toMatchObject({ catchUp: true, plannedAt: isoOf("2026-12-14T09:00:00") });
+    expect(calls[1][1]).toMatchObject({ catchUp: true });
+    expect(calls[2][1]?.catchUp).toBeFalsy(); // once 任务的尽快跑不是「补跑」，不带标记
+    expect(done).toEqual(["fine", "onceFresh"]);
+    expect(skipped).toEqual([]);
+  });
+  test("回归（审查修复）：计划生成后 tick 抢跑同一触发点 → 执行前复核 lastRun，不重复补跑", async () => {
+    const tasks: Record<string, SchedTask> = { a: ran("a"), b: ran("b"), onceC: { ...base, name: "onceC", once: true } }; // a/b 错过周一 09:00，onceC 从未运行
+    const calls: string[] = [];
+    const res = await reconcileMissedTasks({
+      run: async (name) => {
+        calls.push(name);
+        if (name === "a") {
+          // 跑 a 期间，60s tick 把 b 按同一触发点跑完（taskRunning 已释放，不会走 skipped 短路）、onceC 也已运行
+          tasks.b = { ...tasks.b, lastRun: { at: "2026-12-14T09:02:00", reply: "", ok: true } };
+          tasks.onceC = { ...tasks.onceC, lastRun: { at: "2026-12-14T09:30:00", reply: "", ok: true } };
+        }
+      },
+      now: at("2026-12-14T10:00:00"), tasks,
+    });
+    expect(calls).toEqual(["a"]);           // b/onceC 不再执行——同一触发点不跑两次
+    expect(res.ran).toEqual(["a"]);
+    expect(res.skipped).toEqual(["b", "onceC"]); // 跳过可见；run 未被调用即不写「补跑」history
+  });
+});
+
+describe("appendExecRecord / readExecRecords：schedule-history.jsonl 追加与读取", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sched-exec-"));
+  const file = join(dir, "history.jsonl");
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const rec = (startedAt: string, ok: boolean): Parameters<typeof appendExecRecord>[0] =>
+    ({ task: "t1", plannedAt: "2026-12-14T09:00:00.000Z", startedAt, endedAt: startedAt, ok });
+  test("追加两条 → 两行（换行在错误摘要内被转义，单行原子）；读取新→旧", () => {
+    appendExecRecord(rec("2026-12-14T09:00:01.000Z", true), file);
+    appendExecRecord({ task: "t1", plannedAt: "2026-12-21T09:00:00.000Z", startedAt: "2026-12-21T09:00:01.000Z", endedAt: "2026-12-21T09:00:05.000Z", ok: false, error: "执行失败：boom\n第二行", catchUp: true }, file);
+    expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(2); // 一记录一行
+    const recs = readExecRecords(10, file);
+    expect(recs).toHaveLength(2);
+    expect(recs[0].startedAt).toBe("2026-12-21T09:00:01.000Z"); // 最新在前
+    expect(recs[1].ok).toBe(true);
+    expect(recs[0].catchUp).toBe(true);
+    expect(recs[0].error).toContain("\n"); // 换行被 JSON 转义，仍在单行内
+  });
+  test("limit 取最近 N 条；坏行跳过；文件不存在 → []", () => {
+    expect(readExecRecords(1, file)).toHaveLength(1);
+    writeFileSync(file, readFileSync(file, "utf8") + "{broken\n");
+    expect(readExecRecords(10, file)).toHaveLength(2);
+    expect(readExecRecords(10, join(dir, "nope.jsonl"))).toEqual([]);
+  });
+  test("缺省 file 参数 = SCHED_HIST_FILE（隔离 WF_ROOT 下读写，防默认路径断裂回归）", () => {
+    appendExecRecord(rec("2026-12-14T09:00:01.000Z", true));
+    const recs = readExecRecords(5);
+    expect(recs).toHaveLength(1);
+    expect(recs[0].ok).toBe(true);
   });
 });

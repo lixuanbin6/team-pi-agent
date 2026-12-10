@@ -1,13 +1,13 @@
 // scheduler.ts — 定时任务（收编 launchd ticket_watch；单阶段工作流 + cron 触发）
 // cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
-import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync, appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { WF_ROOT, SCHED_FILE } from "./paths";
+import { WF_ROOT, SCHED_FILE, SCHED_HIST_FILE } from "./paths";
 import { getCurrentWorkspace } from "./workspace";
 
 export interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean;
   /** 一次性任务：忽略 cron，下一次巡检即执行，跑完自动 enabled=false。用于「某事件发生后尽快跑一次」的场景（如迭代复盘）。 */
-  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string }[] }
+  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] }
 export const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
 
@@ -106,6 +106,115 @@ export function isDue(t: Pick<SchedTask, "enabled" | "once" | "cron">, now: Date
   if (!t.enabled) return false;
   if (t.once) return true;
   return cronMatches(t.cron, now);
+}
+
+// ---------- F3（任务 2.1）：nextRunAt 计算 + 错过补跑 + ExecutionRecord 落盘 ----------
+// 依然只用现有 cronMatches/fieldHit/validateCron，不引库；时间一律显式传参（测试用假 now 注入）。
+
+/** 下一次触发时间：严格晚于 after 的第一个命中分钟。非法 cron（含步进 0、越界）→ null。
+ *  逐分钟扫描但按域整块跳跃（月不命中跳下月、日/周不命中跳明天、时不命中跳下整点），
+ *  上限 400 天（覆盖 "0 0 1 1 *" 的年度等待），无解返回 null。 */
+export function nextCronRun(cron: string, after: Date): Date | null {
+  const f = String(cron ?? "").trim().split(/\s+/).filter(Boolean);
+  if (f.length !== 5 || validateCron(cron) !== null) return null;
+  const [mi, hh, dd, mm, dw] = f;
+  const d = new Date(after.getTime());
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + 1); // 严格晚于 after：秒归零 + 进下一分钟
+  const limit = after.getTime() + 400 * 86_400_000;
+  // 逗号列表展开（fieldHit 是单原子解析器，不含逗号语义，见 cronMatches 的 every/some 结构）；周日 0/7 双表示与 cronMatches 同口径
+  const hit = (spec: string, v: number, base: number) => spec.split(",").some((p) => fieldHit(p, v, base));
+  const dowHit = (part: string, v: number) => hit(part, v, 0) || (v === 0 && hit(part, 7, 0));
+  while (d.getTime() <= limit) {
+    if (!hit(mm, d.getMonth() + 1, 1)) { d.setMonth(d.getMonth() + 1, 1); d.setHours(0, 0, 0, 0); continue; } // 月不命中 → 下月 1 号零点
+    if (!hit(dd, d.getDate(), 1) || !dowHit(dw, d.getDay())) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); continue; } // 日/周不命中 → 明天零点
+    if (!hit(hh, d.getHours(), 0)) { d.setHours(d.getHours() + 1, 0, 0, 0); continue; } // 时不命中 → 下个整点
+    if (hit(mi, d.getMinutes(), 0)) return new Date(d.getTime());
+    d.setMinutes(d.getMinutes() + 1);
+  }
+  return null;
+}
+
+/** 错过判定：存在应触发点 t 满足「上次实际运行 < t ≤ now」→ 返回该触发点（补跑的计划时间），否则 null。
+ *  从未运行（lastRunAt 缺席/坏时间戳）按 24h 回看窗取基准——不回看全部历史，防老任务启动风暴。 */
+export const MISSED_LOOKBACK_MS = 24 * 3_600_000;
+export function missedCronRun(cron: string, lastRunAt: string | undefined, now: Date): Date | null {
+  let base = lastRunAt ? new Date(lastRunAt) : new Date(now.getTime() - MISSED_LOOKBACK_MS);
+  if (Number.isNaN(base.getTime())) base = new Date(now.getTime() - MISSED_LOOKBACK_MS);
+  const t = nextCronRun(cron, base);
+  return t && t.getTime() <= now.getTime() ? t : null;
+}
+
+export interface MissedPlanItem { name: string; plannedAt?: string }
+/** 补跑计划（纯函数）：cron 任务按 missedCronRun 判定；once 任务「已启用且从未运行过」→ 补一次（已运行过的 lastRun 在盘，不重复）。 */
+export function planMissedReconcile(tasks: Record<string, SchedTask>, now: Date): MissedPlanItem[] {
+  const plan: MissedPlanItem[] = [];
+  for (const [name, t] of Object.entries(tasks)) {
+    if (!t.enabled) continue;
+    if (t.once) { if (!t.lastRun) plan.push({ name }); continue; }
+    if (!t.cron) continue;
+    const planned = missedCronRun(t.cron, t.lastRun?.at, now);
+    if (planned) plan.push({ name, plannedAt: planned.toISOString() });
+  }
+  return plan;
+}
+
+export type RunSchedTask = (name: string, opts?: { catchUp?: boolean; plannedAt?: string }) => Promise<unknown>;
+/** 错过补跑编排：顺序执行（每任务最多一次，防风暴），单个失败不阻断后续。run 由装配层注入（channels.runTask）。
+ *  once 任务的补跑不带 catchUp 标记——它没有「计划触发点」，是自身的「尽快跑一次」语义。
+ *  执行竞态复核：计划在启动时一次性生成，真执行前 60s tick 可能已按同一触发点把任务跑完（taskRunning 已释放，
+ *  不会走 skipped 短路）——每个任务执行前重新读取盘上 lastRun 并用 missedCronRun 复核；不再错过（或已删/停用/
+ *  once 已运行）则跳过并记 skipped（只记日志与返回值，不写「补跑」history），绝不按过期计划重复执行同一触发点。 */
+export async function reconcileMissedTasks(opts: { run: RunSchedTask; now?: Date; tasks?: Record<string, SchedTask>; load?: () => Record<string, SchedTask> }): Promise<{ ran: string[]; skipped: string[] }> {
+  const now = opts.now ?? new Date();
+  const load = opts.load ?? (() => opts.tasks ?? loadSched()); // 逐任务现读：生产默认每次重读盘上 schedule.json
+  const plan = planMissedReconcile(load(), now);
+  const ran: string[] = [], skipped: string[] = [];
+  for (const m of plan) {
+    const t = load()[m.name]; // 复核必须用现值——启动时的旧快照里的 lastRun 可能已被 tick 更新
+    let planned: string | undefined;
+    const stillMissed = (() => {
+      if (!t || !t.enabled) return false;
+      if (t.once) return !t.lastRun; // 已运行过的不重复
+      const s = missedCronRun(t.cron, t.lastRun?.at, now);
+      if (!s) return false;
+      planned = s.toISOString(); // 以复核后的最新错过点为准（tick 长任务跨点时可能晚于原计划点）
+      return true;
+    })();
+    if (!stillMissed) {
+      skipped.push(m.name);
+      console.log(`[sched:${m.name}] 补跑跳过：复核时已不再错过（tick 已跑 / 已停用 / once 已运行 / 任务已删）`);
+      continue;
+    }
+    try {
+      await opts.run(m.name, planned ? { catchUp: true, plannedAt: planned } : {});
+      ran.push(m.name);
+    } catch (e) { console.error(`[sched:${m.name}] 补跑失败：${(e as Error)?.message ?? e}`); }
+  }
+  return { ran, skipped };
+}
+
+/** ExecutionRecord：每次执行一条（任务 id / 计划触发时间 / 实际起止 / ok / 错误摘要 / 是否补跑）。 */
+export interface SchedExecRecord { task: string; plannedAt: string; startedAt: string; endedAt: string; ok: boolean; error?: string; catchUp?: boolean }
+/** 追加一条执行记录（schedule-history.jsonl，一行一记录）。JSON.stringify 转义换行，单行完整性天然保证（同 audit.log 口径）；
+ *  落盘失败只记日志——记录是旁路，不阻断任务执行本身。file 参数供测试注入临时文件。 */
+export function appendExecRecord(rec: SchedExecRecord, file: string = SCHED_HIST_FILE): void {
+  try {
+    mkdirSync(WF_ROOT, { recursive: true });
+    appendFileSync(file, JSON.stringify(rec) + "\n"); // O_APPEND 单次 write <4KB：进程内串行追加无交错
+  } catch (e) { console.error("[sched] 执行记录落盘失败:", (e as Error).message); }
+}
+/** 读取最近 N 条执行记录（新→旧，供页面「最近执行」展开）；坏行跳过，文件缺失返回 []。 */
+export function readExecRecords(limit = 20, file: string = SCHED_HIST_FILE): SchedExecRecord[] {
+  if (!existsSync(file)) return [];
+  try {
+    const lines = readFileSync(file, "utf8").split("\n").filter((x) => x.trim());
+    const out: SchedExecRecord[] = [];
+    for (const line of lines.slice(-limit).reverse()) {
+      try { out.push(JSON.parse(line) as SchedExecRecord); } catch { /* 坏行跳过 */ }
+    }
+    return out;
+  } catch { return []; }
 }
 
 // runTask/startScheduler 依赖 agent 核心（runRole/sessions/withAgentSlot）——留在 kernel 装配层注入，

@@ -1,7 +1,7 @@
 // skills.ts — 技能扫描（四根：用户级 + _shared + 项目 + agent；漏根=「生成了但 UI 不显示」）
 // F2-3：同名遮蔽显式化——后根覆盖前根（注入语义不变），先出现的同名条目标 shadowed:true
 // （仍列出供 UI 展示来源，但 agent.ts 注入时过滤掉）；每条带 source 根标签 + path。
-import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR, WF_ROOT } from "./paths";
 import { workspaceConfigFile, getCurrentWorkspace } from "./workspace";
@@ -54,6 +54,45 @@ export function parseSkillMd(raw: string): { description: string } {
 
 export interface SkillInfo { name: string; description: string; enabled: boolean; path: string; source: SkillRootEntry["label"]; shadowed: boolean }
 
+// F3（PLAN-MODULE-FIX / BATCH-EXEC 任务 2.3）：SKILL.md 解析结果按文件 stat 缓存——runRole 每次召唤都调
+// loadSkillsList，此前每次全量重读重解析；解析结果只随文件内容变化，以 (mtimeMs, size) 为变更信号即可。
+// key=SKILL.md 绝对路径：多技能根互不串扰；同名技能（不同根）各自独立缓存条目。
+// 只缓存 description 解析——enabled/shadowed 依赖 roots 顺序与 workspace 配置，仍每次装配时重算，语义不变。
+interface SkillParseCacheEntry { mtimeMs: number; size: number; description: string }
+const parseCache = new Map<string, SkillParseCacheEntry>();
+const cacheCounters = { hits: 0, parses: 0 };
+
+/** 缓存命中/解析计数（测试与运行期观测用）：hits=命中次数，parses=实际读文件+解析次数 */
+export function skillsCacheStats(): { hits: number; parses: number; entries: number } {
+  return { hits: cacheCounters.hits, parses: cacheCounters.parses, entries: parseCache.size };
+}
+
+/** 清空解析缓存与计数（测试用；运行期无需——增删改由 stat 校验自然刷新） */
+export function clearSkillsParseCache() {
+  parseCache.clear();
+  cacheCounters.hits = 0;
+  cacheCounters.parses = 0;
+}
+
+// 缓存读取：命中（mtimeMs+size 均未变）不读文件；未命中或已变更才读+解析并回填。坏文件按无描述（不缓存，下次重试）
+function resolveSkillDescription(md: string): string {
+  try {
+    const st = statSync(md);
+    const cached = parseCache.get(md);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      cacheCounters.hits++;
+      return cached.description;
+    }
+    const description = parseSkillMd(readFileSync(md, "utf8")).description;
+    parseCache.set(md, { mtimeMs: st.mtimeMs, size: st.size, description });
+    cacheCounters.parses++;
+    return description;
+  } catch { /* stat/读/解析失败：坏文件按无描述 */
+    return "";
+  }
+}
+
+
 // roots 参数仅供单测注入临时目录；生产路径一律 skillRootEntries(workspace)
 export function loadSkillsList(workspace = getCurrentWorkspace(), roots: SkillRootEntry[] = skillRootEntries(workspace)): SkillInfo[] {
   const cfg = readWorkspaceSkills(workspaceConfigFile(workspace));
@@ -64,8 +103,7 @@ export function loadSkillsList(workspace = getCurrentWorkspace(), roots: SkillRo
     for (const name of readdirSync(dir)) {
       const md = join(dir, name, "SKILL.md");
       if (!existsSync(md)) continue;
-      let description = "";
-      try { description = parseSkillMd(readFileSync(md, "utf8")).description; } catch { /* 坏文件按无描述 */ }
+      const description = resolveSkillDescription(md);
       const prev = eff.get(name);
       if (prev) prev.shadowed = true; // 先出现者被后根同名遮蔽（注入语义：后根生效）
       const info: SkillInfo = { name, description, enabled: !cfg.disabled.includes(name), path: join(dir, name), source: label, shadowed: false };
