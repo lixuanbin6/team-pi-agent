@@ -86,6 +86,7 @@ class StdioMcp {
 const mcp = new StdioMcp();
 
 export default function elasticTestMcp(pi: ExtensionAPI) {
+	console.log(`[elastic-test-mcp] 加载：ELASTIC_TEST_MCP_CMD=${SERVER_CMD ? "已配置" : "空"}，注册 4 个 testlog_* 工具`);
 	if (!SERVER_CMD || !SERVER_SCRIPT) {
 		console.error("[elastic-test-mcp] 缺少 ELASTIC_TEST_MCP_CMD / ELASTIC_TEST_MCP_SCRIPT 环境变量，本扩展不注册工具（在 ~/.pi/workspaces/.env 配置后重启内核）");
 		return;

@@ -7,12 +7,13 @@
 | 文档 | 作用 |
 |---|---|
 | `DESIGN.md` | 当前架构规范（工单流水线，工单一等公民） |
-| `PLAN-FE-BE-WORKFLOW.md` | 已拍板待实施：前后端结合工作流（星型契约锚，P1/P2/P3 分期） |
-| `PLAN-UI-ALIGN.md` | **现行计划**：WebUI 设计对齐 WaPi 设计语言（token 基建/组件语言/交互升级，U1-U3 分期） |
-| `PLAN-AGENT-GOVERNANCE.md` | **现行计划**：智能体治理（工具边界体检/工单规模分档 light/full/记忆注入治理；快赢批 ~1 天） |
-| `PLAN-CHANNEL-UPGRADE.md` | **现行计划**：频道对接升级（会话映射治串味/排重/入 WAL/Adapter 抽象；CU-1 建议先于 TEAM-DEPLOY 阶段 A） |
-| `PLAN-MODULE-FIX.md` | **现行计划**：六模块健壮性修复（F1 崩溃与安全硬伤/F2 一致性可观测/F3 增强） |
-| `PLAN-TEAM-DEPLOY.md` | **现行计划**：团队化部署（一人一 token/per-user auth/工单认领本地开发先行，部署上线放最后） |
+| `BATCH-EXEC-2026-12-10.md` | **现行执行清单**：六计划逐条落地核对 + 剩余项分批（批次 0 回归修复与防呆 → 批次 4 部署上线） |
+| `PLAN-FE-BE-WORKFLOW.md` | **P1-P3 已落地**（12-09）：前后端结合工作流（星型契约锚）；遗留收硬项见 BATCH-EXEC |
+| `PLAN-UI-ALIGN.md` | **U1-U3 已落地**（12-09）：WebUI 设计对齐 WaPi 设计语言；遗留字体/胶囊数据源见 BATCH-EXEC |
+| `PLAN-AGENT-GOVERNANCE.md` | **G0-G7 已落地**（12-09）：智能体治理；遗留观察项见 BATCH-EXEC |
+| `PLAN-CHANNEL-UPGRADE.md` | **CU-1~3 已落地**（12-09）：频道对接升级；遗留回复分片见 BATCH-EXEC |
+| `PLAN-MODULE-FIX.md` | **F1/F2 已落地**（12-09）：六模块健壮性修复；F3 增强批待排期，见 BATCH-EXEC |
+| `PLAN-TEAM-DEPLOY.md` | **阶段 A 已落地**（12-09）：团队化部署；阶段 B 部署上线等 §6 待拍板，见 BATCH-EXEC |
 | `PLAN-SDK-UPGRADE.md` | 已全部落地（pi 1.8.0 + 双轨压缩），留作记录 |
 | `UI-FLOW-DESIGN.md` | WebUI 交互流程规范 |
 
@@ -27,7 +28,9 @@
 | 来源 | 待拍板项 |
 |---|---|
 | FE-BE §7 | hlk-touch / mini-program 技术栈与验证手段；契约 JSON 段 schema；存量前端票迁移策略 |
-| GOVERNANCE §6 | light 档判断权（人选 vs LLM 建议+确认）；full 档云效父子任务改确认制（建议改） |
+| GOVERNANCE G1-B/C | reviewer/ops bash allowlist 名单（审计采样 1-2 周后定）；nacos_call 是否对只读角色硬禁用（BATCH-EXEC 批次 1 默认硬禁用，可否决） |
+| 双拷贝发布路径 | roles/workflow「运行时权威」与 agent 批次改动（仓库侧）并存：已补 `sync-bootstrap.sh --promote` + 防丢失守卫；是否把对账并入 verify 闸门待定 |
+| FE-BE P3 | 契约一致性由「软附录」升级为硬机器闸的力度（BATCH-EXEC 批次 3 前确认） |
 | TEAM-DEPLOY §6 | 部署位置（内网 vs 公网）；首批用户名单与 token 签发；与 FE-BE 的实施顺序 |
 
 ## 触发即做 TODO（条件满足才实施）

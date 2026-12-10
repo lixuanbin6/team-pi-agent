@@ -1,6 +1,6 @@
 # WebUI 设计对齐计划：对齐 WaPi 设计语言（PLAN-UI-ALIGN）
 
-> 状态：计划定稿（2026-12-09 owner 提出对齐诉求），**未实施**。
+> 状态：**U1/U2/U3 已落地**（2026-12-09 六计划批次执行：U1 c0b547d / U2 9fe20e0 / U3 21a4d4c+5675df8；12-10 新构建已部署 a15fd76）。遗留：MiSans 字体本地化、缓存率胶囊数据源、fill-muted 建名——见 `docs/BATCH-EXEC-2026-12-10.md`。
 > 参照源：Wa-PiAgent `packages/frontend/src/styles.css`（token 实现）+ `DESIGN.md`（决策理由）；调研报告见会话记录 2026-12-09。
 > 定位：独立于 PLAN-FE-BE-WORKFLOW，但 FE-BE 的新 UI（需求聚合卡/契约可视化）应按本计划对齐后的风格实现。
 
