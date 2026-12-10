@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { api } from "../api";
 import { useConfigStore } from "../stores/config";
 
-export interface PinTicketSuggestion { id: string; project: string; alias?: string; brief?: string }
+export interface PinTicketSuggestion { id: string; project: string; alias?: string; brief?: string; consumers?: string[] }
 export interface PinSuggestion { type: "backend" | "frontend" | "fullstack"; backend?: PinTicketSuggestion | null; frontends: PinTicketSuggestion[]; reason?: string }
 
 export function PinSuggestModal({ onClose, onCreated, onError }: {
@@ -84,6 +84,7 @@ export function PinSuggestModal({ onClose, onCreated, onError }: {
               {projectOptions(sug.backend.project).map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
             {sug.backend.brief && <span className="pin-brief">{sug.backend.brief}</span>}
+            {!!sug.backend.consumers?.length && <span className="pin-brief" title="消费端：哪些前端项目消费本票契约（确认后随票落盘）">→ 消费端：{sug.backend.consumers.join("、")}</span>}
           </div>}
           {sug.frontends.map((f, i) => <div className="pin-sug-row" key={i}>
             <span className="pin-tag">前端 {i + 1}</span>

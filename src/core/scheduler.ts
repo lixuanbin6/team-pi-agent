@@ -1,6 +1,6 @@
 // scheduler.ts — 定时任务（收编 launchd ticket_watch；单阶段工作流 + cron 触发）
 // cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
-import { readFileSync, writeFileSync, existsSync, renameSync, appendFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync, appendFileSync, mkdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT, SCHED_FILE, SCHED_HIST_FILE } from "./paths";
 import { getCurrentWorkspace } from "./workspace";
@@ -202,16 +202,93 @@ export function appendExecRecord(rec: SchedExecRecord, file: string = SCHED_HIST
   try {
     mkdirSync(WF_ROOT, { recursive: true });
     appendFileSync(file, JSON.stringify(rec) + "\n"); // O_APPEND 单次 write <4KB：进程内串行追加无交错
+    rotateExecHistory(file); // 超限轮转（任务 3.6）：失败只记日志，同旁路口径
   } catch (e) { console.error("[sched] 执行记录落盘失败:", (e as Error).message); }
 }
-/** 读取最近 N 条执行记录（新→旧，供页面「最近执行」展开）；坏行跳过，文件缺失返回 []。 */
+
+// ---------- 执行历史轮转（BATCH-EXEC 任务 3.6）----------
+/** 轮转上限：主文件超过 1MB 时，老一半移入同目录 <file>.old，主文件保留最新一半（字节阈值，行数只用于切半）。 */
+export const SCHED_HIST_MAX_BYTES = 1024 * 1024;
+
+/** 按字节阈值把超限文件切成两半：老一半 → <file>.old（覆盖旧轮转文件，同目录），最新一半留在主文件
+ *  （两步都 tmp+rename 原子写回，先 .old 后主文件：中途 kill 最多留下未轮转的旧主文件，下次重转幂等）。
+ *  返回是否发生轮转。maxBytes 供测试注入小阈值；仅在 appendExecRecord 末尾同进程串行调用，无并发写竞争。 */
+export function rotateExecHistory(file: string, maxBytes: number = SCHED_HIST_MAX_BYTES): boolean {
+  let size = 0;
+  try { size = statSync(file).size; } catch { return false; } // 文件不存在：无轮转
+  if (size <= maxBytes) return false;
+  try {
+    const lines = readFileSync(file, "utf8").split("\n").filter((x) => x.trim());
+    const keep = Math.max(1, Math.ceil(lines.length / 2)); // 最新一半留主文件（奇数多留一条在主文件）
+    const older = lines.slice(0, lines.length - keep);
+    const rotFile = `${file}.old`;
+    const rotTmp = `${rotFile}.tmp`;
+    writeFileSync(rotTmp, older.map((x) => x + "\n").join(""));
+    renameSync(rotTmp, rotFile);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, lines.slice(-keep).map((x) => x + "\n").join(""));
+    renameSync(tmp, file);
+    return true;
+  } catch (e) { console.error("[sched] 执行记录轮转失败:", (e as Error).message); return false; }
+}
+
+/** 从文件尾部按块倒读收集完整行（老→新序），集满 limit 行或到文件头即停——不全量加载整个文件。
+ *  按 0x0A 字节切行（JSON 记录内换行已转义，裸 0x0A 只出现在行边界）；carry 保留原始 Buffer 字节，
+ *  只有完整行才 toString——先解码再拼接会把跨块边界的多字节字符撕成 U+FFFD（审查修复）。 */
+function readTailLines(file: string, limit: number): string[] {
+  let fd: number;
+  try { fd = openSync(file, "r"); } catch { return []; }
+  try {
+    const size = fstatSync(fd).size;
+    const lines: string[] = [];
+    let carry: Buffer = Buffer.alloc(0); // 跨块边界的残行【字节】（左边缘不完整，拼给更靠文件头的下一块）
+    let end = size;
+    const CHUNK = 64 * 1024;
+    while (end > 0 && lines.length < limit) {
+      const start = Math.max(0, end - CHUNK);
+      const buf = Buffer.alloc(end - start);
+      const n = readSync(fd, buf, 0, buf.length, start);
+      if (n <= 0) break;
+      const whole = Buffer.concat([buf.subarray(0, n), carry]); // 字节层拼接后再切行，多字节字符不被撕裂
+      const parts = splitLines(whole);
+      carry = parts.shift() ?? Buffer.alloc(0); // 最前段跨块边界（左残行）；其余段全部是完整行（含粘合旧 carry 的最右段）
+      lines.unshift(...parts.map((x) => x.toString("utf8")).filter((x) => x.trim())); // 完整行（老→新），整体比已收集的更老；空行跳过（同旧实现 trim 口径）
+      if (start === 0 && carry.length > 0 && carry.toString("utf8").trim()) lines.unshift(carry.toString("utf8")); // 到文件头：残行即首行（完整）；未到头则留待下一块拼接
+      end = start;
+    }
+    return lines;
+  } finally { closeSync(fd); }
+}
+
+/** 按 0x0A 把 Buffer 切成行字节段（不含分隔符；末段可能是不带换行的残行或末行）。 */
+function splitLines(b: Buffer): Buffer[] {
+  const out: Buffer[] = [];
+  let s = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] === 0x0a) { out.push(b.subarray(s, i)); s = i + 1; }
+  }
+  out.push(b.subarray(s));
+  return out;
+}
+
+/** 把（老→新）行序列解析成（新→旧）记录数组；坏行跳过（与旧实现同口径）。 */
+function parseNewestFirst(lines: string[], out: SchedExecRecord[]): void {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { out.push(JSON.parse(lines[i]) as SchedExecRecord); } catch { /* 坏行跳过 */ }
+  }
+}
+/** 读取最近 N 条执行记录（新→旧，供页面「最近执行」展开）。主文件尾部按需读取（不全量加载，任务 3.6）；
+ *  不足 limit 时再读同目录轮转文件 <file>.old 的尾部补齐；坏行跳过，文件缺失返回 []。接口与旧实现一致。 */
 export function readExecRecords(limit = 20, file: string = SCHED_HIST_FILE): SchedExecRecord[] {
   if (!existsSync(file)) return [];
   try {
-    const lines = readFileSync(file, "utf8").split("\n").filter((x) => x.trim());
     const out: SchedExecRecord[] = [];
-    for (const line of lines.slice(-limit).reverse()) {
-      try { out.push(JSON.parse(line) as SchedExecRecord); } catch { /* 坏行跳过 */ }
+    parseNewestFirst(readTailLines(file, limit).slice(-limit), out);
+    if (out.length < limit) {
+      const older: SchedExecRecord[] = [];
+      const need = limit - out.length;
+      parseNewestFirst(readTailLines(`${file}.old`, need).slice(-need), older);
+      return [...out, ...older].slice(0, limit); // 新→旧：主文件记录在前，轮转文件（更老）在后
     }
     return out;
   } catch { return []; }

@@ -94,6 +94,35 @@ describe("starLink：星型互联——前端全指向后端锚，锚回链全�
   });
 });
 
+describe("consumers 消费端结构化字段（批次 3 任务 3.2）：可选，同契约 consumers 命名", () => {
+  test("parse：consumers 数组/逗号分隔串都收；非法形态丢弃不整体拒绝", () => {
+    const s1 = parsePinSuggestion(JSON.stringify({ ...GOOD, backend: { ...GOOD.backend, consumers: ["hlk-touch", "Mini-Program"] } }))!;
+    expect(s1.backend!.consumers).toEqual(["hlk-touch", "mini-program"]); // 归一：小写去重
+    const s2 = parsePinSuggestion(JSON.stringify({ ...GOOD, backend: { ...GOOD.backend, consumers: "touch，mini-program" } }))!;
+    expect(s2.backend!.consumers).toEqual(["touch", "mini-program"]); // 逗号/中文逗号分隔串同源契约 consumers 行
+    const s3 = parsePinSuggestion(JSON.stringify({ ...GOOD, backend: { ...GOOD.backend, consumers: 42 } }))!;
+    expect(s3.backend!.consumers).toBeUndefined(); // 形态不符 → 字段丢弃（可选字段不猜不拒）
+    const s4 = parsePinSuggestion(JSON.stringify(GOOD))!;
+    expect(s4.backend!.consumers).toBeUndefined(); // 旧建议无字段 → undefined，行为不变
+  });
+  test("normalize：锚 consumers 显式给定则归一保留；缺省自动推导为全部前端票所属端", () => {
+    const r1 = normalizePinSuggestion({ ...GOOD, backend: { ...GOOD.backend, consumers: ["HLK-Touch", "hlk-touch"] } }, { knownProjects: KNOWN });
+    expect(r1.ok && r1.suggestion.backend!.consumers).toEqual(["hlk-touch"]); // 去重
+    const r2 = normalizePinSuggestion(GOOD, { knownProjects: KNOWN });
+    expect(r2.ok && r2.suggestion.backend!.consumers).toEqual(["hlk-touch"]); // 推导 = frontends projects
+    const r3 = normalizePinSuggestion({ type: "backend", backend: { id: "B1", project: "hlk-be-parent" }, frontends: [] }, { knownProjects: KNOWN });
+    expect(r3.ok && r3.suggestion.backend!.consumers).toBeUndefined(); // 纯后端无消费端 → 不落字段
+    const r4 = normalizePinSuggestion({ ...GOOD, frontends: [{ ...GOOD.frontends[0], consumers: ["*"] }] }, { knownProjects: KNOWN });
+    expect(r4.ok && r4.suggestion.frontends[0].consumers).toEqual(["*"]); // 非锚票显式给定也保留（"*"=全端）
+  });
+  test("normalize：非锚票 consumers 传字符串归一为数组、非法值丢弃不落盘（防前端 join 崩）", () => {
+    const r1 = normalizePinSuggestion({ ...GOOD, frontends: [{ ...GOOD.frontends[0], consumers: "touch，mini-program" }] }, { knownProjects: KNOWN });
+    expect(r1.ok && r1.suggestion.frontends[0].consumers).toEqual(["touch", "mini-program"]); // 字符串 → 数组
+    const r2 = normalizePinSuggestion({ ...GOOD, frontends: [{ ...GOOD.frontends[0], consumers: 42 }] }, { knownProjects: KNOWN });
+    expect(r2.ok && r2.suggestion.frontends[0].consumers).toBeUndefined(); // 非法值丢弃
+  });
+});
+
 describe("buildPinSuggestPrompt：路由知识进上下文", () => {
   test("prompt 含需求描述、项目清单（name+type）、id 占位规则与严格 JSON 要求", () => {
     const p = buildPinSuggestPrompt("做一个积分导出功能，管理端和小程序都要", KNOWN);

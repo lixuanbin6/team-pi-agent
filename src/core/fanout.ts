@@ -7,6 +7,7 @@ import { ensureWorktree } from "./worktree";
 import { appendHist } from "./history";
 import { emit } from "./bus";
 import { ROLES, WORKFLOW, resolveStage, projectTypeOf, type Stage } from "./workflow";
+import { normalizeConsumers } from "../contract";
 import { getCurrentWorkspace } from "./workspace";
 import {
   runRole, sessions, withAgentSlot, watchTouch, ekey, busyList, agentsSnapshot,
@@ -15,7 +16,7 @@ import {
 import { WF_ROOT } from "./paths";
 import { join } from "node:path";
 
-export interface FanoutItem { id?: string; alias?: string; prompt: string; role?: string }
+export interface FanoutItem { id?: string; alias?: string; prompt: string; role?: string; project?: string; consumers?: string[] | string } // project=所属端（可选，逐票覆盖 opts.project）；consumers=消费端（可选，契约 consumers 同源命名，小写项目名/短别名）
 export interface FanoutOpts {
   parent?: string;   // 可选父工单（分组/汇聚视图）；__global__ 拒绝
   role?: string;     // 默认 explorer（只读，全阶段可用）
@@ -93,7 +94,9 @@ export async function fanout(opts: FanoutOpts): Promise<FanoutResult> {
     upsert(id);
     const s = loadState();
     const t = s.tickets[id]!;
-    t.project = project;
+    t.project = it.project?.trim() || project; // 所属端：逐票可选覆盖，缺省沿用父票/当前工作区（旧 items 无字段行为不变）
+    const cons = normalizeConsumers(it.consumers); // 消费端：可选结构化字段，给不出有效值不落盘（向后兼容）
+    if (cons) t.consumers = cons;
     t.fanParent = opts.parent;
     t.fanRole = it.role ?? role;
     t.alias = it.alias?.trim() || t.alias || id;

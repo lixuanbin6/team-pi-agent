@@ -26,7 +26,7 @@ import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGl
 import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
-import { contractInjectForTicket, contractConsistencyNote, contractChangeHook, relatedSummaryOf } from "../contract";
+import { contractInjectForTicket, contractConsistencyGate, contractChangeHook, relatedSummaryOf } from "../contract";
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
@@ -662,10 +662,19 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     }
   }
 
-  // P3.1 契约一致性机器闸：前端票 done 阶段追加证据附录（实际调用路径 vs 本端契约；不影响 VERDICT 机制）
+  // P3.1 契约一致性硬机器闸（P3 遗留升级）：前端票 done 阶段，机器能确定判定时直接改写 VERDICT——
+  // 仅当「契约已就绪 + 本票实现调用了契约里不存在的端点路径」判 FAIL（P0）；契约未就绪/需人判断的情形保持软附录语义留给 reviewer；
+  // 逃生口 = 工单 contractWaiver 确认标记（有意新增端点、等后端补契约），判定逻辑在 contract.ts contractGateDecision（纯函数 + 单测）
   let contractNote = "";
   if (projectType === "frontend" && stage === "done") {
-    try { contractNote = await contractConsistencyNote(t, changes); }
+    try {
+      const gate = await contractConsistencyGate(t, changes);
+      contractNote = gate.note;
+      if (gate.fail && verdict === "PASS") {
+        verdict = "FAIL";
+        gateNote += "\n\n---\n[机器闸] 契约一致性硬闸：实现调用了契约外端点，自动改写 VERDICT 为 FAIL（逐条依据见下方契约一致性硬闸节）。";
+      }
+    }
     catch (e: any) { contractNote = `契约一致性附录生成失败（不阻断闸门，请 reviewer 人工核对）：${String(e?.message ?? e)}`; }
   }
   return finishArtifact(id, stage, key, { reply, verdict, gateNote, changes, changesTruncated, contractNote });
@@ -865,8 +874,14 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   if (to === "developing") {
     const s4 = loadState();
     const tk = s4.tickets[id]!;
-    // P3.2：前端票回炉 developing = 人工确认与最新契约对齐 → 清除 contractStale（看板警示随之摘除）
-    if (tk.contractStale && projectTypeOf(tk.project) === "frontend") { tk.contractStale = undefined; saveState(s4); }
+    // P3.2：前端票回炉 developing = 人工确认与最新契约对齐 → 清除 contractStale / contractWaiver（看板警示随之摘除；逃生口作废，重进 done 时硬闸重新判定）
+    const tkc = tk as { contractStale?: boolean; contractWaiver?: boolean };
+    if ((tkc.contractStale || tkc.contractWaiver) && projectTypeOf(tk.project) === "frontend") {
+      const hadWaiver = Boolean(tkc.contractWaiver);
+      tkc.contractStale = undefined; tkc.contractWaiver = undefined; saveState(s4);
+      // 不静默撕毁人工决定（审查意见 3）：逃生口随回炉作废必须发通知留痕——重进 done 硬闸会重新判定，确认人需重新确认
+      if (hadWaiver) emit({ key: `${id}:system`, type: "gate", operator, action: "contract-waiver-voided", stage: to, ticket: id, at: new Date().toISOString(), message: `⚠️ 逃生口已作废：工单 ${id} 回炉 ${to}，此前人工确认的 contractWaiver（契约外端点放行）已清除——重进 done 时契约硬闸将重新判定，请确认人重新评估并再次确认` });
+    }
     const sharedRepo = join(WF_ROOT, "projects", tk.project ?? getCurrentWorkspace(), "repo");
     if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
       // 自调用固定走 127.0.0.1：内核默认只绑回环，不依赖 localhost 的解析结果（也不受 TEAM_PI_BIND 影响）

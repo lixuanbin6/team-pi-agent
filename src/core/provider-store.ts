@@ -1,7 +1,7 @@
 // provider-store.ts — pi 供应商/模型目录（models-store.json 只读目录 + auth.json 密钥读写）
 // 不自建 provider 存储——pi 的 models-store.json 是模型目录（只读），auth.json 是密钥（读写）
 // TEAM-DEPLOY A3：authPath 可注入（per-user auth：auth-{operator}.json；缺省 AUTH_FILE=legacy 兼容）
-import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, chmodSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, WF_ROOT } from "./paths";
 import { modelEndpoints, parseModelList, toStoredModels, type ProviderApi } from "../provider-models";
@@ -26,10 +26,14 @@ export function planApplyTestResult(store: Record<string, any>, name: string, re
   return { ...store, [name]: { ...(store[name] ?? {}), lastTest: result } };
 }
 
-/** 生产执行器：读真源 → 纯函数 → 落盘（与 refreshProviderModels 同款写法） */
-export function saveProviderTestResult(name: string, result: ProviderTestResult): void {
-  const store = loadStore(MODELS_FILE);
-  writeFileSync(MODELS_FILE, JSON.stringify(planApplyTestResult(store, name, result), null, 2));
+/** 生产执行器：读真源 → 纯函数 → 原子落盘。临时文件 + rename（对齐 saveSched——写中途 kill 不留半截 JSON，
+ *  并发读只会看到旧或新完整文件， BATCH-EXEC 任务 3.5）。每次保存都重读整包再合并：两次不同供应商的保存
+ *  不互覆对方 lastTest。file 参数供测试注入临时文件（纪律：单测严禁直写真 models-store.json）。 */
+export function saveProviderTestResult(name: string, result: ProviderTestResult, file: string = MODELS_FILE): void {
+  const store = loadStore(file);
+  const tmp = file + ".tmp";
+  writeFileSync(tmp, JSON.stringify(planApplyTestResult(store, name, result), null, 2));
+  renameSync(tmp, file);
 }
 
 export interface ProviderStoreOpts { /** 密钥文件（A3 per-user：auth-{operator}.json）；缺省全局 auth.json */ authPath?: string }

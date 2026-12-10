@@ -3,10 +3,10 @@
 // 生产 state.json 里 SPRINT-V62 / v38 早已标记「已复盘」，schedule.json 里却根本没有 retro 任务。
 // F3（任务 2.1）：追加 nextCronRun（nextRunAt）/ missedCronRun + 补跑编排 / ExecutionRecord 落盘与读取。
 import { describe, expect, test, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isDue, cronMatches, validateCron, mergeSchedPatch, nextCronRun, missedCronRun, planMissedReconcile, reconcileMissedTasks, appendExecRecord, readExecRecords, type SchedTask } from "./scheduler";
+import { isDue, cronMatches, validateCron, mergeSchedPatch, nextCronRun, missedCronRun, planMissedReconcile, reconcileMissedTasks, appendExecRecord, readExecRecords, rotateExecHistory, SCHED_HIST_MAX_BYTES, type SchedTask } from "./scheduler";
 
 const at = (iso: string) => new Date(iso); // 周三 2026-12-09 10:07:00 本地时间
 const isoOf = (iso: string) => new Date(iso).toISOString(); // 断言用：与本地时区解耦
@@ -262,5 +262,97 @@ describe("appendExecRecord / readExecRecords：schedule-history.jsonl 追加与�
     const recs = readExecRecords(5);
     expect(recs).toHaveLength(1);
     expect(recs[0].ok).toBe(true);
+  });
+});
+
+describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留最新一半，读侧不全量加载，接口不变", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sched-rot-"));
+  const file = join(dir, "history.jsonl");
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const line = (i: number) => JSON.stringify({ task: `t${String(i).padStart(4, "0")}`, plannedAt: "2026-12-14T09:00:00.000Z", startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true });
+  const taskOf = (r: { task?: string }) => Number((r.task ?? "").slice(1));
+
+  test("rotateExecHistory：6 行超限 → 主文件留最新 3 行，.old 拿老 3 行，无 .tmp 残留", () => {
+    writeFileSync(file, [0, 1, 2, 3, 4, 5].map(line).join("\n") + "\n");
+    expect(rotateExecHistory(file, 16)).toBe(true); // 每行 >8 字节，6 行总量远超 16B 阈值
+    const main = readFileSync(file, "utf8").trim().split("\n");
+    expect(main).toHaveLength(3);
+    expect(JSON.parse(main[0]).task).toBe("t0003"); // 最新一半：t3–t5
+    expect(JSON.parse(main[2]).task).toBe("t0005");
+    const old = readFileSync(file + ".old", "utf8").trim().split("\n");
+    expect(old).toHaveLength(3);
+    expect(JSON.parse(old[0]).task).toBe("t0000"); // 老一半：t0–t2，序保持老→新
+    expect(JSON.parse(old[2]).task).toBe("t0002");
+    expect(existsSync(file + ".tmp")).toBe(false);
+    expect(existsSync(file + ".old.tmp")).toBe(false);
+  });
+
+  test("读侧跨 .old 合并：readExecRecords 能读到轮转前的老记录，新→旧总序不变", () => {
+    const recs = readExecRecords(10, file); // 主文件只有 3 条 < 10 → 自动补读 .old 的 3 条
+    expect(recs).toHaveLength(6);
+    expect(recs.map(taskOf)).toEqual([5, 4, 3, 2, 1, 0]); // 全量新→旧
+    expect(readExecRecords(4, file).map(taskOf)).toEqual([5, 4, 3, 2]); // 够数就不读 .old
+  });
+
+  test("尾读不全量加载：5000 行大文件只读尾部——readExecRecords(limit) 返回恰为最新 limit 条", () => {
+    const big = join(dir, "big.jsonl");
+    const rows: string[] = [];
+    for (let i = 0; i < 5000; i++) rows.push(line(i));
+    writeFileSync(big, rows.join("\n") + "\n");
+    const last5 = readExecRecords(5, big);
+    expect(last5.map(taskOf)).toEqual([4999, 4998, 4997, 4996, 4995]);
+    const last500 = readExecRecords(500, big); // 500 行 ≈ 75KB > 64KB 块：必须跨块倒读才能取齐
+    expect(last500).toHaveLength(500);
+    expect(last500[0].task).toBe("t4999");
+    expect(last500[499].task).toBe("t4500");
+    expect(readExecRecords(1, big)[0].task).toBe("t4999");
+  });
+
+  test("跨块边界多字节字符不撕裂：3 字节「契」跨 64KB 边界，读出无 U+FFFD 且与写入一致（审查修复回归）", () => {
+    const bnd = join(dir, "utf8-boundary.jsonl");
+    // 构造：首行前缀 26B + a×P，使「契」的首字节落在绝对 offset 65535（字节 65535/65536/65537 分属两个 64KB 块）
+    const prefix = `{"task":"t0000","error":"`;
+    const P = 64 * 1024 - 1 - Buffer.byteLength(prefix);
+    const head = Buffer.from(`${prefix}${"a".repeat(P)}契约外端点调用","ok":true}\n`, "utf8");
+    expect(head.subarray(64 * 1024 - 1, 64 * 1024 + 2).toString("hex")).toBe(Buffer.from("契", "utf8").toString("hex")); // 确实跨块
+    const rest: string[] = [];
+    for (let i = 1; i <= 600; i++) rest.push(JSON.stringify({ task: `u${String(i).padStart(4, "0")}`, error: `e${i}`, startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true }) + "\n");
+    writeFileSync(bnd, Buffer.concat([head, Buffer.from(rest.join(""), "utf8")]));
+    const recs = readExecRecords(700, bnd); // 全量读：尾部倒读必须跨 64KB 块边界
+    expect(recs).toHaveLength(601);
+    expect(recs.some((r) => (r.error ?? "").includes("\uFFFD"))).toBe(false); // 无 U+FFFD（旧实现此处撕成“\uFFFD约外”）
+    expect(recs[recs.length - 1].error).toBe(`${"a".repeat(P)}契约外端点调用`); // 跨界首行与写入逐字节一致
+    expect(recs.slice(0, 600).map((r) => r.error)).toEqual(Array.from({ length: 600 }, (_, k) => `e${600 - k}`)); // 其余记录无损
+  });
+
+  test("appendExecRecord 默认 1MB 阈值自轮转：追加触发切割，刚追加的记录可读、序正确", () => {
+    const fat = join(dir, "fat.jsonl");
+    const pad = "x".repeat(400);
+    const fatLine = (i: number) => JSON.stringify({ task: `f${String(i).padStart(6, "0")}`, error: pad, startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true });
+    // 直接写到刚好超过 1MB：3400 行 × ~530B ≈ 1.8MB
+    const many: string[] = [];
+    for (let i = 0; i < 3400; i++) many.push(fatLine(i));
+    writeFileSync(fat, many.join("\n") + "\n");
+    expect(readFileSync(fat).length).toBeGreaterThan(SCHED_HIST_MAX_BYTES);
+    appendExecRecord({ task: "fNEW", plannedAt: "2026-12-14T09:00:00.000Z", startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true }, fat);
+    expect(existsSync(fat + ".old")).toBe(true); // 追加触发了轮转
+    expect(readFileSync(fat).length).toBeLessThan(SCHED_HIST_MAX_BYTES); // 主文件回到阈下
+    const recs = readExecRecords(3, fat);
+    expect(recs[0].task).toBe("fNEW"); // 刚追加的最新记录
+    expect(readExecRecords(5000, fat)).toHaveLength(3401); // 主 + .old 全量可读，无丢失
+  });
+
+  test("向后兼容：未超限文件不轮转；坏行/缺文件/缺 .old 均不炸（旧文件照读）", () => {
+    const small = join(dir, "small.jsonl");
+    writeFileSync(small, [0, 1].map(line).join("\n") + "\n");
+    expect(rotateExecHistory(small, SCHED_HIST_MAX_BYTES)).toBe(false); // 阈下不轮转、不建 .old
+    expect(existsSync(small + ".old")).toBe(false);
+    expect(readExecRecords(10, small).map(taskOf)).toEqual([1, 0]); // 旧行为不变
+    writeFileSync(small, readFileSync(small, "utf8") + "{broken\n"); // 坏行：读侧跳过（旧口径）
+    expect(readExecRecords(10, small)).toHaveLength(2);
+    expect(readExecRecords(10, join(dir, "nope.jsonl"))).toEqual([]); // 缺文件
+    const rotSmall = join(dir, "rot-small.jsonl");
+    writeFileSync(rotSmall, line(9) + "\n");
+    expect(readExecRecords(5, rotSmall)).toHaveLength(1); // 无 .old 也不炸
   });
 });

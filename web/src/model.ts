@@ -1,7 +1,7 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
 // TEAM-DEPLOY A4：owner（认领/转让，POST /tickets/claim；看板按人筛选）；FE-BE P3：contractStale 契约变更打标
-export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean };
+export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean };
 
 /** FE-BE P3：deployed 确认响应带 relatedSummary[]（关联票状态汇总，确认弹窗展示） */
 export interface RelatedSummary { id: string; alias?: string; project?: string; stage: Stage; contractStale?: boolean; verdict?: string }

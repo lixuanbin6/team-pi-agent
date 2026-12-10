@@ -30,7 +30,7 @@ export interface TicketDeps {
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
-  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full" }) => unknown;
+  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }) => unknown;
   currentWorkspace: () => string;
   workspaceFile: () => string;
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
@@ -186,6 +186,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
           const tk = s.tickets[t.id]!;
           tk.project = t.project;
           tk.alias = t.alias?.trim() || t.alias || t.id;
+          if (t.consumers?.length) tk.consumers = t.consumers; // 消费端结构化字段（批次 3 任务 3.2）：可选，缺省不落盘（旧流程行为不变）
           tk.updatedAt = new Date().toISOString();
           saveState(s);
           created.push(t.id);
@@ -259,7 +260,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /meta": async (req) => {
-      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind, scale } = await req.json();
+      const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind, scale, contractWaiver } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
       // G3：scale 非法值拍 400（合法值但票已在后续阶段时由 setTicketMeta 拒绝，语义同 kind）
       if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
@@ -273,7 +274,14 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
         saveState(s);
         return Response.json(t);
       }
-      return Response.json(d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus, kind, scale }));
+      // 逃生口可追责（审查意见 2）：operator 随标记落盘 + 审计台账 + 事件流，谁在何时撕开的硬闸可查
+      const operator = currentOperator();
+      const r = d.setTicketMeta(id, { sprint, alias, archived, planStart, planEnd, yxStatus, kind, scale, ...(contractWaiver !== undefined ? { contractWaiver, contractWaiverBy: operator, contractWaiverAt: new Date().toISOString() } : {}) });
+      if (contractWaiver !== undefined) {
+        audit(operator, "meta", id, `contractWaiver=${contractWaiver === true ? "true（人工确认：契约外端点为有意新增、等后端补契约）" : "false（撤除确认）"}`);
+        d.emit({ key: `${id}:system`, type: "gate", operator, action: "contract-waiver", waiver: contractWaiver === true, at: new Date().toISOString() });
+      }
+      return Response.json(r);
     },
     // 移除工单：只摘出状态机；历史/产物留盘（防误删，真要清再说）
     "DELETE /tickets": async (req) => {

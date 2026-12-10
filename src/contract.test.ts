@@ -5,8 +5,8 @@ import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node
 import { join } from "node:path";
 import {
   extractContractSection, parseContractEndpoints, consumerAliases, endpointForProject,
-  filterContract, renderContractForInjection, extractApiPaths, normalizeCalledPath,
-  pathMatches, contractConsistencyReport, contractInjectForTicket,
+  filterContract, renderContractForInjection, extractApiPaths, extractApiPathsWithSource, normalizeCalledPath,
+  pathMatches, contractConsistencyReport, nearestContractEndpoint, contractGateDecision, contractInjectForTicket,
 } from "./contract";
 import { loadState, saveState } from "./core/tickets";
 import { WF_ROOT, ARTIFACT_DIR } from "./core/paths";
@@ -111,6 +111,100 @@ describe("路径提取与契约比对（P3 一致性机器闸的比对核心）"
     expect(allowed).toBe(3); // touch + shared + 未标注
     expect(extras).toEqual(["/api/v1/not-in-contract/do", "/api/v1/mini/submit"]); // mini 端点不属于 touch
   });
+  test("extractApiPathsWithSource：带出处（file:line），同路径多处出现只留首次；extractApiPaths 去重语义不变", () => {
+    const docs = [{ file: "src/x.vue", content: 'a\nb\nc\nawait api.get("/api/v1/touch/page");\nawait api.get("/api/v1/touch/page");\nawait api.post("/api/v1/not-in-contract/do");' }];
+    expect(extractApiPathsWithSource(docs)).toEqual([
+      { path: "/api/v1/touch/page", file: "src/x.vue", line: 4 },
+      { path: "/api/v1/not-in-contract/do", file: "src/x.vue", line: 6 },
+    ]);
+    expect(extractApiPaths(['await api.get("/api/v1/touch/page");'])).toEqual(["/api/v1/touch/page"]);
+  });
+  test("证据口径（审查意见 1）：测试/spec/mock 文件、注释、纯常量/字符串声明里的路径不算实际调用", () => {
+    const rogue = 'await api.post("/api/v1/rogue/x");';
+    // 测试/spec/mock 文件整体不作证据
+    for (const f of ["src/api.test.ts", "src/api.spec.tsx", "src/api.mock.ts", "src/mocks/api.ts", "src/__mocks__/api.ts"]) {
+      expect(extractApiPathsWithSource([{ file: f, content: rogue }])).toEqual([]);
+    }
+    // 注释里的路径不算（行尾/整行/块注释）；字符串里的 // 不误伤；行号按原文算
+    const mixed = [
+      'const page = await api.get("/api/v1/touch/page"); // api.post("/api/v1/rogue/eol")',
+      '// api.post("/api/v1/rogue/line")',
+      '/* api.post("/api/v1/rogue/block") */',
+      'await request("https://h.com/api/v1/shared/detail");',
+    ].join("\n");
+    expect(extractApiPathsWithSource([{ file: "src/api.ts", content: mixed }])).toEqual([
+      { path: "/api/v1/touch/page", file: "src/api.ts", line: 1 },
+      { path: "/api/v1/shared/detail", file: "src/api.ts", line: 4 },
+    ]);
+    // 纯常量/字符串声明不是发起调用
+    expect(extractApiPathsWithSource([{ file: "src/api.ts", content: 'const ROGUE = "/api/v1/rogue/const";\nconst LIST = ["/api/v1/rogue/list"];\nconst u = `xx/api/v1/rogue/tpl`;\n' }])).toEqual([]);
+  });
+  test("nearestContractEndpoint：本端可见端点里取 / 分段公共前缀最长者；仅共享首段不认；近亲路径靠差异段字符前缀决胜", () => {
+    const eps = parseContractEndpoints(SECTION);
+    // /api/v1/not-in-contract/do 与 touch 端点共享 /api/v1 三段（评分平手时首个胜出）
+    expect(nearestContractEndpoint("/api/v1/not-in-contract/do", eps, "hlk-touch")?.path).toBe("/api/v1/touch/page");
+    // 与 page 共享 4 段（/api/v1/touch），比共享 3 段的 shared/legacy 更近
+    expect(nearestContractEndpoint("/api/v1/touch/save-all", eps, "hlk-touch")?.path).toBe("/api/v1/touch/page");
+    // 近亲路径决胜：page 与 save 都共享 4 段时，save 与 save-all 的差异段字符前缀更长 → save 胜出
+    const two = parseContractEndpoints("### GET /api/v1/touch/page\n- consumers: touch\n\n### POST /api/v1/touch/save\n- consumers: touch\n");
+    expect(nearestContractEndpoint("/api/v1/touch/save-all", two, "hlk-touch")?.path).toBe("/api/v1/touch/save");
+    expect(nearestContractEndpoint("/other/thing", eps, "hlk-touch")).toBeUndefined();
+  });
+});
+
+// ---------- P3 硬机器闸判定（纯函数）：机器能确定判定才改写 VERDICT，其余保持软附录 ----------
+describe("contractGateDecision：硬闸判定（P3 遗留升级）", () => {
+  const eps = parseContractEndpoints("### GET /api/v1/touch/page\n- consumers: touch\n\n### POST /api/v1/touch/save\n- consumers: touch\n");
+  const calls = [
+    { path: "/api/v1/touch/page", file: "src/a.ts", line: 1 },
+    { path: "/api/v1/not-in-contract/do", file: "src/a.ts", line: 2 },
+  ];
+  test("契约未就绪 → 不 FAIL（软附录提示留给 reviewer）", () => {
+    const r = contractGateDecision({ contractReady: false, anchorId: "", calls, eps, project: "hlk-touch" });
+    expect(r.fail).toBe(false);
+    expect(r.note).toContain("契约未就绪");
+  });
+  test("契约段产出但 consumers 缺本端 → 不 FAIL，用自定义未就绪文案（与 P2.2 注入就绪语义一致）", () => {
+    const r = contractGateDecision({ contractReady: false, unreadyNote: "没有任何端点 consumers 标注本端", anchorId: "B", calls, eps, project: "hlk-touch" });
+    expect(r.fail).toBe(false);
+    expect(r.note).toBe("没有任何端点 consumers 标注本端");
+  });
+  test("调用全在契约内 → 不 FAIL；没提取到调用 → 不 FAIL（纯页面骨架形态）", () => {
+    const ok = contractGateDecision({ contractReady: true, anchorId: "B", calls: [calls[0]], eps, project: "hlk-touch" });
+    expect(ok.fail).toBe(false);
+    expect(ok.note).toContain("全部命中");
+    const none = contractGateDecision({ contractReady: true, anchorId: "B", calls: [], eps, project: "hlk-touch" });
+    expect(none.fail).toBe(false);
+    expect(none.note).toContain("未提取到");
+  });
+  test("契约已就绪 + 契约外端点 → FAIL，note 依据完整（端点/出处/最接近端点）+ 逃生口指引", () => {
+    const r = contractGateDecision({ contractReady: true, anchorId: "B", calls, eps, project: "hlk-touch" });
+    expect(r.fail).toBe(true);
+    expect(r.extras.map((x) => x.path)).toEqual(["/api/v1/not-in-contract/do"]);
+    expect(r.note).toContain("契约一致性硬闸");
+    expect(r.note).toContain("/api/v1/not-in-contract/do");
+    expect(r.note).toContain("src/a.ts:2");
+    expect(r.note).toContain("GET /api/v1/touch/page");
+    expect(r.note).toContain("[机器闸]");
+    expect(r.note).toContain("contractWaiver");
+  });
+  test("硬闸证据口径：路径只在测试文件/注释/常量声明 → 不 FAIL；真实显式调用 → FAIL", () => {
+    const eps2 = parseContractEndpoints("### GET /api/v1/touch/page\n- consumers: touch\n");
+    const rogueCall = 'await api.post("/api/v1/not-in-contract/do");';
+    const gate = (file: string, content: string) =>
+      contractGateDecision({ contractReady: true, anchorId: "B", calls: extractApiPathsWithSource([{ file, content }]), eps: eps2, project: "hlk-touch" });
+    expect(gate("src/api.test.ts", rogueCall).fail).toBe(false);                            // 路径只在测试文件
+    expect(gate("src/api.ts", "// " + rogueCall).fail).toBe(false);                          // 只在注释
+    expect(gate("src/api.ts", 'const X = "/api/v1/not-in-contract/do";').fail).toBe(false); // 只在常量声明
+    expect(gate("src/api.ts", rogueCall).fail).toBe(true);                                   // 真实显式调用 → FAIL
+  });
+  test("逃生口（waiver）生效 → 不 FAIL，附录仍列契约外路径与人工确认语义", () => {
+    const r = contractGateDecision({ contractReady: true, anchorId: "B", calls, eps, project: "hlk-touch", waiver: true });
+    expect(r.fail).toBe(false);
+    expect(r.extras).toHaveLength(1);
+    expect(r.note).toContain("有意新增端点、等后端补契约");
+    expect(r.note).toContain("/api/v1/not-in-contract/do");
+  });
 });
 
 // ---------- WF_ROOT 态注入：隔离目录造后端契约锚 + 前端消费票，测定向过滤与未就绪提示 ----------
@@ -170,7 +264,7 @@ describe("contractInjectForTicket：经 related[] 拉锚并按本端过滤（隔
 });
 
 // ---------- P3：一致性附录 / contractStale 打标 / relatedSummary（隔离 WF_ROOT 态） ----------
-import { contractConsistencyNote, contractChangeHook, relatedSummaryOf } from "./contract";
+import { contractConsistencyNote, contractConsistencyGate, contractChangeHook, relatedSummaryOf } from "./contract";
 
 describe("P3 契约一致性附录 / contractStale 打标 / relatedSummary（隔离 WF_ROOT）", () => {
   const beRepo = join(WF_ROOT, "tmp-p3-be", "repo");
@@ -202,13 +296,27 @@ describe("P3 契约一致性附录 / contractStale 打标 / relatedSummary（隔
     rmSync(feWsDir, { recursive: true, force: true });
   });
 
-  test("一致性附录：列出超出契约的路径让 reviewer 判", async () => {
+  test("硬闸：契约外调用 → fail=true，附录带逐条依据（端点/出处 file:line/最接近端点）；兼容 contractConsistencyNote 同文", async () => {
     const t = loadState().tickets[FE]!;
-    const note = await contractConsistencyNote(t, [{ path: "src/api.ts", st: "M" }]);
-    expect(note).toContain(`契约锚 ${BE}`);
-    expect(note).toContain("/api/v1/not-in-contract/do");
-    expect(note).toContain("请 reviewer 逐条判定");
-    expect(note).not.toContain("全部命中");
+    const gate = await contractConsistencyGate(t, [{ path: "src/api.ts", st: "M" }]);
+    expect(gate.fail).toBe(true); // 硬闸升级：机器能确定判定（契约已就绪 + 契约外端点），不再留给 reviewer 判
+    expect(gate.note).toContain(`契约锚 ${BE}`);
+    expect(gate.note).toContain("/api/v1/not-in-contract/do");
+    expect(gate.note).toContain("src/api.ts:2");            // 调用出处（文件:行）
+    expect(gate.note).toContain("GET /api/v1/touch/page");  // 契约里最接近的端点
+    expect(gate.note).toContain("[机器闸]");
+    expect(gate.note).toContain("contractWaiver");          // 逃生口指引可发现
+    expect(await contractConsistencyNote(t, [{ path: "src/api.ts", st: "M" }])).toBe(gate.note); // v1 兼容面
+  });
+  test("逃生口：工单 contractWaiver 确认标记 → 不 FAIL，附录仍列出契约外路径供复核", async () => {
+    const s = loadState();
+    const t = s.tickets[FE]!;
+    s.tickets[FE] = { ...t, contractWaiver: true }; saveState(s);
+    const waived = await contractConsistencyGate(s.tickets[FE]!, [{ path: "src/api.ts", st: "M" }]);
+    expect(waived.fail).toBe(false);
+    expect(waived.extras.map((x) => x.path)).toEqual(["/api/v1/not-in-contract/do"]);
+    expect(waived.note).toContain("有意新增端点、等后端补契约");
+    s.tickets[FE] = t; saveState(s); // 还原
   });
   test("全部命中 → 附录报无超出；契约未就绪形态正确", async () => {
     const t = loadState().tickets[FE]!;

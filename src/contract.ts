@@ -66,6 +66,17 @@ export function consumerAliases(project: string): string[] {
   return p ? [...new Set([p, p.replace(/^hlk-/, "")])] : [];
 }
 
+/**
+ * 消费端输入归一（批次 3 任务 3.2：拆票清单/fanout 子任务的可选结构化字段）。
+ * 取值与契约端点 consumers 标注同源：小写、逗号/中文逗号分隔、"*" = 全端；
+ * string[] 或分隔串都收，去空去重；给不出有效值返回 undefined（可选字段——不猜、不整体拒绝，旧数据无此字段行为不变）。
+ */
+export function normalizeConsumers(v: unknown): string[] | undefined {
+  const parts = typeof v === "string" ? v.split(/[，,]/) : Array.isArray(v) ? v : [];
+  const out = [...new Set(parts.map((x) => String(x ?? "").trim().toLowerCase()).filter(Boolean))];
+  return out.length ? out : undefined;
+}
+
 /** 端点是否对本项目可见（consumers 含本项目别名，或未标注 = "*" 全端可见） */
 export function endpointForProject(ep: ContractEndpoint, project?: string): boolean {
   if (ep.consumers.includes("*")) return true;
@@ -115,32 +126,79 @@ const NOISE_RE = /^\/+$|^\/\//;        // 根路径、协议相对
 const PATH_CHARS = "A-Za-z0-9_\\-.\\/:%?&=@,;~[\\]{}$"; // 含 query 常用字符：带 ?page=1 的字面量整体捕获，query 由 normalizeCalledPath 剥掉
 
 /**
- * 从前端 diff/产物文本中提取实际调用的 API 路径。
- * 覆盖：axios/fetch/request 的字符串字面量 "/api/x"（含 ?query）、全 URL "https://host/api/x"、
- * 模板串 `\${BASE}/api/x`（取闭反引号前的路径段，覆盖 uni.request url 拼接的常见形态）。
- * 保守过滤：静态资源扩展名、静态/路由目录、纯数字/无字母、协议相对、超长串——宁可漏报不可误报（漏的由 reviewer 人眼兜底）。
+ * 从前端 diff/产物文本中提取实际调用的 API 路径（硬闸证据口径）。
+ * 只认显式调用形态（宁漏报不误报，漏的由 reviewer 人眼兜底）：调用/url: 属性的字面量、全 URL、模板串 `${BASE}/api/x`；
+ * 纯常量/字符串声明不算调用。排除：注释里的路径、测试/spec/mock 文件、静态资源、静态/路由目录、纯数字/无字母、协议相对、超长串。
  */
-export function extractApiPaths(texts: string[]): string[] {
-  const LITERAL = new RegExp(`["'\`](\/[${PATH_CHARS}]+)["'\`]`, "g");
-  const URLPATH = new RegExp(`["'\`]https?:\/\/[^/"'\`\s]+(\/[${PATH_CHARS}]+)["'\`]`, "g");
-  const TEMPLATE = new RegExp(`\`[^\`]*?(\/[${PATH_CHARS}]+)\``, "g");
-  const out = new Set<string>();
-  const consider = (raw: string | undefined): void => {
+export interface ContractCall { path: string; file: string; line: number }
+
+// 测试/spec/mock 文件：里面的 API 调用是测试夹具不是前端实现——带测试的前端票不许被系统性误判 FAIL
+const TEST_MOCK_FILE_RE = /\.(?:test|spec|mock|stories)\.[cm]?[jt]sx?$/i;
+const MOCK_DIR_RE = /(^|\/(?:mocks?|__mocks__|fixtures?|__fixtures__))(\/|$)/i;
+
+/** 剔除行/块注释（长度不变、保留换行——匹配索引与行号剔除前后一一对应）；字符串感知：字符串里的 // 不误伤 */
+function stripComments(code: string): string {
+  const out = code.split("");
+  const n = code.length;
+  const blank = (from: number, to: number): void => { for (let k = from; k < to && k < n; k++) if (out[k] !== "\n") out[k] = " "; };
+  let i = 0;
+  let inS: string | null = null; // ' " ` 三类字符串
+  while (i < n) {
+    const c = code[i];
+    if (inS) {
+      if (c === "\\") { i += 2; continue; } // 转义跳过（\" 不结束字符串）
+      if (c === inS) inS = null;
+      i++; continue;
+    }
+    if (c === "'" || c === '"' || c === "`") { inS = c; i++; continue; }
+    if (c === "/" && code[i + 1] === "/") { const e = code.indexOf("\n", i); const to = e < 0 ? n : e; blank(i, to); i = to; continue; }
+    if (c === "/" && code[i + 1] === "*") { const e = code.indexOf("*/", i + 2); const to = e < 0 ? n : e + 2; blank(i, to); i = to; continue; }
+    i++;
+  }
+  return out.join("");
+}
+
+// 显式调用形态正则（CALL_NAME 词边界：api.get/request/fetch 算调用；useFetch 里的 Fetch 无词边界不误匹配）
+const CALL_NAME = "(?:get|post|put|delete|patch|request|fetch|del)";
+const CALL_RES = [
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`](\/[${PATH_CHARS}]+)["'\`]`, "gi"),       // 调用 + 字面量 path（含 ?query）
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`]https?:\/\/[^/"'\`\\s]+(\/[${PATH_CHARS}]+)["'\`]`, "gi"), // 调用 + 全 URL
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*\`[^\`]*?(\/[${PATH_CHARS}]+)\``, "gi"),        // 调用 + 模板串（${BASE} 拼接）
+  new RegExp(`\\burl\\s*[:=]\\s*["'\`](\/[${PATH_CHARS}]+)["'\`]`, "gi"),                  // uni.request({ url: "/x" }) 形态
+  new RegExp(`\\burl\\s*[:=]\\s*["'\`]https?:\/\/[^/"'\`\\s]+(\/[${PATH_CHARS}]+)["'\`]`, "gi"),
+  new RegExp(`\\burl\\s*[:=]\\s*\`[^\`]*?(\/[${PATH_CHARS}]+)\``, "gi"),
+];
+
+/**
+ * 带出处提取（硬闸 FAIL 依据的证据源）：口径与保守过滤同 extractApiPaths，
+ * 额外记录每条路径首次出现的 file:line（同路径多处出现只留首个——依据列表不堆叠同一端点）。
+ */
+export function extractApiPathsWithSource(docs: { file: string; content: string }[]): ContractCall[] {
+  const byPath = new Map<string, ContractCall>();
+  const consider = (raw: string | undefined, file: string, line: number): void => {
     if (!raw || raw.length > 150) return;
     if (ASSET_RE.test(raw) || STATIC_DIR_RE.test(raw)) return;
     if (NOISE_RE.test(raw) || raw.includes("#")) return;
     if (!/[a-z]/i.test(raw)) return; // 纯数字/符号
-    out.add(normalizeCalledPath(raw));
+    const p = normalizeCalledPath(raw);
+    if (!byPath.has(p)) byPath.set(p, { path: p, file, line });
   };
-  for (const text of texts ?? []) {
-    if (!text) continue;
-    for (const re of [LITERAL, URLPATH, TEMPLATE]) {
+  for (const doc of docs ?? []) {
+    if (!doc?.content) continue;
+    if (TEST_MOCK_FILE_RE.test(doc.file) || MOCK_DIR_RE.test(doc.file)) continue; // 测试/mock 里的调用是夹具不是实现证据
+    const code = stripComments(doc.content); // 注释里的路径不是调用（剔除不改长度，行号照旧）
+    for (const re of CALL_RES) {
       re.lastIndex = 0;
       let m: RegExpExecArray | null;
-      while ((m = re.exec(text))) consider(m[1]);
+      while ((m = re.exec(code))) consider(m[1], doc.file, code.slice(0, m.index).split("\n").length);
     }
   }
-  return [...out];
+  return [...byPath.values()];
+}
+
+/** 兼容保留：纯路径清单形态（顺序与去重语义不变） */
+export function extractApiPaths(texts: string[]): string[] {
+  return extractApiPathsWithSource((texts ?? []).map((content, i) => ({ file: String(i), content }))).map((c) => c.path);
 }
 
 /** 契约一致性比对：实际调用路径里未命中本端契约（consumers 含本项目的端点）的部分 */
@@ -148,6 +206,83 @@ export function contractConsistencyReport(called: string[], eps: ContractEndpoin
   const allowed = filterContract(eps, project);
   const extras = called.filter((p) => !allowed.some((e) => pathMatches(p, e.path)));
   return { extras, allowed: allowed.length };
+}
+
+/** 契约里最接近的端点（硬闸 FAIL 依据，供人复核定位「可能想调的是哪个」）：本端可见端点里按「/ 分段公共前缀」最长取 */
+export function nearestContractEndpoint(called: string, eps: ContractEndpoint[], project?: string): ContractEndpoint | undefined {
+  const segs = normalizeCalledPath(called).split("/");
+  let best: ContractEndpoint | undefined;
+  let bestScore = 100; // 门槛=只共享前导空段+第一级业务段（如 /api）不算「接近」——那种提示没有定位价值
+  for (const e of filterContract(eps, project)) {
+    const t = normalizeCalledPath(e.path).split("/");
+    let n = 0;
+    while (n < segs.length && n < t.length && segs[n] === t[n]) n++;
+    // 同分段数平手时比首个差异段的字符公共前缀（touch/save vs touch/save-all 这类近亲路径才分得开）
+    const a = segs[n] ?? "", b = t[n] ?? "";
+    let c = 0;
+    while (c < a.length && c < b.length && a[c] === b[c]) c++;
+    const score = n * 100 + c;
+    if (score > bestScore) { bestScore = score; best = e; }
+  }
+  return best;
+}
+
+// ---------- 硬机器闸判定（纯函数，P3 遗留升级）：机器能确定判定 → 改写 VERDICT；需要人判断 → 保持软附录 ----------
+
+export interface ContractGateInput {
+  /** 本端契约已就绪（锚有契约段且 consumers 含本端的端点非空——与 P2.2 定向注入的就绪语义一致） */
+  contractReady: boolean;
+  /** 未就绪时的附录文案（如「契约段已产出但 consumers 缺本端」）；缺省 = 锚无契约段的默认提示 */
+  unreadyNote?: string;
+  anchorId: string;
+  /** diff 改动文件中提取的实际调用（带出处 file:line） */
+  calls: ContractCall[];
+  /** 锚契约段解析出的全部端点（最接近端点在本端可见端点里找） */
+  eps: ContractEndpoint[];
+  project?: string;
+  /** 逃生口：工单上的人工确认标记（contractWaiver：有意新增端点、等后端补契约） */
+  waiver?: boolean;
+}
+export interface ContractGateResult { fail: boolean; extras: ContractCall[]; note: string }
+/**
+ * P3 契约一致性硬闸判定（纯函数）：
+ * - 契约未就绪 → 不 FAIL（软附录提示留给 reviewer——机器没把握不许改写结论）；
+ * - 没提取到调用 / 全部命中 → 不 FAIL；
+ * - 契约已就绪 + 调用契约外端点 + 无逃生口 → FAIL，note 带逐条依据（端点、调用出处 file:line、契约里最接近的端点）与逃生口指引；
+ * - 逃生口（contractWaiver）生效 → 不 FAIL，附录仍列出 extras 供 reviewer 复核与跟进。
+ * fail=true 只表示「机器能确定 FAIL」；VERDICT 改写只在原本 PASS 时发生，由集成处（execStage）执行。
+ */
+export function contractGateDecision(input: ContractGateInput): ContractGateResult {
+  if (!input.contractReady) {
+    return { fail: false, extras: [], note: input.unreadyNote ?? "契约一致性附录：related 后端票无「## API 契约」段（契约未就绪）——请 reviewer 核对本票是否只做了页面骨架，接口调用诉求是否已与后端对齐；已擅自调用契约外端点则判 FAIL。" };
+  }
+  const called = [...new Set(input.calls.map((c) => c.path))];
+  if (!called.length) {
+    return { fail: false, extras: [], note: `契约一致性附录（契约锚 ${input.anchorId}）：diff 改动文件中未提取到 API 调用路径——视为纯页面骨架/样式改动，请 reviewer 结合实现复核。` };
+  }
+  const extras = contractConsistencyReport(called, input.eps, input.project).extras;
+  if (!extras.length) {
+    return { fail: false, extras: [], note: `契约一致性附录（契约锚 ${input.anchorId}）：实际调用路径 ${called.length} 条全部命中本端契约（consumers 含 ${input.project}），无超出契约的调用。` };
+  }
+  // extras 带回出处（calls 已按路径去重，一一对应）
+  const extrasCalls = input.calls.filter((c) => extras.includes(c.path));
+  const lines = extras.map((p) => {
+    const src = [...new Set(extrasCalls.filter((c) => c.path === p).map((c) => `${c.file}:${c.line}`))].slice(0, 3).join("、");
+    const near = nearestContractEndpoint(p, input.eps, input.project);
+    return `- ${p}（调用出处：${src || "未知"}；契约中最接近的端点：${near ? `${near.method} ${near.path}` : "无（与本端可见端点均无相似段）"}）`;
+  });
+  if (input.waiver) {
+    return {
+      fail: false,
+      extras: extrasCalls,
+      note: `契约一致性附录（契约锚 ${input.anchorId}）：以下 ${extras.length} 条实际调用的 API 路径不在本端契约中，但本票带人工确认标记（contractWaiver：有意新增端点、等后端补契约）——机器闸不据此 FAIL；请 reviewer 复核新增理由与 P1 跟进项（后端补契约后回填）：\n${lines.join("\n")}`,
+    };
+  }
+  return {
+    fail: true,
+    extras: extrasCalls,
+    note: `契约一致性硬闸（契约锚 ${input.anchorId}）：以下 ${extras.length} 条实际调用的 API 路径不在本端契约（consumers 含 ${input.project}）中：\n${lines.join("\n")}\n[机器闸] 契约已就绪但实现调用了契约外端点（误用未声明端点，P0）——机器能确定判定，自动改写 VERDICT 为 FAIL。复核依据如上（端点 + 调用出处 file:line + 契约里最接近的端点）。逃生口：确认属「有意新增端点、等后端补契约」的，经 /meta 给本票设置 contractWaiver:true 确认标记后重新推进 done，机器闸不再据此 FAIL；否则回炉 developing 修正调用。`,
+  };
 }
 
 // ---------- WF_ROOT 态 IO：找契约文档 / 定向注入 ----------
@@ -233,29 +368,28 @@ const SKIP_PATH_RE = /(^|\/)(docs|dist|node_modules|package(-lock)?\.json|bun\.l
 const MAX_SCAN_FILES = 60;
 const MAX_FILE_CHARS = 100_000;
 
-/** 读改动文件内容（上限 60 文件 × 100KB）——一致性附录的证据源 */
-async function readChangedFileTexts(worktree: string | undefined, changes: { path: string; st: string }[]): Promise<string[]> {
+/** 读改动文件内容（上限 60 文件 × 100KB，带文件名——硬闸 file:line 依据的证据源） */
+async function readChangedFileDocs(worktree: string | undefined, changes: { path: string; st: string }[]): Promise<{ file: string; content: string }[]> {
   if (!worktree || !existsSync(worktree)) return [];
-  const texts: string[] = [];
+  const docs: { file: string; content: string }[] = [];
   for (const c of changes ?? []) {
-    if (texts.length >= MAX_SCAN_FILES) break;
+    if (docs.length >= MAX_SCAN_FILES) break;
     if (c.st === "D" || !SCAN_EXT_RE.test(c.path) || SKIP_PATH_RE.test(c.path)) continue;
     try {
       const p = join(worktree, c.path);
       if (!existsSync(p)) continue; // 改动清单里的新增文件可能已被删
-      texts.push(readFileSync(p, "utf8").slice(0, MAX_FILE_CHARS));
+      docs.push({ file: c.path, content: readFileSync(p, "utf8").slice(0, MAX_FILE_CHARS) });
     } catch { /* 单文件读失败不阻断 */ }
   }
-  return texts;
+  return docs;
 }
 
 /**
- * P3.1 前端 done 机器闸的契约一致性附录（证据附录：不影响 VERDICT 机制，供 reviewer 判定）。
- * 从 diff 改动文件提取实际调用的 API 路径，与契约锚契约段中 consumers 含本端的端点比对，
- * 超出契约的路径列出让 reviewer 判（有意新增→P1 等后端补契约；误用→P0）。
+ * P3.1 前端 done 机器闸一致性判定（IO 装配 + 纯函数判定，硬闸升级见 contractGateDecision）：
+ * 找契约锚 → 从 diff 改动文件提取实际调用（带出处）→ contractGateDecision 判定。
+ * fail=true = 机器能确定 FAIL（集成处据此改写 VERDICT）；note 恒为附录正文（写进产物供人复核）。
  */
-export async function contractConsistencyNote(t: Ticket, changes: { path: string; st: string }[]): Promise<string> {
-  const s = loadState();
+export async function contractConsistencyGate(t: Ticket, changes: { path: string; st: string }[]): Promise<ContractGateResult> {
   const anchors = backendAnchorsOf(t);
   let eps: ContractEndpoint[] | null = null;
   let anchorId = "";
@@ -264,18 +398,30 @@ export async function contractConsistencyNote(t: Ticket, changes: { path: string
     if (found) { eps = parseContractEndpoints(found.section); anchorId = b.id; break; }
   }
   if (!eps) {
-    return "契约一致性附录：related 后端票无「## API 契约」段（契约未就绪）——请 reviewer 核对本票是否只做了页面骨架，接口调用诉求是否已与后端对齐；已擅自调用契约外端点则判 FAIL。";
+    return contractGateDecision({ contractReady: false, anchorId: "", calls: [], eps: [], project: t.project });
   }
-  const texts = await readChangedFileTexts(t.worktree, changes);
-  const called = extractApiPaths(texts);
-  if (!called.length) {
-    return `契约一致性附录（契约锚 ${anchorId}）：diff 改动文件中未提取到 API 调用路径——视为纯页面骨架/样式改动，请 reviewer 结合实现复核。`;
+  // 契约段已产出但没有任何端点 consumers 标注本端：按 P2.2 定向注入的同一就绪语义处理（软提示，不 FAIL——不能把本端调用一网打尽）
+  if (!filterContract(eps, t.project).length) {
+    return contractGateDecision({
+      contractReady: false,
+      unreadyNote: `契约一致性附录（契约锚 ${anchorId}）：契约段已产出但没有任何端点 consumers 标注本端（${t.project}）——按契约未就绪处理；请 reviewer 核对本票是否只做了页面骨架、接口诉求是否已与后端票 ${anchorId} 对齐。`,
+      anchorId, calls: [], eps, project: t.project,
+    });
   }
-  const { extras } = contractConsistencyReport(called, eps, t.project);
-  if (!extras.length) {
-    return `契约一致性附录（契约锚 ${anchorId}）：实际调用路径 ${called.length} 条全部命中本端契约（consumers 含 ${t.project}），无超出契约的调用。`;
-  }
-  return `契约一致性附录（契约锚 ${anchorId}）：以下 ${extras.length} 条实际调用的 API 路径未命中本端契约，请 reviewer 逐条判定（有意新增→说明理由并标 P1 等后端补契约；误用未声明端点→P0）：\n${extras.map((x) => `- ${x}`).join("\n")}`;
+  const docs = await readChangedFileDocs(t.worktree, changes);
+  return contractGateDecision({
+    contractReady: true,
+    anchorId,
+    calls: extractApiPathsWithSource(docs),
+    eps,
+    project: t.project,
+    waiver: Boolean(t.contractWaiver),
+  });
+}
+
+/** 兼容保留：v1 软附录形态（只取附录正文；判定改走 contractConsistencyGate） */
+export async function contractConsistencyNote(t: Ticket, changes: { path: string; st: string }[]): Promise<string> {
+  return (await contractConsistencyGate(t, changes)).note;
 }
 
 

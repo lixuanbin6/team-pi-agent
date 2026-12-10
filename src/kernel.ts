@@ -39,7 +39,7 @@ export { advance } from "./core/agent";
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full" }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
@@ -61,6 +61,15 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
     if (!["light", "full"].includes(patch.scale)) throw new Error(`scale 只允许 light|full（收到 ${patch.scale}）`);
     if (t.stage !== "picked") throw new Error(`scale 只允许在 picked 阶段设置（当前 ${t.stage}）`);
     (t as { scale?: string }).scale = patch.scale === "light" ? "light" : undefined;
+  }
+  // P3 契约硬闸逃生口：人工确认「契约外端点为有意新增、等后端补契约」——done 硬闸不据此 FAIL。
+  // 不限阶段：常规路径就是 done 被硬闸判 FAIL 后人工复核、补标、重推 done。true 落盘 / 其他值清除（显式双向，同 kind/scale 风格）
+  // 可追责（审查意见 2）：确认人 + 时间随标记落盘；撤除只刷新时间不清确认人（工单台账保留原确认人）
+  if (patch.contractWaiver !== undefined) {
+    (t as { contractWaiver?: boolean }).contractWaiver = patch.contractWaiver === true ? true : undefined;
+    const tw = t as { contractWaiverAt?: string; contractWaiverBy?: string };
+    tw.contractWaiverAt = patch.contractWaiverAt ?? new Date().toISOString();
+    if (patch.contractWaiverBy !== undefined) tw.contractWaiverBy = patch.contractWaiverBy || undefined;
   }
   // ponytail: 归档=看板摘除+worktree 释放（分支/远端保留——上线的活儿随时可能要翻）
   if (patch.archived !== undefined && !t.archived && patch.archived && t.worktree) {

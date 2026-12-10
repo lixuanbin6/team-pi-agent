@@ -14,9 +14,13 @@ export interface Ticket {
   kind?: "requirement" | "risk"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）
   scale?: "light" | "full"; // G3 工单规模分档：light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档/免文档一致性 FAIL），full=现状（缺省不落盘，向后兼容旧票）
   contractStale?: boolean; // P3 契约变更打标：契约锚的后端票契约段变更后，消费端前端票被打标（回炉 developing 即清除=人工确认已对齐）
+  contractWaiver?: boolean; // P3 契约硬闸逃生口：人工经 /meta 确认标记（「契约外端点为有意新增、等后端补契约」）——硬闸不据此 FAIL；回炉 developing 即作废（发 contract-waiver-voided 通知），重进 done 重新判定
+  contractWaiverBy?: string; // 逃生口确认人（可追责）；撤除不清除——工单台账保留原确认人
+  contractWaiverAt?: string; // 逃生口最近一次设/撤时间
   contractDigest?: string; // 后端票（契约锚）：最近一次「## API 契约」段指纹（sha1 前 16 位，端点/consumers 级，说明文字不敏感）
   contractAt?: string; // 契约指纹最近落盘时间
   fanParent?: string; fanRole?: string; // fanout 拆出的并行子任务标记（GET /fanout 列进度用）
+  consumers?: string[]; // 消费端（批次 3 任务 3.2）：哪些前端项目消费本票产物——与契约端点 consumers 标注同源命名（小写项目名/短别名，"*"=全端）；可选，旧票无此字段行为不变
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }
 export type { Artifact };

@@ -68,4 +68,15 @@ describe("PinSuggestModal（两段拆票协议）", () => {
     expect(apiMock.mock.calls[1][1].suggestion.backend.id).toBe("HLKCRM-5001");
     expect(apiMock.mock.calls[1][1].suggestion.frontends[0].alias).toBe("看板认领交互"); // 未改动的字段原样回传
   });
+
+  test("建议带 consumers 消费端时展示在锚行，并随确认原样回传（批次 3 任务 3.2）", async () => {
+    apiMock.mockResolvedValue({ suggestOnly: true, suggestion: { ...suggestion, backend: { ...suggestion.backend, consumers: ["hlk-touch-fe"] } } });
+    await openModal();
+    expect(screen.getByTitle("消费端：哪些前端项目消费本票契约（确认后随票落盘）")).toHaveTextContent("→ 消费端：hlk-touch-fe");
+    fireEvent.change(screen.getByLabelText("后端票云效子项号"), { target: { value: "HLKCRM-5001" } });
+    fireEvent.change(screen.getByLabelText("前端票 1 云效子项号"), { target: { value: "HLKCRM-5002" } });
+    fireEvent.click(screen.getByRole("button", { name: /确认建票/ }));
+    await vi.waitFor(() => expect(apiMock.mock.calls[1]).toBeTruthy());
+    expect(apiMock.mock.calls[1][1].suggestion.backend.consumers).toEqual(["hlk-touch-fe"]); // 编辑后的 draft 原样带回
+  });
 });

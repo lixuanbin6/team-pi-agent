@@ -2,7 +2,7 @@
 // 覆盖：① related[] 双向连通分组（size>1）② 锚选择（fanout 父 > 入度 > 后端项目）③ 行级状态优先级
 // ④ 聚合计数 ⑤ 实时计时器格式化
 import { describe, expect, test } from "bun:test";
-import { buildReqGroups, fmtElapsed, pickAnchor, relatedComponents, rowStatusOf, type FanChildInfo } from "./reqgroups-core";
+import { buildReqGroups, fmtElapsed, matchSide, pickAnchor, relatedComponents, rowStatusOf, sidesOf, type FanChildInfo } from "./reqgroups-core";
 import type { Ticket } from "../model";
 
 const t = (over: Partial<Ticket> & { id: string }): Ticket => ({
@@ -127,5 +127,32 @@ describe("fmtElapsed", () => {
     expect(fmtElapsed("2026-06-01T08:00:00.000Z", base + 59_000)).toBe("00:59");
     expect(fmtElapsed("2026-06-01T08:00:00.000Z", base + 3661_000)).toBe("1:01:01");
     expect(fmtElapsed("2026-06-01T09:00:00.000Z", base)).toBe("00:00");
+  });
+});
+
+describe("按端展示/过滤（批次 3 任务 3.2：所属端=project、消费端=consumers）", () => {
+  test("sidesOf：票表里出现过的所属端去重字典序", () => {
+    expect(sidesOf([t({ id: "A", project: "mini-program" }), t({ id: "B", project: "hlk-touch" }), t({ id: "C", project: "hlk-touch" }), t({ id: "D" })]))
+      .toEqual(["hlk-touch", "mini-program"]);
+    expect(sidesOf([t({ id: "E" })])).toEqual([]);
+  });
+  test("matchSide：未选端=全量；所属端同名命中", () => {
+    const x = t({ id: "X", project: "hlk-touch" });
+    expect(matchSide(x, "")).toBe(true);
+    expect(matchSide(x)).toBe(true);
+    expect(matchSide(x, "hlk-touch")).toBe(true);
+    expect(matchSide(x, "mini-program")).toBe(false);
+  });
+  test("matchSide：consumers 标注命中（全端通配与 hlk- 短别名互通）；旧票无 consumers 只按 project 过滤", () => {
+    const anchor = t({ id: "BE", project: "hlk-be", consumers: ["touch", "mini-program"] });
+    expect(matchSide(anchor, "hlk-touch")).toBe(true); // 短别名互通（契约 consumerAliases 同源）
+    expect(matchSide(anchor, "mini-program")).toBe(true);
+    expect(matchSide(anchor, "hlk-be")).toBe(true); // 所属端同名
+    expect(matchSide(anchor, "other")).toBe(false);
+    const star = t({ id: "BE2", project: "hlk-be", consumers: ["*"] });
+    expect(matchSide(star, "mini-program")).toBe(true); // "*" = 全端
+    const legacy = t({ id: "OLD", project: "hlk-touch" }); // 旧票缺 consumers 字段：行为不变（按 project 过滤）
+    expect(matchSide(legacy, "hlk-touch")).toBe(true);
+    expect(matchSide(legacy, "mini-program")).toBe(false);
   });
 });

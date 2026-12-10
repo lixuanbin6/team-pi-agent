@@ -540,6 +540,26 @@ describe("FE 契约流转：定向注入 / contractStale / 一致性附录 / pin
     }
     return undefined;
   };
+  // 收集事件流里指定 key 的帧直到条件满足（逃生口作废通知等异步事件的对齐用）
+  const collectEvents = async (key: string, until: (fs: any[]) => boolean, ms = 15_000): Promise<any[]> => {
+    const ac = new AbortController();
+    const got: any[] = [];
+    const pump = fetch(`${BASE}/events`, { signal: ac.signal }).then(async (r) => {
+      const reader = r.body!.getReader(); const t = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        for (const line of t.decode(value).split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          try { const ev = JSON.parse(line.slice(5)); if (ev.key === key) got.push(ev); } catch { /* ignore */ }
+        }
+        if (until(got)) break;
+      }
+    }).catch(() => {});
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline && !until(got)) await sleep(50);
+    ac.abort(); await pump;
+    return got;
+  };
 
   test("P2 定向契约注入：/prompt 默认角色落 fe-developer，首条消息带按本端过滤的契约段", async () => {
     await json("/pin", { id: idBE, worktree: BE_REPO, project: "hlk-be-parent" });
@@ -613,44 +633,78 @@ describe("FE 契约流转：定向注入 / contractStale / 一致性附录 / pin
     expect(st.tickets["IT-FET"].contractStale).toBeUndefined();
   }, 120_000);
 
-  test("P3 一致性附录 + 前端证据闸：超出契约的调用列附录（PASS 放行），无构建证据 → 机器闸 FAIL", async () => {
+  test("P3 硬机器闸：契约外调用 done 判 FAIL 带依据；逃生口 contractWaiver 后放行；无构建证据仍 FAIL", async () => {
     const idC = "IT-FEC";
     await json("/pin", { id: idC, worktree: TOUCH_REPO, project: "hlk-touch" });
     await json("/meta", { id: idC, related: [idBE] });
     await json("/advance", { id: idC, to: "confirmed", confirm: true });
     await json("/advance", { id: idC, to: "developing" });
-    // 在实际 worktree 造已跟踪文件的未提交改动：一个契约内调用 + 一个契约外调用
+    // 在实际 worktree 造已跟踪文件的未提交改动：一个契约内调用 + 一个契约外调用（在第 2 行，硬闸依据要落到 file:line）
     const wt = await wtOf(idC);
     const apiFile = join(wt, "src", "api.ts");
     if (!existsSync(apiFile)) { mkdirSync(join(wt, "src"), { recursive: true }); writeFileSync(apiFile, 'const page = await api.get("/api/v1/touch/page");\n'); Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A"], { cwd: wt }); Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "api baseline"], { cwd: wt }); }
     writeFileSync(apiFile, 'const page = await api.get("/api/v1/touch/page");\nconst rogue = await api.post("/api/v1/not-in-contract/do");\n');
 
-    // 有构建证据的 PASS → 放行 + 附录列出契约外路径
+    // 有构建证据的 PASS + 契约外调用 → 硬闸改写 FAIL，产物带逐条依据；工单停在 developing
     scripts.set(idC, { text: "前端构建与 lint 均过。\nbuilt in 3.2s\nVERDICT: PASS" });
-    const ok = await json<any>("/advance", { id: idC, to: "done" });
-    expect(ok.status).toBe(200);
+    const fail = await json<any>("/advance", { id: idC, to: "done" });
+    expect(fail.status).toBe(200);
     let st = (await json<any>("/state")).data;
-    expect(st.tickets[idC].stage).toBe("done");
-    expect(ok.data.artifact.verdict).toBe("PASS");
+    expect(st.tickets[idC].stage).toBe("developing"); // 硬闸 FAIL 不前移
+    expect(fail.data.artifact.verdict).toBe("FAIL");
     const doneMd = readFileSync(join(ISO, "artifacts", idC, "done.md"), "utf8");
-    expect(doneMd).toContain("契约一致性附录");
+    expect(doneMd).toContain("契约一致性硬闸");
     expect(doneMd).toContain(`契约锚 ${idBE}`);
     expect(doneMd).toContain("/api/v1/not-in-contract/do");
-    expect(doneMd).toContain("请 reviewer 逐条判定");
+    expect(doneMd).toContain("src/api.ts:2");           // 调用出处（文件:行）
+    expect(doneMd).toContain("GET /api/v1/touch/page"); // 契约里最接近的端点
+    expect(doneMd).toContain("[机器闸]");
+
+    // 逃生口：/meta 补 contractWaiver 确认标记（有意新增端点、等后端补契约）→ 重推 done 放行；确认人/时间落盘 + 审计可查
+    const wv = await json("/meta", { id: idC, contractWaiver: true });
+    expect(wv.status).toBe(200);
+    st = (await json<any>("/state")).data;
+    expect(st.tickets[idC].contractWaiver).toBe(true);
+    expect(st.tickets[idC].contractWaiverBy).toBeTruthy();  // 可追责：确认人落盘
+    expect(st.tickets[idC].contractWaiverAt).toBeTruthy();  // 可追责：确认时间落盘
+    const auditLog = readFileSync(join(ISO, "audit.log"), "utf8"); // 内核进程 PI_WORKFLOWS_ROOT=ISO（见 beforeAll spawn env），AUDIT_FILE=WF_ROOT/audit.log
+    expect(auditLog).toContain(`"object":"${idC}"`);
+    expect(auditLog).toContain("contractWaiver=true");       // 审计台账留痕
+    const ok = await json<any>("/advance", { id: idC, to: "done" });
+    expect(ok.status).toBe(200);
+    st = (await json<any>("/state")).data;
+    expect(st.tickets[idC].stage).toBe("done");
+    expect(ok.data.artifact.verdict).toBe("PASS");
+    const doneMd2 = readFileSync(join(ISO, "artifacts", idC, "done.md"), "utf8");
+    expect(doneMd2).toContain("contractWaiver");
+    expect(doneMd2).toContain("/api/v1/not-in-contract/do"); // 附录仍列出，供 reviewer 复核跟进
+
+    // 回炉 developing：逃生口作废但不静默撕毁人工决定——发 contract-waiver-voided 通知（事件流可查）。
+    // 清标/作废逻辑在 advance 的 confirmed→developing 正向段（同 contractStale 既有机制），从 done 走 done→developing（回退）→confirmed（回退）→developing（正向）
+    const voidedP = collectEvents(`${idC}:system`, (fs: any[]) => fs.some((f) => f.action === "contract-waiver-voided"));
+    await sleep(150);
+    await json("/advance", { id: idC, to: "developing" });  // done → developing 回退
+    await json("/advance", { id: idC, to: "confirmed" });   // developing → confirmed 回退
+    await json("/advance", { id: idC, to: "developing" });  // confirmed → developing 正向（触发清除 + 作废通知）
+    const voided = await voidedP;
+    expect(voided.some((f) => f.action === "contract-waiver-voided")).toBe(true);
+    st = (await json<any>("/state")).data;
+    expect(st.tickets[idC].stage).toBe("developing");
+    expect(st.tickets[idC].contractWaiver).toBeUndefined(); // 标记已作废清除
     // ctx 带前端审查指令（done.frontend 覆盖节）与 FE-REVIEW 标记
     const doneCtx = [...seenPrompts].reverse().find((p) => p.includes(idC) && p.includes("阶段 done"));
     expect(doneCtx).toContain("FE-REVIEW-阶段指令标记");
 
-    // 声称 PASS 但无构建证据 → 前端机器闸降级 FAIL
+    // 声称 PASS 但无构建证据 → 前端机器闸降级 FAIL（原有行为保持）
     const idD = "IT-FED";
     await json("/pin", { id: idD, worktree: TOUCH_REPO, project: "hlk-touch" });
     await json("/meta", { id: idD, related: [idBE] });
     await json("/advance", { id: idD, to: "confirmed", confirm: true });
     await json("/advance", { id: idD, to: "developing" });
     scripts.set(idD, { text: "目测没问题。\nVERDICT: PASS" });
-    const fail = await json<any>("/advance", { id: idD, to: "done" });
-    expect(fail.data.artifact.verdict).toBe("FAIL");
-    expect(String(fail.data.artifact.reply)).toContain("缺少前端构建证据");
+    const ev = await json<any>("/advance", { id: idD, to: "done" });
+    expect(ev.data.artifact.verdict).toBe("FAIL");
+    expect(String(ev.data.artifact.reply)).toContain("缺少前端构建证据");
     st = (await json<any>("/state")).data;
     expect(st.tickets[idD].stage).toBe("developing"); // 判 FAIL 不前移
   }, 120_000);

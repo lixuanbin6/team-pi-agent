@@ -8,10 +8,11 @@
 // 云效子项号由人工创建后回填各票 id（票 id = 云效编号，本系统不代创建云效子项）。
 import { listWorkspaces } from "./core/workspace";
 import { projectTypeOf, type ProjectType } from "./core/workflow";
+import { normalizeConsumers } from "./contract";
 import { chatOnce } from "./llm-client";
 // listWorkspaces/projectTypeOf 只在缺省 knownProjects 时用；类型校验一律走注入清单（可单测、不依赖 FS）
 
-export interface PinTicketSuggestion { id: string; project: string; alias?: string; brief?: string }
+export interface PinTicketSuggestion { id: string; project: string; alias?: string; brief?: string; consumers?: string[] } // 所属端=project；消费端=consumers（可选，契约 consumers 同源命名；缺省建锚时自动推导为全部前端票所属端）
 export interface PinSuggestion {
   type: "backend" | "frontend" | "fullstack";
   backend?: PinTicketSuggestion | null;   // 契约锚（fullstack/backend 必有；纯前端 null）
@@ -44,7 +45,7 @@ export function parsePinSuggestion(text: string): PinSuggestion | null {
     if (!x || typeof x !== "object") return null;
     const project = String(x.project ?? "").trim();
     if (!project) return null;
-    return { id: String(x.id ?? "").trim(), project, alias: String(x.alias ?? "").trim() || undefined, brief: String(x.brief ?? "").trim() || undefined };
+    return { id: String(x.id ?? "").trim(), project, alias: String(x.alias ?? "").trim() || undefined, brief: String(x.brief ?? "").trim() || undefined, consumers: normalizeConsumers(x.consumers) };
   };
   const backend = obj.backend ? ticket(obj.backend) : null;
   if (obj.backend && !backend) return null; // backend 字段给了但形态不符 → 整体拒绝（不半猜）
@@ -87,12 +88,13 @@ export function normalizePinSuggestion(raw: unknown, opts?: { knownProjects?: No
     if (err) return { ok: false, error: err };
     if (typeOf(String(f.project ?? "").trim()) !== "frontend") return { ok: false, error: `消费端必须是前端项目（type=frontend）：${f.project} 是后端项目` };
   }
+  const normFrontends = frontends.map((f) => ({ id: String(f.id).trim(), project: String(f.project).trim(), alias: f.alias?.trim() || undefined, brief: f.brief?.trim() || undefined, consumers: normalizeConsumers(f.consumers) })); // consumers 一律过归一：客户端传字符串/非法值不会原样落盘（前端 join 才不会崩）
   return {
     ok: true,
     suggestion: {
       type: (["backend", "frontend", "fullstack"].includes(String(s.type)) ? s.type : (backend ? "fullstack" : "frontend")) as PinSuggestion["type"],
-      backend: backend ? { id: String(backend.id).trim(), project: String(backend.project).trim(), alias: backend.alias?.trim() || undefined, brief: backend.brief?.trim() || undefined } : null,
-      frontends: frontends.map((f) => ({ id: String(f.id).trim(), project: String(f.project).trim(), alias: f.alias?.trim() || undefined, brief: f.brief?.trim() || undefined })),
+      backend: backend ? { id: String(backend.id).trim(), project: String(backend.project).trim(), alias: backend.alias?.trim() || undefined, brief: backend.brief?.trim() || undefined, consumers: normalizeConsumers(backend.consumers) ?? normalizeConsumers(normFrontends.map((f) => f.project)) } : null,
+      frontends: normFrontends,
       reason: s.reason?.trim() || undefined,
     },
   };

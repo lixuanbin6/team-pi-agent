@@ -10,7 +10,7 @@ import { apiSafe } from "../lib";
 import { chatRoleFor, type Ticket } from "../model";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
-import { buildReqGroups, fmtElapsed, type FanChildInfo, type ReqRow } from "./reqgroups-core";
+import { buildReqGroups, fmtElapsed, matchSide, sidesOf, type FanChildInfo, type ReqRow } from "./reqgroups-core";
 import { STAGE_NAME } from "../lib";
 
 const STATUS_LABEL: Record<string, string> = { running: "执行中", done: "已完成", error: "已中断", idle: "" };
@@ -30,6 +30,8 @@ export function ReqGroups({ tickets, busy, onChat }: {
   }, []);
 
   const groups = useMemo(() => buildReqGroups(tickets, busy), [tickets, busy]);
+  const [side, setSide] = useState(""); // 端筛选（批次 3 任务 3.2）："" = 全部端；候选=票表出现过的所属端（project）
+  const sides = useMemo(() => sidesOf(tickets), [tickets]);
 
   // fanout 组增强：锚的子票（fanParent===锚）拉 /fanout?parent= 拿 started/error/busy（「已中断」数据源）
   const anchorIds = useMemo(() => groups.filter((g) => g.fanout).map((g) => g.anchorId).sort().join(","), [groups]);
@@ -69,8 +71,17 @@ export function ReqGroups({ tickets, busy, onChat }: {
   };
 
   return <div className="rg-wrap">
+    {sides.length > 1 && <div className="rg-toolbar" style={{ marginBottom: 8 }}>
+      <label style={{ fontSize: 12, color: "var(--text-3)" }}>端筛选：
+        <select value={side} aria-label="按端过滤需求组" onChange={(e) => setSide(e.target.value)} style={{ marginLeft: 6 }}>
+          <option value="">全部端</option>
+          {sides.map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </label>
+    </div>}
     {groups.map((g) => {
-      const rows = g.rows.map(merged);
+      const rows = g.rows.map(merged).filter((r) => matchSide(r.ticket, side)); // 所属端=project、消费端=consumers 均可命中
+      if (!rows.length) return null;
       const counts = {
         done: rows.filter((r) => r.status === "done").length,
         running: rows.filter((r) => r.status === "running").length,
@@ -100,7 +111,7 @@ export function ReqGroups({ tickets, busy, onChat }: {
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onChat(r.ticket.id, chatRoleFor(r.ticket)); } }}
           >
             <span className={`rg-dot ${r.status}`} aria-hidden="true"/>
-            <span className="rg-name">{r.ticket.alias ?? r.ticket.id}{r.anchor && <em>锚 · 后端契约</em>}{!r.anchor && r.ticket.fanRole && <em>{r.ticket.fanRole}</em>}{r.ticket.project && !r.anchor && <em> · {r.ticket.project}</em>}</span>
+            <span className="rg-name">{r.ticket.alias ?? r.ticket.id}{r.anchor && <em>锚 · 后端契约</em>}{!r.anchor && r.ticket.fanRole && <em>{r.ticket.fanRole}</em>}{r.ticket.project && <em> · {r.ticket.project}</em>}{!!r.ticket.consumers?.length && <em title="消费端：哪些端消费本票契约">→ {r.ticket.consumers.join("、")}</em>}</span>
             <span className="tl-track-row"><StageTrack stage={r.ticket.stage}/></span>
             <span className="rg-stage-name">{r.status === "running" ? <b style={{ color: "var(--warning)" }}>⟳ 执行中</b> : r.status === "error" ? <b style={{ color: "var(--danger)" }}>已中断</b> : r.status === "done" ? <b style={{ color: "var(--success)" }}>已完成</b> : STAGE_NAME[r.ticket.stage]}</span>
             <span className="rg-age">{new Date(r.ticket.updatedAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>

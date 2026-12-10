@@ -103,3 +103,22 @@ export function fmtElapsed(fromIso: string, now: number): string {
   const h = Math.floor(m / 60);
   return `${h}:${String(m % 60).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 }
+
+// ---------- 按端展示/过滤（批次 3 任务 3.2：所属端=project；消费端=consumers，契约 consumers 同源命名） ----------
+
+const sideKey = (x: string): string => x.trim().toLowerCase().replace(/^hlk-/, ""); // 契约 consumerAliases 同源：hlk-touch ≍ touch
+
+/** 端筛选候选：入参票表里出现过的所属端（project）去重字典序 */
+export function sidesOf(tickets: Ticket[]): string[] {
+  return [...new Set(tickets.map((t) => t.project ?? "").filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+/** 行是否命中端筛选：未选端=全量；命中=所属端同名 或 consumers 标注本端（含 "*" 全端、hlk- 短别名互通）；旧票无 consumers 字段也能按 project 过滤 */
+export function matchSide(t: Pick<Ticket, "project" | "consumers">, side?: string): boolean {
+  const s = (side ?? "").trim().toLowerCase();
+  if (!s) return true;
+  if (sideKey(t.project ?? "") === sideKey(s)) return true;
+  const cons = t.consumers ?? [];
+  if (cons.includes("*")) return true;
+  return cons.some((c) => sideKey(c) === sideKey(s));
+}
