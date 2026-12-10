@@ -3,13 +3,14 @@
 // （企微 replyStream 同 streamId 全量替换，发累积全文而非差量）；终态由 finish 收尾，
 // 被动通道超窗/失败自动落主动 sendMessage 兑底（实现方负责，本模块只做节流编排）。
 import type { ChannelAdapter, ChannelStreamHandle, InboundMessage } from "./types";
+import { chunkByBytes, CHANNEL_TEXT_CHUNK_BYTES } from "./chunk";
 
 /** 流式节流窗（WaPi STREAM_THROTTLE_MS 同值）；TEAM_PI_STREAM_THROTTLE_MS 可调 */
 export const STREAM_THROTTLE_MS = Number(process.env.TEAM_PI_STREAM_THROTTLE_MS ?? 500);
 /** 企微被动回复时效窗：超过后被动通道（replyStream 带 req_id）大概率失败——直接走主动通道 */
 export const PASSIVE_WINDOW_MS = Number(process.env.TEAM_PI_STREAM_WINDOW_MS ?? 120_000);
-/** 流式正文上限（对齐 core/channels 的 replyWithAttachments 4000 切口） */
-export const STREAM_TEXT_LIMIT = 4000;
+/** 流式正文单片上限（CU-3 #4 分片：对齐 chunk.ts CHANNEL_TEXT_CHUNK_BYTES；保留旧导出名向后兼容） */
+export const STREAM_TEXT_LIMIT = CHANNEL_TEXT_CHUNK_BYTES;
 
 /** 节流判定器（纯逻辑，时钟可注入）：累积长度相对上次发送的增长 + 距上次发送的间隔，双条件才算该发 */
 export function createStreamThrottle(opts?: { throttleMs?: number; now?: () => number }) {
@@ -54,11 +55,19 @@ export function startReplyStream(adapter: ChannelAdapter, msg: InboundMessage, s
   let stopped = false;
   let unsub: unknown;
   try { unsub = session.subscribe((e: any) => { if (!stopped && e?.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" && e.assistantMessageEvent.delta) acc += String(e.assistantMessageEvent.delta); }); } catch { /* 订阅失败 = 无流式 */ }
+  // CU-3 #4：stop 分片补发的文本通道——被动优先（窗内），失败/超窗落主动 pushMessage（与 handler 的 reply 兑底同语义）
+  const streamStartAt = Date.now();
+  const sendChunkText = async (t: string): Promise<void> => {
+    if (!passiveWindowExpired(streamStartAt)) {
+      try { return await adapter.replyText(msg, t); } catch { /* 被动失败 → 落主动 */ }
+    }
+    return await adapter.pushMessage(msg.chatId, t);
+  };
   const throttle = createStreamThrottle();
   const timer = setInterval(() => {
     if (done || sending || !throttle.shouldFlush(acc.length)) return;
     sending = true;
-    const snap = acc.slice(0, STREAM_TEXT_LIMIT);
+    const snap = chunkByBytes(acc)[0] ?? ""; // 首片预览（≤上限、码点/📎行安全边界）：同 streamId 全量替换，超限部分由 stop 分片补发，不重复发送同一段
     Promise.resolve(handle.update(snap)).catch(() => { done = true; }) // 发送失败即停更（finish 时统一兜底）
       .finally(() => { throttle.markFlushed(snap.length); sending = false; });
   }, STREAM_THROTTLE_MS);
@@ -69,8 +78,18 @@ export function startReplyStream(adapter: ChannelAdapter, msg: InboundMessage, s
       clearInterval(timer);
       stopped = true;
       try { if (typeof unsub === "function") unsub(); } catch {}
-      const full = (finalText || acc || "（无回复）").slice(0, STREAM_TEXT_LIMIT);
-      try { return await handle.finish(full); }
+      // CU-3 #4（批次 1 任务 1.1）：终态不再截断——首片经 finish 收尾（同 streamId 全量替换），
+      // 超限的后续片按序经文本通道补发；单片失败不阻塞后续片（记日志）。
+      // finish 失败时后续片一律不发（首片未送达，补发会乱序，且 handler 会走 replyChunks 全量兑底）——避免重复发送同一段。
+      const chunks = chunkByBytes(finalText || acc || "（无回复）");
+      try {
+        const via = await handle.finish(chunks[0] ?? "（无回复）");
+        for (let i = 1; i < chunks.length; i++) {
+          try { await sendChunkText(chunks[i]); }
+          catch (e: any) { console.error(`[reply-stream] 回复分片 ${i + 1}/${chunks.length} 补发失败：${String(e?.message ?? e).slice(0, 200)}`); }
+        }
+        return via;
+      }
       catch (e: any) { return { via: "failed" as const, error: e?.message ?? String(e) }; }
     },
   };

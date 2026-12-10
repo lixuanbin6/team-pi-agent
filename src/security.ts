@@ -218,6 +218,23 @@ export function dbxCallBlocked(toolName: string, params: Record<string, unknown>
   return null;
 }
 
+// ---- NACOS 防线（G1-C 遗留：analyst 等 readOnly 角色持 nacos_call，可达 publish_config 发布线上配置）----
+// generic-mcp 的 <name>_call 是透传网关：写类操作以 tool 参数传入，工具表里没有独立条目——表级删除
+// 只能整删网关（连带查询一起没了）。引擎对 extension/MCP 工具的 tools 白名单不拦 codemode/tool-search
+// 旁路，故不用表级过滤，按 dbx 防线同款在 tool_call 层硬拦：readOnly 角色保留网关，只放行显式只读
+// 白名单，白名单之外（写类 + 未知工具，含 nacos 服务端未来新增的写接口）fail-closed 一律拒绝。
+export const NACOS_READONLY_TOOLS = [
+  "list_namespaces", "list_configs", "get_config", "get_history",
+  "list_services", "get_service_instances", "list_subscribers",
+]; // 与 nacos-mcp server.py 的只读工具清单 1:1 对齐；publish_config 是唯一的写操作
+export function nacosCallBlocked(toolName: string, params: Record<string, unknown>): string | null {
+  if (toolName !== "nacos_call") return null; // nacos_list / 其他 generic 网关 / 非只读角色路径均不受影响
+  const target = String(params.tool ?? "").trim();
+  if (!target) return "只读防线：nacos_call 未指定目标工具名，被拒"; // fail-closed：缺参不放行
+  if (NACOS_READONLY_TOOLS.includes(target)) return null;
+  return `只读防线：nacos 目标工具 ${target} 不在只读白名单（发布/修改配置等写操作本角色禁用），被拒`;
+}
+
 export function createSafeBash(cwd: string, policy: BashPolicy) {
   const base = createBashToolDefinition(cwd);
   const safe: any = {

@@ -6,8 +6,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { WF_ROOT, AGENT_DIR, AUTH_FILE } from "./paths";
+import { sharedOperatorStore } from "./call-context"; // A2 遗留：store 挂 globalThis，云效写扩展（jiti 独立实例）经桥共享，见 call-context.ts
 
 export const OPERATORS_FILE = join(WF_ROOT, "operators.json");
 
@@ -70,7 +70,9 @@ export function verifyLogin(name: string, token: string): boolean {
 }
 
 // ---------- operator 请求上下文（AsyncLocalStorage，沿 await 链传播；对齐 bus.ts ridStore 模式） ----------
-const operatorStore = new AsyncLocalStorage<string>();
+// store 用 call-context.ts 的共享实例（globalThis 桥）：云效写扩展在 jiti 独立实例里经桥读同一 store
+// 取 operator 用于审计——换成模块私有实例会静默断掉扩展侧身份链（call-context.test.ts 守护此约定）。
+const operatorStore = sharedOperatorStore;
 
 /** 在指定操作者上下文中执行 fn：期间 currentOperator() 返回它（advance/audit/分支命名/runRole 全链路可取） */
 export function runWithOperator<T>(operator: string | null | undefined, fn: () => T): T {

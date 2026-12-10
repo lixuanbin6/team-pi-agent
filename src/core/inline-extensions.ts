@@ -1,7 +1,7 @@
 // inline-extensions.ts — 会话级 inline extension 工厂（自 core/agent.ts runRole 内联拆出，PLAN-v12 E 组工程收尾）
 // 三个 pi SDK 原生 tool_call 拦截器：ask-gate（工具级 ask 闸门）/ read-dedup（read 去重守卫）/ dbx-guard（DBX 防线）。
 // 零 agent 依赖：ask 卡走 ask-gate（pendingAsks/makeAskId），SSE 走 bus，DBX 判定走 security（纯函数）——不 import agent.ts（防成环）。
-import { dbxCallBlocked, type DbxPolicy } from "../security";
+import { dbxCallBlocked, nacosCallBlocked, type DbxPolicy } from "../security";
 import { emit } from "./bus";
 import { pendingAsks, makeAskId } from "./ask-gate";
 
@@ -53,4 +53,21 @@ export function dbxGuardExtension(policy: DbxPolicy) {
       return { block: true, reason: `ROLE_BOUNDARY: ${blocked}。本角色只能对测试库执行 SELECT/EXPLAIN——把需要写操作的步骤写进报告交给人工执行，不要换写法重试。` };
     });
   } };
+}
+
+// ponytail: NACOS 防线（G1-C 遗留）——readOnly 角色生效（roles.json readOnly:true 是唯一角色标记，不新造分类）。
+// nacos_call 透传网关只放行只读白名单（判定在 security.ts 纯函数+单测），publish_config 等写类硬拒；
+// 查询（get_config 等）保持可用，非只读角色行为不变。
+export function nacosGuardExtension() {
+  return { name: "nacos-guard", hidden: true, factory: (pi: any) => {
+    pi.on("tool_call", (event: any) => {
+      const blocked = nacosCallBlocked(event.toolName, event.input ?? event.args ?? {});
+      if (!blocked) return;
+      return { block: true, reason: `ROLE_BOUNDARY: ${blocked}。把需要写 nacos 的步骤写进报告交给人工执行，不要换写法重试。` };
+    });
+  } };
+}
+// 装配开关：只有 readOnly 角色挂 nacos-guard（analyst/reviewer/ops/tester/logbot 等）
+export function nacosGuardForRole(role: { readOnly?: boolean }) {
+  return role.readOnly ? [nacosGuardExtension()] : [];
 }

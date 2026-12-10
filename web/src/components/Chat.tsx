@@ -295,7 +295,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       if (!alive || viewKey.current !== want) return;
       api<{ paused: boolean; queue: { id: string; text: string }[] }>(`/queue?${base0}`).then((d) => { setQueue(d.queue); setQueuePaused(d.paused); }).catch(() => {});
       if (busy) {
-        api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
+        api<{ tokens: number | null; contextWindow: number; percent: number | null; cachePercent?: number | null }>(`/context?${base0}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch(() => {});
       }
     };
     tick();
@@ -377,7 +377,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     if (custom === "__custom__") { const v = await uiPrompt("worktree 路径", ticket.worktree ?? ""); if (!v?.trim()) return; w = v.trim(); }
     try { await api("/pin", { id: ticket.id, worktree: w, project: ticket.project }); await onRefresh(); } catch (e: any) { onError(e.message); }
   };
-  const refreshCtx = () => { if (!ticket) return; api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch((e: any) => onError(e.message)); };
+  const refreshCtx = () => { if (!ticket) return; api<{ tokens: number | null; contextWindow: number; percent: number | null; cachePercent?: number | null }>(`/context?id=${encodeURIComponent(ticket.id)}&role=${role}${curSeq > 1 ? `&seq=${curSeq}` : ""}`).then((u) => setCtxUsage((prev) => (u.tokens === 0 && prev?.tokens ? { ...u, tokens: prev.tokens } : u))).catch((e: any) => onError(e.message)); };
   // U3 TokenCapsules：点占用胶囊编辑模型上下文长度（原 activeModel pill 内联逻辑提取，行为不变）
   const editCtxWindow = async () => {
     if (!curModel || !activeModel) return;

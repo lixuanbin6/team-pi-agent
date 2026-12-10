@@ -18,6 +18,7 @@ import { refreshProviderModels } from "./provider-store";
 import { emit } from "./bus";
 import { authPathFor, currentOperator, isLegacyOperator } from "./auth";
 import { audit } from "./audit";
+import { runWithTicket } from "./call-context"; // A2 遗留：工单号进共享 ALS，云效写扩展经 globalThis 桥读取用于审计
 import { recordOperatorUsage } from "./operator-usage";
 import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
@@ -31,7 +32,7 @@ import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, renderMemoryBlock, memoryKindOf, type MemCfg, type MemHit } from "../memory";
-import { memoryQueryFor, injectsKnowledgeIndex } from "./memory-inject";
+import { memoryQueryFor, injectsKnowledgeIndex, knowledgeIndexBlock } from "./memory-inject";
 import { memCfgFor } from "./mem0-wiring";
 import { isConvId, getConv } from "./conv-store";
 // PLAN-v12 E 组工程收尾：能力块拆至子模块（计划卡/工具对齐/看门狗/消息队列/云效回写/usage/ask 卡/复盘）。
@@ -43,7 +44,7 @@ import { createTicketQueue, lastActiveAt } from "./ticket-queue";
 import { syncYunxiaoStatus } from "./yunxiao-sync";
 import { lastUsageOf, sampleUsage } from "./usage";
 import { createAskUserTool } from "./ask-gate";
-import { askGateExtension, readDedupExtension, dbxGuardExtension } from "./inline-extensions";
+import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole } from "./inline-extensions";
 import { maybeRetro } from "./retro";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
@@ -215,7 +216,12 @@ export async function runPromptSafe(key: string, session: AgentSession, text: st
   emit({ key: ekey(key), type: "done" });
 }
 
-export async function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
+/** runRole 包装：工单号进「调用上下文」ALS（runWithTicket），云效写扩展（jiti 独立实例）经 globalThis 桥
+ *  读取用于写操作审计（PLAN-TEAM-DEPLOY A2 遗留）；其余行为不变 */
+export function runRole(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
+  return runWithTicket(ticketId, () => runRoleInner(ticketId, roleName, opts));
+}
+async function runRoleInner(ticketId: string, roleName: string, opts?: { thinking?: string; model?: string }): Promise<{ reply: string; verdict?: "PASS" | "FAIL" }> {
   const role = ROLES[roleName];
   if (!role) throw new Error(`未知角色 ${roleName}（roles.json）`);
   // TEAM-DEPLOY A3：操作者在请求上下文里（kernel 注入；频道/定时任务无请求 = legacy 单人模式）。
@@ -354,6 +360,8 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
         ...(askTools.size ? [askGateExtension(key, askTools)] : []),
         readDedupExtension(),
         ...(role.dbx ? [dbxGuardExtension(role.dbx)] : []),
+        // NACOS 防线（G1-C）：readOnly 角色挂 nacos-guard——nacos_call 透传只放行只读白名单，写类硬拒
+        ...nacosGuardForRole(role),
       ],
     });
     await resourceLoader.reload();
@@ -528,7 +536,11 @@ export async function runRole(ticketId: string, roleName: string, opts?: { think
       const kIdx = injectsKnowledgeIndex(roleName)
         ? join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "knowledge", "_index.md")
         : "";
-      const kBlock = kIdx && existsSync(kIdx) ? `<knowledge-index>\n${readFileSync(kIdx, "utf8")}\n</knowledge-index>\n\n` : "";
+      // G4 遗留（BATCH-EXEC 任务 1.5）：developer/fe-developer 按工单标题/项目过滤知识索引——
+      // 无工单上下文=全量（向后兼容）；过滤为空=回退全量并注明，避免开发者拿不到任何知识指针
+      const kBlock = kIdx && existsSync(kIdx)
+        ? knowledgeIndexBlock(roleName, readFileSync(kIdx, "utf8"), { ticketId, project: t.project ?? getCurrentWorkspace(), title: (t as { alias?: string }).alias ?? "" })
+        : "";
       // 计划纪律：模型收尾爱另发“PLAN: 执行计划 / STEP 1 done”，把多步主计划顶成 1/1 或留两张卡——同标题重发才能推进度
       const planDiscipline = "\n计划纪律：如果回复里用了 PLAN:/STEP 计划块，执行中每完成一步必须重发同一标题的完整 PLAN 块，已完成的步骤写 STEP n done，进行中写 STEP n doing；不要另起新标题的计划；收尾把全部步骤标 done。";
       await withAgentSlot(mProvider, () => session!.prompt(isGlobal

@@ -213,7 +213,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   }, [cur?.id, cur?.role, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!cur) return;
-    api<{ tokens: number | null; contextWindow: number; percent: number | null }>(`/context?id=${encodeURIComponent(cur.id)}&role=${cur.role}`).then(setCtxUsage).catch(() => {});
+    api<{ tokens: number | null; contextWindow: number; percent: number | null; cachePercent?: number | null }>(`/context?id=${encodeURIComponent(cur.id)}&role=${cur.role}`).then(setCtxUsage).catch(() => {});
   }, [cur?.id, cur?.role, history.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useStream({

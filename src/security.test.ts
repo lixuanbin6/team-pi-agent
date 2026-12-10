@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { commandAllowed, dbxSqlAllowed, dbxCallBlocked, pickGlobalMcpServers } from "./security";
+import { commandAllowed, dbxSqlAllowed, dbxCallBlocked, nacosCallBlocked, pickGlobalMcpServers } from "./security";
 
 const reviewer = { bashAllowlist: ["mvn *", "git diff*", "git log*", "git status*"] };
 const developer = { bashDenylist: ["git push*", "git reset --hard*", "rm -rf*"] };
@@ -256,4 +256,27 @@ test("dbx readonly: list_connections is enumeration-only and needs no connection
   expect(dbxCallBlocked("dbx_execute_query", { sql: "select 1" }, ro)).toMatch(/connection_name/);
   // 显式指向生产库的枚举以外调用仍然被拒
   expect(dbxCallBlocked("dbx_execute_query", { connection_name: "dws (生产)", sql: "select 1" }, ro)).toMatch(/生产/);
+});
+// ---- NACOS 防线（G1-C 遗留：readOnly 角色经 nacos_call 可达 publish_config）----
+// nacos_call 是 generic-mcp 的透传网关，写类操作以 tool 参数传入；只读白名单对齐 nacos-mcp server.py
+// 的 7 个查询工具，白名单之外（写类+未知）fail-closed 硬拒。判定与角色无关（角色门在 nacosGuardForRole）。
+test("nacos readonly: 7 个查询工具放行（与 server.py 清单 1:1）", () => {
+  for (const target of ["list_namespaces", "list_configs", "get_config", "get_history", "list_services", "get_service_instances", "list_subscribers"]) {
+    expect(nacosCallBlocked("nacos_call", { tool: target })).toBeNull();
+    expect(nacosCallBlocked("nacos_call", { tool: ` ${target} ` })).toBeNull(); // 首尾空白容忍
+  }
+});
+
+test("nacos readonly: publish_config 与未知/缺参工具 fail-closed 硬拒", () => {
+  expect(nacosCallBlocked("nacos_call", { tool: "publish_config" })).toMatch(/只读防线/);
+  expect(nacosCallBlocked("nacos_call", { tool: "publish_config" })).toContain("publish_config");
+  expect(nacosCallBlocked("nacos_call", { tool: "restart_instance" })).toMatch(/不在只读白名单/); // 服务端未来新增写接口默认拒
+  expect(nacosCallBlocked("nacos_call", { tool: "  " })).toMatch(/未指定目标工具名/);
+  expect(nacosCallBlocked("nacos_call", {})).toMatch(/未指定目标工具名/);
+});
+
+test("nacos guard 只认 nacos_call 网关：nacos_list / 其他 generic 网关不受影响（非只读角色路径不变）", () => {
+  expect(nacosCallBlocked("nacos_list", {})).toBeNull();
+  expect(nacosCallBlocked("api_test_call", { tool: "publish_config" })).toBeNull();
+  expect(nacosCallBlocked("read", { path: "x" })).toBeNull();
 });

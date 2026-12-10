@@ -13,6 +13,7 @@ import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSe
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeChannelSecret } from "../wecom-secret";
 import { splitReplyAndFiles } from "../wecom-file-policy";
+import { chunkByBytes } from "../channels/chunk";
 import { safeDiffRoleConfig } from "../role-config";
 import type { ChannelAdapter, ChannelMessageHandler, InboundMessage, ReplyPayload } from "../channels/types";
 import { matchCommand, createCommandThrottle, HELP_TEXT, statusReply, unknownCommandReply, planNewLine } from "../channels/commands";
@@ -24,8 +25,18 @@ export const taskRunning = new Set<string>();
 // 「xxx/docs/a.md」就能取走文件，日志类角色处理的又恰恰是不可信输入。发文件只能由模型显式指令触发。
 async function replyWithAttachments(reply: (p: any) => Promise<void>, text: string): Promise<void> {
   const { body, files } = splitReplyAndFiles(text);
-  if (body) await reply(body.slice(0, 4000));
+  if (body) await replyChunks(body, reply);
   for (const fp of files) await reply({ file: fp });
+}
+
+// CU-3 #4（批次 1 任务 1.1）：超上限正文按 UTF-8 字节分片按序发送（此前 slice(0,4000) 直接截断，后半段丢失）。
+// 单片失败不阻塞后续片（记日志）；📎文件行已由 splitReplyAndFiles 剥离，不经本函数正文分片。导出供测试验证接线。
+export async function replyChunks(body: string, reply: (p: any) => Promise<void>): Promise<void> {
+  const chunks = chunkByBytes(body);
+  for (let i = 0; i < chunks.length; i++) {
+    try { await reply(chunks[i]); }
+    catch (e: any) { console.error(`[channels] 回复分片 ${i + 1}/${chunks.length} 发送失败：${String(e?.message ?? e).slice(0, 200)}`); }
+  }
 }
 
 // CU-3 #3：InboundMessage.image → data URI（HistMsg.image / QueuedMsg.image / toImages 同口径）
@@ -201,7 +212,7 @@ export function makeChannelHandler(): ChannelMessageHandler {
         const { body, files } = splitReplyAndFiles(full);
         const via = await stream.stop(body || "（无回复）");
         for (const fp of files) await reply({ file: fp });
-        if (via.via === "failed") await reply((body || full).slice(0, 4000)); // 双通道全灭：最后再试一次普通回复
+        if (via.via === "failed") await replyChunks((body || full), reply); // 双通道全灭：分片按序最后再试（原 slice(0,4000) 截断）
       } else {
         await replyWithAttachments(reply, full);
       }

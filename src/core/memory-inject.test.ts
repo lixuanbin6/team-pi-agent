@@ -1,6 +1,6 @@
 // memory-inject.test.ts — G4 记忆/知识按角色裁剪（治理计划 §6：只读/写角色注入差异化；tester/logbot 不注入知识库全量索引）
 import { describe, expect, test } from "bun:test";
-import { memoryQueryFor, injectsKnowledgeIndex } from "./memory-inject";
+import { memoryQueryFor, injectsKnowledgeIndex, knowledgeIndexBlock } from "./memory-inject";
 
 describe("memoryQueryFor：query/limit 按角色语义差异化", () => {
   // 注：bun test 经 scripts/test-preload.ts 指向临时夹具（只含 explorer/readOnly=true），
@@ -36,5 +36,61 @@ describe("injectsKnowledgeIndex：日志/测试类角色不注入知识库全量
     for (const roleName of ["developer", "analyst", "reviewer", "riskbot", "explorer", "ops", "pi"]) {
       expect(injectsKnowledgeIndex(roleName)).toBe(true);
     }
+  });
+});
+
+// ---------- G4 遗留（BATCH-EXEC-2026-12-10 任务 1.5）：developer 工单级知识索引过滤 ----------
+describe("knowledgeIndexBlock：developer 按工单相关过滤知识索引", () => {
+  const idx = [
+    "## 功能索引",
+    "",
+    "- [登录](src/auth/login.md)：账号密码登录与 session 签发",
+    "",
+    "- [支付回调](src/pay/callback.md)：微信/支付宝回调验签",
+    "",
+    "- [报表导出](src/report/export.md)：Excel 导出与异步任务",
+  ].join("\n");
+  const full = `<knowledge-index>\n${idx}\n</knowledge-index>\n\n`;
+  const entryCount = (s: string) => (s.match(/^- \[/gm) ?? []).length;
+
+  test("非 developer 角色带工单上下文：全量，行为不变（范围外角色不受影响）", () => {
+    expect(knowledgeIndexBlock("analyst", idx, { title: "登录", project: "hlkcrm" })).toBe(full);
+  });
+
+  test("developer 无工单上下文：回退全量（向后兼容）", () => {
+    expect(knowledgeIndexBlock("developer", idx)).toBe(full);
+    expect(knowledgeIndexBlock("developer", idx, {})).toBe(full);
+    // 仅工单号不产关键词（工单号在知识条目里无区分度）→ 全量
+    expect(knowledgeIndexBlock("developer", idx, { ticketId: "HLKCRM-1234" })).toBe(full);
+  });
+
+  test("developer 有工单上下文：条数下降且相关条目保留", () => {
+    const out = knowledgeIndexBlock("developer", idx, { title: "登录页改造", project: "hlkcrm" });
+    expect(entryCount(out)).toBe(1); // 全量 3 条 → 只留「登录」
+    expect(out).toContain("账号密码登录");
+    expect(out).not.toContain("支付回调");
+    expect(out).not.toContain("报表导出");
+    expect(out).toContain("<knowledge-index>");
+  });
+
+  test("fe-developer 同 developer 口径（frontend 工单 developing 绑 fe-developer）", () => {
+    const out = knowledgeIndexBlock("fe-developer", idx, { title: "支付回调验签修复" });
+    expect(entryCount(out)).toBe(1);
+    expect(out).toContain("支付回调");
+  });
+
+  test("developer 过滤为空：回退全量并在注入块内注明", () => {
+    const out = knowledgeIndexBlock("developer", idx, { title: "量子纠缠调试", project: "qubit" });
+    expect(entryCount(out)).toBe(3); // 全量不丢
+    expect(out).toContain("回退的全量索引");
+  });
+
+  test("developer 全命中：与现状全量块逐字一致", () => {
+    expect(knowledgeIndexBlock("developer", idx, { title: "登录 支付 报表", project: "hlkcrm" })).toBe(full);
+  });
+
+  test("空索引文本：返回空串（与现状『文件不存在不注入』衔接）", () => {
+    expect(knowledgeIndexBlock("developer", "", { title: "登录" })).toBe("");
+    expect(knowledgeIndexBlock("developer", "  \n  ")).toBe("");
   });
 });

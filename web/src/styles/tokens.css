@@ -17,6 +17,7 @@
   --bg-grad: #f0f0f3;
   --bg-card: #ffffff;
   --bg-secondary: #fafafa;      /* 次级面 / 悬停 */
+  --fill-muted: #fafafa;        /* 禁用填充（PLAN-UI-ALIGN §2「禁用填充 fill-muted」；沿用旧 button:disabled 借用的 bg-secondary 亮色值，视觉不变） */
   --bg-sidebar: #f7f7f8;
   --bg-hover: #ececee;
   --bg-input: #ffffff;
@@ -127,6 +128,7 @@
   --bg-grad: #161616;
   --bg-card: #2a2a2a;
   --bg-secondary: #252525;
+  --fill-muted: #252525;        /* 禁用填充（暗色沿用旧值） */
   --bg-sidebar: #202020;
   --bg-hover: #333333;
   --bg-input: #2a2a2a;

@@ -95,14 +95,22 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
     // state.json 在首次启动、尚无任何工单时不存在——此前直接 readFileSync 会让全新部署的看板首屏 500。
     // 不存在 = 空看板，而不是错误。
     "GET /state": () => Response.json({ ...(existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : { tickets: {} }), busy: d.busyList() }),
-    // 会话上下文用量：{tokens, contextWindow, percent}（pi getContextUsage 现成）
+    // 会话上下文用量：{tokens, contextWindow, percent, cachePercent?}（pi getContextUsage 现成 + getSessionStats 缓存字段）
     // 未跑过 prompt 的会话（sessions 无键）用模型默认 ctx + tokens 0，而不是隐藏——UI 始终可见剩余预算
     "GET /context": (req) => {
       const id = new URL(req.url).searchParams.get("id");
       const role = new URL(req.url).searchParams.get("role");
       const session = id && role ? d.sessions.get(`${id}:${role}`) : undefined;
       const u = session?.getContextUsage();
-      if (u) return Response.json({ tokens: u.tokens, contextWindow: u.contextWindow, percent: u.percent });
+      if (u) {
+        // 缓存率（BATCH-EXEC 2026-12-10 任务 1.3）：会话累计口径 cachePercent = cacheRead / (input + cacheRead) × 100。
+        // 数据源：pi-ai Usage{input, cacheRead, cacheWrite}（pi-ai/dist/types.d.ts），AgentSession.getSessionStats()
+        // 聚合全部会话条目 usage（含被压缩历史 = 实际计费口径，agent-session.d.ts:936）。
+        // 不用单轮口径：首轮请求 cacheRead=0 会显 0% 误导。分母 0（会话无任何 LLM usage）→ null，前端隐藏胶囊。
+        const t = session!.getSessionStats().tokens;
+        const denom = t.input + t.cacheRead;
+        return Response.json({ tokens: u.tokens, contextWindow: u.contextWindow, percent: u.percent, cachePercent: denom > 0 ? (t.cacheRead / denom) * 100 : null });
+      }
       const modelName = (session?.agent.state.model?.id ?? ROLES[role!]?.model.split(":")[0]) || "";
       const store = loadStore(MODELS_FILE);
       const provider = session?.agent.state.model?.provider ?? Object.keys(store).find((n) => (store[n]?.models ?? []).some((m: any) => m.id === modelName)) ?? "";

@@ -31,11 +31,11 @@ describe("ProcessCard（U2 统一过程卡基座）", () => {
 });
 
 describe("TokenCapsules（U3 上下文胶囊条）", () => {
-  test("stats 未到：骨架「—」占位防跳变（输入/占用/缓存三胶囊常在）", () => {
-    render(<TokenCapsules usage={null} />);
+  test("stats 未到：输入/占用骨架「—」防跳变；缓存率无数据 → 胶囊隐藏不显「—」", () => {
+    const { container } = render(<TokenCapsules usage={null} />);
     const caps = screen.getByRole("status");
     expect(caps.textContent).toContain("输入");
-    expect(caps.textContent).toContain("缓存");
+    expect(container.querySelector(".tok-cache")).toBeNull(); // BATCH-EXEC 1.3：无数据不渲染胶囊，不留「—」占位
     expect(caps.querySelectorAll(".tok-skel").length).toBe(2); // 输入值 + 占用值占位
   });
 
@@ -48,11 +48,24 @@ describe("TokenCapsules（U3 上下文胶囊条）", () => {
     expect(fill.style.width).toBe("15%");
   });
 
-  test(">80% 转 danger 档位；缓存率 <90% 转danger-soft（数据接入后生效）", () => {
+  test(">80% 转 danger 档位；缓存率 <90% 转 danger-soft", () => {
     const { container } = render(<TokenCapsules usage={{ tokens: 850_000, contextWindow: 1_000_000, percent: 85 }} />);
     expect(container.querySelector(".tok-bar.danger")).not.toBeNull();
-    const { container: c2 } = render(<TokenCapsules usage={{ tokens: 10, contextWindow: 100, percent: 10, cachePercent: 72 } as any} />);
+    const { container: c2 } = render(<TokenCapsules usage={{ tokens: 10, contextWindow: 100, percent: 10, cachePercent: 72 }} />);
     expect(c2.querySelector(".tok-cache.bad")).not.toBeNull();
     expect(c2.textContent).toContain("72%");
+  });
+
+  test("缓存率点亮：cachePercent 有值渲染整数百分比（/context 回传后生效）", () => {
+    const { container } = render(<TokenCapsules usage={{ tokens: 10, contextWindow: 100, percent: 10, cachePercent: 96.4 }} />);
+    expect(container.querySelector(".tok-cache")).not.toBeNull();
+    expect(container.querySelector(".tok-cache.bad")).toBeNull();
+    expect(container.textContent).toContain("96%");
+  });
+
+  test("旧后端/无 usage：cachePercent 缺失 → 缓存胶囊不渲染（无「—」占位）", () => {
+    const { container } = render(<TokenCapsules usage={{ tokens: 10, contextWindow: 100, percent: 10 }} />);
+    expect(container.querySelector(".tok-cache")).toBeNull();
+    expect(container.textContent).not.toContain("缓存");
   });
 });

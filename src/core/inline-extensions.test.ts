@@ -2,9 +2,11 @@
 // 三个 tool_call 拦截器：ask-gate（工具级 ask 闸）/ read-dedup（read 去重）/ dbx-guard（DBX 防线）。
 // 用假 pi 捕获 tool_call 处理器直调；ask-gate 经 pendingAsks 表人工应答（不触发 90s 真定时器）。
 import { describe, expect, test, afterAll } from "bun:test";
-import { askGateExtension, readDedupExtension, dbxGuardExtension } from "./inline-extensions";
+import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardExtension, nacosGuardForRole } from "./inline-extensions";
 import { pendingAsks } from "./ask-gate";
 import { listeners } from "./bus";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { DbxPolicy } from "../security";
 
 /** 假 pi：捕获 pi.on(tool_call, handler) 注册的处理器 */
@@ -109,5 +111,61 @@ describe("dbxGuardExtension（DBX 防线，判定在 security.ts）", () => {
     const r = handler({ toolName: "dbx_execute_query", input: { sql: "SELECT 1", connection_id: "8f2c..." } }) as any;
     expect(r?.block).toBe(true);
     expect(r.reason).toContain("connection_name");
+  });
+});
+
+describe("nacosGuardExtension（NACOS 防线 G1-C，判定在 security.ts）", () => {
+  const handler = captureHandler(nacosGuardExtension());
+  test("查询工具经 nacos_call 放行（只读类保持可用）", () => {
+    expect(handler({ toolName: "nacos_call", input: { tool: "get_config", args: { namespace: "dev", dataId: "a.yml" } } })).toBeUndefined();
+    expect(handler({ toolName: "nacos_call", input: { tool: "list_configs", args: { namespace: "dev" } } })).toBeUndefined();
+    expect(handler({ toolName: "nacos_call", args: { tool: "list_namespaces" } })).toBeUndefined(); // args 形参也认
+  });
+  test("publish_config 经 nacos_call → block（ROLE_BOUNDARY + 只读防线）", () => {
+    const r = handler({ toolName: "nacos_call", input: { tool: "publish_config", args: { namespace: "prod", dataId: "a.yml", content: "x" } } }) as any;
+    expect(r?.block).toBe(true);
+    expect(r.reason).toContain("ROLE_BOUNDARY:");
+    expect(r.reason).toContain("publish_config");
+  });
+  test("未知工具名与缺参 fail-closed → block", () => {
+    expect((handler({ toolName: "nacos_call", input: { tool: "restart_instance" } }) as any)?.block).toBe(true);
+    expect((handler({ toolName: "nacos_call", input: {} }) as any)?.block).toBe(true);
+  });
+  test("非 nacos 工具与 nacos_list → 不拦", () => {
+    expect(handler({ toolName: "bash", input: { command: "ls" } })).toBeUndefined();
+    expect(handler({ toolName: "nacos_list", input: {} })).toBeUndefined();
+  });
+});
+
+// 装配开关 + roles.json 全量对账：readOnly:true 是唯一角色标记；readOnly 角色的 nacos 写类不可达（挂 guard），
+// 查询工具保持可用；非只读角色不装 guard（行为不变）。
+describe("nacosGuardForRole（readOnly 角色装配开关）", () => {
+  const rolesRaw = JSON.parse(readFileSync(join(import.meta.dir, "../../pi-workflows-bootstrap/roles.json"), "utf8"));
+  const ROLES: Record<string, any> = rolesRaw.roles ?? rolesRaw;
+  const toolNamesOf = (role: any) => (role.tools ?? []).map((x: any) => (typeof x === "string" ? x : x.name));
+
+  test("readOnly 角色挂 nacos-guard、非只读角色不挂（developer/common-develop 行为不变）", () => {
+    expect(nacosGuardForRole({ readOnly: true }).length).toBe(1);
+    expect(nacosGuardForRole({ readOnly: false })).toEqual([]);
+    expect(nacosGuardForRole({})).toEqual([]);
+    expect(nacosGuardForRole(ROLES.analyst).length).toBe(1);
+    expect(nacosGuardForRole(ROLES.developer)).toEqual([]);
+    expect(nacosGuardForRole(ROLES["common-develop"])).toEqual([]);
+  });
+
+  test("全量对账：每个持 nacos_call 的角色——readOnly 挂 guard（写类不可达），非 readOnly 不拦（写类仍可用）", () => {
+    const holders = Object.entries(ROLES).filter(([, r]) => toolNamesOf(r).includes("nacos_call")).map(([name]) => name);
+    expect(holders.length).toBeGreaterThan(0); // 防呆：角色卡全改没了也要暴露出来
+    for (const name of holders) {
+      const role = ROLES[name];
+      const expected = role.readOnly ? 1 : 0;
+      expect(nacosGuardForRole(role).length).toBe(expected);
+    }
+    // 验收基准：analyst（readOnly:true 且持 nacos_call）——guard 在位 ⇒ publish_config 不可达、get_config 可用
+    const guard = nacosGuardForRole(ROLES.analyst)[0];
+    let h: (e: any) => any = () => undefined;
+    guard.factory({ on: (_e: string, handler: (e: any) => any) => { h = handler; } });
+    expect((h({ toolName: "nacos_call", input: { tool: "publish_config" } }) as any)?.block).toBe(true);
+    expect(h({ toolName: "nacos_call", input: { tool: "get_config", args: {} } })).toBeUndefined();
   });
 });

@@ -69,3 +69,61 @@ describe("passiveWindowExpired：被动时效窗判定", () => {
     expect(passiveWindowExpired(0, PASSIVE_WINDOW_MS + 1)).toBe(true);
   });
 });
+
+describe("CU-3 #4：超上限回复分片（流式终态 stop + 后续片补发）", () => {
+  const mkMsg = () => ({ msgId: "m", chatId: "c1", chatKind: "direct" as const, userId: "u", text: "", raw: null });
+
+  test("5000 字中文：finish 只发首片（≤4000 字节），后续片经被动通道按序补发，拼接 = 原文", async () => {
+    const { MockAdapter } = await import("./mock-adapter");
+    const adapter = new MockAdapter({ type: "mock", name: "t", role: "r" });
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} });
+    expect(rs).not.toBeNull();
+    const text = "汉".repeat(5000); // 15000 字节 → 4 片
+    const via = await rs!.stop(text);
+    expect(via.via).toBe("passive");
+    const finishFrames = adapter.streamFrames.filter((f) => f.finish);
+    expect(finishFrames).toHaveLength(1); // 终态只收尾一次（不重复发送同一段）
+    expect(Buffer.byteLength(finishFrames[0].text, "utf8")).toBeLessThanOrEqual(4000);
+    expect(adapter.outbox.length).toBe(3); // 剩余 3 片按序补发
+    expect(finishFrames[0].text + adapter.outbox.map((o) => o.text).join("")).toBe(text);
+  });
+
+  test("补发片被动通道失败 → 落主动 pushMessage；单片失败不阻塞后续片", async () => {
+    const pushed: string[] = [];
+    let replyCalls = 0;
+    let pushCalls = 0;
+    const handle = { update: async () => {}, finish: async () => ({ via: "passive" as const }) };
+    const adapter = {
+      replyStreamStart: () => handle,
+      replyText: async () => { replyCalls++; throw new Error("passive dead"); },
+      pushMessage: async (_c: string, t: string) => { if (pushCalls++ === 0) throw new Error("push fail once"); pushed.push(t); },
+    } as any;
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} });
+    const text = "a".repeat(9000); // 3 片
+    const via = await rs!.stop(text);
+    expect(via.via).toBe("passive");
+    expect(replyCalls).toBe(2); // 两片都先试被动
+    expect(pushed.length).toBe(1); // 第 2 片 push 也失败被跳过（记日志），第 3 片照发
+    expect(pushed[0]).toBe("a".repeat(1000));
+  });
+
+  test("finish 失败 → 后续片一律不补发（避免与调用方全量兑底重复发送）", async () => {
+    const pushed: string[] = [];
+    const replied: string[] = [];
+    const handle = {
+      update: async () => {},
+      finish: async () => { throw new Error("all dead"); },
+    };
+    const adapter = {
+      replyStreamStart: () => handle,
+      replyText: async (_m: unknown, t: string) => { replied.push(t); },
+      pushMessage: async (_c: string, t: string) => { pushed.push(t); },
+    } as any;
+    const rs = startReplyStream(adapter, mkMsg(), { subscribe: () => {} });
+    const via = await rs!.stop("a".repeat(9000));
+    expect(via.via).toBe("failed");
+    expect(via.error).toContain("all dead");
+    expect(replied).toHaveLength(0);
+    expect(pushed).toHaveLength(0);
+  });
+});
