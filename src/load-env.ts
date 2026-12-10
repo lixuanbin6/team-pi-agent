@@ -9,11 +9,15 @@
 // launchd plist / 手动 export / TEAM_PI_* 的显式配置优先级永远更高。
 // 格式：KEY=VALUE 行，支持单/双引号包裹与行内 # 注释；空行与 # 开头跳过。
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { WF_ROOT } from "./core/paths";
 
-const envFile = join(WF_ROOT, ".env");
-if (existsSync(envFile)) {
+// 两处候选：WF_ROOT/.env（新惯例，隔离测试天然隔离）+ 其父目录 .env（存量惯例，
+// ELASTIC_*/PI_DEV_REPO 等机器侧变量在 ~/.pi/workspaces/.env）。都注入、都不覆盖。
+const envFiles = [join(dirname(WF_ROOT), ".env"), join(WF_ROOT, ".env")];
+let totalInjected = 0;
+for (const envFile of envFiles) {
+	if (!existsSync(envFile)) continue;
 	try {
 		const lines = readFileSync(envFile, "utf8").split(/\r?\n/);
 		let injected = 0;
@@ -30,10 +34,12 @@ if (existsSync(envFile)) {
 			if (process.env[key] === undefined) {
 				process.env[key] = value;
 				injected++;
+				totalInjected++;
 			}
 		}
 		if (injected > 0) console.log(`[load-env] ${envFile} 注入 ${injected} 个变量（不覆盖已有）`);
 	} catch (e) {
-		console.error(`[load-env] 解析失败（忽略，不影响启动）:`, e instanceof Error ? e.message : String(e));
+		console.error(`[load-env] ${envFile} 解析失败（忽略，不影响启动）:`, e instanceof Error ? e.message : String(e));
 	}
 }
+if (totalInjected > 0) console.log(`[load-env] 共注入 ${totalInjected} 个变量`);
