@@ -3,7 +3,10 @@
 // 角色 role.tools 是声明（进 prompt + allowedToolNames 白名单），实际能不能用取决于 workspace.json mcp[] 是否启用对应扩展。
 // 工作区没启用时 pi 不会注册那些工具，模型看到 prompt 许诺却调不到 → 只能 curl 撒 SPA。把两边对齐：prompt 只列实际可用的，缺的显式告知。
 export function alignToolDecls(roleTools: (string | { name: string; ask?: boolean })[], actual: string[]): { available: string[]; missing: string[] } {
-  const declared = [...new Set(roleTools.map((x) => (typeof x === "string" ? x : x.name)).map((x) => (x === "bash" ? "safe_bash" : x)))];
+  // 别名映射与 agent.ts 工具表装配同构：bash→safe_bash（守卫版）；write→safe_write（readOnly 角色 docs 守卫版，
+  // agent.ts 建 customTools 时以声明的 write 为触发、以 safe_write 之名注册）——不映射会把实际以 safe_write
+  // 在册的 write 报成 missing，产生「声明但本工作区未提供: write」假告警（logbot 等 readOnly 角色逐次建会话必现）
+  const declared = [...new Set(roleTools.map((x) => (typeof x === "string" ? x : x.name)).map((x) => (x === "bash" ? "safe_bash" : x === "write" ? "safe_write" : x)))];
   const actualSet = new Set(actual);
   return { available: declared.filter((t) => actualSet.has(t)), missing: declared.filter((t) => !actualSet.has(t)) };
 }

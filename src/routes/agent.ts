@@ -12,6 +12,8 @@ import { contractInjectForTicket } from "../contract";
 import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
 import { emit, listeners, type Listener } from "../core/bus";
+import { listExtensionCommands, parseSlash, runExtensionCommand } from "../core/extension-ui"; // PC-1 4.3：斜杠命令（SDK 升级需回归，同 extension-ui）
+import { routeParam } from "./types";
 import type * as Agent from "../core/agent";
 import type { RouteTable } from "./types";
 
@@ -65,6 +67,20 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
         await ag.runRole(id, roleName, (thinking || model) ? { thinking, model } : undefined); // 建立/复用会话 + 门控校验
         const key = `${id}:${roleName}`;
         const session = ag.sessions.get(key)!;
+        // PC-1 4.3：斜杠命令派发——扩展命令即时执行（pi 原生：流式中也可执行、不排队、自管模型交互）。
+        // 未知命令给人话提示（此前：流式中 steer 抛 SDK 错、空闲时整条发给模型）。/clear 归 kernel，走下方原分支。
+        const cmdText = message.trim();
+        if (cmdText.startsWith("/") && cmdText !== "/clear" && !cmdText.startsWith("/clear ")) {
+          const parsed = parseSlash(cmdText);
+          const known = parsed ? listExtensionCommands(session).some((c) => c.name === parsed.name) : false;
+          if (!parsed || !known) return Response.json({ error: `未知命令 ${cmdText.split(/\s+/)[0]}——不是内核或已装插件的命令；已注册命令见 ⌘K 命令面板「命令」组。` }, { status: 400 });
+          ag.withAgentSlot(session.agent.state.model.provider, () => {
+            ag.watchArm(key); // 命令可能经 sendMessage 触发模型回合——看门狗同口径武装
+            return runExtensionCommand(session, parsed.name, parsed.args).then((ok) => { if (!ok) throw new Error(`命令 /${parsed.name} 执行失败`); });
+          }, key).then(async () => { try { await session.waitForIdle(); } catch {} ag.watchStop(key); emit({ key: ag.ekey(key), type: "done" }); }) // 兕底 watchStop：不触发模型回合的命令收不到 agent_settled（回合收尾的 watchStop 不会走）
+            .catch((e: any) => { ag.lastErrorOf.set(key, e.message ?? "command failed"); emit({ key: ag.ekey(key), type: "error", message: e.message ?? "命令执行失败" }); });
+          return Response.json({ reply: "", command: parsed.name, async: true });
+        }
         emit({ key: ag.ekey(key), type: "model", source: "accepted", provider: session.agent.state.model.provider, model: session.agent.state.model.id, thinking: "" }); // ponytail: 立即回 busy 帧——memSearch/排队期间 UI 打点不再空窗
         // 对话页直招 developer/reviewer 时，首条消息前注入前序产物摘要——对话和阶段执行拿同样的上下文
         const priorArts = Object.entries(t.artifacts ?? {}).filter(([, a]) => Boolean(a));
@@ -185,6 +201,45 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           emit({ key: ag.ekey(key), type: "done" }); // 终态帧必发：即使 agent_end 被静默断流吞掉，UI 也不挂 busy（与 scheduler runPromptSafe 无条件发 done 同口径，重复 done UI 已兼容）
         });
         return Response.json({ reply: "", async: true });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // PC-1 4.3：扩展命令列表（⌘K 面板数据源）——只读；会话不存在时先建（绑定后命令才注册得上）
+    "GET /commands": async (req) => {
+      try {
+        const url = new URL(req.url);
+        const id = url.searchParams.get("id") ?? "";
+        const role = url.searchParams.get("role") ?? undefined;
+        const t = isConvId(id) ? convTicket(id) : upsert(id);
+        const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, WORKFLOW[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
+        if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        await ag.runRole(id, roleName);
+        const session = ag.sessions.get(`${id}:${roleName}`)!;
+        // 拉列表不产生回合事件 → 立即停看门狗（建会话时 watchStart 已武装；不停则 2 分钟后误报僵死并强杀会话）
+        ag.watchStop(`${id}:${roleName}`);
+        return Response.json({ id, role: roleName, commands: listExtensionCommands(session) });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // PC-1 4.3：执行扩展命令（name 经 G7 式参数路由传入；args 自由文本）。立即返回，模型回合走 SSE/watchdog 同口径
+    "POST /commands/:name": async (req) => {
+      try {
+        const name = routeParam(req, "name");
+        const { id, role, args } = await req.json().catch(() => ({}) as any);
+        if (!id || !name) return Response.json({ error: "需要 id 与命令名" }, { status: 400 });
+        const t = isConvId(id) ? convTicket(id) : upsert(id);
+        const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, WORKFLOW[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
+        if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        await ag.runRole(id, roleName);
+        const key = `${id}:${roleName}`;
+        const session = ag.sessions.get(key)!;
+        auditHere("command", `${id}:${roleName}`, `/${name} ${String(args ?? "").slice(0, 100)}`);
+        const known = listExtensionCommands(session).some((c) => c.name === name);
+        if (!known) return Response.json({ error: `未知命令 /${name}——已注册命令见 ⌘K 命令面板` }, { status: 404 });
+        ag.withAgentSlot(session.agent.state.model.provider, () => {
+          ag.watchArm(key);
+          return runExtensionCommand(session, name, String(args ?? "")).then((ok) => { if (!ok) throw new Error(`命令 /${name} 执行失败`); });
+        }, key).then(async () => { try { await session.waitForIdle(); } catch {} ag.watchStop(key); emit({ key: ag.ekey(key), type: "done" }); }) // 兕底 watchStop：同 /prompt 斜杠分支，不触发模型回合的命令无人停看门狗
+          .catch((e: any) => { ag.lastErrorOf.set(key, e.message ?? "command failed"); emit({ key: ag.ekey(key), type: "error", message: e.message ?? "命令执行失败" }); });
+        return Response.json({ ok: true, command: name, async: true });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
 });

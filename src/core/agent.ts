@@ -45,6 +45,8 @@ import { syncYunxiaoStatus } from "./yunxiao-sync";
 import { lastUsageOf, sampleUsage } from "./usage";
 import { createAskUserTool } from "./ask-gate";
 import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole } from "./inline-extensions";
+import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
+import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
 import { maybeRetro } from "./retro";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
@@ -62,7 +64,7 @@ const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, paus
 export { lastPlanOf, parsePlanText, mergePlanK, seqAdvanceK, advancePlanK, planToLines } from "./plan-card";
 export type { PlanStepK } from "./plan-card";
 export { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
-export { watchTouch, watchStop, watchArm, markAborted };
+export { watchTouch, watchStop, watchArm, watchGet, markAborted }; // watchGet：路由测试断言看门狗已停（拉列表/无回合命令不误杀）
 export { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal };
 export { toImages, saveAttachment, lastActiveAt } from "./ticket-queue";
 export type { QueuedMsg } from "./ticket-queue";
@@ -365,6 +367,9 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       ],
     });
     await resourceLoader.reload();
+    // PC-2 #1：插件加载失败可见——paths=本次装配的 additionalExtensionPaths（成功插件清零连败），errors=loader 错误清单；
+    // 同一插件连败 3 次 → manifest.enabled=false（缺这行则生产不产数据，插件页永远看不到加载失败）
+    recordPluginLoadOutcome(enabledExtensions, resourceLoader.getExtensions().errors);
     // ponytail: tools 兼容两形态——"bash" 字符串 | {name:"bash", ask:true}（调前弹 ask_user 卡）。activeTools 取名字
     const toolNames = (role.tools as any[]).map((x: any) => typeof x === "string" ? x : x.name);
     const constrainedBash = toolNames.includes("bash");
@@ -433,6 +438,10 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
     session = s;
     sessions.set(key, s);
     sessionOperator.set(key, op); // A3：记录会话归属（复用前校验，跨操作者不共用凭据）
+    // PC-1（PLAN-PLUGIN-CAPABILITY 4.2）：扩展绑定——SDK 无界面模式不会自己做，绑定后 session_start 等
+    // 生命周期事件触发、ctx.ui 到达 kernel 通道（notify→SSE、setStatus→状态行、confirm/select→提问卡）。
+    // 失败不阻断会话创建：记错误并继续（与扩展加载失败同策略，PC-2 再做可见化）。
+    try { await bindSessionExtensions(key, s); } catch (e) { console.error(`[extensions] 绑定失败 key=${key}: ${(e as Error)?.message ?? e}`); }
     // ponytail: 子代理看门狗（借鉴 Wa-PiAgent）——所有事件都算进展；无进展超档强杀并报 error
     // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
     watchStart(key);

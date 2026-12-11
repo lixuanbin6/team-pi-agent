@@ -18,7 +18,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const [formErr, setFormErr] = useState(""); // 治理批次2：后端 400 的人话错误（如 cron 深度校验）内联展示
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
   const [execs, setExecs] = useState<ExecRecord[]>([]); // F3：逐次执行记录（页面「最近执行」）
-  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string } | null>(null);
+  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string } | null>(null);
   // F3：任务列表（含 nextRunAt）+ 最近执行记录；执行记录拉取失败静默（辅助信息，不打断主列表）
   const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); };
   useEffect(() => { refresh(); }, []);
@@ -33,13 +33,11 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
       .catch((e: any) => { onError(`${t.name} 切换失败：${e.message}（已回滚）`); return refresh(); })
       .finally(() => setToggling((s) => { const { [t.name]: _drop, ...rest } = s; return rest; }));
   };
-  // ponytail: 三个可直编字段走 POST /schedule 全量保存（kernel 已回填 lastRun，不丢）
-  const patch = (t: Task, fields: Partial<Task>) => api("/schedule", { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, once: t.once, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status, ...fields }).then(refresh).catch((e: any) => onError(e.message));
   const run = async (t: Task) => { setRunning(t.name); try { await api("/schedule/run", { name: t.name }); await refresh(); } catch (e: any) { onError(e.message); } finally { setRunning(""); } };
   const del = async (t: Task) => { if (await uiConfirm(`删除任务 ${t.name}？`, { danger: true })) fetch(base + "/schedule", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
   // 治理批次2：后端 400 人话错误（cron 深度校验）不再只走 toast——内联展示在表单里，改完即见
   const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
-  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "" }); };
+  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true }); };
   return <section className="page">
     {form ? <div className="sched-form">
       {/* set-field：label 上置（原只有 placeholder，字段含义靠猜）；技术细节（cron 写法/prompt 含义）进 title 不占版面 */}
@@ -65,7 +63,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   <strong>还没有定时任务</strong>
   <p>点上方「+ 新建任务」，让角色按 cron 计划自动干活。</p>
 </div>}
-{Object.keys(tasks).length > 0 && <div className="sched-table-head"><span>任务</span><span>负责人</span><span>计划开始</span><span>计划完成</span><span>状态</span></div>}
+{Object.keys(tasks).length > 0 && <div className="sched-table-head"><span>任务</span><span>负责人</span><span>计划</span><span>状态</span></div>}
 <div className="list">{Object.values(tasks).map((t) => <article className="row-card" key={t.name}><button className={t.enabled ? "switch on" : "switch"} disabled={!!toggling[t.name]} onClick={() => toggle(t)} aria-label={`${t.name} 开关`}><i/></button><div className="row-body"><div><strong>{t.name}</strong>{t.title && <span title={t.title}> · {t.title}</span>}<span className="pill">{roles[t.role]?.displayName ?? t.role}</span>
 {/* F2-1：once 任务徽标替代 cron；普通任务展示人话翻译（悬停看原文），复杂形态回原文 */}
 {t.once ? <span className="pill sched-once" title="一次性：下次巡检即执行一次，跑完自动停用">一次性</span> : <code className="sched-cron" title={t.cron}>{cronToText(t.cron) ?? t.cron}</code>}
@@ -73,12 +71,12 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
 {t.nextRunAt && <span className="pill sched-next" title="下次触发时间">下次：{new Date(t.nextRunAt).toLocaleString()}</span>}
 {/* F2-1：失败可见——history 最近一条（或 lastRun）ok=false 时卡片亮 danger 提示，悬停看失败回复 */}
 {(t.history?.[0] ?? t.lastRun)?.ok === false && <span className="pill danger sched-fail" title={(t.history?.[0] ?? t.lastRun)?.reply}>上次运行失败</span>}</div>
-{/* ponytail: 负责人=文本 blur 存，计划起止=原生 date 选即存，状态=下拉选即存——列序与表头一致 */}
-<div className="sched-meta">
-  <span className="sm-cell"><input className="sched-inline" defaultValue={t.assignee ?? ""} placeholder="--" onBlur={(e) => { if (e.target.value !== (t.assignee ?? "")) patch(t, { assignee: e.target.value }); }}/></span>
-  <span className="sm-cell"><input type="date" defaultValue={t.planStart ?? ""} onChange={(e) => patch(t, { planStart: e.target.value })}/></span>
-  <span className="sm-cell"><input type="date" defaultValue={t.planEnd ?? ""} onChange={(e) => patch(t, { planEnd: e.target.value })}/></span>
-  <span className="sm-cell"><select className={t.status === "已完成" ? "st-done" : t.status === "进行中" ? "st-doing" : t.status === "已阻塞" ? "st-block" : ""} defaultValue={t.status ?? ""} onChange={(e) => patch(t, { status: e.target.value })}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select></span>
+{/* 治理批次2（行内减噪）：行内一律只读——首格占位对齐表头任务列；负责人/状态文本 + 「计划 开始 → 完成」一行（有值才显示）；点行尾「编辑」进表单才出现日期控件等可编辑字段 */}
+<div className="sched-meta sched-meta-ro">
+  <span aria-hidden="true"/>
+  <span className="sm-cell sm-assignee" title={`负责人：${t.assignee || "未设置"}`}>{t.assignee || "--"}</span>
+  <span className="sm-cell sm-plan">{(t.planStart || t.planEnd) && <span title="计划起止（点「编辑」修改）">计划 {t.planStart || "--"} → {t.planEnd || "--"}</span>}</span>
+  <span className={`sm-cell${t.status === "已完成" ? " st-done" : t.status === "进行中" ? " st-doing" : t.status === "已阻塞" ? " st-block" : ""}`} title={`状态：${t.status || "未设置"}`}>{t.status || "--"}</span>
 </div>
 <p>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "✕"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}
 {!!t.history?.length && <details><summary>历史 {t.history.length} 条</summary>{t.history.map((h, i) => <details key={i}><summary>{h.ok ? "✓" : "✕"}{h.catchUp ? "〔补跑〕" : ""} {new Date(h.at).toLocaleString()}</summary><pre>{h.reply}</pre></details>)}</details>}

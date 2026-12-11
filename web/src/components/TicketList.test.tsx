@@ -108,3 +108,19 @@ describe("PlanDate 日期胶囊（TicketList 行内）", () => {
     expect(props.patchPlan).toHaveBeenCalledWith({ ...ticket, planEnd: "2026-07-01" }, { planEnd: "" });
   });
 });
+
+describe("ContractWaiverButton 行内入口（TicketList tl-ops）", () => {
+  const gateFail: Ticket = { id: "HLKCRM-9001", stage: "done", updatedAt: "2026-06-01T08:00:00.000Z",
+    artifacts: { done: { at: "", verdict: "FAIL", ref: "x", reply: "审查正文……契约一致性硬闸（契约锚 HLKCRM-9000）：契约外端点 /api/x" } as any } };
+  const plainFail: Ticket = { id: "HLKCRM-9002", stage: "done", updatedAt: "2026-06-01T08:00:00.000Z",
+    artifacts: { done: { at: "", verdict: "FAIL", ref: "x", reply: "构建失败：tsc 报错" } as any } };
+
+  test("done + FAIL + 契约机器闸字样 → 行操作区出现「确认有意新增端点」；非契约 FAIL 行不出现", () => {
+    const { container } = renderList({ [gateFail.id]: gateFail, [plainFail.id]: plainFail });
+    const btn = screen.getByRole("button", { name: "确认有意新增端点" });
+    expect(btn.closest(".tl-ops")).not.toBeNull(); // 安静行内按钮落在操作列
+    // 两行都在时只有命中契约闸字样的那行亮按钮（跳过表头的 .tl-ops 列，只看数据行）
+    const ops = container.querySelectorAll(".tl-rowwrap .tl-ops");
+    expect(ops[1]!.textContent).not.toContain("确认有意新增端点");
+  });
+});

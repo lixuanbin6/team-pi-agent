@@ -94,4 +94,7 @@ PC-1 + PC-2 做完，插件可用面从「一类」扩到「全类」。
 
 ## 实施记录
 
-（未实施）
+### PC-1 任务 0（可行性验证，2026-12-11，**结论：可行**）
+- 所用接口：`AgentSession.bindExtensions(bindings: ExtensionBindings)`（d.ts 公开声明，agent-session.js ~2795 实现）；字段 `uiContext`（ExtensionUIContext）/ `mode`（"rpc"）/ `commandContextActions` / `abortHandler` / `shutdownHandler` / `onError`。绑定后 runner 内部 `setUIContext` → `emit(session_start)`，`ctx.ui` 惰性取 runner.uiContext；`ctx.mode`/`ctx.hasUI` 同步生效。
+- 验证载体：`src/extension-binding.integration.test.ts`（隔离入口 `scripts/run-integration.sh ext-bind`）：① 对照：未绑定 session_start 不触发；② 绑定后 session_start 触发、notify/setStatus 到达宿主 uiContext；③ kernel 通道端到端（confirm/select 提问卡往返、plugin-notify/plugin-status 帧）。
+- 任务 1 同步落地：`src/core/extension-ui.ts`（绑定集中封装，**SDK 升级需回归**，闸门 = ext-bind 冒烟）；runRole 建会话后接入；前端速度胶囊 + toast。

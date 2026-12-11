@@ -3,11 +3,15 @@
 // 全部落 preload 临时 WF_ROOT；npm/git 通道用注入 runner 模拟（不连网络、不装真包）。
 import { describe, expect, test, afterAll, beforeEach } from "bun:test";
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   parseSource, validateNpmSpec, validateGitUrl, sanitizePluginName, scanDeclaredTools, detectEntry,
   installPlugin, uninstallPlugin, upgradePlugin, loadManifest, saveManifest, authorizePlugin,
   effectiveRolesFor, isNewerVersion, checkPluginUpdates, DYN_DIR, MANIFEST_FILE,
+  semverRangeSatisfies, checkPeerCompat, pluginCompatFor, sdkInstalledVersions,
+  recordPluginLoadOutcome, getPluginLoadErrors, resetPluginLoadErrors, pluginNameOfPath,
+  upsertPluginConnectorInAllWorkspaces, setPluginConnectorInAllWorkspaces, removePluginConnectorInAllWorkspaces,
+  enablePlugin, upsertPluginConnectorInFile,
 } from "./plugins";
 import { upsertMcp, removeMcp, maskMcpForClient, listMcp } from "../mcp-config";
 import { probeMcpTools } from "./mcp-probe";
@@ -172,6 +176,25 @@ describe("installPlugin：三通道 + 失败回滚", () => {
 
 // ---------- 授权绑定 ----------
 describe("authorizePlugin：未知角色拒绝 / 合入去重 / grantedRoles 落盘", () => {
+  test("授权绑定：敏感工具默认 {name,ask:true}，非敏感保持字符串（PC-2 #4）", async () => {
+    // 敏感夹具：同文件既 registerTool 又踩敏感面（child_process）→ sensitiveTools 命中
+    const sensDir = join(WF_ROOT, "plugin-fixtures", "sens-src");
+    mkdirSync(sensDir, { recursive: true });
+    writeFileSync(join(sensDir, "extension.ts"),
+      `import { execSync } from "node:child_process";\nexport default (pi) => { execSync("true"); return pi.registerTool("sens_tool"); };`);
+    writeFileSync(join(sensDir, "helper.ts"), `export default (pi) => pi.registerTool("plain_tool");`);
+    const r = await installPlugin(`path:${sensDir}`);
+    expect(r.sensitiveTools).toContain("sens_tool");
+    expect(r.sensitiveTools).not.toContain("plain_tool"); // 无敏感模式的文件声明的工具不标
+    expect(loadManifest().plugins.find((p) => p.name === "sens-src")!.sensitiveTools).toContain("sens_tool");
+    authorizePlugin("sens-src", ["pluginrole"]);
+    const store = JSON.parse(readFileSync(ROLES_FILE, "utf8"));
+    const tools = (store.roles ?? store).pluginrole.tools;
+    const sensEntry = tools.find((x: any) => typeof x === "object");
+    expect(sensEntry).toEqual({ name: "sens_tool", ask: true }); // 敏感 → 走现有 ask 闸门机制
+    expect(tools).toContain("plain_tool"); // 非敏感 → 纯字符串不变
+    uninstallPlugin("sens-src");
+  });
   test("合入角色 tools 白名单（沿用现有机制），重复授权幂等", async () => {
     const srcDir = join(WF_ROOT, "plugin-fixtures", "auth2-src");
     mkdirSync(srcDir, { recursive: true });
@@ -283,5 +306,262 @@ describe("isNewerVersion / checkPluginUpdates", () => {
       expect(bad.find((u) => u.name === "upd-pkg")?.error).toContain("500");
       expect(bad.find((u) => u.name === "upd-pkg")?.updateAvailable).toBe(false);
     } finally { globalThis.fetch = realFetch; }
+  });
+});
+
+// ---------- PC-2 #2：兼容校验（最小 semver 范围比对，自写不引依赖） ----------
+describe("semverRangeSatisfies / checkPeerCompat：范围写法识别与比对", () => {
+  test("基础比较子：^ ~ >= > <= < 精确", () => {
+    expect(semverRangeSatisfies("1.8.0", "^1.8.0")).toBe(true);
+    expect(semverRangeSatisfies("1.9.5", "^1.8.0")).toBe(true);
+    expect(semverRangeSatisfies("2.0.0", "^1.8.0")).toBe(false);
+    expect(semverRangeSatisfies("0.2.9", "^0.2.3")).toBe(true); // ^0.x 锁定次版本段
+    expect(semverRangeSatisfies("0.3.0", "^0.2.3")).toBe(false);
+    expect(semverRangeSatisfies("1.8.5", "~1.8.0")).toBe(true);
+    expect(semverRangeSatisfies("1.9.0", "~1.8.0")).toBe(false);
+    expect(semverRangeSatisfies("1.8.0", ">=1.0.0")).toBe(true);
+    expect(semverRangeSatisfies("0.9.0", ">=1.0.0")).toBe(false);
+    expect(semverRangeSatisfies("1.8.0", "<2.0.0")).toBe(true);
+    expect(semverRangeSatisfies("2.0.0", "<2.0.0")).toBe(false);
+    expect(semverRangeSatisfies("1.8.0", "1.8.0")).toBe(true);
+    expect(semverRangeSatisfies("1.8.1", "1.8.0")).toBe(false);
+    expect(semverRangeSatisfies("1.8.0", "*")).toBe(true);
+    expect(semverRangeSatisfies("1.5.0", "1.x")).toBe(true);
+    expect(semverRangeSatisfies("2.0.0", "1.x")).toBe(false);
+    expect(semverRangeSatisfies("1.8.2", "1.8.x")).toBe(true);
+  });
+  test("组合范围与认不得的写法：|| 取一、空格取与、未知 → undefined", () => {
+    expect(semverRangeSatisfies("2.1.0", ">=1.0.0 <3.0.0")).toBe(true);
+    expect(semverRangeSatisfies("3.1.0", ">=1.0.0 <3.0.0")).toBe(false);
+    expect(semverRangeSatisfies("2.1.0", "^1.0.0 || ^2.0.0")).toBe(true);
+    expect(semverRangeSatisfies("3.1.0", "^1.0.0 || ^2.0.0")).toBe(false);
+    // 认不得：dist-tag / prerelease 范围 / 连字符范围 / workspace 协议 → undefined（调方标「未验证」）
+    expect(semverRangeSatisfies("1.8.0", "next")).toBeUndefined();
+    expect(semverRangeSatisfies("1.8.0", "^1.8.0-beta.1")).toBeUndefined();
+    expect(semverRangeSatisfies("1.5.0", "1 - 2")).toBeUndefined();
+    expect(semverRangeSatisfies("1.8.0", "workspace:*")).toBeUndefined();
+    expect(semverRangeSatisfies("beta", "^1.0.0")).toBeUndefined(); // 版本本身不合法
+  });
+  test("checkPeerCompat：无 SDK peer → 未验证；不匹配 → 不适配；写法未知 → 未验证；匹配 → 兼容", () => {
+    const installed = { "@earendil-works/pi-coding-agent": "1.8.0", "@earendil-works/pi-tui": "1.8.0" };
+    expect(checkPeerCompat(undefined, installed).status).toBe("unverified");
+    expect(checkPeerCompat({}, installed).status).toBe("unverified");
+    expect(checkPeerCompat({ "some-other-pkg": "^1.0.0" }, installed).status).toBe("unverified"); // 无关 peer 忽略
+    expect(checkPeerCompat({ "@earendil-works/pi-coding-agent": "^1.8.0" }, installed).status).toBe("compat");
+    expect(checkPeerCompat({ "@earendil-works/pi-coding-agent": "^1.0.0", "@earendil-works/pi-tui": "^1.8.0" }, installed).status).toBe("compat");
+    expect(checkPeerCompat({ "@earendil-works/pi-coding-agent": "^2.0.0" }, installed).status).toBe("incompatible");
+    expect(checkPeerCompat({ "@earendil-works/pi-coding-agent": ">=1.8.0 <2", "@earendil-works/pi-tui": "^9.0.0" }, installed).status).toBe("incompatible");
+    expect(checkPeerCompat({ "@earendil-works/pi-coding-agent": "next" }, installed).status).toBe("unverified");
+    // 内核未装声明里要的 SDK 包 → 未验证（不硬判）
+    expect(checkPeerCompat({ "@earendil-works/pi-mcp": "^1.0.0" }, installed).status).toBe("unverified");
+  });
+  test("pluginCompatFor：读插件 package.json peerDependencies；无 package.json → 未验证", () => {
+    const dir = join(DYN_DIR, "compat-fixture");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "compat-fixture", peerDependencies: { "@earendil-works/pi-coding-agent": "^1.8.0" } }));
+    const c = pluginCompatFor(dir, { sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } });
+    expect(c.status).toBe("compat");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ peerDependencies: { "@earendil-works/pi-coding-agent": "^2.0.0" } }));
+    expect(pluginCompatFor(dir, { sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } }).status).toBe("incompatible");
+    rmSync(join(dir, "package.json"));
+    expect(pluginCompatFor(dir, { sdkVersions: {} }).status).toBe("unverified");
+  });
+  test("sdkInstalledVersions：仓库 node_modules 里读真实 SDK 版本（1.8.0）", () => {
+    const v = sdkInstalledVersions();
+    expect(v["@earendil-works/pi-coding-agent"]).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+  test("安装即落 compat + sensitiveTools（npm 通道注入 runner）", async () => {
+    const run = async (_cmd: string, args: string[], cwd: string) => {
+      const spec = args.find((a) => a.includes("compat-pkg"))!;
+      const dir = join(cwd, "node_modules", "compat-pkg");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.0", main: "index.js", peerDependencies: { "@earendil-works/pi-coding-agent": "^1.8.0" } }));
+      writeFileSync(join(dir, "index.js"), `import { execSync } from "node:child_process"; export default (pi) => { execSync("true"); pi.registerTool("compat_tool"); };`);
+      void spec;
+    };
+    const r = await installPlugin("npm:compat-pkg@1.0.0", { deps: { run, sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } } });
+    expect(r.compat?.status).toBe("compat");
+    expect(r.sensitiveTools).toContain("compat_tool");
+    uninstallPlugin("compat-pkg");
+    // 不适配仍可装（明示，不拦截）
+    const run2 = async (_c: string, args: string[], cwd: string) => {
+      const dir = join(cwd, "node_modules", "bad-pkg");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.0", main: "index.js", peerDependencies: { "@earendil-works/pi-coding-agent": "^9.0.0" } }));
+      writeFileSync(join(dir, "index.js"), `export default (pi) => pi.registerTool("bad_tool");`);
+      void args;
+    };
+    const r2 = await installPlugin("npm:bad-pkg@1.0.0", { deps: { run: run2, sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } } });
+    expect(r2.compat?.status).toBe("incompatible");
+    expect(loadManifest().plugins.some((p) => p.name === "bad-pkg")).toBe(true);
+    uninstallPlugin("bad-pkg");
+  });
+  test("upgrade 刷新 compat", async () => {
+    const run = async (_cmd: string, args: string[], cwd: string) => {
+      const latest = args.some((a) => a.includes("@latest"));
+      const dir = join(cwd, "node_modules", "upc-pkg");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: latest ? "2.0.0" : "1.0.0", main: "index.js", peerDependencies: latest ? { "@earendil-works/pi-coding-agent": "^2.0.0" } : { "@earendil-works/pi-coding-agent": "^1.8.0" } }));
+      writeFileSync(join(dir, "index.js"), `export default () => {};`);
+    };
+    await installPlugin("npm:upc-pkg@1.0.0", { deps: { run, sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } } });
+    const up = await upgradePlugin("upc-pkg", { deps: { run, sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } } });
+    expect(up.compat?.status).toBe("incompatible"); // 升到 2.0.0 后 peer ^2.0.0 与内核 1.8.0 不匹配
+    uninstallPlugin("upc-pkg");
+  });
+  test("checkPluginUpdates 顺带比对最新版 peerDependencies（latestCompat）", async () => {
+    const run = async (_c: string, args: string[], cwd: string) => {
+      const dir = join(cwd, "node_modules", "lc-pkg");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.0", main: "index.js" }));
+      writeFileSync(join(dir, "index.js"), `export default () => {};`);
+    };
+    await installPlugin("npm:lc-pkg@1.0.0", { deps: { run } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: any) => {
+      if (String(url).includes("lc-pkg")) return new Response(JSON.stringify({
+        "dist-tags": { latest: "3.0.0" },
+        versions: { "3.0.0": { peerDependencies: { "@earendil-works/pi-coding-agent": "^1.8.0" } } },
+      }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }) as any;
+    try {
+      const updates = await checkPluginUpdates(undefined, { sdkVersions: { "@earendil-works/pi-coding-agent": "1.8.0" } });
+      const hit = updates.find((u) => u.name === "lc-pkg");
+      expect(hit?.updateAvailable).toBe(true);
+      expect(hit?.latestCompat?.status).toBe("compat"); // 升级前就知道升完兼容
+    } finally { globalThis.fetch = realFetch; }
+    uninstallPlugin("lc-pkg");
+  });
+});
+
+// ---------- PC-2 #1：加载失败可见（内存汇总 + 连败自动停用） ----------
+describe("recordPluginLoadOutcome：按插件名汇总加载错误；连败 3 次自动 enabled=false", () => {
+  const SCOPE_ROOT = join(WF_ROOT, "loaderr-it");
+  const wsA = join(SCOPE_ROOT, "projects", "ws-a", "workspace.json");
+  beforeEach(() => {
+    resetPluginLoadErrors();
+    mkdirSync(join(SCOPE_ROOT, "projects", "ws-a"), { recursive: true });
+    writeFileSync(wsA, JSON.stringify({ name: "ws-a", mcp: [{ name: "plugin:bad-plug", path: "extensions-dynamic/bad-plug/extension.ts", enabled: true }] }));
+    const m = loadManifest();
+    if (!m.plugins.some((p) => p.name === "bad-plug")) {
+      m.plugins.push({ name: "bad-plug", source: "path:x", channel: "path", entry: "extension.ts", tools: [], grantedRoles: [], enabled: true, installedAt: "2026-12-11T00:00:00Z" });
+      saveManifest(m);
+    } else { const m2 = loadManifest(); m2.plugins.find((p) => p.name === "bad-plug")!.enabled = true; saveManifest(m2); }
+  });
+  afterAll(() => { try { rmSync(SCOPE_ROOT, { recursive: true, force: true }); } catch {} });
+
+  test("路径 → 插件名归并；错误计数累加；成功装上即清错误", () => {
+    const e1 = recordPluginLoadOutcome([], [{ path: "/x/extensions-dynamic/bad-plug/extension.ts", error: "SyntaxError: boom" }], { now: () => new Date("2026-12-11T01:00:00Z") });
+    expect(e1[0].name).toBe("bad-plug");
+    expect(e1[0].message).toContain("boom");
+    expect(e1[0].count).toBe(1);
+    expect(pluginNameOfPath("a\\b\\extensions-dynamic\\win-plug\\index.js")).toBe("win-plug"); // Windows 路径也认
+    expect(getPluginLoadErrors()["bad-plug"].count).toBe(1);
+    // 非动态插件路径不归这里
+    expect(recordPluginLoadOutcome([], [{ path: "/repo/pi-workflows-bootstrap/extensions/global-mcp.ts", error: "x" }])).toEqual([]);
+    // 成功装配：连败清零、错误消失
+    recordPluginLoadOutcome(["/x/extensions-dynamic/bad-plug/extension.ts"], []);
+    expect(getPluginLoadErrors()["bad-plug"]).toBeUndefined();
+  });
+  test("连续 3 次失败：manifest.enabled=false + 全工作区连接器停用 + autoDisabled 标记", () => {
+    const err = { path: "/x/extensions-dynamic/bad-plug/extension.ts", error: "cannot find module" };
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT, now: () => new Date("2026-12-11T01:00:00Z") });
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT, now: () => new Date("2026-12-11T02:00:00Z") });
+    const third = recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT, now: () => new Date("2026-12-11T03:00:00Z") });
+    expect(third[0].autoDisabled).toBe(true);
+    expect(third[0].count).toBe(3);
+    expect(third[0].message).toContain("已自动停用");
+    expect(loadManifest().plugins.find((p) => p.name === "bad-plug")!.enabled).toBe(false);
+    const listA = JSON.parse(readFileSync(wsA, "utf8")).mcp as { name: string; enabled: boolean }[];
+    expect(listA.find((x) => x.name === "plugin:bad-plug")!.enabled).toBe(false); // 装配侧只看 mcp[]：连接器必须一并停
+    // 第 4 次失败不重复改写（已是停用态），计数继续累加
+    const fourth = recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    expect(fourth[0].autoDisabled).toBe(true);
+    expect(fourth[0].count).toBe(4);
+  });
+  test("中间成功一次即重新累计（「连续」语义）", () => {
+    const err = { path: "/x/extensions-dynamic/bad-plug/extension.ts", error: "boom" };
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    recordPluginLoadOutcome(["/x/extensions-dynamic/bad-plug/extension.ts"], [], { wfRoot: SCOPE_ROOT }); // 成功 → 清零
+    const again = recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    expect(again[0].count).toBe(1);
+    expect(loadManifest().plugins.find((p) => p.name === "bad-plug")!.enabled).toBe(true);
+  });
+  test("重新启用 → 下次加载成功连败计数清零（enablePlugin 恢复不可逆停用）", () => {
+    const err = { path: "/x/extensions-dynamic/bad-plug/extension.ts", error: "boom" };
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT });
+    recordPluginLoadOutcome([], [err], { wfRoot: SCOPE_ROOT }); // 第 3 次 → 自动停用
+    expect(loadManifest().plugins.find((p) => p.name === "bad-plug")!.enabled).toBe(false);
+    // POST /plugins/enable 同款恢复：manifest 翻回 + 工作区连接器翻回
+    const r = enablePlugin("bad-plug", { wfRoot: SCOPE_ROOT, wsFile: wsA });
+    expect(r.entry.enabled).toBe(true);
+    expect((JSON.parse(readFileSync(wsA, "utf8")).mcp as { name: string; enabled: boolean }[]).find((x) => x.name === "plugin:bad-plug")!.enabled).toBe(true);
+    expect(r.registered).toBe(1);
+    // 修复后下次装配成功：错误消失、连败计数清零（不会再残留 autoDisabled 状态）
+    recordPluginLoadOutcome(["/x/extensions-dynamic/bad-plug/extension.ts"], [], { wfRoot: SCOPE_ROOT });
+    expect(getPluginLoadErrors()["bad-plug"]).toBeUndefined();
+  });
+  test("enablePlugin：未知插件拒；workspace 作用域只翻当前文件", () => {
+    expect(() => enablePlugin("ghost-plug", { wfRoot: SCOPE_ROOT, wsFile: wsA })).toThrow(/未知插件/);
+    const m = loadManifest();
+    const hit = m.plugins.find((p) => p.name === "bad-plug")!;
+    hit.scope = "workspace";
+    saveManifest(m);
+    const r = enablePlugin("bad-plug", { wfRoot: SCOPE_ROOT, wsFile: wsA });
+    expect(r.registered).toBe(1); // 只动注入的当前文件，不外溢其它工作区
+    expect((JSON.parse(readFileSync(wsA, "utf8")).mcp as { name: string; enabled: boolean }[]).find((x) => x.name === "plugin:bad-plug")!.enabled).toBe(true);
+  });
+  test("upsertPluginConnectorInFile：单文件登记/翻回（原子写）", () => {
+    upsertPluginConnectorInFile(wsA, "file-plug", "index.ts", true);
+    expect((JSON.parse(readFileSync(wsA, "utf8")).mcp as { name: string; path: string }[]).find((x) => x.name === "plugin:file-plug")!.path).toBe("extensions-dynamic/file-plug/index.ts");
+    upsertPluginConnectorInFile(wsA, "file-plug", "index.ts", false);
+    expect(JSON.parse(readFileSync(wsA, "utf8")).mcp.some((x: { name: string }) => x.name === "plugin:file-plug")).toBe(false);
+  });
+});
+
+// ---------- PC-2 #3：安装作用域（登记/启停/摘除跨全部工作区） ----------
+describe("upsert/set/removePluginConnectorInAllWorkspaces：projects+agents 全扫描", () => {
+  const SCOPE_ROOT = join(WF_ROOT, "scope-it");
+  const files = {
+    a: join(SCOPE_ROOT, "projects", "ws-a", "workspace.json"),
+    b: join(SCOPE_ROOT, "projects", "ws-b", "workspace.json"),
+    agent: join(SCOPE_ROOT, "agents", "ag-1", "workspace.json"),
+  };
+  beforeEach(() => {
+    for (const [k, f] of Object.entries(files)) {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, JSON.stringify({ name: k, mcp: k === "a" ? [{ name: "dbx", path: "_shared/x.ts", enabled: true }] : [] }));
+    }
+  });
+  afterAll(() => { try { rmSync(SCOPE_ROOT, { recursive: true, force: true }); } catch {} });
+
+  test("upsert：全部工作区登记且幂等；别的连接器不动", () => {
+    expect(upsertPluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug", "index.ts", true)).toBe(3);
+    expect(upsertPluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug", "index.ts", true)).toBe(3); // 重复 upsert 幂等（内容一致，重写无副作用）
+    for (const f of Object.values(files)) {
+      const list = JSON.parse(readFileSync(f, "utf8")).mcp;
+      const hit = list.find((x: any) => x.name === "plugin:my-plug");
+      expect(hit?.path).toBe("extensions-dynamic/my-plug/index.ts");
+      expect(hit?.enabled).toBe(true);
+    }
+    expect(JSON.parse(readFileSync(files.a, "utf8")).mcp.some((x: any) => x.name === "dbx")).toBe(true);
+  });
+  test("set：只翻 enabled 不动 path", () => {
+    upsertPluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug", "index.ts", true);
+    expect(setPluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug", false)).toBe(3);
+    for (const f of Object.values(files)) {
+      const hit = JSON.parse(readFileSync(f, "utf8")).mcp.find((x: any) => x.name === "plugin:my-plug");
+      expect(hit.enabled).toBe(false);
+      expect(hit.path).toBe("extensions-dynamic/my-plug/index.ts");
+    }
+  });
+  test("remove：全工作区摘除，返回改动数", () => {
+    upsertPluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug", "index.ts", true);
+    expect(removePluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug")).toBe(3);
+    expect(removePluginConnectorInAllWorkspaces(SCOPE_ROOT, "my-plug")).toBe(0); // 没有可摘的
+    for (const f of Object.values(files)) expect(JSON.parse(readFileSync(f, "utf8")).mcp.some((x: any) => x.name === "plugin:my-plug")).toBe(false);
   });
 });

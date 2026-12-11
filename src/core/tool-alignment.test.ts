@@ -20,6 +20,13 @@ test("alignToolDecls：声明去重（bash 与 {name:bash} 同现只算一次）
   expect(available).toEqual(["safe_bash"]);
 });
 
+test("alignToolDecls：write→safe_write 别名（readOnly 角色 docs 守卫版实际以 safe_write 在册，不再假报 missing）", () => {
+  // logbot 场景：roles.json 声明 write，会话实际注册的是 safe_write（agent.ts: 换名 + docs 守卫 customTools）
+  const { available, missing } = alignToolDecls(["testlog_search", "read", "grep", "ls", "write"], ["read", "grep", "ls", "testlog_search", "safe_write", "ask_user"]);
+  expect(available).toEqual(["testlog_search", "read", "grep", "ls", "safe_write"]);
+  expect(missing).toEqual([]);
+});
+
 test("unavailableToolsNote：有缺失才生成告知段", () => {
   const note = unavailableToolsNote(["browser_open", "browser_snapshot"]);
   expect(note).toContain("browser_open");

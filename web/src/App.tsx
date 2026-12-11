@@ -68,6 +68,16 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [setTab]);
 
+  // PC-1：插件 notify（ctx.ui.notify → kernel plugin-notify 帧 → useStream 派发 window 事件）→ 现有 toast
+  useEffect(() => {
+    const onPluginNotify = (e: Event) => {
+      const d = (e as CustomEvent).detail ?? {};
+      notify(String(d.message ?? ""), d.level === "error" || d.level === "warn" ? d.level : "info");
+    };
+    window.addEventListener("pi:plugin-notify", onPluginNotify);
+    return () => window.removeEventListener("pi:plugin-notify", onPluginNotify);
+  }, [notify]);
+
   // 复制委托挂 App 根组件（常驻）：此前错放 Board 组件——对话 tab 下 Board 未挂载，点击永远无响应
   useEffect(() => {
     const onClick = async (e: MouseEvent) => {

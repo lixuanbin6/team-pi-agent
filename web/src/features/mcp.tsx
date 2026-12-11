@@ -1,18 +1,27 @@
 // mcp.tsx — GOVERNANCE G7「插件与连接器」：插件动态区管理（安装确认卡/授权角色编辑/升级检测/卸载）
 // + MCP 连接器表单化（新增/编辑/删除/启停/测试连接/工具预览 Modal，终结手编 workspace.json）。
-// 后端：POST /plugins/install|authorize|uninstall|upgrade|check-updates、GET /plugins、
+// 后端：POST /plugins/install|authorize|uninstall|upgrade|check-updates|promote、GET /plugins（带 loadErrors/compat/scope）、
 //       GET|POST|DELETE /mcp/servers、GET /mcp/servers/:name/tools、POST /mcp/toggle|test|reload。
 // 升级提醒双通道：本页手动检查 + SSE type:notice（App 全局 toast）。
+// PC-2：加载失败标红（连败 3 次自动停用提示）/ 兼容结论（peerDependencies×SDK）/ 安装作用域（默认全部工作区+推广）/
+//       敏感工具授权后默认逐次确认。私有样式见 ./mcp.css（公共骨架在 style.css）。
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { uiConfirm } from "../ui";
+import "./mcp.css";
 
 // ---------- 类型（对齐 src/core/plugins.ts PluginManifestEntry + routes/plugins.ts 下发面） ----------
+export interface PluginCompat { status: "compat" | "unverified" | "incompatible"; detail: string }
+export interface PluginLoadError { name: string; message: string; at: string; count: number; autoDisabled: boolean }
 export interface PluginEntry {
   name: string; source: string; channel: "npm" | "git" | "path"; version?: string;
   entry: string; tools: string[]; grantedRoles: string[]; enabled: boolean;
+  sensitiveTools?: string[]; // 敏感面命中的工具（授权时后端默认带 {name,ask:true}）
   effectiveRoles: string[]; // roles.json 白名单实时扫描（真源），grantedRoles 是授权动作记录
   connector: string; // plugin:<name>（workspace.json mcp[] 登记，启停走 /mcp/toggle）
+  scope?: "all" | "workspace"; // 安装作用域（PC-2 #3）：workspace 时提供「推广到全部工作区」动作
+  compat?: PluginCompat; // peerDependencies × 内核 SDK 版本比对（安装/升级/查新时刷新）
+  loadError?: PluginLoadError; // 最近一次加载错误（装配侧汇总；连败 3 次自动停用）
 }
 export interface PluginUpdateInfo { name: string; installed?: string; latest?: string; updateAvailable: boolean }
 export interface McpServer {
@@ -31,9 +40,26 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState<Record<string, true>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [loadErrors, setLoadErrors] = useState<Record<string, PluginLoadError>>({}); // PC-2 #1：装配侧收集的加载错误
+
+  const promote = async (p: PluginEntry) => {
+    if (busy[p.name]) return;
+    setBusy((b) => ({ ...b, [p.name]: true }));
+    try { const r = await api<{ ok: boolean; updated: number }>("/plugins/promote", { name: p.name }); onError(`${p.name} 已推广到全部工作区（更新 ${r.updated ?? 0} 个 workspace.json，新会话生效）`, "info"); refresh(); }
+    catch (e: any) { onError(e.message); }
+    finally { setBusy((b) => { const { [p.name]: _drop, ...rest } = b; return rest; }); }
+  };
+  // 连败自动停用后的恢复入口（POST /plugins/enable：manifest + 工作区连接器一并翻回）
+  const reenable = async (p: PluginEntry) => {
+    if (busy[p.name]) return;
+    setBusy((b) => ({ ...b, [p.name]: true }));
+    try { await api("/plugins/enable", { name: p.name }); onError(`${p.name} 已重新启用（新会话生效；若根因未修仍会再次自动停用）`, "info"); refresh(); }
+    catch (e: any) { onError(e.message); }
+    finally { setBusy((b) => { const { [p.name]: _drop, ...rest } = b; return rest; }); }
+  };
 
   const refresh = () => {
-    api<{ plugins: PluginEntry[] }>("/plugins").then((d) => setPlugins(d.plugins ?? [])).catch((e) => onError(e.message));
+    api<{ plugins: PluginEntry[]; loadErrors?: Record<string, PluginLoadError> }>("/plugins").then((d) => { setPlugins(d.plugins ?? []); setLoadErrors(d.loadErrors ?? {}); }).catch((e) => onError(e.message));
     api<Record<string, unknown>[]>("/mcp").then((list) => {
       const map: Record<string, boolean> = {};
       for (const x of list) if (typeof x.name === "string") map[x.name] = Boolean(x.enabled);
@@ -108,9 +134,21 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
               <strong>{p.name}</strong>
               {p.version && <span className="pill">v{p.version}</span>}
               <span className="pill">{p.channel}</span>
+              {p.compat && <span className={`pill ${p.compat.status === "compat" ? "compat-ok ok" : p.compat.status === "incompatible" ? "compat-bad warn" : "warn"}`} title={p.compat.detail}>{
+                p.compat.status === "compat" ? "兼容" : p.compat.status === "incompatible" ? "不适配" : "未验证"}</span>}
+              {p.scope === "workspace" && <span className="pill warn" title="仅登记在当前工作区；跨区工单看不到它的工具">仅当前工作区</span>}
               <span className={on ? "pill ok" : "pill warn"}>{on ? "已启用" : "已停用"}</span>
             </div>
             <code className="plug-src">{p.source}</code>
+            {p.loadError && <div className="plug-loaderr" role="alert">
+              <strong>加载失败（{p.loadError.count} 次，最近 {String(p.loadError.at ?? "").slice(0, 16).replace("T", " ")}）</strong>
+              <code>{p.loadError.message}</code>
+              {p.loadError.autoDisabled && <span className="plug-loaddis">连续 3 次加载失败，已自动停用——修复后重新启用或升级该插件。
+                <button className="link-danger" disabled={!!busy[p.name]} onClick={() => reenable(p)}>重新启用</button></span>}
+            </div>}
+            {p.compat && <p className="plug-compat-detail" title={p.compat.detail}>{
+              p.compat.status === "compat" ? "✓ 与内核 SDK 兼容" : p.compat.status === "incompatible" ? "✕ 与内核 SDK 不适配" : "? 兼容性未验证"
+            }：{p.compat.detail}</p>}
             <div className="plug-roles">
               {(p.effectiveRoles ?? []).length
                 ? p.effectiveRoles.map((r) => <span className="plug-role-tag" key={r} title="roles.json 白名单实时扫描">{r}</span>)
@@ -120,9 +158,11 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
             <button className="ws-add" style={{ marginTop: 6 }} aria-expanded={!!expanded[p.name]} onClick={() => setExpanded((e) => ({ ...e, [p.name]: !e[p.name] }))}>
               {expanded[p.name] ? "收起工具清单" : `工具清单（${p.tools?.length ?? 0}）`}
             </button>
-            {expanded[p.name] && <ul className="plug-tools">{(p.tools ?? []).map((t) => <li key={t}><code>{t}</code></li>)}</ul>}
+            {expanded[p.name] && <ul className="plug-tools">{(p.tools ?? []).map((t) => <li key={t}><code>{t}</code>{(p.sensitiveTools ?? []).includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>}
           </div>
           <div className="row-actions">
+            {p.scope !== "all" && <button disabled={!!busy[p.name]} title="把该插件登记复制到全部已有工作区（跨区工单可用）" onClick={() => promote(p)}>推广到全部工作区</button>}
+            {!p.enabled && <button disabled={!!busy[p.name]} title="manifest 已停用：翻回启用并同步工作区登记" onClick={() => reenable(p)}>重新启用</button>}
             <button onClick={() => setAuthTarget(p)}>授权角色</button>
             <button onClick={() => upgrade(p.name)} disabled={!!busy[p.name]}>{busy[p.name] ? "升级中…" : "升级"}</button>
             <button className="danger" onClick={() => uninstall(p)}>卸载</button>
@@ -140,14 +180,17 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
   </section>;
 }
 
-/** 安装对话框：source → POST /plugins/install（后端闸门+扫描）→ 确认卡预览工具清单与敏感面 → 授权角色（可跳过） */
+/** 安装对话框：source+scope → POST /plugins/install（后端闸门+扫描+兼容比对）→ 确认卡预览工具/敏感面/兼容结论 → 授权角色（可跳过；敏感工具后端默认带 ask:true） */
 function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string[]; onClose: () => void; onDone: () => void; onError: (m: string, level?: any) => void }) {
   const [source, setSource] = useState("");
+  const [scope, setScope] = useState<"all" | "workspace">("all"); // PC-2 #3：默认全部工作区（与卸载对称）
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [installed, setInstalled] = useState<PluginEntry & { scanned?: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [sensitive, setSensitive] = useState<string[]>([]);
+  const [sensitiveTools, setSensitiveTools] = useState<string[]>([]);
+  const [compat, setCompat] = useState<PluginCompat | null>(null);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -155,8 +198,8 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
     if (busy) return;
     setBusy(true); setError("");
     try {
-      const r = await api<{ ok: boolean; plugin: PluginEntry; sensitive: string[]; scanned: boolean; note: string }>("/plugins/install", { source: source.trim() });
-      setInstalled({ ...r.plugin, scanned: r.scanned }); setSensitive(r.sensitive ?? []); setNote(r.note ?? "");
+      const r = await api<{ ok: boolean; plugin: PluginEntry; sensitive: string[]; sensitiveTools?: string[]; scanned: boolean; note: string }>("/plugins/install", { source: source.trim(), scope });
+      setInstalled({ ...r.plugin, scanned: r.scanned }); setSensitive(r.sensitive ?? []); setSensitiveTools(r.sensitiveTools ?? []); setNote(r.note ?? ""); setCompat(r.plugin.compat ?? null);
       const pre: Record<string, boolean> = {};
       for (const r2 of r.plugin.effectiveRoles ?? []) pre[r2] = true;
       setPicked(pre);
@@ -176,13 +219,18 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
 
   return <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget && !installed) onClose(); }}>
     <div className="modal pin-modal" role="dialog" aria-label="安装插件">
-      <div className="modal-head"><strong>安装插件（供应链闸门：包名校验 / --ignore-scripts）</strong><button className="modal-x" aria-label="关闭" onClick={onClose}>×</button></div>
+      <div className="modal-head"><strong title="供应链闸门：包名校验 / --ignore-scripts / 工具与敏感面扫描 / peerDependencies 兼容比对">安装插件</strong><button className="modal-x" aria-label="关闭" onClick={onClose}>×</button></div>
       {!installed ? <>
         <label className="set-field">
           <span>插件来源</span>
           <input className="pin-describe" style={{ minHeight: 0 }} aria-label="插件来源" title="npm:pkg@ver | git:url | path:本地目录；裸 npm spec 亦可" placeholder="如 npm:@team/pi-plugin-jira@1.2.0 或 git:https://github.com/team/pi-plugin.git"
             value={source} onChange={(e) => setSource(e.target.value)} />
         </label>
+        <div className="plug-scope-row" role="radiogroup" aria-label="安装作用域">
+          <span style={{ fontSize: 12, color: "var(--text-3)" }}>登记作用域</span>
+          <label><input type="radio" name="plug-scope" checked={scope === "all"} onChange={() => setScope("all")} />全部工作区（跨区工单可用）</label>
+          <label><input type="radio" name="plug-scope" checked={scope === "workspace"} onChange={() => setScope("workspace")} />仅当前工作区</label>
+        </div>
         {error && <p className="pin-error" role="alert">{error}</p>}
         <div className="confirm-btns" style={{ marginTop: 10 }}>
           <button className="confirm-cancel" onClick={onClose}>取消</button>
@@ -194,13 +242,16 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
           {installed.version && <span className="pill">v{installed.version}</span>}
           <span className="pill">{installed.channel}</span>
           <span className="pill">{installed.scanned ? "已扫描" : "未扫描"}</span>
+          {compat && <span className={`pill ${compat.status === "compat" ? "compat-ok ok" : compat.status === "incompatible" ? "compat-bad warn" : "warn"}`} title={compat.detail}>{
+            compat.status === "compat" ? "兼容" : compat.status === "incompatible" ? "不适配（仍已安装，请确认再授权）" : "未验证"}</span>}
         </div>
+        {compat && <p className="plug-compat-detail">兼容比对：{compat.detail}</p>}
         <code className="plug-src">{installed.source} → {installed.entry}</code>
         <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>声明工具清单（{installed.tools?.length ?? 0}）</div>
-        <ul className="plug-tools" style={{ columns: 2 }}>{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code></li>)}</ul>
+        <ul className="plug-tools" style={{ columns: 2 }}>{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code>{sensitiveTools.includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>
         {(sensitive.length > 0) && <div className="plug-sens"><strong>敏感权限面（供应链风险预览）</strong><ul className="plug-sens">{sensitive.map((s) => <li key={s}>{s}</li>)}</ul></div>}
         {note && <p className="plug-note">{note}</p>}
-        <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>授权角色（默认不授权任何角色——勾选后模型才可见这些工具）</div>
+        <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>授权角色（默认不授权任何角色——勾选后模型才可见这些工具{sensitiveTools.length ? "；敏感工具授权后默认逐次确认" : ""}）</div>
         <div className="plug-check-row">
           {roles.map((r) => <label key={r}><input type="checkbox" checked={!!picked[r]} onChange={(e) => setPicked((p) => ({ ...p, [r]: e.target.checked }))} />{r}{(installed.effectiveRoles ?? []).includes(r) ? " ✓" : ""}</label>)}
           {!roles.length && <span style={{ fontSize: 12, color: "var(--text-4)" }}>角色清单不可用（可稍后在插件行「授权角色」补）</span>}

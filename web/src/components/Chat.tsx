@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { setChatCmdRef } from "../lib/chat-cmds";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
 import type { PlanStep } from "./PlanCard";
@@ -20,6 +21,11 @@ import { TokenCapsules } from "./chat/TokenCapsules";
 export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; aliasMap: Record<string, string>; initialRole?: string }) {
   const { project, tickets: stateTickets, roles, busyList, onSelectTicket, onRefresh, onError } = useApp();
   const [role, setRole] = useState(initialRole || localStorage.getItem("pi:chatRole") || "analyst");
+  // PC-1 4.3：当前会话（id+role）登记给 ⌘K 面板——模块级单例（lib/chat-cmds），换线/卸载即更新，不经 props 下钻
+  useEffect(() => {
+    setChatCmdRef(ticket ? { id: ticket.id, role } : null);
+    return () => setChatCmdRef(null);
+  }, [ticket?.id, role]);
   useEffect(() => { if (initialRole) setRole(initialRole); }, [initialRole]); // 看板跳转带角色
   useEffect(() => { localStorage.setItem("pi:chatRole", role); }, [role]); // 记住上次角色；重进对话页不再被残留 roleHack 拽走
   const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
@@ -269,6 +275,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     }).catch(() => setStageArts([]));
   }, [ticket?.id, ticket?.stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ctxUsage, setCtxUsage] = useState<{ tokens: number | null; contextWindow: number; percent: number | null } | null>(null);
+  const [pluginSpeed, setPluginSpeed] = useState<number | null>(null); // PC-1：插件状态行里的 tokens/s（解析不到保持 null，胶囊隐藏）
+  useEffect(() => { setPluginSpeed(null); }, [ticket?.id]); // 审查修正：切会话清零——上一会话的速度不串显到新会话（null=胶囊隐藏）
   const sendingRef = useRef(false);
   const setSseDown = useChatStore((s) => s.setSseDown); // 任务2：断连横幅已提升到 App 根组件全局渲染，Chat 只保留 setSseDown 上报
   // ponytail: 统一轮询——busy 3s / idle 10s；响应回来先对 viewKey，换线后的旧响应直接丢（串台根治）
@@ -306,7 +314,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setPlan, setAsk, setProcessLog, setHistory, setSseDown, onError,
+    setPlan, setAsk, setProcessLog, setHistory, setSseDown, setPluginSpeed, onError,
   });
   useEffect(() => {
     const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
@@ -423,7 +431,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
             await api("/providers", { name: prov, baseUrl: p.baseUrl, api: p.api, models: p.models.map((x) => x.id === curModel.id ? { ...x, contextWindow: Number(v) || undefined } : x) });
           } catch (e: any) { onError(e.message); }
         }}>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
-        <TokenCapsules usage={ctxUsage} onEdit={editCtxWindow}/>
+        <TokenCapsules usage={ctxUsage} speed={pluginSpeed} onEdit={editCtxWindow}/>
         <small className="wt-link" onClick={renameWorktree} title="点击设置工作区">{ticket ? (ticket.worktree ?? "⚠ 未钉 worktree，点击设置") : "从左侧选择历史，或先去工作流选择工单"}</small>
         <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(aliasMap[ticket?.id ?? ""] ?? ticket?.id ?? "会话", history)}>导出 md</button>
       </div>

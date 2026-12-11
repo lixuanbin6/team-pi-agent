@@ -1,8 +1,11 @@
-// CmdK.tsx — U3 命令面板（⌘/Ctrl+K）：切页 / 设置分区 / 建票 / 跳工单
+// CmdK.tsx — U3 命令面板（⌘/Ctrl+K）：切页 / 设置分区 / 建票 / 跳工单 / 插件命令（PC-1 4.3）
 // ↑↓ 移动 · ↩ 执行 · Esc 关闭；kbd 胶囊提示；输入过滤。与既有 1-4/R 快捷键体系并存（速查卡同步）。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NAV, SETTINGS_SECTIONS, type SettingsSection, type Tab } from "../nav";
 import { STAGE_NAME } from "../lib";
+import { api } from "../api";
+import { uiPrompt } from "../ui";
+import { getChatCmdRef } from "../lib/chat-cmds";
 import type { Stage, Ticket } from "../model";
 
 export type CmdkDeps = {
@@ -18,7 +21,7 @@ type CmdItem = {
   key: string;
   label: string;
   hint?: string;       // 右侧 kbd 提示或说明
-  group: "切页" | "设置" | "动作" | "工单";
+  group: "切页" | "设置" | "动作" | "工单" | "命令";
   run: () => void;
 };
 
@@ -49,7 +52,16 @@ export function CmdK({ open, onClose, deps }: { open: boolean; onClose: () => vo
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const all = useMemo(() => cmdItems(deps), [deps]);
-  useEffect(() => { if (open) { setQ(""); setActive(0); setTimeout(() => inputRef.current?.focus(), 0); } }, [open]);
+  // PC-1 4.3：插件命令（会话维度）——打开面板时拉一次；无活动会话/拉取失败则不出现该组
+  const [extCmds, setExtCmds] = useState<{ name: string; description?: string; hasArgs: boolean }[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    setQ(""); setActive(0); setTimeout(() => inputRef.current?.focus(), 0);
+    const ref = getChatCmdRef();
+    if (!ref) { setExtCmds([]); return; }
+    api<{ commands: { name: string; description?: string; hasArgs: boolean }[] }>(`/commands?id=${encodeURIComponent(ref.id)}&role=${encodeURIComponent(ref.role)}`)
+      .then((d) => setExtCmds(d.commands ?? [])).catch(() => setExtCmds([]));
+  }, [open]);
   useEffect(() => { setActive(0); }, [q]); // 关键词变化重置高亮
   useEffect(() => { // 高亮项滚入视野
     if (!open) return;
@@ -57,7 +69,21 @@ export function CmdK({ open, onClose, deps }: { open: boolean; onClose: () => vo
   }, [active, open, q]);
 
   const query = q.trim().toLowerCase();
-  const shown = useMemo(() => (query ? all.filter((i) => `${i.label} ${i.hint ?? ""} ${i.group}`.toLowerCase().includes(query)) : all), [all, query]);
+  const shown = useMemo(() => {
+    const base: CmdItem[] = [...all];
+    for (const c of extCmds) base.push({
+      key: `ext:${c.name}`, label: `/${c.name}`, hint: c.description ?? "插件命令", group: "命令",
+      run: () => {
+        const ref = getChatCmdRef();
+        if (!ref) return;
+        // 最简参数表单：探测到参数位必填输入，无参直接执行
+        const go = (args: string) => api(`/commands/${encodeURIComponent(c.name)}`, { id: ref.id, role: ref.role, args }).catch((e: any) => window.dispatchEvent(new CustomEvent("pi:plugin-notify", { detail: { message: String(e?.message ?? "命令执行失败"), level: "error" } })));
+        if (c.hasArgs) void uiPrompt(`/${c.name} 参数（可留空）`, "").then((v) => { if (v === null) return; go(v.trim()); });
+        else void go("");
+      },
+    });
+    return query ? base.filter((i) => `${i.label} ${i.hint ?? ""} ${i.group}`.toLowerCase().includes(query)) : base;
+  }, [all, extCmds, query]);
   useEffect(() => { if (active >= shown.length && shown.length) setActive(shown.length - 1); }, [shown.length, active]);
 
   if (!open) return null;

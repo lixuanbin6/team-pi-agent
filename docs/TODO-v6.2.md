@@ -2,6 +2,18 @@
 
 > 来源：v6.1 后讨论——前后端联动闭环、项目规范体系、桌面端。按依赖排序，v6.2 主体是 1-5。
 
+## v6.2 五项主体现状对账（2026-12-14 复核）
+
+1. loadWorkflow 深合并：**仍未做**——src/core/workflow.ts:38 仍只读全局 `WF_ROOT/workflow.json`，全仓无项目级覆盖/深合并。
+2. related 字段：**已做**——src/core/tickets.ts:12 `related?: string[]`；src/routes/tickets.ts:267-272 patch 通道（数组=全量替换、[]解除）；web/src/components/Board.tsx:236 卡片 `⇄` 徽章 + 右键改关联（Board.tsx:203，同 sprint 内选）。
+3. relatedContext(id)：**被后来方案覆盖**——实际落地为 src/contract.ts `relatedSummaryOf(id)`（src/core/agent.ts:894 deployed 时返回 relatedSummary，前端 web/src/model.ts:9 `RelatedSummary`）；cased 上下文注入靠 pi-workflows-bootstrap/workflow.json cased 节第 7 条「关联工单上下文」。
+4. cased 合并 + FE testing 人肉：**拆两半**——cased 两端功能点合并已做（workflow.json cased 节第 7 条）；FE testing 人肉门未做：src/core/workflow.ts:66 frontend 覆盖节写死 `auto: cfg.auto`，frontend 节自己的 auto 不生效（仅 risk 节可覆盖 auto，workflow.ts:60）。
+5. 迭代闭环度：**已做（形态微调）**——web/src/components/Board.tsx:223-228 `.sprint-closure` 徽章渲染「后端 x/y · 前端 a/b」，位置在筛选栏而非 sprint 分组头部。
+
+### 未认领
+
+- 第 1 项（项目级 workflow 覆盖深合并）：建议并入现行 workflow 覆盖机制重构一并做；顺手修第 4 项残留——workflow.ts:66 改 `auto: cfg.frontend.auto ?? cfg.auto` 一行即让 FE testing 人肉门生效。
+
 ## v6.2 前后端迭代闭环（前置 → 主体）
 
 1. **loadWorkflow 深合并**（前置，~10 行）：支持 `projects/<project>/workflow.json` 覆盖全局 workflow.json，只写差异

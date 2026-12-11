@@ -63,6 +63,8 @@ if [ "$DO_INTEGRATION" -eq 1 ]; then
   step "integration: watchdog (B2 工具结束后的看门狗预算)" bash scripts/run-integration.sh watchdog
   step "integration: unattended (B4 企微处理器 / B5 角色变更 / C1 一次性任务)" bash scripts/run-integration.sh unattended
   step "integration: guard-chain (任务 3.4：runRole 调用上下文 × nacos-guard 真装配，无引擎替身)" bash scripts/run-integration.sh guard-chain
+  # PC-1 4.4：扩展绑定冒烟——session_start/notify/setStatus/confirm+官方示例 notify/custom-footer（SDK 升级必跑）
+  step "integration: extension-bind (PC-1 4.4：扩展绑定 + 官方示例 notify/custom-footer 冒烟)" bash scripts/run-integration.sh ext-bind
 fi
 
 # 路由清单 + kernel 导出面快照：防止重构时路由被重复键静默覆盖、或桌面壳引用的导出消失。

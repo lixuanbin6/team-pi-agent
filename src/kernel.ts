@@ -215,6 +215,12 @@ if (import.meta.main) {
           const named = routes["GET /mcp/servers/:name/tools"];
           if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(m[1])); }
         }
+        // PC-1 4.3 动态参数路由：POST /commands/:name（扩展斜杠命令执行）
+        const c = /^\/commands\/([^/]+)$/.exec(url.pathname);
+        if (c && req.method === "POST") {
+          const named = routes["POST /commands/:name"];
+          if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(c[1])); }
+        }
       }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。

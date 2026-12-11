@@ -6,6 +6,10 @@ state.json
 # Electron 打包产物（783M，不入库）
 dist/app/
 dist/app-resources/
+# 旧界面构建备份
+dist/ui.bak*/
+# 桌面应用在本仓库目录下的运行时上传目录
+.wa-pi/
 .prd/
 
 # IDE 与浏览器自动化的本机产物（不入库）

@@ -5,6 +5,7 @@ import { api } from "../../api";
 import { parsePlanLines, extractPlanFromText, mergePlan, planFromHistory, advancePlan } from "../PlanCard";
 import { onSSE, onSseDown } from "../../lib/sse";
 import { stripMemoryBlock } from "../../lib";
+import { parseTokSpeed } from "./TokenCapsules";
 import { stripPlanLiveShared } from "./stream-shared";
 
 export interface StreamDeps {
@@ -23,6 +24,7 @@ export interface StreamDeps {
   setProcessLog: (rows: any[]) => void;
   setHistory: (fn: (h: any[]) => any[]) => void;
   setSseDown: (v: boolean) => void;
+  setPluginSpeed?: (v: number | null) => void; // 可选：ConvsPage 等无速度胶囊的页面不传（PC-1 4.3 收尾）
   onError: (m: string) => void;
 }
 
@@ -40,6 +42,8 @@ export function useStream(d: StreamDeps) {
           if (LIVE_TYPES.includes(ev.type)) cur.setBusyMap((m) => ({ ...m, [ev.key]: true }));
           if (ev.type === "done" || ev.type === "error") cur.setBusyMap((m) => ({ ...m, [ev.key]: false }));
         }
+        // PC-1 插件通道：notify 全局可见（转发 window 事件，App 统一弹 toast）——放在会话过滤前，后台会话也能看见
+        if (ev.type === "plugin-notify") window.dispatchEvent(new CustomEvent("pi:plugin-notify", { detail: { message: String(ev.message ?? ""), level: ev.level === "error" ? "error" : ev.level === "warning" ? "warn" : "info" } }));
         const mine = cur.activeKey.current;
         // ponytail: 未选中会话时不吃 keyed 直播帧——否则后台会话的 delta/thinking 画进空对话（串台）
         if (ev.key && (!mine || (ev.key !== mine && !(ev.key === mine.split("#")[0] && !mine.includes("#"))))) return;
@@ -49,6 +53,8 @@ export function useStream(d: StreamDeps) {
           if (ev.source === "response") { planBuf.current = ""; planSig.current = ""; } // 新回合重开计划缓冲
         }
         if (ev.type === "tool") cur.setLiveTool(`${ev.name} ${String(JSON.stringify(ev.args ?? {})).slice(0, 90)}`);
+        // PC-1 插件状态：只认当前会话（状态行按会话隔离）；解析到 tokens/s 才亮速度胶囊，解析不到回 null 隐藏；未接速度的页面（ConvsPage）静默忽略
+        if (ev.type === "plugin-status") cur.setPluginSpeed?.(parseTokSpeed(String(ev.text ?? "")));
         if (ev.type === "thinking") { cur.setThinkBuf((b) => stripMemoryBlock(b + ev.text).slice(-600)); cur.setLiveText(""); }
         if (ev.type === "delta") {
           cur.deltaBuf.current += ev.text;

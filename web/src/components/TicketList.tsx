@@ -7,6 +7,7 @@ import { groupTickets, prevStage, stageAction, STAGES, type Stage, type Ticket, 
 import { STAGE_NAME } from "../lib";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
+import { ContractWaiverButton } from "./ContractWaiverButton";
 import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
 
@@ -107,6 +108,8 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
             {/* 第二批任务4：每行可见按钮 ≤ 2 + 1 个「…」——低频操作（回修/回退/改 worktree/归档/关联）收进溢出菜单 */}
             <button onClick={() => onChat(t.id, chatRoleFor(t))}>对话</button>
             {action && <button className="accent" disabled={isBusy} title={action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={() => advance(t)}>{isBusy ? "执行中" : action.label}</button>}
+            {/* P3.1 契约硬闸逃生口：done + 最近审查 FAIL + 契约机器闸字样 → 安静行内按钮（仅命中时出现） */}
+            <ContractWaiverButton t={t}/>
             <button className="ws-add tl-more" title="更多操作（回修 / 回退 / 改 worktree / 归档 / 关联工单）" aria-label="更多操作" onClick={() => openTicketMenu(t, menuExtra(t))}><Ico name="more"/></button>
           </span>
           </div>

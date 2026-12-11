@@ -1,7 +1,9 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
 // TEAM-DEPLOY A4：owner（认领/转让，POST /tickets/claim；看板按人筛选）；FE-BE P3：contractStale 契约变更打标
-export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean };
+export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean;
+  // P3.1 契约硬闸逃生口：POST /meta {contractWaiver} 设置；GET /state 原样透传（By/At 落盘可追责）；回炉 developing 自动作废
+  contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string };
 
 /** FE-BE P3：deployed 确认响应带 relatedSummary[]（关联票状态汇总，确认弹窗展示） */
 export interface RelatedSummary { id: string; alias?: string; project?: string; stage: Stage; contractStale?: boolean; verdict?: string }
@@ -79,6 +81,20 @@ export const isFrontendProject = (project?: string): boolean => /-fe$|front|web/
  */
 export function feKickoffPrompt(): string {
   return `两步任务（前端工单，不建云效父子任务——云效任务由后端契约锚票统一管理）：\n1) 列出本端实现范围（页面/组件/调用的契约端点清单）。上下文注入了「后端 API 契约」就严格按契约列；未注入（契约未就绪）则只规划页面骨架、路由与交互态并明确说明。调 ask_user 工具（问题=范围摘要，选项=[按范围实现, 需要调整]）请用户确认。\n2) 实现：按确认范围编码；只调用契约里 consumers 含本端的端点，超出契约的诉求先在回复中列出与后端对齐，不得擅自调用。改完跑本仓构建+lint 验证（命令见角色纪律），回复末尾附「✅ 验证」段。先回复第 1 步的范围清单。`;
+}
+
+/**
+ * P3.1 契约一致性硬闸逃生口的入口条件（前端判定）：
+ * done 阶段 + 最近一次审查（done 产物）verdict=FAIL + 失败正文含契约一致性机器闸字样。
+ * 数据来源：GET /state 原样透传内核 state——artifacts.done.reply 存审查全文（含 contract.ts 硬闸
+ * 追加的「契约一致性硬闸 / 契约外端点」字样；reviewer 正文里的同名词节也可命中）。
+ * 局限：reply 落盘截断 2000 字符，机器闸附录拼在正文之后——极端长回复可能被截掉字样，
+ * 此时按钮不出现（宁缺勿滥：不让非契约原因的 FAIL 亮出逃生口），只能经对话/产物全文人工判断。
+ */
+export function contractGateFail(t: Pick<Ticket, "stage" | "artifacts">): boolean {
+  if (t.stage !== "done") return false;
+  const art = (t.artifacts ?? {}) as Record<string, { verdict?: string; reply?: string }>;
+  return art.done?.verdict === "FAIL" && /契约一致性硬闸|契约外端点/.test(art.done?.reply ?? "");
 }
 
 // 回退：每个阶段的上一阶段（deployed 不可回退）

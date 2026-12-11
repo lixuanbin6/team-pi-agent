@@ -13,6 +13,7 @@ const plugin = {
   name: "pi-plugin-jira", source: "npm:pi-plugin-jira@1.2.0", channel: "npm", version: "1.2.0",
   entry: "index.ts", tools: ["jira_search", "jira_comment"], grantedRoles: ["developer"], enabled: true,
   effectiveRoles: ["developer", "reviewer"], connector: "plugin:pi-plugin-jira",
+  scope: "all" as const, compat: { status: "compat" as const, detail: "兼容：@earendil-works/pi-coding-agent@^1.8.0 vs 内核 v1.8.0" }, sensitiveTools: [] as string[],
 };
 
 beforeEach(() => {
@@ -102,7 +103,7 @@ describe("McpPanel（插件与连接器）", () => {
   });
 
   // Wa 对齐样板断言：分区骨架 .set-head（标题+右侧主操作槽）与空状态 .set-empty；技术细节降为 title 提示
-  test("Wa 骨架：set-head 主操作置顶右侧 + 空列表渲染 set-empty + 括注降为 title", async () => {
+  test("Wa 骨架：set-head 主操作置顶右侧 + 空列表渲染 set-empty + 括注降为 title；安装弹窗标题无括注（细节进 title）", async () => {
     apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
       const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
       if (path === "/plugins") return Promise.resolve({ plugins: [] });
@@ -125,5 +126,89 @@ describe("McpPanel（插件与连接器）", () => {
     expect(empties).toHaveLength(2);
     expect(empties[0]).toHaveTextContent("还没有插件");
     expect(empties[1]).toHaveTextContent("还没有连接器");
+    // 安装弹窗标题：括注去掉，细节进 title
+    fireEvent.click(heads[0].querySelector(".set-head-actions button.primary")!);
+    const modal = await screen.findByRole("dialog", { name: "安装插件" });
+    expect(modal.querySelector(".modal-head strong")?.textContent).toBe("安装插件");
+    expect(modal.querySelector(".modal-head strong")?.getAttribute("title")).toContain("包名校验");
+  });
+
+  // PC-2 #1/#2/#3：加载失败标红（连败自动停用提示）+ 兼容 pill + 仅当前工作区标记与推广动作
+  test("插件行：加载失败标红摘要与自动停用提示；不适配/兼容 pill；仅当前工作区可推广", async () => {
+    const onError = vi.fn();
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/plugins") return Promise.resolve({
+        plugins: [{
+          ...plugin, compat: { status: "incompatible" as const, detail: "不适配：@earendil-works/pi-coding-agent@^2.0.0 与内核 v1.8.0 不匹配" }, scope: "workspace" as const,
+          loadError: { name: "pi-plugin-jira", message: "SyntaxError: unexpected end", at: "2026-12-11T03:00:00Z", count: 3, autoDisabled: true },
+        }],
+        loadErrors: { "pi-plugin-jira": { name: "pi-plugin-jira", message: "SyntaxError: unexpected end", at: "2026-12-11T03:00:00Z", count: 3, autoDisabled: true } },
+      });
+      if (path === "/plugins/promote") return Promise.resolve({ ok: true, name: "pi-plugin-jira", scope: "all", updated: 3 });
+      if (path === "/plugins/enable") return Promise.resolve({ ok: true, plugin: { ...plugin, enabled: true, loadError: undefined } });
+      return Promise.resolve({ ok: true });
+    });
+    render(<McpPanel onError={onError} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    expect(screen.getByText("不适配")).toBeInTheDocument();
+    expect(screen.getByText(/连续 3 次加载失败，已自动停用/)).toBeInTheDocument();
+    expect(screen.getByText("SyntaxError: unexpected end")).toBeInTheDocument();
+    expect(screen.getByText("仅当前工作区")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "推广到全部工作区" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/promote", { name: "pi-plugin-jira" }));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("已推广到全部工作区"), "info"));
+  });
+
+  // PC-2 #1 恢复入口：连败自动停用后「重新启用」接 POST /plugins/enable（红块内 + 行动作双入口）
+  test("重新启用按钮接 /plugins/enable；停用态行动作也提供重新启用", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/plugins") return Promise.resolve({
+        plugins: [{ ...plugin, enabled: false, loadError: { name: "pi-plugin-jira", message: "boom", at: "2026-12-11T03:00:00Z", count: 3, autoDisabled: true } }],
+        loadErrors: { "pi-plugin-jira": { name: "pi-plugin-jira", message: "boom", at: "2026-12-11T03:00:00Z", count: 3, autoDisabled: true } },
+      });
+      if (path === "/plugins/enable") return Promise.resolve({ ok: true, plugin: { ...plugin, enabled: true } });
+      return Promise.resolve({ ok: true });
+    });
+    const onError = vi.fn();
+    render(<McpPanel onError={onError} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    const btns = screen.getAllByRole("button", { name: "重新启用" });
+    expect(btns.length).toBe(2); // 红块内 + 行动作各一个
+    fireEvent.click(btns[0]);
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/enable", { name: "pi-plugin-jira" }));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("已重新启用"), "info"));
+  });
+
+  // PC-2 #3/#2：安装作用域默认全部工作区、可选仅当前；确认卡显示兼容结论与敏感工具逐次确认标记
+  test("安装流：scope 单选（默认全部/可仅当前）进请求体；确认卡带兼容结论 + 敏感工具标记", async () => {
+    apiMock.mockImplementation((path: string, body?: unknown) => {
+      if (path === "/plugins/install") return Promise.resolve({
+        ok: true,
+        plugin: { ...plugin, name: "pi-plugin-new", grantedRoles: [], effectiveRoles: [], compat: { status: "compat" as const, detail: "兼容：peer ^1.8.0 vs 内核 v1.8.0" } },
+        sensitive: ["process 执行"], sensitiveTools: ["jira_search"], scanned: true, note: "已安装并登记到全部工作区（新会话生效）。",
+      });
+      if (path === "/plugins/authorize") return Promise.resolve({ ok: true, rebuilt: [] });
+      return Promise.resolve({ ok: true });
+    });
+    render(<McpPanel onError={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ 安装插件" }));
+    // 默认选中「全部工作区」
+    expect(screen.getByRole("radio", { name: /全部工作区/ })).toBeChecked();
+    fireEvent.change(screen.getByLabelText("插件来源"), { target: { value: "npm:pi-plugin-new" } });
+    fireEvent.click(screen.getByRole("button", { name: "安装并预览" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/install", { source: "npm:pi-plugin-new", scope: "all" }));
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-new")).toBeInTheDocument());
+    expect(screen.getByText("兼容")).toBeInTheDocument(); // 确认卡兼容 pill
+    expect(screen.getByText(/兼容比对：兼容：/)).toBeInTheDocument();
+    expect(screen.getByText("调用需确认")).toBeInTheDocument(); // 敏感工具逐次确认标记
+    // 授权提交不带敏感字段（默认 ask 由后端落 roles.json）
+    fireEvent.click(screen.getByRole("button", { name: /按勾选授权并完成/ }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/authorize", { name: "pi-plugin-new", roles: [] }));
+    // 再开一次弹窗选「仅当前工作区」
+    fireEvent.click(await screen.findByRole("button", { name: "+ 安装插件" }));
+    fireEvent.click(screen.getByRole("radio", { name: /仅当前工作区/ }));
+    fireEvent.change(screen.getByLabelText("插件来源"), { target: { value: "npm:pi-plugin-new" } });
+    fireEvent.click(screen.getByRole("button", { name: "安装并预览" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/install", { source: "npm:pi-plugin-new", scope: "workspace" }));
   });
 });
