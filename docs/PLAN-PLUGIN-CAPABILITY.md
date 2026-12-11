@@ -1,6 +1,6 @@
 # 插件能力补全计划：让全类 pi 扩展在流水线里可用（PLAN-PLUGIN-CAPABILITY）
 
-> 状态：计划定稿（2026-12-11 诊断 + 设计，owner 认可方向），**未实施**。排入 `docs/BATCH-EXEC-2026-12-10.md` **批次 4**（团队部署阶段 B 顺延为批次 5）。
+> 状态：计划落地中。**PC-1 + PC-2 已完成并上线（2026-12-11，提交 3694c22，内核 15:30 重启实机验证）**；PC-3（4.9）与 PC-4（4.10）未实施；待拍板项「安装作用域」已按建议落地。排入 `docs/BATCH-EXEC-2026-12-10.md` 批次 4。
 > 背景：owner 在网页端安装 pi-token-speed（终端状态栏显示 tokens/秒 的扩展）后感知「用不上」，追问「要增加插件能力需要怎么改造、收益是什么，不只是这个插件」。诊断结论：治理 G7 已把「装得上、管得住」做完，但内核跑的是**无界面会话**，扩展 API 里面向交互的那一半在流水线里是哑的——动态区目前只吃得下纯工具型插件。
 
 ## 1. 诊断摘要（2026-12-11 代码审计）
@@ -80,7 +80,7 @@ PC-1 + PC-2 做完，插件可用面从「一类」扩到「全类」。
 
 ## 6. 待拍板
 
-- [ ] 安装作用域默认值（建议：全部工作区，与卸载对称）
+- [x] 安装作用域默认值——已按建议落地：全部工作区（与卸载对称）
 - [ ] 治理类钩子是否默认对企微频道 / 定时任务会话启用（建议：继承角色配置，不单独开关）
 - [ ] PC-4 首批精选清单（上述 5 个候选是否认可）
 
@@ -93,6 +93,19 @@ PC-1 + PC-2 做完，插件可用面从「一类」扩到「全类」。
 | 按需 | PC-4 | 精选区一键装 |
 
 ## 实施记录
+
+- **PC-1 + PC-2（2026-12-11，提交 3694c22 + 界面构建 b64c877，内核 15:30 重启）**：已完成并上线。
+  - 4.1 可行性验证：**可行**。所用接口 `AgentSession.bindExtensions({uiContext, mode:"rpc"})`（SDK d.ts 公开声明）——绑定后自动触发 session_start，ctx.ui 到达宿主实现。验证测试保留在 `src/extension-binding.integration.test.ts`。
+  - 4.2 界面通道：`core/extension-ui.ts` 集中封装（注释「SDK 升级需回归」）；notify→plugin-notify 帧→网页 toast；setStatus→plugin-status 帧（按会话过滤）；confirm/select→复用 pendingAsks 提问卡；对话页新增「速度」胶囊（解析插件状态里的 tokens/秒，解析不到不渲染；SSE 实时帧，页面刷新后需等下一条消息重现）。
+  - 4.3 命令入口：`GET /commands` / `POST /commands/:name`；⌘K 面板「命令」组；/prompt 斜杠分支（未知命令回人话提示，实机验证通过）。已知：新会话首次拉命令列表会触发一次开场模型回合（约 14s），复用会话 0s。
+  - 4.4 冒烟：`run-integration.sh ext-bind` 套件 9 例（含官方示例 notify / custom-footer），verify.sh 已加一步。
+  - 4.5 失败可见：loadErrors 按插件汇总（GET /plugins 返回）；连败 3 次自动 enabled=false；**POST /plugins/enable 可恢复**（按 scope 翻回各工作区连接器；根因未修会再停用，页面明示）。
+  - 4.6 兼容校验：自写最小 semver 范围比对（^ ~ >= 1.x * ||；prerelease 等写法标「未验证」），装/升/查新三处落 manifest.compat，确认卡显示三态，不适配仍可装但明示。
+  - 4.7 作用域：默认全部工作区（批量登记 tmp+rename 原子写）；`POST /plugins/promote`；已知限制：新建工作区不会自动获得插件登记。
+  - 4.8 敏感工具：确认卡命中敏感面的工具授权时默认 {name, ask:true}，非敏感不变。
+  - 审查必须修 3 处已修：编辑停用任务不再被静默重开；workspace.json 原子写；自动停用可恢复。另修：看门狗误报（命令/列表路径正确收尾）。
+  - 闸门：verify.sh --web 全部通过（内核 700、前端 117、路由快照 115、ext-bind 冒烟 9 例）。
+- 实机待验证（需要真插件才能看到效果）：速度胶囊与 toast 需装一个会走这些通道的插件（如 pi-token-speed）后在对话页观察。
 
 ### PC-1 任务 0（可行性验证，2026-12-11，**结论：可行**）
 - 所用接口：`AgentSession.bindExtensions(bindings: ExtensionBindings)`（d.ts 公开声明，agent-session.js ~2795 实现）；字段 `uiContext`（ExtensionUIContext）/ `mode`（"rpc"）/ `commandContextActions` / `abortHandler` / `shutdownHandler` / `onError`。绑定后 runner 内部 `setUIContext` → `emit(session_start)`，`ctx.ui` 惰性取 runner.uiContext；`ctx.mode`/`ctx.hasUI` 同步生效。
