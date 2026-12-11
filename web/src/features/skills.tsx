@@ -5,7 +5,7 @@ import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 type SkillUi = { name: string; description: string; enabled: boolean; path: string; source: string; shadowed: boolean };
 const SRC_LABEL: Record<string, string> = { user: "用户级", shared: "共享", project: "项目", agent: "专属" };
-export function SkillsPanel({ onError }: { onError: (e: string) => void }) {
+export function SkillsPanel({ onError }: { onError: (e: string, level?: any) => void }) {
   const [items, setItems] = useState<SkillUi[]>([]);
   const [q, setQ] = useState("");
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
@@ -21,6 +21,15 @@ export function SkillsPanel({ onError }: { onError: (e: string) => void }) {
       .then(() => refresh())
       .catch((e: any) => { onError(`${s2.name} 切换失败：${e.message}（已回滚）`); return refresh(); })
       .finally(() => setToggling((s) => { const { [s2.name]: _drop, ...rest } = s; return rest; }));
+  };
+  // 删除 = 移到回收目录（可恢复）：danger 确认 → DELETE /skills {path} → 刷新；被遮蔽条目同样可删（按 path 不按名字）
+  const del = (s2: SkillUi) => {
+    uiConfirm(`删除技能「${s2.name}」？目录将移到回收目录（~/.pi/trash/skills/），可恢复。`, { danger: true }).then((ok) => {
+      if (!ok) return;
+      api("/skills", { path: s2.path }, { method: "DELETE" })
+        .then(() => { onError(`${s2.name} 已移到回收目录，可恢复`, "info"); refresh(); })
+        .catch((e: any) => onError(`${s2.name} 删除失败：${e.message}`));
+    });
   };
   const k = q.trim().toLowerCase();
   const shown = useMemo(() => items.filter((s) => !k || s.name.toLowerCase().includes(k) || s.description.toLowerCase().includes(k)), [items, k]);
@@ -39,6 +48,7 @@ export function SkillsPanel({ onError }: { onError: (e: string) => void }) {
         {s.shadowed && <p className="shadow-hint">⚠️ 被同名技能遮蔽，未注入</p>}
         {/* 路径不再常驻：收进条目名 title（开关 title 亦有），与 .set-hint「技术细节进 title」一致 */}
       </div>
+      <div className="row-actions"><button className="danger-btn" title="移到回收目录，可恢复" onClick={() => del(s)} aria-label={`${s.name} 删除`}>删除</button></div>
     </article>)}
     {items.length > 0 && !shown.length && <p className="mem-empty">没有匹配的技能</p>}
     {!items.length && <div className="set-empty">

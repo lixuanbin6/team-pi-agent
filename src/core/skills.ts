@@ -3,6 +3,7 @@
 // （仍列出供 UI 展示来源，但 agent.ts 注入时过滤掉）；每条带 source 根标签 + path。
 import { readFileSync, readdirSync, existsSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { AGENT_DIR, WF_ROOT } from "./paths";
 import { workspaceConfigFile, getCurrentWorkspace } from "./workspace";
 
@@ -72,6 +73,17 @@ export function clearSkillsParseCache() {
   parseCache.clear();
   cacheCounters.hits = 0;
   cacheCounters.parses = 0;
+}
+
+/** 删除技能后显式失效该条目的解析缓存（键=旧 SKILL.md 绝对路径；移走后 stat 永不命中，显式删防 map 只增不减） */
+export function invalidateSkillParseCache(skillDir: string): void {
+  parseCache.delete(join(skillDir, "SKILL.md"));
+}
+
+// 技能回收站根：DELETE /skills 把技能目录移到 ~/.pi/trash/skills/<yyyyMMdd-HHmmss>-<source>-<name>/（可恢复，不硬删）。
+// 惰性读 env（PI_SKILLS_TRASH_DIR）：测试在模块加载后设值也能生效，回收断言全部落在临时目录。
+export function skillsTrashRoot(): string {
+  return process.env.PI_SKILLS_TRASH_DIR ?? join(homedir(), ".pi", "trash", "skills");
 }
 
 // 缓存读取：命中（mtimeMs+size 均未变）不读文件；未命中或已变更才读+解析并回填。坏文件按无描述（不缓存，下次重试）

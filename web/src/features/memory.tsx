@@ -138,21 +138,23 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     </div>}
     {!searching && shown.length === 0 && src.length > 0 && <p className="mem-empty">没有匹配该分类的记忆</p>}
     <div className="feed" ref={feedRef}>
-      {shown.map((it, i) => <div className={`frow${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>
+      {/* 记忆行 .frow.mem（修饰类，样式全在 memory.css）：chevron 指示 + 展开态「正文独占一行 / 元信息独立成行」；删除走 danger-btn 安静行内样式 */}
+      {shown.map((it, i) => <div className={`frow mem${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>
+        <i className="mem-chev" aria-hidden="true"/>
         <span className="no">{String(i + 1).padStart(2, "0")}</span>
         {it.kind === "correction" && <span className="pill info mem-kind">纠偏</span>}
         {it.kind === "convention" && <span className="pill ok mem-kind">约定</span>}
         <span className="tag">{topicOf(it.memory)}</span>
         {dateOf(it) && <span className="mem-date">{dateOf(it).slice(0, 10)}</span>}
         <p className="txt">{strip(it.memory)}</p>
-        <button className={`del${armId === it.id ? " arm" : ""}`} aria-label="删除这条记忆" onClick={(e) => { e.stopPropagation(); if (armId === it.id) { remove(it.id); setArmId(""); } else setArmId(it.id); }}>{armId === it.id ? "确认删除" : "删除"}</button>
-        {openId === it.id && <div className="meta">
-          {featureOf(it.memory) && <span>功能：{featureOf(it.memory)}</span>}
-          <span>来源：{it.attributedTo === "assistant" ? "助手沉淀" : "用户/手动"}</span>
-          {it.ticket ? <span>工单：{it.ticket}</span> : null}
-          {dateOf(it) ? <span>写入：{new Date(dateOf(it)).toLocaleString()}</span> : null}
-          {cfg?.resolvedScope ? <span>scope：{cfg.resolvedScope}</span> : null}
-          <span>id：{it.id}</span>
+        <button className={`del danger-btn${armId === it.id ? " arm" : ""}`} aria-label="删除这条记忆" onClick={(e) => { e.stopPropagation(); if (armId === it.id) { remove(it.id); setArmId(""); } else setArmId(it.id); }}>{armId === it.id ? "确认删除" : "删除"}</button>
+        {openId === it.id && <div className="mem-meta">
+          <span className="mem-pair"><em>来源</em>{it.attributedTo === "assistant" ? "助手沉淀" : "用户/手动"}</span>
+          {featureOf(it.memory) && <span className="mem-pair"><em>功能</em>{featureOf(it.memory)}</span>}
+          {it.ticket ? <span className="mem-pair"><em>工单</em>{it.ticket}</span> : null}
+          {dateOf(it) ? <span className="mem-pair"><em>写入时间</em>{new Date(dateOf(it)).toLocaleString()}</span> : null}
+          {cfg?.resolvedScope ? <span className="mem-pair"><em>作用域</em>{cfg.resolvedScope}</span> : null}
+          <button type="button" className="mem-id" title={`完整 id：${it.id}（点击复制）`} onClick={(e) => { e.stopPropagation(); navigator.clipboard?.writeText(it.id); }}>{it.id}</button>
         </div>}
       </div>)}
     </div>

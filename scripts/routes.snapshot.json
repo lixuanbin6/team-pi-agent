@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-10T08:02",
-  "routeCount": 110,
+  "generatedAt": "2026-12-11T01:47",
+  "routeCount": 111,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -9,6 +9,7 @@
     "DELETE /providers",
     "DELETE /queue",
     "DELETE /schedule",
+    "DELETE /skills",
     "DELETE /tickets",
     "GET /activity",
     "GET /agents",

@@ -1,0 +1,44 @@
+/* 频道页列表化重做（CU-2 #4）：行卡片 + 弹窗表单。
+   公共件复用 style.css / provider-form.css：.row-card 行卡骨架、.set-lamp 四态灯、.chips code 元信息 chip、
+   .switch 启停开关、.plink 行内链接钮、.danger-btn 危险软底、.set-field 表单行、.modal 弹层基座。
+   字阶参照供应商弹窗（../provider-form.css）：弹窗标题 16/800、条目名 14/700、元信息 12/--text-3、控件 13px；
+   颜色只用 tokens 变量（亮暗两套成立）。 */
+.ch-list{display:grid;gap:10px;max-width:900px}
+.ch-row{align-items:center;padding:11px 14px;gap:12px;flex-wrap:wrap}
+.ch-lamp{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;min-width:66px}
+.ch-lamp>span{font-size:12px;color:var(--text-3);white-space:nowrap}
+.ch-name{font-size:14px;font-weight:var(--fw-title);color:var(--text-1);min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
+.ch-row .chips{flex:1;min-width:200px;overflow:hidden}
+.chips code.is-ok{color:var(--success);border-color:var(--success-border)}
+.chips code.is-warn{color:var(--warning);border-color:var(--warn-border)}
+.chips code.is-off{color:var(--text-4)}
+.ch-actions{display:flex;align-items:center;gap:2px;flex-shrink:0;margin-left:auto}
+/* 行内链接钮 / 危险软底（.plink 公共样式在 ../provider-form.css，设置中心统一加载；此处按容器定义同款兜底） */
+.ch-actions .plink{border:0;background:transparent;color:var(--muted);font-size:12px;padding:4px 8px;cursor:pointer}
+.ch-actions .plink:hover{color:var(--text-1)}
+.ch-actions .danger-btn{padding:4px 10px;font-size:12px}
+.ch-empty{margin:0;padding:26px;font-size:12px;color:var(--text-3);text-align:center;border:1px dashed var(--border);border-radius:10px}
+
+/* 新增/编辑弹窗：观感与字阶对齐供应商弹窗（provider-modal） */
+.channel-modal{width:min(560px,92vw)}
+.channel-modal .modal-head strong{font-size:16px;font-weight:var(--fw-display);color:var(--text-1);letter-spacing:-.2px}
+.ch-form-desc{margin:0;font-size:12px;color:var(--text-3)}
+.ch-form-body{flex:0 1 auto;min-height:0;overflow:auto;display:grid;gap:14px}
+.channel-modal .set-field>input,.channel-modal .set-field>select{width:100%;font-size:13px;padding:8px 12px}
+.ch-secret-row{display:flex;align-items:center;gap:8px;font-size:12px;flex-wrap:wrap}
+.ch-secret-row .plink{border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--muted);font-size:12px;padding:3px 10px;cursor:pointer}
+.ch-secret-row .plink:hover{color:var(--text-1);border-color:var(--border-strong)}
+.ch-form-error{margin:0;font-size:12px;color:var(--danger)}
+.ch-form-foot{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.ch-form-foot>p{display:flex;align-items:center;gap:7px;margin:0;color:var(--text-3);font-size:12px}
+.ch-form-foot>p>span{display:grid;place-items:center;flex-shrink:0;width:18px;height:18px;border:1px solid var(--border);border-radius:50%;font-family:var(--font-mono);color:var(--text-3)}
+.ch-form-foot>div{display:flex;align-items:center;gap:7px}
+.ch-form-foot .plink{border:0;background:transparent;color:var(--muted);font-size:13px;padding:8px 10px;cursor:pointer}
+.ch-form-foot .plink:hover{color:var(--text-1)}
+@media(max-width:680px){
+  .channel-modal .ch-form-foot{align-items:flex-start;flex-direction:column}
+  .channel-modal .ch-form-foot>div{width:100%}
+  .channel-modal .ch-form-foot button{flex:1}
+  .ch-row .chips{order:5;flex-basis:100%}
+  .ch-name{max-width:140px}
+}

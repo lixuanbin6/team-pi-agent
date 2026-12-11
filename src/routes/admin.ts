@@ -1,12 +1,12 @@
 // admin.ts — P0-b 写路由·管理配置域（roles/apitest/projects/schedule/mcp/skills/settings/providers/memory/workspaces-select）
 // 纯移动自 kernel.ts routes 表；kernel 状态（currentWorkspace 单例/reloadSessions/testMcp/记忆配置）经 deps 注入
-import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync } from "node:fs";
-import { join, resolve as pathResolve, dirname } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync, realpathSync, cpSync } from "node:fs";
+import { join, resolve as pathResolve, dirname, basename } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
 import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders, sampleProviderModels, saveProviderTestResult, type ProviderTestResult } from "../core/provider-store";
-import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills } from "../core/skills";
+import { loadSkillsList, readWorkspaceSkills, writeWorkspaceSkills, skillRootEntries, invalidateSkillParseCache, skillsTrashRoot, type SkillRootEntry } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
 import { listMcp, toggleMcp, type McpConnector } from "../mcp-config";
 import type { ProviderApi } from "../provider-models";
@@ -16,7 +16,7 @@ import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memS
 import { currentOperator, authPathFor } from "../core/auth";
 import { auditHere } from "../core/audit";
 import { emit } from "../core/bus";
-import { knowledgeIndexFile, contentHash, diffSummary } from "./meta";
+import { knowledgeIndexFile, contentHash, diffSummary, safeInsideBase } from "./meta";
 import type { RouteTable } from "./types";
 
 export interface AdminDeps {
@@ -233,6 +233,39 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
           .map(([n]) => n);
         const n = d.disposeSessionsOfRoles(affected, { skipStreaming: true });
         return Response.json({ name, enabled, reloadedSessions: n });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    // 技能删除 = 目录移入回收站（skillsTrashRoot()，可恢复，不硬删）。path 必须落在 skillRootEntries() 某根内
+    // （safeInsideBase：分隔符前缀 + realpath 双防线，防 ../ 穿越与 symlink 逃逸，同知识库写路由），且目录含 SKILL.md；
+    // 拒绝根目录本身/根外路径/非技能目录。重名回收目录自动加序号；移动后写审计并失效解析缓存，前端刷新即消失。
+    "DELETE /skills": async (req) => {
+      try {
+        const { path } = await req.json();
+        if (!path || typeof path !== "string") return Response.json({ error: "path 必填（技能目录路径）" }, { status: 400 });
+        let hit: { real: string; label: SkillRootEntry["label"] } | null = null;
+        for (const r of skillRootEntries(d.currentWorkspace())) {
+          const real = safeInsideBase(r.dir, path); // 根外/穿越/symlink 逃逸 → null
+          if (!real) continue;
+          let realRoot = pathResolve(r.dir);
+          try { realRoot = realpathSync(r.dir); } catch { /* 根不存在：词法路径兑底，下方 SKILL.md 校验会拦 */ }
+          if (real === realRoot) return Response.json({ error: "path 是技能根目录本身，拒绝删除" }, { status: 400 });
+          hit = { real, label: r.label };
+          break;
+        }
+        if (!hit) return Response.json({ error: "path 不在任何技能根目录内，拒绝删除" }, { status: 400 });
+        if (!existsSync(join(hit.real, "SKILL.md"))) return Response.json({ error: "该目录不含 SKILL.md，不是技能目录" }, { status: 400 });
+        const t = new Date(); const pad = (n: number) => String(n).padStart(2, "0");
+        const stamp = `${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}-${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
+        const trashRoot = skillsTrashRoot();
+        mkdirSync(trashRoot, { recursive: true });
+        const stem = `${stamp}-${hit.label}-${basename(hit.real)}`;
+        let trash = join(trashRoot, stem);
+        for (let i = 2; existsSync(trash); i++) trash = join(trashRoot, `${stem}-${i}`); // 重名自动加序号
+        try { renameSync(hit.real, trash); }
+        catch { cpSync(hit.real, trash, { recursive: true }); rmSync(hit.real, { recursive: true, force: true }); } // 跨卷 rename（EXDEV）兑底：复制+删源
+        invalidateSkillParseCache(hit.real);
+        auditHere("skills.delete", hit.real, `原路径:${hit.real} 回收:${trash}`);
+        return Response.json({ ok: true, trash });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     "POST /settings": async (req) => {

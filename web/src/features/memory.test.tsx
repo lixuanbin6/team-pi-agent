@@ -1,5 +1,7 @@
 // memory.test.tsx — F3 记忆 UI：① scope 变更确认（影响面文案/取消不改/确认才写） ② 手动添加的抽取阶段态
 // （排队→抽取中→完成 / 失败，SSE reqId 隔离多端）。网络层桩：mock ../api + stub 全局 fetch。
+// ③ 记忆行展开态结构（mem 修饰）：chevron/aria-expanded、元信息「标签 值」成对按序、缺省字段不显示、
+//   id 复制不打断展开、删除钮 .danger-btn 两段确认、Enter 键盘展开。
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { MemoryPanel } from "./memory";
@@ -129,5 +131,79 @@ describe("MemoryPanel：设置中心分区页结构对齐", () => {
     expect((screen.getByLabelText(/服务地址/) as HTMLInputElement).closest(".set-field")).not.toBeNull();
     expect(screen.getByText("失焦自动保存").getAttribute("title")).toContain("mem0");
     expect(screen.getByText("按项目隔离").getAttribute("title")).toContain("scope");
+  });
+});
+
+describe("MemoryPanel：记忆行展开态结构（mem 修饰）", () => {
+  const withItems = (items: unknown[]) => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/memory/config") return Promise.resolve(cfg);
+      if (path.startsWith("/memory/list")) return Promise.resolve({ items, page: 1, pageSize: 50, total: items.length, hasMore: false });
+      if (path === "/memory/search") return Promise.resolve({ hits: [] });
+      return Promise.resolve({});
+    });
+  };
+
+  test("展开后：chevron+aria-expanded 就位，元信息按「来源/功能/工单/写入时间/作用域」成对渲染，id 截断元素带完整 title", async () => {
+    withItems([{ id: "mem-full-1", memory: "【SQL|分页】Oracle 分页用 ROWNUM 包一层再取页", ticket: "HLKCRM-1234", attributedTo: "assistant", createdAt: "2025-06-01T10:30:00+08:00", kind: "convention" }]);
+    render(<MemoryPanel onError={vi.fn()} />);
+    const txt = await screen.findByText("Oracle 分页用 ROWNUM 包一层再取页");
+    const row = txt.closest('[role="button"]')!;
+    expect(row).toHaveClass("frow", "mem");
+    expect(row).not.toHaveClass("open");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.querySelector(".mem-chev")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(txt);
+    expect(row).toHaveClass("open");
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    const meta = row.querySelector(".mem-meta")!;
+    expect(meta.classList.contains("meta")).toBe(false); // 不再沿用公共 .frow .meta 抢宽版式
+    const pairs = [...meta.querySelectorAll(".mem-pair")];
+    expect(pairs.map((p) => p.querySelector("em")!.textContent)).toEqual(["来源", "功能", "工单", "写入时间", "作用域"]);
+    expect(pairs[0].textContent).toContain("助手沉淀");
+    expect(pairs[1].textContent).toContain("分页");
+    expect(pairs[2].textContent).toContain("HLKCRM-1234");
+    expect(pairs[3].textContent).toContain(new Date("2025-06-01T10:30:00+08:00").toLocaleString());
+    expect(pairs[4].textContent).toContain("proj-a");
+    const idBtn = meta.querySelector(".mem-id")!;
+    expect(idBtn.textContent).toBe("mem-full-1");
+    expect(idBtn.getAttribute("title")).toContain("mem-full-1");
+  });
+
+  test("无功能/工单/写入时间的记忆不渲染对应字段；点 id 复制完整 id 且不打断展开", async () => {
+    withItems([{ id: "mem-bare-2", memory: "纯文本记忆：不带分类前缀", attributedTo: "user" }]);
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<MemoryPanel onError={vi.fn()} />);
+    const txt = await screen.findByText("纯文本记忆：不带分类前缀");
+    const row = txt.closest('[role="button"]')!;
+    fireEvent.click(txt);
+    const meta = row.querySelector(".mem-meta")!;
+    expect([...meta.querySelectorAll(".mem-pair em")].map((e) => e.textContent)).toEqual(["来源", "作用域"]); // 缺省字段不显示
+    expect(meta.textContent).not.toContain("工单");
+    expect(meta.textContent).not.toContain("写入时间");
+    expect(meta.textContent).toContain("用户/手动");
+    fireEvent.click(meta.querySelector(".mem-id")!);
+    expect(writeText).toHaveBeenCalledWith("mem-bare-2");
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("删除钮为 .del.danger-btn 且保留两段确认；Enter 键盘可展开行", async () => {
+    withItems([{ id: "mem-del-3", memory: "记住：交付前跑 verify" }]);
+    render(<MemoryPanel onError={vi.fn()} />);
+    const txt = await screen.findByText("记住：交付前跑 verify");
+    const row = txt.closest('[role="button"]')!;
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    const del = row.querySelector("button.del")!;
+    expect(del).toHaveClass("danger-btn");
+    expect(del.textContent).toBe("删除");
+    fireEvent.click(del);
+    expect(del.textContent).toBe("确认删除"); // 第一次：只 arm 不发请求
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(fetchMock.mock.calls.some(([u]: any) => String(u).includes("/memory/item"))).toBe(false);
+    fireEvent.click(del);
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u, i]: any) => String(u).includes("/memory/item") && i?.method === "DELETE")).toBe(true));
+    await vi.waitFor(() => expect(screen.queryByText("记住：交付前跑 verify")).toBeNull()); // 删除后行移除
   });
 });

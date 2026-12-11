@@ -5,3 +5,35 @@
 .cfg-drawer label.set-field{display:grid;min-width:220px;font-family:var(--font-ui)}
 .cfg-drawer .set-field>span{display:flex;align-items:baseline;gap:6px}
 .cfg-drawer .set-hint{display:inline-block;min-width:0;max-width:150px;font-family:var(--font-ui)}
+
+/* ---- 记忆列表行 .frow.mem（公共 .frow 骨架见 style.css；选择器全部带 mem 修饰，不影响知识库 .frow.kb）---- */
+/* 行首展开指示：CSS 三角 chevron，展开旋转 90° 且染 accent；克制动效走全局 --dur/--ease（reduced-motion 由公共层关闭） */
+.frow.mem .mem-chev{flex:none;width:0;height:0;margin:7px 1px 0 0;border:4px solid transparent;border-left-color:var(--text-4);border-right-width:0;transition:transform var(--dur) var(--ease)}
+.frow.mem.open .mem-chev{transform:rotate(90deg);border-left-color:var(--accent)}
+/* 行内日期补齐静默样式（原先无样式裸 span） */
+.frow.mem .mem-date{flex:none;padding-top:3px;font-size:11px;color:var(--text-4);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 展开态：只在 .open 启用换行排序（收起态布局不变）——首行头部信息+删除钮（右对齐），正文独占一行，元信息独立成行；强调选「左侧 2px accent 竖条」（inset 阴影避免布局位移），浅底沿用公共 .frow.open 的 bg-hover */
+.frow.mem.open{flex-wrap:wrap;box-shadow:inset 2px 0 0 var(--accent)}
+.frow.mem.open .del{order:2;margin-left:auto}
+.frow.mem.open .txt{order:3;flex:1 1 100%}
+.frow.mem.open .mem-meta{order:4}
+/* 删除钮：.danger-btn 语义 + 安静行内化——平时只有危险色文字，悬停/确认态才显浅底与描边 */
+.frow.mem .del.danger-btn{color:var(--danger);background:transparent;border:1px solid transparent}
+.frow.mem .del.danger-btn:hover{color:var(--danger);background:var(--danger-soft);border-color:var(--danger-border)}
+.frow.mem .del.danger-btn.arm{color:var(--danger);background:var(--danger-soft);border-color:var(--danger-border);font-weight:500}
+/* 元信息：12px「标签 值」对——标签 text-3 / 值 text-2；不再沿用公共 .frow .meta 的 mono 抢宽版式（类名改 mem-meta 错开） */
+.frow.mem .mem-meta{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;margin-top:6px;padding-top:8px;border-top:1px dashed var(--border-light);font-size:12px;color:var(--text-2)}
+.frow.mem .mem-pair{display:inline-flex;align-items:baseline;gap:6px;min-width:0;overflow-wrap:anywhere}
+.frow.mem .mem-pair em{flex:none;font-style:normal;color:var(--text-3)}
+/* id：等宽只留给它，截断显示，完整值进 title，点击复制 */
+.frow.mem .mem-id{flex:none;max-width:18ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:transparent;font-family:var(--font-mono);font-size:11px;color:var(--text-3);text-align:left;cursor:copy}
+.frow.mem .mem-id:hover{color:var(--text-2);text-decoration:underline}
+/* 窄屏：对齐公共 700px 断点的行内排序——meta 改名 mem-meta 后公共 .frow .meta{order:5} 不再生效，此处自补全套 order */
+@media(max-width:700px){
+  .frow.mem .mem-chev{margin-top:6px}
+  .frow.mem .mem-kind{order:2}
+  .frow.mem .mem-date{order:2}
+  .frow.mem .del{order:3;margin-left:auto}
+  .frow.mem .txt{order:4;flex:1 1 100%}
+  .frow.mem .mem-meta{order:5}
+}
