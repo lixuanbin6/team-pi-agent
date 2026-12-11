@@ -14,6 +14,7 @@ const ExecList = ({ name, execs }: { name: string; execs: ExecRecord[] }) => {
 };
 export function Schedule({ roles, onError }: { roles: Record<string, Role>; onError: (e: string) => void }) {
   const [tasks, setTasks] = useState<Record<string, Task>>({}); const [running, setRunning] = useState("");
+  const [openPrompt, setOpenPrompt] = useState<Record<string, true>>({}); // 视觉紧凑化：prompt 点按展开（默认两行截断）
   const [saving, setSaving] = useState(false); // 第二批任务3：表单保存提交中（禁用按钮防双击）
   const [formErr, setFormErr] = useState(""); // 治理批次2：后端 400 的人话错误（如 cron 深度校验）内联展示
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
@@ -38,7 +39,13 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   // 治理批次2：后端 400 人话错误（cron 深度校验）不再只走 toast——内联展示在表单里，改完即见
   const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
   const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true }); };
-  return <section className="page">
+  const togglePrompt = (name: string) => setOpenPrompt((s) => { const { [name]: _drop, ...rest } = s; return s[name] ? rest : { ...s, [name]: true }; });
+  // 视觉紧凑化：统计并入页头 hint（原三大卡占半屏）；「上次成功」改语义为最近一次成功运行时间
+  const list = Object.values(tasks);
+  const enabledCount = list.filter((t) => t.enabled).length;
+  const lastOkAt = list.filter((t) => t.lastRun?.ok).map((t) => new Date(t.lastRun!.at).getTime()).sort((a, b) => b - a)[0];
+  const statHint = `${list.length} 个任务 · ${enabledCount} 启用中${lastOkAt ? ` · 上次成功：${new Date(lastOkAt).toLocaleString()}` : ""}`;
+  return <section className="page sched-page">
     {form ? <div className="sched-form">
       {/* set-field：label 上置（原只有 placeholder，字段含义靠猜）；技术细节（cron 写法/prompt 含义）进 title 不占版面 */}
       <label className="set-field"><span>任务名</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
@@ -56,8 +63,11 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
       </div>
       {formErr && <p className="form-err" role="alert">{formErr}</p>}
     </div>
-    : <div className="create-bar"><button className="primary" onClick={() => openForm(null)}>+ 新建任务</button></div>}
-    <div className="stats"><Stat label="任务数" value={Object.keys(tasks).length}/><Stat label="启用中" value={Object.values(tasks).filter((t) => t.enabled).length}/><Stat label="上次成功" value={Object.values(tasks).filter((t) => t.lastRun?.ok).length}/></div>
+    : <header className="set-head">
+      <strong>定时任务</strong>
+      <span className="set-hint" title="按 cron 计划自动执行；「上次成功」= 最近一次成功运行时间">{statHint}</span>
+      <div className="set-head-actions"><button className="primary" onClick={() => openForm(null)}>+ 新建任务</button></div>
+    </header>}
 {!Object.keys(tasks).length && <div className="set-empty">
   <i aria-hidden="true">⏰</i>
   <strong>还没有定时任务</strong>
@@ -73,16 +83,17 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
 {(t.history?.[0] ?? t.lastRun)?.ok === false && <span className="pill danger sched-fail" title={(t.history?.[0] ?? t.lastRun)?.reply}>上次运行失败</span>}</div>
 {/* 治理批次2（行内减噪）：行内一律只读——首格占位对齐表头任务列；负责人/状态文本 + 「计划 开始 → 完成」一行（有值才显示）；点行尾「编辑」进表单才出现日期控件等可编辑字段 */}
 <div className="sched-meta sched-meta-ro">
+  {/* 视觉紧凑化：空值一律不渲染占位（原「--」补位）；计划仅在起止齐全时展示，单边值收进编辑表单 */}
   <span aria-hidden="true"/>
-  <span className="sm-cell sm-assignee" title={`负责人：${t.assignee || "未设置"}`}>{t.assignee || "--"}</span>
-  <span className="sm-cell sm-plan">{(t.planStart || t.planEnd) && <span title="计划起止（点「编辑」修改）">计划 {t.planStart || "--"} → {t.planEnd || "--"}</span>}</span>
-  <span className={`sm-cell${t.status === "已完成" ? " st-done" : t.status === "进行中" ? " st-doing" : t.status === "已阻塞" ? " st-block" : ""}`} title={`状态：${t.status || "未设置"}`}>{t.status || "--"}</span>
+  <span className="sm-cell sm-assignee" title={t.assignee ? `负责人：${t.assignee}` : undefined}>{t.assignee || ""}</span>
+  <span className="sm-cell sm-plan">{t.planStart && t.planEnd && <span title="计划起止（点「编辑」修改）">计划 {t.planStart} → {t.planEnd}</span>}</span>
+  <span className={`sm-cell${t.status === "已完成" ? " st-done" : t.status === "进行中" ? " st-doing" : t.status === "已阻塞" ? " st-block" : ""}`} title={t.status ? `状态：${t.status}` : undefined}>{t.status || ""}</span>
 </div>
-<p>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "✕"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}
+{/* prompt 两行截断（line-clamp），完整内容进 title + 点按/回车展开 */}
+<p className={`sched-prompt${openPrompt[t.name] ? " sched-prompt-open" : ""}`} title={t.prompt} role="button" aria-expanded={!!openPrompt[t.name]} tabIndex={0} onClick={() => togglePrompt(t.name)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); togglePrompt(t.name); } }}>{t.prompt}</p>{t.lastRun && <details><summary>{t.lastRun.ok ? "✓" : "✕"} 上次运行 {new Date(t.lastRun.at).toLocaleString()}</summary><pre>{t.lastRun.reply}</pre></details>}
 {!!t.history?.length && <details><summary>历史 {t.history.length} 条</summary>{t.history.map((h, i) => <details key={i}><summary>{h.ok ? "✓" : "✕"}{h.catchUp ? "〔补跑〕" : ""} {new Date(h.at).toLocaleString()}</summary><pre>{h.reply}</pre></details>)}</details>}
-<ExecList name={t.name} execs={execs} /></div><div className="row-actions"><button onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button><button onClick={() => openForm(t)}>编辑</button><button className="danger-btn" onClick={() => del(t)}>删除</button></div></article>)}</div></section>;
+<ExecList name={t.name} execs={execs} /></div>{/* 视觉紧凑化：动作改行内横排（.plink 安静链接 + .danger-btn 软底，删除保留 uiConfirm 二次确认） */}<div className="row-actions"><button className="plink" onClick={() => run(t)} disabled={running === t.name}>{running === t.name ? "运行中" : "立即运行"}</button><button className="plink" onClick={() => openForm(t)}>编辑</button><button className="danger-btn" onClick={() => del(t)}>删除</button></div></article>)}</div></section>;
 }
 
 // 项目记忆页（mem0；设计见 docs/DESIGN-MEMORY.md）：配置卡 + 记忆库（手动添加/搜索/分类/详情/分页/删除）
-
-const Stat = ({ label, value }: { label: string; value: number }) => <div className="stat"><strong>{value}</strong><span>{label}</span></div>;
+// 原三大统计卡（.stats/.Stat）已删：统计并入页头 .set-hint，语义见 statHint

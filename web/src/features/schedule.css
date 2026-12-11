@@ -9,3 +9,18 @@
 .sched-meta-ro .sm-cell.st-block{color:var(--error)}
 /* 表单按钮行：保存/取消横排（原在单列 grid 里各占一行） */
 .sched-form-actions{display:flex;gap:8px}
+/* —— 视觉紧凑化（主控截图反馈批次）—— */
+/* ③ 行内动作改横排安静链接：.plink 公共样式在 ../provider-form.css（设置中心统一加载），此处按容器定义同款兜底（与 wecom-channel-panel 同法） */
+.sched-page .row-actions{flex-direction:row;align-items:center;gap:2px;flex-shrink:0}
+.sched-page .row-actions .plink{border:0;background:transparent;color:var(--muted);font-size:12px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.sched-page .row-actions .plink:hover{color:var(--text-1)}
+.sched-page .row-actions .plink:disabled{opacity:.55;cursor:default}
+.sched-page .row-actions .danger-btn{padding:4px 10px;font-size:12px;white-space:nowrap}
+/* ④ prompt 两行截断（line-clamp），点按/回车展开完整内容（title 亦有全文） */
+.sched-prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;min-width:0}
+.sched-prompt:hover{color:var(--text-2)}
+.sched-prompt.sched-prompt-open{display:block;-webkit-line-clamp:unset;overflow:visible;cursor:auto}
+/* ⑤ 启停开关尺寸对齐标准 .switch（style.css 设置中心段 40×22；列表段 34×19 全局覆盖——此处只对齐尺寸，on 色沿用本段警告色） */
+.sched-page .switch{width:40px;height:22px;padding:0;border-radius:11px}
+.sched-page .switch i{top:2px;left:2px;width:16px;height:16px}
+.sched-page .switch.on i{transform:translateX(18px)}

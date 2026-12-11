@@ -8,6 +8,9 @@ import { McpPanel } from "./mcp";
 
 const apiMock = vi.fn();
 vi.mock("../api", () => ({ api: (...args: unknown[]) => apiMock(...args), base: "/api" }));
+// 危险操作确认桩：默认 false（拦截卸载/删除），用例内可翻 true
+const uiConfirmMock = vi.fn();
+vi.mock("../ui", () => ({ uiConfirm: (...a: unknown[]) => uiConfirmMock(...a) }));
 
 const plugin = {
   name: "pi-plugin-jira", source: "npm:pi-plugin-jira@1.2.0", channel: "npm", version: "1.2.0",
@@ -18,6 +21,7 @@ const plugin = {
 
 beforeEach(() => {
   apiMock.mockReset();
+  uiConfirmMock.mockReset().mockResolvedValue(false);
   apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
     const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
     if (path === "/plugins") return Promise.resolve({ plugins: [plugin] });
@@ -184,7 +188,7 @@ describe("McpPanel（插件与连接器）", () => {
     apiMock.mockImplementation((path: string, body?: unknown) => {
       if (path === "/plugins/install") return Promise.resolve({
         ok: true,
-        plugin: { ...plugin, name: "pi-plugin-new", grantedRoles: [], effectiveRoles: [], compat: { status: "compat" as const, detail: "兼容：peer ^1.8.0 vs 内核 v1.8.0" } },
+        plugin: { ...plugin, name: "pi-plugin-new", grantedRoles: [], effectiveRoles: [], compat: { status: "compat" as const, detail: "兼容：@earendil-works/pi-coding-agent@^1.8.0 vs 内核 v1.8.0" } },
         sensitive: ["process 执行"], sensitiveTools: ["jira_search"], scanned: true, note: "已安装并登记到全部工作区（新会话生效）。",
       });
       if (path === "/plugins/authorize") return Promise.resolve({ ok: true, rebuilt: [] });
@@ -199,7 +203,7 @@ describe("McpPanel（插件与连接器）", () => {
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/install", { source: "npm:pi-plugin-new", scope: "all" }));
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-new")).toBeInTheDocument());
     expect(screen.getByText("兼容")).toBeInTheDocument(); // 确认卡兼容 pill
-    expect(screen.getByText(/兼容比对：兼容：/)).toBeInTheDocument();
+    expect(screen.getByText("兼容比对：✓ 兼容（pi-coding-agent ^1.8.0）")).toBeInTheDocument(); // 兼容行一行式（内核版本进 title）
     expect(screen.getByText("调用需确认")).toBeInTheDocument(); // 敏感工具逐次确认标记
     // 授权提交不带敏感字段（默认 ask 由后端落 roles.json）
     fireEvent.click(screen.getByRole("button", { name: /按勾选授权并完成/ }));
@@ -210,5 +214,104 @@ describe("McpPanel（插件与连接器）", () => {
     fireEvent.change(screen.getByLabelText("插件来源"), { target: { value: "npm:pi-plugin-new" } });
     fireEvent.click(screen.getByRole("button", { name: "安装并预览" }));
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/install", { source: "npm:pi-plugin-new", scope: "workspace" }));
+  });
+
+  // 视觉紧凑化 ①：插件卡动作从竖排全宽大按钮改为卡片底部行内 .plink；卸载保持 danger + uiConfirm
+  test("插件卡行内动作：.plug-actions 横排 .plink（授权/升级/卸载），无竖排 .row-actions；卸载走 uiConfirm 拦截", async () => {
+    const { container } = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    const actions = container.querySelector(".plug-actions");
+    expect(actions).not.toBeNull();
+    const auth = screen.getByRole("button", { name: "授权角色" });
+    const upg = screen.getByRole("button", { name: "升级" });
+    const del = screen.getByRole("button", { name: "卸载" });
+    expect(auth).toHaveClass("plink");
+    expect(upg).toHaveClass("plink");
+    expect(del).toHaveClass("plink danger");
+    for (const b of [auth, upg, del]) expect(actions!.contains(b)).toBe(true);
+    expect(container.querySelectorAll(".plug-card .row-actions")).toHaveLength(0); // 不再竖排占半屏
+    // 卸载 → uiConfirm(danger) 默认拒绝 → 不发卸载请求
+    fireEvent.click(del);
+    await vi.waitFor(() => expect(uiConfirmMock).toHaveBeenCalledWith(expect.stringContaining("卸载插件 pi-plugin-jira"), { danger: true }));
+    expect(apiMock).not.toHaveBeenCalledWith("/plugins/uninstall", expect.anything());
+  });
+
+  // 视觉紧凑化 ②：授权三态判定——生效 tags > 显式单一 pill（不再同屏打架）> 未授权灰标；无工具插件加界面型标注
+  test("授权三态：生效 tags / grantedRoles 非空时显式单一 pill / 双空才灰标；无工具插件标注界面型", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/plugins") return Promise.resolve({ plugins: [
+        { ...plugin, name: "p-eff", grantedRoles: ["developer"], effectiveRoles: ["developer", "reviewer"], connector: "plugin:p-eff" },
+        { ...plugin, name: "p-explicit", grantedRoles: ["analyst", "explorer"], effectiveRoles: [], connector: "plugin:p-explicit" },
+        { ...plugin, name: "p-none", grantedRoles: [], effectiveRoles: [], connector: "plugin:p-none" },
+        { ...plugin, name: "p-ui", grantedRoles: [], effectiveRoles: [], tools: [], connector: "plugin:p-ui" },
+      ] });
+      return Promise.resolve({ ok: true });
+    });
+    render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("p-eff")).toBeInTheDocument());
+    // 生效态：角色 tags，无显式 pill
+    expect(screen.getByText("developer", { selector: ".plug-role-tag" })).toBeInTheDocument();
+    const effCard = screen.getByText("p-eff").closest("article")!;
+    expect(effCard.textContent).not.toContain("已授权（显式）");
+    // 显式态：effectiveRoles 空 + grantedRoles 非空 → 单一 pill（不出灰 pill，也不再出未授权灰标）
+    const explicit = screen.getByText("已授权（显式）：analyst、explorer");
+    expect(explicit).toHaveClass("pill");
+    expect(explicit.getAttribute("title")).toContain("roles.json");
+    expect(explicit.closest("article")!.textContent).not.toContain("未授权任何角色");
+    // 双空态：灰 tag（p-none / p-ui 两卡均有）
+    expect(screen.getAllByText("未授权任何角色", { selector: ".plug-role-tag.none" }).length).toBe(2);
+    // 声明 0 工具 → 界面型标注（授权无实际作用）
+    const uiOnly = screen.getByText("界面型插件（无工具）", { selector: ".plug-role-tag.ui-only" });
+    expect(uiOnly.getAttribute("title")).toContain("授权角色无实际作用");
+    expect(uiOnly.closest("article")!.textContent).toContain("p-ui");
+  });
+
+  // 视觉紧凑化 ②（兼容行）：一行式短文案，内核版本与原始范围进 title
+  test("兼容行一行式：✓ 兼容（短包名 ≥范围）替代冗长叠词；detail 原文进 title", async () => {
+    const { container } = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    const line = container.querySelector(".plug-compat-detail")!;
+    expect(line.textContent).toBe("✓ 兼容（pi-coding-agent ^1.8.0）"); // 不再出现「兼容：兼容：」叠词
+    expect(line.getAttribute("title")).toContain("内核 v1.8.0"); // 内核版本留在 title
+  });
+
+  // 视觉紧凑化 ④⑤：连接器卡单行动作（⋯菜单收纳低频项）+ 灯并 chips 行 + 路径降级 + 刷新并入标题行
+  test("连接器卡紧凑化：conn-actions 单行（plink+⋯菜单+danger-btn 删除）；灯入 chips；刷新入 set-head-actions", async () => {
+    const { container } = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("dbx")).toBeInTheDocument());
+    const card = container.querySelector("article.conn-card")!;
+    // 单行动作：连接测试/工具预览 .plink 常驻；重载会话/编辑收进「⋯」；删除 .danger-btn
+    const actions = card.querySelector(".conn-actions");
+    expect(actions).not.toBeNull();
+    const testBtn = screen.getByRole("button", { name: "连接测试" });
+    const prevBtn = screen.getByRole("button", { name: "工具预览" });
+    expect(testBtn).toHaveClass("plink");
+    expect(prevBtn).toHaveClass("plink");
+    expect(actions!.contains(testBtn)).toBe(true);
+    expect(actions!.contains(prevBtn)).toBe(true);
+    const pop = card.querySelector(".card-menu-pop")!;
+    expect(pop.textContent).toContain("重载会话");
+    expect(pop.textContent).toContain("编辑");
+    // 状态灯并入 chips 行（plug-head 内），默认状态行不再独占一行（仅测试结果/缺凭据提示时才出现 conn-status）
+    expect(card.querySelector(".plug-head")!.querySelector(".set-lamp")).not.toBeNull();
+    expect(card.querySelector(".conn-status")).toBeNull();
+    // 路径降为 .conn-path（12px --text-3），完整值进 title
+    const path = card.querySelector(".conn-path")!;
+    expect(path.getAttribute("title")).toContain("_shared/extensions/dbx.ts");
+    fireEvent.click(pop.querySelector("button")!); // 菜单内重载会话仍可达 /mcp/reload
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/reload", {}));
+    const del = screen.getByRole("button", { name: "删除" });
+    expect(del).toHaveClass("danger-btn");
+    uiConfirmMock.mockResolvedValue(true);
+    fireEvent.click(del);
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", { name: "dbx" }, { method: "DELETE" }));
+    // 重载后 conn-status 仅承载测试结果（不回退到「已启用」独占一行）
+    expect(card.querySelector(".conn-status")!.textContent).toContain("已重载");
+    // 刷新并入连接器标题行；孤行工具条只剩插件区一个
+    const heads = container.querySelectorAll(".set-head");
+    expect(heads[1].querySelector(".set-head-actions")!.textContent).toContain("刷新");
+    expect(container.querySelectorAll(".set-toolbar")).toHaveLength(1);
+    // 顶部 notice：标题 + 一句话，细节在 title
+    expect(container.querySelector(".notice p")!.getAttribute("title")).toContain("供应链闸门");
   });
 });

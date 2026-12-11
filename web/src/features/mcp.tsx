@@ -30,6 +30,16 @@ export interface McpServer {
 }
 
 // ---------- 插件区 ----------
+// 兼容结论一行式：detail 里的 `pkg@range` 压成「短包名 + 范围」（>=→≥）；内核版本与原始范围留在 title（PC-2 视觉紧凑化）
+function compatShort(c: PluginCompat): string {
+  const mark = c.status === "compat" ? "✓ 兼容" : c.status === "incompatible" ? "✕ 不适配" : "? 未验证";
+  const pairs = [...c.detail.matchAll(/([\w.@/-]+)@((?:(?:\^|~|>=|<=|>|<|=)?[\dv]|\*)[^\s；;，]*)/g)].map((m) => {
+    const name = m[1].includes("/") ? m[1].slice(m[1].lastIndexOf("/") + 1) : m[1];
+    return `${name} ${m[2].replace(/^>=/, "≥").replace(/^<=/, "≤")}`;
+  });
+  return pairs.length ? `${mark}（${pairs.join(" · ")}）` : mark;
+}
+
 function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: any) => void; reloadTick: number }) {
   const [plugins, setPlugins] = useState<PluginEntry[]>([]);
   const [connectorEnabled, setConnectorEnabled] = useState<Record<string, boolean>>({}); // plugin:<name> → workspace.json 登记态
@@ -146,26 +156,28 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
               {p.loadError.autoDisabled && <span className="plug-loaddis">连续 3 次加载失败，已自动停用——修复后重新启用或升级该插件。
                 <button className="link-danger" disabled={!!busy[p.name]} onClick={() => reenable(p)}>重新启用</button></span>}
             </div>}
-            {p.compat && <p className="plug-compat-detail" title={p.compat.detail}>{
-              p.compat.status === "compat" ? "✓ 与内核 SDK 兼容" : p.compat.status === "incompatible" ? "✕ 与内核 SDK 不适配" : "? 兼容性未验证"
-            }：{p.compat.detail}</p>}
+            {p.compat && <p className="plug-compat-detail" title={p.compat.detail}>{compatShort(p.compat)}</p>}
+            {/* 授权三态：生效 tags > 显式授权单一 pill > 未授权灰标；无工具插件标注授权无实际作用 */}
             <div className="plug-roles">
-              {(p.effectiveRoles ?? []).length
+              {(p.effectiveRoles ?? []).length > 0
                 ? p.effectiveRoles.map((r) => <span className="plug-role-tag" key={r} title="roles.json 白名单实时扫描">{r}</span>)
-                : <span className="plug-role-tag none" title="新工具默认不授权任何角色——授权后模型才可见">未授权任何角色</span>}
-              {(p.grantedRoles ?? []).length > 0 && <span className="pill" title="授权动作记录（manifest.grantedRoles）">已授权：{p.grantedRoles.join("、")}</span>}
+                : (p.grantedRoles ?? []).length > 0
+                  ? <span className="pill" title="授权动作记录（manifest.grantedRoles）；生效以 roles.json 扫描为准，新会话同步">已授权（显式）：{p.grantedRoles.join("、")}</span>
+                  : <span className="plug-role-tag none" title="新工具默认不授权任何角色——授权后模型才可见">未授权任何角色</span>}
+              {(p.tools?.length ?? 0) === 0 && <span className="plug-role-tag ui-only" title="插件未声明任何工具：授权角色无实际作用（无工具可进白名单）">界面型插件（无工具）</span>}
             </div>
             <button className="ws-add" style={{ marginTop: 6 }} aria-expanded={!!expanded[p.name]} onClick={() => setExpanded((e) => ({ ...e, [p.name]: !e[p.name] }))}>
               {expanded[p.name] ? "收起工具清单" : `工具清单（${p.tools?.length ?? 0}）`}
             </button>
             {expanded[p.name] && <ul className="plug-tools">{(p.tools ?? []).map((t) => <li key={t}><code>{t}</code>{(p.sensitiveTools ?? []).includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>}
-          </div>
-          <div className="row-actions">
-            {p.scope !== "all" && <button disabled={!!busy[p.name]} title="把该插件登记复制到全部已有工作区（跨区工单可用）" onClick={() => promote(p)}>推广到全部工作区</button>}
-            {!p.enabled && <button disabled={!!busy[p.name]} title="manifest 已停用：翻回启用并同步工作区登记" onClick={() => reenable(p)}>重新启用</button>}
-            <button onClick={() => setAuthTarget(p)}>授权角色</button>
-            <button onClick={() => upgrade(p.name)} disabled={!!busy[p.name]}>{busy[p.name] ? "升级中…" : "升级"}</button>
-            <button className="danger" onClick={() => uninstall(p)}>卸载</button>
+            {/* 行内动作横排卡片底部（.plink 幽灵风格），替代原竖排全宽大按钮；卸载保持 danger + uiConfirm */}
+            <div className="plug-actions">
+              {p.scope !== "all" && <button className="plink" disabled={!!busy[p.name]} title="把该插件登记复制到全部已有工作区（跨区工单可用）" onClick={() => promote(p)}>推广到全部工作区</button>}
+              {!p.enabled && <button className="plink" disabled={!!busy[p.name]} title="manifest 已停用：翻回启用并同步工作区登记" onClick={() => reenable(p)}>重新启用</button>}
+              <button className="plink" title="勾选角色后插件工具才对该角色可见（roles.json）" onClick={() => setAuthTarget(p)}>授权角色</button>
+              <button className="plink" onClick={() => upgrade(p.name)} disabled={!!busy[p.name]}>{busy[p.name] ? "升级中…" : "升级"}</button>
+              <button className="plink danger" onClick={() => uninstall(p)}>卸载</button>
+            </div>
           </div>
         </article>;
       })}
@@ -245,7 +257,7 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
           {compat && <span className={`pill ${compat.status === "compat" ? "compat-ok ok" : compat.status === "incompatible" ? "compat-bad warn" : "warn"}`} title={compat.detail}>{
             compat.status === "compat" ? "兼容" : compat.status === "incompatible" ? "不适配（仍已安装，请确认再授权）" : "未验证"}</span>}
         </div>
-        {compat && <p className="plug-compat-detail">兼容比对：{compat.detail}</p>}
+        {compat && <p className="plug-compat-detail" title={compat.detail}>兼容比对：{compatShort(compat)}</p>}
         <code className="plug-src">{installed.source} → {installed.entry}</code>
         <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>声明工具清单（{installed.tools?.length ?? 0}）</div>
         <ul className="plug-tools" style={{ columns: 2 }}>{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code>{sensitiveTools.includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>
@@ -374,37 +386,51 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
     catch (e: any) { setToolsView({ name: s.name, ok: false, message: String(e?.message ?? e) }); }
     finally { setToolsLoading(""); }
   };
+  const reloadSessions = async (name: string) => {
+    try { const r = await api<{ reloadedSessions: number }>("/mcp/reload", {}); setStatus((x) => ({ ...x, [name]: `✓ 已重载 ${r.reloadedSessions ?? 0} 个会话` })); }
+    catch (e: any) { setStatus((x) => ({ ...x, [name]: `! ${e.message}` })); }
+  };
   const patchForm = (p: Partial<McpForm>) => setForm((f) => (f ? { ...f, ...p } : f));
 
   return <section aria-label="MCP 连接器">
     <header className="set-head">
       <strong>连接器</strong>
       <span className="set-hint" title="启停销毁旧会话；新会话按当前工作区登记加载">MCP 工具的接入开关，改动新会话生效</span>
-      <div className="set-head-actions"><button className="primary" onClick={openAdd}>+ 新增连接器</button></div>
+      <div className="set-head-actions">
+        <button onClick={refresh} title="重新拉取连接器列表">刷新</button>
+        <button className="primary" onClick={openAdd}>+ 新增连接器</button>
+      </div>
     </header>
-    <div className="set-toolbar"><button onClick={refresh} title="重新拉取连接器列表">刷新</button></div>
     <div className="list">
       {servers.map((s) => {
         const ready = envReady[s.name];
         const hasEnv = Boolean(s.env);
-        return <article className="row-card" key={s.name}>
+        const envHint = hasEnv && !ready ? `在连接器编辑里填 ${s.env} 的值，或写 ~/.pi/workspaces/.env 后「重载会话」免重启生效` : "";
+        return <article className="row-card conn-card" key={s.name}>
           <button className={s.enabled ? "switch on" : "switch"} disabled={!!toggling[s.name]} onClick={() => toggle(s)} aria-label={`${s.name} 开关`}><i/></button>
           <div className="row-body">
+            {/* 状态灯并入 chips 行不独占一行；路径降为 12px --text-3（完整值进 title） */}
             <div className="plug-head"><strong>{s.name}</strong>
               {hasEnv && <span className={ready ? "pill ok" : "pill warn"}>{ready ? "凭据就绪" : `缺 ${s.env}`}</span>}
               {s.masked && <span className="pill" title="envValues 服务端脱敏（尾4位回显；原样回传=不改）">凭据已脱敏</span>}
-              <span className={s.enabled ? "pill ok" : "pill warn"}>{s.enabled ? "已启用" : "已停用"}</span>
+              <span className={s.enabled ? "pill ok" : "pill warn"} title="启停销毁旧会话，新会话按当前登记加载"><i className={s.enabled ? "set-lamp ok" : "set-lamp"} aria-hidden="true" />{s.enabled ? "已启用" : "已停用"}</span>
             </div>
-            <code>{s.path || s.testUrl || "-"}</code>
+            <code className="conn-path" title={s.path || s.testUrl || ""}>{s.path || s.testUrl || "-"}</code>
             {Object.keys(s.envValues ?? {}).length > 0 && <div className="plug-roles">{Object.entries(s.envValues ?? {}).map(([k, v]) => <code className="usage-model" key={k} title="脱敏回显：提交原样=不改动">{k}={v}</code>)}</div>}
-            <p><i className={s.enabled ? "set-lamp ok" : "set-lamp"} aria-hidden="true" /> {status[s.name] ?? (s.enabled ? "已启用" : "已停用")}{!hasEnv ? "" : ready ? "" : ` · 在连接器编辑里填 ${s.env} 的值，或写 ~/.pi/workspaces/.env 后「重载会话」免重启生效`}</p>
-          </div>
-          <div className="row-actions">
-            <button onClick={() => test(s)}>连接测试</button>
-            <button onClick={() => previewTools(s)} disabled={toolsLoading === s.name}>{toolsLoading === s.name ? "探测中…" : "工具预览"}</button>
-            <button onClick={async () => { try { const r = await api<{ reloadedSessions: number }>("/mcp/reload", {}); setStatus((x) => ({ ...x, [s.name]: `✓ 已重载 ${r.reloadedSessions} 个会话` })); } catch (e: any) { setStatus((x) => ({ ...x, [s.name]: `! ${e.message}` })); }}}>重载会话</button>
-            <button onClick={() => openEdit(s)}>编辑</button>
-            <button className="danger" onClick={() => del(s)}>删除</button>
+            {(status[s.name] || envHint) && <p className="conn-status">{status[s.name] ?? ""}{status[s.name] && envHint ? " · " : ""}{envHint}</p>}
+            {/* 单行动作：连接测试/工具预览常驻 .plink；低频项收进「⋯」；删除 .danger-btn + uiConfirm */}
+            <div className="conn-actions">
+              <button className="plink" onClick={() => test(s)}>连接测试</button>
+              <button className="plink" onClick={() => previewTools(s)} disabled={toolsLoading === s.name}>{toolsLoading === s.name ? "探测中…" : "工具预览"}</button>
+              <details className="card-menu">
+                <summary aria-label="更多操作" title="重载会话 / 编辑">⋯</summary>
+                <div className="card-menu-pop">
+                  <button className="plink" onClick={(e) => { e.currentTarget.closest("details")?.removeAttribute("open"); reloadSessions(s.name); }}>重载会话</button>
+                  <button className="plink" onClick={(e) => { e.currentTarget.closest("details")?.removeAttribute("open"); openEdit(s); }}>编辑</button>
+                </div>
+              </details>
+              <button className="danger-btn" onClick={() => del(s)}>删除</button>
+            </div>
           </div>
         </article>;
       })}
