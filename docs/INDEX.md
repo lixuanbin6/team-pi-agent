@@ -28,7 +28,7 @@
 
 | 来源 | 待拍板项 |
 |---|---|
-| FE-BE §7 | hlk-touch / mini-program 技术栈与验证手段；契约 JSON 段 schema；存量前端票迁移策略 |
+| FE-BE §7 | 存量前端票补 related：迁移脚本已就绪（默认 dry-run），是否对真实数据执行待定（技术栈与契约 schema 两项已按默认落地） |
 | GOVERNANCE G1-B/C | reviewer/ops bash allowlist 名单（审计采样 1-2 周后定）；nacos_call 是否对只读角色硬禁用（BATCH-EXEC 批次 1 默认硬禁用，可否决） |
 | 双拷贝发布路径 | roles/workflow「运行时权威」与 agent 批次改动（仓库侧）并存：已补 `sync-bootstrap.sh --promote` + 防丢失守卫；是否把对账并入 verify 闸门待定 |
 | FE-BE P3 | 契约一致性由「软附录」升级为硬机器闸的力度（BATCH-EXEC 批次 3 前确认） |

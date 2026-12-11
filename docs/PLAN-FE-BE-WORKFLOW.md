@@ -82,9 +82,9 @@
 
 ## 7. 实施前置确认项
 
-- [ ] hlk-touch、mini-program 各自技术栈、构建/lint 命令、有无自动化测试（决定 fe-developer 角色卡与前端机器闸形态）
-- [ ] 契约载体细节：markdown + 约定 JSON 段的具体 schema（端点/入参/出参/consumers 字段）
-- [ ] 现有在建前端票的迁移策略（存量票是否补 related 关联）
+- [x] hlk-touch、mini-program 各自技术栈、构建/lint 命令、有无自动化测试（决定 fe-developer 角色卡与前端机器闸形态）——**已按默认落地**（P1：fe-developer 角色卡与前端审查提示按 Vue2/Vite `build-test`、uni-app `build:mp-weixin`、`npm run lint` 写定；未另行确认，可否决）
+- [x] 契约载体细节：markdown + 约定 JSON 段的具体 schema（端点/入参/出参/consumers 字段）——**已按默认落地**（P3：markdown「## API 契约」节 + `### GET /path` 小节 + `- consumers:` 属性行，漏标视为全端可见；未另行确认，可否决）
+- [ ] 现有在建前端票的迁移策略（存量票是否补 related 关联）——脚本已就绪（`scripts/backfill-related.ts`，默认 dry-run，BATCH-EXEC 任务 3.3），**未对真实数据执行**，需要时由 owner 指定数据目录
 
 ## 8. 已拍板决策（2026-12-09）
 

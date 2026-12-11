@@ -85,6 +85,7 @@
 - [x] 任务 3.4 `agent-guard-chain.test.ts` 去掉进程级 mock——已完成：迁为隔离集成套件 `guard-chain`（`src/guard-chain.integration.test.ts`，真引擎、无替身），`run-integration.sh` 与 `verify.sh` 各接入一步，旧文件删除
 - [x] 任务 3.5 `saveProviderTestResult` 改临时文件 + rename 原子写，防并发互覆（批次 2 审查项）
 - [x] 任务 3.6 `schedule-history.jsonl` 轮转上限（按大小或条数），读侧不全量加载（批次 2 审查项）
+- [ ] 任务 3.7 契约硬闸逃生口的页面入口：工单卡上「确认有意新增端点」按钮，写入 contractWaiver 并记确认人与时间（批次 3 遗留：目前只有接口入口，没有页面按钮）
 
 ### 批次 4：插件能力补全（~2.5 天，计划详见 `PLAN-PLUGIN-CAPABILITY.md`）
 
@@ -120,9 +121,9 @@
 
 ## 质量要求
 
-- [ ] 每批闸门全绿后独立提交，提交信息写明批次号
-- [ ] 不改 pi 引擎；旧行为默认不变
-- [ ] 动运行时配置先快照再发布；内核重启由 owner 执行
+- 每批闸门全绿后独立提交，提交信息写明批次号
+- 不改 pi 引擎；旧行为默认不变
+- 动运行时配置先快照再发布；内核重启由 owner 执行
 
 ## 实施记录
 

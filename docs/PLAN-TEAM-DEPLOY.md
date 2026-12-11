@@ -79,4 +79,4 @@
 
 - [ ] 部署位置：公司内网开发机（推荐起步，免 HTTPS）vs 公网云服务器（需 HTTPS 反代 + 更强防護）
 - [ ] 团队首批用户名单与 token 签发方式
-- [ ] 与 PLAN-FE-BE-WORKFLOW 的实施顺序（建议：FE-BE P1 → 本计划阶段 A → FE-BE P2/P3 → 本计划阶段 B；鉴权/owner 是 FE-BE 多人认领的地基）
+- [x] 与 PLAN-FE-BE-WORKFLOW 的实施顺序（建议：FE-BE P1 → 本计划阶段 A → FE-BE P2/P3 → 本计划阶段 B；鉴权/owner 是 FE-BE 多人认领的地基）——已被「六计划同批合并」架空：阶段 A 与 FE-BE P1–P3 已于 2026-12-09 同批落地
