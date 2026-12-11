@@ -177,6 +177,14 @@ function npmEntry(target: string, pkg: string): { entry: string; version?: strin
 export interface InstallResult extends PluginManifestEntry { sensitive: string[]; scanned: number; target: string }
 
 /** 安装（三通道）：动态区落盘 + manifest 登记。不写 mcp[]/不动会话——路由层负责（依赖注入防环） */
+/**
+ * 安装/升级插件用的 bun 可执行文件。launchd 托管的内核 PATH 不含 ~/.bun/bin，按名字找 bun 会 ENOENT
+ * （实测：Executable not found in $PATH: "bun"）。优先显式配置 PI_PLUGIN_BUN；其次内核自身的 bun（process.execPath）；
+ * 内核被打包成独立可执行文件时 execPath 不是 bun，则回落 ~/.bun/bin/bun，最后才按名字找。
+ */
+const BUN_BIN: string = process.env.PI_PLUGIN_BUN
+  ?? (process.execPath.split("/").pop() === "bun" ? process.execPath : undefined)
+  ?? (existsSync(join(process.env.HOME ?? "", ".bun", "bin", "bun")) ? join(process.env.HOME ?? "", ".bun", "bin", "bun") : "bun");
 export async function installPlugin(source: string, opts?: { name?: string; deps?: PluginDeps }): Promise<InstallResult> {
   const deps = opts?.deps ?? {};
   const run = deps.run ?? defaultRun;
@@ -195,7 +203,7 @@ export async function installPlugin(source: string, opts?: { name?: string; deps
   try {
     if (parsed.channel === "npm") {
       // --ignore-scripts 禁 postinstall（供应链闸门）；参数数组执行无 shell 注入面
-      await run("bun", ["add", "--ignore-scripts", "--no-bin-links", `${parsed.pkg}@${parsed.version ?? "latest"}`], target);
+      await run(BUN_BIN, ["add", "--ignore-scripts", "--no-bin-links", `${parsed.pkg}@${parsed.version ?? "latest"}`], target);
       const r = npmEntry(target, parsed.pkg);
       entry = r.entry; version = r.version;
     } else if (parsed.channel === "git") {
@@ -243,7 +251,7 @@ export async function upgradePlugin(name: string, opts?: { deps?: PluginDeps }):
   let version: string | undefined = hit.version;
   if (hit.channel === "npm") {
     if (!hit.pkg) throw new Error(`插件 ${name} 缺 pkg 记录（manifest 損坏），请卸载后重装`);
-    await run("bun", ["add", "--ignore-scripts", "--no-bin-links", `${hit.pkg}@latest`], target);
+    await run(BUN_BIN, ["add", "--ignore-scripts", "--no-bin-links", `${hit.pkg}@latest`], target);
     const r = npmEntry(target, hit.pkg);
     hit.entry = r.entry; version = r.version;
   } else if (hit.channel === "git") {
