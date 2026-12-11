@@ -4,17 +4,21 @@ import { rmSync, readFileSync, existsSync } from "node:fs";
 import { audit, auditHere, readAudit, AUDIT_FILE } from "./audit";
 import { runWithOperator } from "./auth";
 
+// 顺序无关性：bun test 全部文件同进程、共享同一个 preload 临时 WF_ROOT——路由类测试（插件安装/升级/授权等）也会写
+// 同一个 audit.log，且 Linux 与 macOS 的文件发现顺序不同。本测试的条目带独有 MARK，只数自己的，不依赖文件全局状态。
+const MARK = "AT-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36);
+
 afterAll(() => { try { rmSync(AUDIT_FILE); } catch {} });
 
 describe("audit：追加写 + 读取", () => {
   test("条目含 ts/operator/action/object，detail 截断保护，JSONL 行完整", () => {
-    audit("lixb", "advance", "HLKCRM-3809", "picked → confirmed（confirm）");
-    audit("channel:测试频道:u1", "channel-message", "wecom:测试频道:u1", "带\n换行的文本也安全");
-    audit("xiaowang", "prompt", "HLKCRM-3809:developer", "x".repeat(2000)); // detail 超 500 截断
-    audit("legacy", "providers.write", "zai", "");
+    audit("lixb", "advance", MARK + "-a", "picked → confirmed（confirm）");
+    audit("channel:测试频道:u1", "channel-message", MARK + "-b", "带\n换行的文本也安全");
+    audit("xiaowang", "prompt", MARK + "-c", "x".repeat(2000)); // detail 超 500 截断
+    audit("legacy", "providers.write", MARK + "-d", "");
     const lines = readFileSync(AUDIT_FILE, "utf8").trim().split("\n");
-    expect(lines.length).toBe(4); // JSON.stringify 转义换行：仍是 4 行
-    const entries = readAudit(10);
+    expect(lines.filter((l) => l.includes(MARK)).length).toBe(4); // JSON.stringify 转义换行：我的 4 条各占一行（其他测试的条目不算）
+    const entries = readAudit(1000).filter((e) => (e.object ?? "").startsWith(MARK));
     expect(entries.length).toBe(4);
     expect(entries[0].operator).toBe("legacy"); // 新→旧
     expect(entries[3].operator).toBe("lixb");
@@ -23,8 +27,8 @@ describe("audit：追加写 + 读取", () => {
     expect(entries[2].detail).toContain("\n"); // 换行被转义保留在 JSON 值里（读回原样）
   });
   test("auditHere：operator 取请求上下文（kernel 注入面）", () => {
-    runWithOperator("wang", () => auditHere("prompt", "T-1:developer", "查一下"));
-    const hit = readAudit(5).find((e) => e.action === "prompt" && e.object === "T-1:developer");
+    runWithOperator("wang", () => auditHere("prompt", MARK + "-e", "查一下"));
+    const hit = readAudit(1000).find((e) => e.object === MARK + "-e");
     expect(hit?.operator).toBe("wang");
   });
   test("无审计文件时 readAudit 返回空（不抛）", () => {
