@@ -8,7 +8,7 @@ import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
 import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
-import { readHistFile, histFile, curSeq, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
+import { readHistFile, histFile, curSeq, ekey, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
 import { cronMatches } from "./scheduler";
@@ -78,7 +78,8 @@ export { maybeRetro } from "./retro";
 
 
 // ponytail: 事件 key 带 #seq（路由用）；error/done 兜底帧在 /prompt 处构造时也需要
-export const ekey = (key: string) => curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
+// 定义已迁到 history.ts（extension-ui 也要用，避免循环 import）；此处 re-export 保持已有 import 不变。
+export { ekey };
 // ponytail: 云效写草稿来源会话——写工具（yunxiao_create_task 等）发起时盖印，/yunxiao/confirm 回传 src 给 UI 路由续跑（此前回 UI selected，弹窗确认回错对话）
 let yunxiaoDraftSrc = "";
 // ponytail: 频道会话（wecom:*）按通用口径走，不做每轮记忆检索——频道消息是日志查询非项目纠偏
@@ -441,6 +442,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
     // PC-1（PLAN-PLUGIN-CAPABILITY 4.2）：扩展绑定——SDK 无界面模式不会自己做，绑定后 session_start 等
     // 生命周期事件触发、ctx.ui 到达 kernel 通道（notify→SSE、setStatus→状态行、confirm/select→提问卡）。
     // 失败不阻断会话创建：记错误并继续（与扩展加载失败同策略，PC-2 再做可见化）。
+    // 帧的线标识由 bindSessionExtensions 内部按 ekey 算（不再由调用方传，防漏传——2026-12-11 「重开后的会话看不到速度胶囊」事故）。
     try { await bindSessionExtensions(key, s); } catch (e) { console.error(`[extensions] 绑定失败 key=${key}: ${(e as Error)?.message ?? e}`); }
     // ponytail: 子代理看门狗（借鉴 Wa-PiAgent）——所有事件都算进展；无进展超档强杀并报 error
     // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）

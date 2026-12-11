@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { bindSessionExtensions, pluginStatusOf, listExtensionCommands, runExtensionCommand, buildExtensionUIContext } from "./core/extension-ui";
+import { setActiveSeq, deleteActiveSeq } from "./core/history";
 import { subscribe } from "./core/bus";
 import { pendingAsks } from "./core/ask-gate";
 
@@ -182,6 +183,29 @@ test("extension-ui 通道：notify→plugin-notify 帧、setStatus→plugin-stat
   const st = frames.find((f) => f.key === KEY && f.type === "plugin-status" && f.statusKey === "tokenSpeed");
   expect(st && String(st.text).includes("255.7 tok/s")).toBe(true);
   expect(String(pluginStatusOf(KEY).tokenSpeed).includes("255.7 tok/s")).toBe(true); // 状态行按会话留存
+  off();
+});
+
+// ---------- 4.2 帧 key 带 #seq：会话线重开（curSeq>1）时 UI 按 #N 过滤，裸 key 会被丢弃 ----------
+// 2026-12-11 实测：插件帧用裸 key、正文帧用 ekey(key) → 重开过的会话（#2）能看到正文却看不到速度胶囊。
+test("ekey 线标识：会话线重开（curSeq>1）时插件帧必须带 #seq，否则 UI 按 #N 过滤会全丢弃", async () => {
+  resetGlobals();
+  const { session, frames, off } = await makeSession();
+  setActiveSeq(KEY, 2); // 模拟会话线重开：视图 key 变成 `${KEY}#2`，正文帧已走 ekey
+  const LINE = `${KEY}#2`;
+  const bindP = bindSessionExtensions(KEY, session);
+  await waitUntil(() => frames.some((f) => f.type === "ask" && f.event === "new" && f.options?.[0] === "确认"));
+  pendingAsks.get(frames.find((f) => f.type === "ask" && f.options?.[0] === "确认")!.id)!.resolve("取消");
+  await waitUntil(() => frames.some((f) => f.type === "ask" && f.event === "new" && f.options?.includes("甲")));
+  pendingAsks.get(frames.find((f) => f.type === "ask" && f.options?.includes("甲"))!.id)!.resolve("甲");
+  try { await bindP; } finally { deleteActiveSeq(KEY); }
+  // 插件发出的帧全部用线标识：裸 KEY 一帧都不因带
+  expect(frames.filter((f) => f.key === KEY).length).toBe(0);
+  expect(frames.some((f) => f.key === LINE && f.type === "plugin-notify" && f.message === "hello-from-probe")).toBe(true);
+  expect(frames.some((f) => f.key === LINE && f.type === "plugin-status" && f.statusKey === "tokenSpeed")).toBe(true);
+  expect(frames.some((f) => f.key === LINE && f.type === "ask" && f.event === "new")).toBe(true);
+  // 状态行的内部键仍是会话 key（按会话留存，与线无关）
+  expect(String(pluginStatusOf(KEY).tokenSpeed).includes("tok/s")).toBe(true);
   off();
 });
 

@@ -48,6 +48,10 @@ export function maxSeqInDir(key: string): number {
   return max;
 }
 export const curSeq = (key: string) => activeSeqOf.get(key) ?? Math.max(1, maxSeqInDir(key));
+// 事件/帧的线标识：会话线重开（curSeq>1）时带 #seq，UI 按视图线过滤。
+// 插件帧与正文帧必须用同一个口径——否则重开后的会话只看得到正文、收不到插件状态（2026-12-11 实测）。
+// 放 history 而不是 agent.ts：extension-ui 要用它，而 agent.ts 依赖 extension-ui（避免循环 import）。
+export const ekey = (key: string) => curSeq(key) > 1 ? `${key}#${curSeq(key)}` : key;
 export const setActiveSeq = (key: string, seq: number) => { activeSeqOf.set(key, seq); };
 export const deleteActiveSeq = (key: string) => { activeSeqOf.delete(key); };
 export const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {

@@ -13,6 +13,7 @@
 //   onError          → 扩展处理错误不再静默：console + plugin-notify(error) 帧（加载失败可见化的第一步）
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { emit } from "./bus";
+import { ekey } from "./history"; // 帧的线标识：与正文帧同口径（含 #seq）
 import { pendingAsks, makeAskId } from "./ask-gate";
 
 const ASK_TIMEOUT_MS = 90_000; // 与 ask_user / ask-gate 同一档（90 秒无人应答即放弃）
@@ -26,34 +27,36 @@ export function pluginStatusOf(key: string): Record<string, string> {
 export function clearPluginStatus(key: string): void { pluginStatus.delete(key); }
 
 // confirm/select → 提问卡：与 ask_user/ask-gate 共用一张 pendingAsks 表与 ask 帧（UI 无感新增）
-function askViaCard(key: string, question: string, options: string[]): Promise<string | undefined> {
+// emitKey 与 key 分离：状态/事件帧必须用「带 #seq 的线标识」发出，否则会话线重开后（curSeq>1）UI 按 #N 匹配不上、帧被丢弃（2026-12-11 实测）
+function askViaCard(key: string, question: string, options: string[], emitKey = ekey(key)): Promise<string | undefined> {
   return new Promise((resolve) => {
     const askId = makeAskId("plugin");
     const expiresAt = Date.now() + ASK_TIMEOUT_MS;
     const timer = setTimeout(() => {
-      if (pendingAsks.delete(askId)) emit({ key, type: "ask", id: askId, event: "expired", expiresAt });
+      if (pendingAsks.delete(askId)) emit({ key: emitKey, type: "ask", id: askId, event: "expired", expiresAt });
       resolve(undefined); // 超时：confirm 视为拒绝、select 视为未选（与 noOp 语义一致，不静默放行）
     }, ASK_TIMEOUT_MS);
     pendingAsks.set(askId, { key, question, options, resolve: (v: string) => resolve(v), timer });
-    emit({ key, type: "ask", id: askId, event: "new", question, options, expiresAt });
+    emit({ key: emitKey, type: "ask", id: askId, event: "new", question, options, expiresAt });
   });
 }
 
 // 每会话一份 uiContext（闭包持有会话 key；形状对齐 SDK ExtensionUIContext，TUI 专属面为空实现）
 export function buildExtensionUIContext(key: string) {
+  const emitKey = ekey(key); // 帧一律按线标识发出（会话线重开时常量不同，调用方无需也无法传错）
   return {
     select: (title: string, options: string[]) => askViaCard(key, title, options),
     confirm: async (title: string, message: string) =>
       (await askViaCard(key, message ? `${title}\n${message}` : title, ["确认", "取消"])) === "确认",
     input: async () => undefined, // 提问卡暂无自由输入位（PC-1 保持最小；ask_user 的自定义输入卡后续可接）
     notify: (message: string, level?: "info" | "warning" | "error") => {
-      emit({ key, type: "plugin-notify", message: String(message ?? ""), level: level ?? "info" });
+      emit({ key: emitKey, type: "plugin-notify", message: String(message ?? ""), level: level ?? "info" });
     },
     setStatus: (statusKey: string, text: string | undefined) => {
       const m = pluginStatus.get(key) ?? new Map<string, string>();
       if (text === undefined) m.delete(statusKey); else m.set(statusKey, String(text));
       pluginStatus.set(key, m);
-      emit({ key, type: "plugin-status", statusKey: String(statusKey), text: text === undefined ? "" : String(text) });
+      emit({ key: emitKey, type: "plugin-status", statusKey: String(statusKey), text: text === undefined ? "" : String(text) });
     },
     // 以下为 TUI/RPC 专属面：无界面会话没有对应物，空实现防插件崩（与 SDK noOpUIContext 同形状）
     onTerminalInput: () => () => {},
@@ -88,6 +91,7 @@ export function buildExtensionUIContext(key: string) {
 // commandContextActions：命令处理器里的会话级动作（ctx.newSession 等）。会话生命周期归 kernel 管，
 // 一律诚实拒绝（{cancelled:true}）；waitForIdle 用真身——/plan 类命令执行完要等模型回合结束。
 export async function bindSessionExtensions(key: string, session: AgentSession): Promise<void> {
+  const emitKey = ekey(key);
   clearPluginStatus(key);
   await session.bindExtensions({
     uiContext: buildExtensionUIContext(key) as any,
@@ -105,7 +109,7 @@ export async function bindSessionExtensions(key: string, session: AgentSession):
       const path = String(error?.extensionPath ?? "").split("/").pop() ?? "";
       const msg = String(error?.error ?? error?.message ?? error ?? "extension error");
       console.error(`[extensions] key=${key} ${path ? `${path}: ` : ""}${msg}`);
-      emit({ key, type: "plugin-notify", message: `插件错误：${path ? `${path} ` : ""}${msg}`.slice(0, 300), level: "error" });
+      emit({ key: emitKey, type: "plugin-notify", message: `插件错误：${path ? `${path} ` : ""}${msg}`.slice(0, 300), level: "error" });
     },
   });
 }
