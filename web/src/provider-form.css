@@ -1,10 +1,44 @@
 
-/* 添加供应商：完整 API + 初始模型流程 */
-.provider-form-shell{max-width:720px;margin:0 0 24px;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;overflow:hidden}.provider-form-head{display:flex;justify-content:space-between;gap:18px;padding:22px 24px 18px;border-bottom:1px solid var(--border)}.provider-form-head h2{font-size:18px;margin:0 0 5px;font-weight:600;letter-spacing:-.25px}.provider-form-head p{font-size:12px;color:var(--muted);margin:0}.provider-form-head>button{width:32px;height:32px;padding:0;font-size:18px}.provider-form-body{display:grid;gap:15px;padding:20px 24px 24px}.provider-form-body>label{display:grid;gap:7px}.provider-form-body>label>span,.model-builder-head strong{font-size:12px;color:var(--text-2);font-weight:500}.provider-form-body input,.provider-form-body select{width:100%}.model-builder{border:1px dashed var(--border);border-radius:10px;padding:14px;background:var(--bg-secondary)}.model-builder-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.model-builder-head>div{display:flex;align-items:center;gap:8px}.model-builder-head small{font-size:11px;color:var(--faint)}.model-builder-head button{font-size:11px}.model-input{display:grid;grid-template-columns:1fr auto;gap:7px}.model-list{display:grid;gap:6px;margin-top:10px;max-height:230px;overflow:auto}.model-list>p{margin:9px 2px;color:var(--faint);font-size:11px}.model-row{display:flex;align-items:center;justify-content:space-between;background:var(--overlay-1);border:1px solid var(--border);border-radius:6px;padding:7px 9px}.model-row code{font-size:11px;color:var(--text-2)}.model-row button{width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--faint)}.provider-form-foot{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 24px;border-top:1px solid var(--border);background:var(--bg-secondary)}.provider-form-foot>p{display:flex;align-items:center;gap:7px;margin:0;color:var(--muted);font-size:11px}.provider-form-foot>p>span{display:grid;place-items:center;width:18px;height:18px;border:1px solid var(--border);border-radius:50%;font-family:'IBM Plex Mono';color:var(--faint)}.provider-form-foot>div{display:flex;gap:7px}.provider-head>div{display:flex;gap:6px;align-items:center}.provider-actions button{flex:1}@media(max-width:680px){.provider-form-head,.provider-form-body,.provider-form-foot{padding-left:14px;padding-right:14px}.provider-form-foot{align-items:flex-start;flex-direction:column}.provider-form-foot>div{width:100%}.provider-form-foot button{flex:1}.model-input{grid-template-columns:1fr}}
+/* 供应商新增/编辑：通用 Modal 弹窗（P3 弹窗化，lock=true 防丢输入）。
+   字阶与卡片同一套：弹窗标题 16/800；字段标签 12/500 --text-2（.set-field，公共样式在 style.css 设置中心段）；
+   输入框/下拉 13px；说明与元信息 12px --text-3；URL 与模型 ID 等宽 --font-mono 12px；颜色只用 tokens 变量（亮暗两套成立）。
+   弹窗整体 max-height:80vh（style.css .modal），内容过长时表单区内部滚动，页面不跟着滚长。 */
+.provider-modal{width:min(640px,92vw)}
+.provider-modal .modal-head strong{font-size:16px;font-weight:var(--fw-display);color:var(--text-1);letter-spacing:-.2px}
+.provider-modal .provider-form-desc{margin:0;font-size:12px;color:var(--text-3)}
+.provider-modal .provider-form-body{flex:0 1 auto;min-height:0;overflow:auto;display:grid;gap:14px}
+.provider-modal .set-field>input,.provider-modal .set-field>select{width:100%;font-size:13px;padding:8px 12px}
+.provider-modal .set-field .url-input{font-family:var(--font-mono);font-size:12px}
+.provider-modal .provider-form-error{margin:0;font-size:12px;color:var(--danger)}
+.provider-modal .provider-form-foot{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.provider-modal .provider-form-foot>p{display:flex;align-items:center;gap:7px;margin:0;color:var(--text-3);font-size:12px}
+.provider-modal .provider-form-foot>p>span{display:grid;place-items:center;flex-shrink:0;width:18px;height:18px;border:1px solid var(--border);border-radius:50%;font-family:var(--font-mono);color:var(--text-3)}
+.provider-modal .provider-form-foot>div{display:flex;align-items:center;gap:7px}
+.provider-modal .provider-form-foot .plink{font-size:13px;padding:8px 10px}
+.model-builder{border:1px dashed var(--border);border-radius:10px;padding:14px;background:var(--bg-secondary)}
+.model-builder-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.model-builder-head>div{display:flex;align-items:center;gap:8px}
+.model-builder-head strong{font-size:12px;color:var(--text-2);font-weight:500}
+.model-builder-head small{font-size:12px;color:var(--text-3)}
+.model-builder-head button{font-size:12px;padding:4px 10px}
+.model-input{display:grid;grid-template-columns:1fr auto;gap:7px}
+.model-input input{font-size:13px}
+.model-list{display:grid;gap:6px;margin-top:10px;max-height:230px;overflow:auto}
+.model-list>p{margin:9px 2px;color:var(--text-3);font-size:12px}
+.model-row{display:flex;align-items:center;justify-content:space-between;background:var(--overlay-1);border:1px solid var(--border);border-radius:6px;padding:7px 9px}
+.model-row code{font-size:12px;color:var(--text-2)}
+.model-row button{width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--faint)}
+/* 卡片信息行与弹窗同一字阶：元信息 12px --text-3，URL/Provider 等宽 12px（code 等宽字体来自 style.css 全局） */
+.provider-head>div{display:flex;gap:6px;align-items:center}
+.prov-row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.prov-row > span:first-child { font-size: 12px; color: var(--text-3); flex-shrink: 0; }
+.prov-row code { font-size: 12px; text-align: right; word-break: break-all; }
+.prov-count { font-size: 12px; color: var(--text-3); }
+@media(max-width:680px){.provider-modal .provider-form-foot{align-items:flex-start;flex-direction:column}.provider-modal .provider-form-foot>div{width:100%}.provider-modal .provider-form-foot button{flex:1}.model-input{grid-template-columns:1fr}}
 
 /* 模型行内 ctx 输入 + 卡片 chip ctx 徽标 */
-.ctx-input{width:120px;padding:4px 8px;font-size:11px}
-.chips code.ctx-chip{cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.ctx-input{width:120px;padding:4px 8px;font-size:12px}
+.chips code.ctx-chip{cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-size:12px}
 .chips code.ctx-chip em{font-style:normal;font-size:9px;color:var(--info);background:var(--info-soft);border-radius:3px;padding:0 3px}
 .chips code.ctx-chip:hover{border-color:var(--info-border);color:var(--info)}
 
@@ -19,10 +53,6 @@
 .provider-card.is-default { border-color: var(--warn-border); }
 .pill.default-pill { background: var(--warn-soft); color: var(--warning); }
 .prov-rows { display: grid; gap: 8px; margin: 10px 0; }
-.prov-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.prov-row > span:first-child { font-size: 11px; color: var(--muted, #a0a0a0); flex-shrink: 0; }
-.prov-row code { font-size: 11px; text-align: right; word-break: break-all; }
-.prov-count { font-size: 11px; color: var(--muted, #a0a0a0); }
 .default-model-select { flex: 1; max-width: 200px; padding: 5px 8px; font-size: 12px; border-radius: 6px; margin-left: auto; }
 .provider-links { border-top: 1px solid var(--border-light, #2e2e2e); padding-top: 8px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 2px; align-items: center; }
 .plink { border: 0; background: transparent; color: var(--muted, #a0a0a0); font-size: 11px; padding: 3px 6px; cursor: pointer; }
