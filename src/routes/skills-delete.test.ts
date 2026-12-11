@@ -5,7 +5,7 @@
 // 隔离：PI_WORKFLOWS_ROOT / TEAM_PI_AGENT_DIR 由 bunfig preload 指到临时目录；
 // PI_SKILLS_TRASH_DIR 在本文件顶部（惰性读取，模块加载后设值也生效）指到临时目录，测完清理。
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, mkdtempSync, symlinkSync, lstatSync, realpathSync } from "node:fs";
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { adminRoutes } from "./admin";
@@ -116,5 +116,54 @@ describe("DELETE /skills：删除 = 移入回收目录（可恢复）", () => {
     expect(before).toBeGreaterThan(0);
     invalidateSkillParseCache(join(userRoot, "cached-one"));
     expect(skillsCacheStats().entries).toBe(before - 1);
+  });
+});
+
+describe("DELETE /skills：软链接条目与路径形态（线上缺陷修复）", () => {
+  test("用户级根下的软链接删除：链接本身进回收目录，共享目标完好且仍能被扫描到", async () => {
+    mkSkill(projectRoot, "linked-skill"); // 共享本体（另一根里的真目录）
+    symlinkSync(join(projectRoot, "linked-skill"), join(userRoot, "linked-skill"));
+    const res = await del({ path: join(userRoot, "linked-skill") });
+    expect(res.status).toBe(200);
+    const out = await res.json();
+    expect(out.ok).toBe(true);
+    expect(lstatSync(out.trash).isSymbolicLink()).toBe(true); // 回收的是链接本身
+    expect(existsSync(join(userRoot, "linked-skill"))).toBe(false); // 链接已移走
+    expect(existsSync(join(projectRoot, "linked-skill", "SKILL.md"))).toBe(true); // 共享本体未动
+    const scanned = loadSkillsList(WS).find((s: any) => s.name === "linked-skill");
+    expect(scanned?.source).toBe("project"); // 目标仍能被扫描到（未被误删）
+    const hit = auditLog().filter((e: any) => e.action === "skills.delete").at(-1);
+    expect(hit.detail).toContain("软链接 →"); // 审计注明软链接与目标真实路径
+    expect(hit.detail).toContain(realpathSync(join(projectRoot, "linked-skill")));
+  });
+
+  test("软链接指向非技能目录 → 400，链接原地保留", async () => {
+    symlinkSync(join(projectRoot, "plain-dir"), join(userRoot, "bad-link")); // plain-dir 无 SKILL.md
+    const res = await del({ path: join(userRoot, "bad-link") });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("SKILL.md");
+    expect(existsSync(join(userRoot, "bad-link"))).toBe(true);
+  });
+
+  test("悬空软链接 → 400", async () => {
+    symlinkSync(join(projectRoot, "ghost-target"), join(userRoot, "dangling-link"));
+    const res = await del({ path: join(userRoot, "dangling-link") });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("悬空");
+    expect(lstatSync(join(userRoot, "dangling-link")).isSymbolicLink()).toBe(true); // existsSync 会跟随链接（悬空即 false），用 lstat 验证链接还在
+  });
+
+  test("嵌套路径（root/a/b）→ 400（技能只扫直接子目录）", async () => {
+    mkdirSync(join(projectRoot, "plain-dir", "sub"), { recursive: true });
+    const res = await del({ path: join(projectRoot, "plain-dir", "sub") });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("直接子项");
+    expect(existsSync(join(projectRoot, "plain-dir", "sub"))).toBe(true);
+  });
+
+  test("不存在的路径 → 400", async () => {
+    const res = await del({ path: join(projectRoot, "nope") });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("不存在");
   });
 });

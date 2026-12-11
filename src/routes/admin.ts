@@ -1,7 +1,7 @@
 // admin.ts — P0-b 写路由·管理配置域（roles/apitest/projects/schedule/mcp/skills/settings/providers/memory/workspaces-select）
 // 纯移动自 kernel.ts routes 表；kernel 状态（currentWorkspace 单例/reloadSessions/testMcp/记忆配置）经 deps 注入
-import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync, realpathSync, cpSync } from "node:fs";
-import { join, resolve as pathResolve, dirname, basename } from "node:path";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync, realpathSync, cpSync, lstatSync, statSync, type Stats } from "node:fs";
+import { join, resolve as pathResolve, dirname, basename, sep } from "node:path";
 import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
@@ -235,36 +235,58 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         return Response.json({ name, enabled, reloadedSessions: n });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
-    // 技能删除 = 目录移入回收站（skillsTrashRoot()，可恢复，不硬删）。path 必须落在 skillRootEntries() 某根内
-    // （safeInsideBase：分隔符前缀 + realpath 双防线，防 ../ 穿越与 symlink 逃逸，同知识库写路由），且目录含 SKILL.md；
-    // 拒绝根目录本身/根外路径/非技能目录。重名回收目录自动加序号；移动后写审计并失效解析缓存，前端刷新即消失。
+    // 技能删除 = 移入回收站（可恢复）。选根按词法路径：resolve(path) 必须是某根的直接子项（技能列表就扫直接子目录），
+    // 嵌套路径/根本身/根外各自报清楚。条目分两类：
+    // 软链接（用户级技能常链到 _shared 团队技能）：statSync 跟随链接确认目标是含 SKILL.md 的目录，然后只移链接本身
+    //   （renameSync 动链接不动目标，共享本体原地保留），审计注明「软链接 → 目标」；悬空/目标非技能目录 → 400。
+    // 普通目录：保留 realpath 包含检查（safeInsideBase，防中间目录软链逃逸根外）+ SKILL.md 校验后整目录移走。
     "DELETE /skills": async (req) => {
       try {
         const { path } = await req.json();
         if (!path || typeof path !== "string") return Response.json({ error: "path 必填（技能目录路径）" }, { status: 400 });
-        let hit: { real: string; label: SkillRootEntry["label"] } | null = null;
+        const abs = pathResolve(path);
+        let hit: { root: string; label: SkillRootEntry["label"] } | null = null;
+        let nested: string | null = null; // 在某根内但不是直接子项（如 root/a/b）
         for (const r of skillRootEntries(d.currentWorkspace())) {
-          const real = safeInsideBase(r.dir, path); // 根外/穿越/symlink 逃逸 → null
-          if (!real) continue;
-          let realRoot = pathResolve(r.dir);
-          try { realRoot = realpathSync(r.dir); } catch { /* 根不存在：词法路径兑底，下方 SKILL.md 校验会拦 */ }
-          if (real === realRoot) return Response.json({ error: "path 是技能根目录本身，拒绝删除" }, { status: 400 });
-          hit = { real, label: r.label };
+          const rootAbs = pathResolve(r.dir);
+          if (abs === rootAbs) return Response.json({ error: "path 是技能根目录本身，拒绝删除" }, { status: 400 });
+          if (!abs.startsWith(rootAbs + sep)) continue;
+          const rest = abs.slice(rootAbs.length + sep.length);
+          if (rest.includes(sep)) { nested ??= r.dir; continue; }
+          hit = { root: rootAbs, label: r.label };
           break;
         }
-        if (!hit) return Response.json({ error: "path 不在任何技能根目录内，拒绝删除" }, { status: 400 });
-        if (!existsSync(join(hit.real, "SKILL.md"))) return Response.json({ error: "该目录不含 SKILL.md，不是技能目录" }, { status: 400 });
+        if (!hit) return Response.json({ error: nested ? `path 不是技能根 ${nested} 的直接子项（技能只扫直接子目录），拒绝删除` : "path 不在任何技能根目录内，拒绝删除" }, { status: 400 });
+        let st: Stats;
+        try { st = lstatSync(abs); } catch { return Response.json({ error: "path 不存在，无法删除" }, { status: 400 }); }
+        const isLink = st.isSymbolicLink();
+        let linkDetail = "";
+        if (isLink) {
+          let target: Stats;
+          try { target = statSync(abs); } catch { return Response.json({ error: "软链接目标不存在（悬空链接），无法删除" }, { status: 400 }); }
+          if (!target.isDirectory()) return Response.json({ error: "软链接目标不是目录，无法删除" }, { status: 400 });
+          if (!existsSync(join(abs, "SKILL.md"))) return Response.json({ error: "软链接目标不含 SKILL.md，不是技能目录" }, { status: 400 });
+          linkDetail = `软链接 → ${realpathSync(abs)}`; // 目标只校验不动：链接进回收站，团队共享本体保留
+        } else {
+          if (!st.isDirectory()) return Response.json({ error: "path 不是目录，无法删除" }, { status: 400 });
+          const real = safeInsideBase(hit.root, abs); // realpath 包含检查：防中间目录软链逃逸根外
+          if (!real) return Response.json({ error: "path 经 realpath 解析后不在所选技能根目录内，拒绝删除" }, { status: 400 });
+          if (!existsSync(join(real, "SKILL.md"))) return Response.json({ error: "该目录不含 SKILL.md，不是技能目录" }, { status: 400 });
+        }
         const t = new Date(); const pad = (n: number) => String(n).padStart(2, "0");
         const stamp = `${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}-${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
         const trashRoot = skillsTrashRoot();
         mkdirSync(trashRoot, { recursive: true });
-        const stem = `${stamp}-${hit.label}-${basename(hit.real)}`;
+        const stem = `${stamp}-${hit.label}-${basename(abs)}`;
         let trash = join(trashRoot, stem);
         for (let i = 2; existsSync(trash); i++) trash = join(trashRoot, `${stem}-${i}`); // 重名自动加序号
-        try { renameSync(hit.real, trash); }
-        catch { cpSync(hit.real, trash, { recursive: true }); rmSync(hit.real, { recursive: true, force: true }); } // 跨卷 rename（EXDEV）兑底：复制+删源
-        invalidateSkillParseCache(hit.real);
-        auditHere("skills.delete", hit.real, `原路径:${hit.real} 回收:${trash}`);
+        try { renameSync(abs, trash); } // 软链接条目：rename 动的是链接本身，目标不受影响
+        catch (err) {
+          if (isLink) throw err; // 链接不走复制兑底：cpSync 会把目标内容拷进来，语义错误
+          cpSync(abs, trash, { recursive: true }); rmSync(abs, { recursive: true, force: true }); // 跨卷 rename（EXDEV）兑底
+        }
+        invalidateSkillParseCache(abs);
+        auditHere("skills.delete", abs, linkDetail ? `${linkDetail} 回收:${trash}` : `原路径:${abs} 回收:${trash}`);
         return Response.json({ ok: true, trash });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
