@@ -34,6 +34,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
+  // PC-1：插件状态行里的 tokens/s（会话页与工单对话页同源，解析不到保持 null → 不渲染胶囊）
+  const [pluginSpeed, setPluginSpeed] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
   const [groups, setGroups] = useState<ModelGroup[]>([]);
@@ -89,6 +91,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     roleNow.current = role; // newRole 初始化 effect 以此为准（防覆盖深链/列表打开的角色）
     setNewRole(role);
     setBusy(false); setLiveText(""); setLiveTool(""); setThinkBuf(""); deltaBuf.current = ""; setQueue([]); setImgPreview("");
+    setPluginSpeed(null); // 切会话清零：上一会话的速度不串显到新会话（同工单对话页）
     setCur({ id, role, seq: 1 });
     localStorage.setItem(LAST_CONV, `${id}:${role}`);
     activeKey.current = `${id}:${role}`;
@@ -219,7 +222,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setPlan, setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError,
+    setPlan, setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
   });
 
   const send = async () => {
@@ -340,7 +343,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         {cur && (busyMap[`${cur.id}:${cur.role}`] || busyMap[`${cur.id}:${cur.role}#${cur.seq}`]) && <span className="pill warn" title="该会话正在生成">⟳ 执行中</span>}
         {cur && <span>{roles[cur.role]?.displayName ?? cur.role}</span>}
         {activeModel && <span>{activeModel}{curModel?.contextWindow ? ` · ${(curModel.contextWindow / 1000)}k ctx` : ""}</span>}
-        <TokenCapsules usage={ctxUsage}/>
+        <TokenCapsules usage={ctxUsage} speed={pluginSpeed}/>
         <button className="ws-add" title="导出当前会话为 Markdown 文件" onClick={() => exportChatMd(curRow?.title ?? cur?.id ?? "会话", history)}>导出 md</button>
         {!cur && <small className="wt-link">左侧选会话，或点「+ 新会话」开新话题</small>}
       </div>
