@@ -136,6 +136,8 @@ describe("installPlugin：三通道 + 失败回滚", () => {
     expect(r.tools).toContain("mock_tool");
     expect(calls[0].args).toContain("--ignore-scripts"); // 供应链闸门：禁 postinstall
     expect(calls[0].args.some((a) => a.includes("mock-pkg@1.0.0"))).toBe(true);
+    // 钉住项目根：runner 执行时插件目录内必须已有 package.json（防 bun 向祖先找项目根把依赖装错地方，2026-12-11 实测事故）
+    expect(existsSync(join(calls[0].cwd, "package.json"))).toBe(true);
     // 重装同名拒绝（升级走 /plugins/upgrade）
     await expect(installPlugin("npm:mock-pkg@2.0.0", { deps: { run } })).rejects.toThrow(/已存在/);
   });

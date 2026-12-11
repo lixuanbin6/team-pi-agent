@@ -105,7 +105,9 @@ PC-1 + PC-2 做完，插件可用面从「一类」扩到「全类」。
   - 4.8 敏感工具：确认卡命中敏感面的工具授权时默认 {name, ask:true}，非敏感不变。
   - 审查必须修 3 处已修：编辑停用任务不再被静默重开；workspace.json 原子写；自动停用可恢复。另修：看门狗误报（命令/列表路径正确收尾）。
   - 闸门：verify.sh --web 全部通过（内核 700、前端 117、路由快照 115、ext-bind 冒烟 9 例）。
-- 实机待验证（需要真插件才能看到效果）：速度胶囊与 toast 需装一个会走这些通道的插件（如 pi-token-speed）后在对话页观察。
+- **实机验证已完成（pi-token-speed 真装实测）**：安装→加载→绑定→速度帧全链路通。期间发现并修复一个安装缺陷（见下）。
+  - npm 通道安装缺陷（2026-12-11 实测）：bun add 会向上找最近的 package.json 作为项目根——家目录若有 package.json，依赖会被装进 ~/node_modules 而命令成功退出（插件目录为空，扫描报「包内容与预期不符」，界面上表现为「安装没反应」）。修复：安装/升级前先在插件目录落一个最小 package.json 钉住项目根（seedPackageJson）；补回归断言。家目录被误装的 pi-token-speed 已清理（bun remove，保留用户自装的 openai）。
+  - 速度胶囊实测：SSE 事件流收到插件 plugin-status 帧（「⚡ TPS: 10.0 → 187.5 tok/s」，含 ANSI 色，前端解析时剥掉）；⌘K 命令面板列出其 /tps 命令；GET /plugins 无加载错误。注意：/tps 打开的是该插件的终端设置菜单（基于 pi-tui 的多级列表），经确认卡桥接的呈现能力有限，以基础可用为准。：速度胶囊与 toast 需装一个会走这些通道的插件（如 pi-token-speed）后在对话页观察。
 
 ### PC-1 任务 0（可行性验证，2026-12-11，**结论：可行**）
 - 所用接口：`AgentSession.bindExtensions(bindings: ExtensionBindings)`（d.ts 公开声明，agent-session.js ~2795 实现）；字段 `uiContext`（ExtensionUIContext）/ `mode`（"rpc"）/ `commandContextActions` / `abortHandler` / `shutdownHandler` / `onError`。绑定后 runner 内部 `setUIContext` → `emit(session_start)`，`ctx.ui` 惰性取 runner.uiContext；`ctx.mode`/`ctx.hasUI` 同步生效。

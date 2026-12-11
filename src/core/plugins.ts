@@ -439,6 +439,15 @@ export interface PluginDeps {
 const defaultRun = (cmd: string, args: string[], cwd: string): Promise<void> =>
   new Promise((res, rej) => execFile(cmd, args, { cwd, encoding: "utf8", timeout: 600_000, maxBuffer: 64 * 1024 * 1024 }, (err) => err ? rej(new Error(`${cmd} ${args.join(" ")} 失败：${String((err as any).stderr ?? err.message).slice(0, 300)}`)) : res()));
 
+/** npm 通道防「装错项目根」：bun add 会向上找最近的 package.json 作为项目根——祖先（如家目录）若有 package.json，
+ *  依赖会被装到祖先的 node_modules 里而命令照常成功退出（实测 2026-12-11：装进了 ~/node_modules，插件目录为空，扫描报「包内容与预期不符」）。
+ *  安装/升级前先在 target 落一个最小 package.json，把项目根钉死在插件目录内。 */
+function seedPackageJson(target: string, name: string): void {
+  const pj = join(target, "package.json");
+  if (existsSync(pj)) return;
+  writeFileSync(pj, JSON.stringify({ name: "plugin-" + name.replace(/[^a-z0-9-]/gi, "-"), private: true }, null, 2) + "\n");
+}
+
 /** npm 通道装完后的入口/版本读取：node_modules/<pkg>/package.json */
 function npmEntry(target: string, pkg: string): { entry: string; version?: string } {
   const pkgDir = join(target, "node_modules", ...pkg.split("/"));
@@ -478,6 +487,7 @@ export async function installPlugin(source: string, opts?: { name?: string; scop
   let version: string | undefined;
   try {
     if (parsed.channel === "npm") {
+      seedPackageJson(target, parsed.pkg.replace(/[@/]/g, "-")); // 钉住项目根：防 bun 把依赖装到祖先（如家目录）的 node_modules
       // --ignore-scripts 禁 postinstall（供应链闸门）；参数数组执行无 shell 注入面
       await run(BUN_BIN, ["add", "--ignore-scripts", "--no-bin-links", `${parsed.pkg}@${parsed.version ?? "latest"}`], target);
       const r = npmEntry(target, parsed.pkg);
@@ -529,6 +539,7 @@ export async function upgradePlugin(name: string, opts?: { deps?: PluginDeps }):
   let version: string | undefined = hit.version;
   if (hit.channel === "npm") {
     if (!hit.pkg) throw new Error(`插件 ${name} 缺 pkg 记录（manifest 損坏），请卸载后重装`);
+    seedPackageJson(target, hit.pkg.replace(/[@/]/g, "-")); // 钉住项目根：同 install（防目录被清空后升级装错地方）
     await run(BUN_BIN, ["add", "--ignore-scripts", "--no-bin-links", `${hit.pkg}@latest`], target);
     const r = npmEntry(target, hit.pkg);
     hit.entry = r.entry; version = r.version;
