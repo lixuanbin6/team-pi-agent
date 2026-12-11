@@ -2,6 +2,6 @@
 export { Schedule } from "./features/schedule";
 export { MemoryPanel } from "./features/memory";
 export { KnowledgePanel } from "./features/knowledge";
-export { McpPanel } from "./features/mcp";
+export { McpPanel, PluginsPanel } from "./features/mcp";
 export { Providers } from "./features/providers";
 export { SkillsPanel } from "./features/skills";

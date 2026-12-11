@@ -1,10 +1,10 @@
-// McpPanel.test.tsx — GOVERNANCE G7「插件与连接器」UI
+// mcp.test.tsx — GOVERNANCE G7「插件与连接器」UI（插件已拆为独立菜单 PluginsPanel，#/plugins 直达；McpPanel 只留连接器）
 // ① 插件列表渲染（来源/版本/授权角色标签/启用开关名） ② 安装流：source → 确认卡（工具清单+敏感面）→ 授权
 // ③ 连接器表单：新增保存载荷（path/testUrl/env/envValues） ④ 工具预览 Modal
 // 网络层桩：mock ../api 按 path 分发（全部 resolve——vi.fn rejected promise 在 vitest5 计未处理拒绝）。
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { McpPanel } from "./mcp";
+import { McpPanel, PluginsPanel } from "./mcp";
 
 const apiMock = vi.fn();
 vi.mock("../api", () => ({ api: (...args: unknown[]) => apiMock(...args), base: "/api" }));
@@ -49,9 +49,9 @@ beforeEach(() => {
   });
 });
 
-describe("McpPanel（插件与连接器）", () => {
+describe("PluginsPanel / McpPanel（插件与连接器）", () => {
   test("插件列表：来源/版本/授权角色标签/启用开关在场；工具清单可展开", async () => {
-    render(<McpPanel onError={vi.fn()} />);
+    render(<PluginsPanel onError={vi.fn()} />);
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
     expect(screen.getByText("npm:pi-plugin-jira@1.2.0")).toBeInTheDocument();
     expect(screen.getByText("v1.2.0")).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("McpPanel（插件与连接器）", () => {
 
   test("安装流：source → 确认卡预览工具清单与敏感面 → 授权走 /plugins/authorize", async () => {
     const onError = vi.fn();
-    render(<McpPanel onError={onError} />);
+    render(<PluginsPanel onError={onError} />);
     fireEvent.click(await screen.findByRole("button", { name: "+ 安装插件" }));
     fireEvent.change(screen.getByLabelText("插件来源"), { target: { value: "npm:pi-plugin-new" } });
     fireEvent.click(screen.getByRole("button", { name: "安装并预览" }));
@@ -106,8 +106,8 @@ describe("McpPanel（插件与连接器）", () => {
     }));
   });
 
-  // Wa 对齐样板断言：分区骨架 .set-head（标题+右侧主操作槽）与空状态 .set-empty；技术细节降为 title 提示
-  test("Wa 骨架：set-head 主操作置顶右侧 + 空列表渲染 set-empty + 括注降为 title；安装弹窗标题无括注（细节进 title）", async () => {
+  // Wa 对齐样板断言：拆分后各面板一个 .set-head（标题+右侧主操作槽）与空状态 .set-empty；技术细节降为 title 提示
+  test("Wa 骨架：PluginsPanel 单 set-head（插件+安装）；McpPanel 单 set-head（连接器+新增）且不再含插件卡", async () => {
     apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
       const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
       if (path === "/plugins") return Promise.resolve({ plugins: [] });
@@ -117,24 +117,49 @@ describe("McpPanel（插件与连接器）", () => {
       if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
       return Promise.resolve({ ok: true });
     });
-    const { container } = render(<McpPanel onError={vi.fn()} />);
-    await vi.waitFor(() => expect(container.querySelectorAll(".set-head")).toHaveLength(2));
-    const heads = container.querySelectorAll(".set-head");
-    expect(heads[0]).toHaveTextContent("插件");
-    expect(heads[0].querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 安装插件");
-    expect(heads[1]).toHaveTextContent("连接器");
-    expect(heads[1].querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 新增连接器");
+    // 插件页（#/plugins）：单 set-head + 空态 + notice 供应链语义
+    const p = render(<PluginsPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(p.container.querySelectorAll(".set-head")).toHaveLength(1));
+    const pHead = p.container.querySelector(".set-head")!;
+    expect(pHead).toHaveTextContent("插件");
+    expect(pHead.querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 安装插件");
     // 技术括注不在可见文案里，降为 set-hint 的 title 提示
-    expect(heads[0].querySelector(".set-hint")?.getAttribute("title")).toContain("供应链闸门");
-    const empties = container.querySelectorAll(".set-empty");
-    expect(empties).toHaveLength(2);
-    expect(empties[0]).toHaveTextContent("还没有插件");
-    expect(empties[1]).toHaveTextContent("还没有连接器");
+    expect(pHead.querySelector(".set-hint")?.getAttribute("title")).toContain("供应链闸门");
+    expect(p.container.querySelectorAll(".set-empty")).toHaveLength(1);
+    expect(p.container.querySelector(".set-empty")).toHaveTextContent("还没有插件");
+    expect(p.container.querySelector(".notice")!.textContent).toContain("供应链闸门");
     // 安装弹窗标题：括注去掉，细节进 title
-    fireEvent.click(heads[0].querySelector(".set-head-actions button.primary")!);
+    fireEvent.click(pHead.querySelector(".set-head-actions button.primary")!);
     const modal = await screen.findByRole("dialog", { name: "安装插件" });
     expect(modal.querySelector(".modal-head strong")?.textContent).toBe("安装插件");
     expect(modal.querySelector(".modal-head strong")?.getAttribute("title")).toContain("包名校验");
+    p.unmount();
+
+    // MCP 页（#/mcp）：单 set-head（连接器）+ 空态 + 拆分后不再出现插件区
+    const m = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(m.container.querySelectorAll(".set-head")).toHaveLength(1));
+    const mHead = m.container.querySelector(".set-head")!;
+    expect(mHead).toHaveTextContent("连接器");
+    expect(mHead.querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 新增连接器");
+    expect(m.container.querySelectorAll(".set-empty")).toHaveLength(1);
+    expect(m.container.querySelector(".set-empty")).toHaveTextContent("还没有连接器");
+    expect(screen.queryAllByText("+ 安装插件")).toHaveLength(0); // 插件卡/安装入口归 PluginsPanel
+    expect(m.container.querySelectorAll(".plug-card")).toHaveLength(0);
+    expect(m.container.querySelector(".notice")!.textContent).toContain("连接器");
+  });
+
+  // 拆分边界：#/plugins 独立菜单后 McpPanel 只剩连接器；PluginsPanel 只剩插件
+  test("拆分边界：McpPanel 无插件卡与安装入口；PluginsPanel 无连接器管理入口", async () => {
+    const m = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("dbx")).toBeInTheDocument());
+    expect(screen.queryByText("+ 安装插件")).toBeNull();
+    expect(m.container.querySelectorAll(".plug-card")).toHaveLength(0);
+    expect(m.container.querySelectorAll(".set-toolbar")).toHaveLength(0); // 插件工具条（检查更新）随插件区迁走
+    m.unmount();
+    render(<PluginsPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
+    expect(screen.queryByText("+ 新增连接器")).toBeNull();
+    expect(screen.queryByText("连接测试")).toBeNull();
   });
 
   // PC-2 #1/#2/#3：加载失败标红（连败自动停用提示）+ 兼容 pill + 仅当前工作区标记与推广动作
@@ -152,7 +177,7 @@ describe("McpPanel（插件与连接器）", () => {
       if (path === "/plugins/enable") return Promise.resolve({ ok: true, plugin: { ...plugin, enabled: true, loadError: undefined } });
       return Promise.resolve({ ok: true });
     });
-    render(<McpPanel onError={onError} />);
+    render(<PluginsPanel onError={onError} />);
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
     expect(screen.getByText("不适配")).toBeInTheDocument();
     expect(screen.getByText(/连续 3 次加载失败，已自动停用/)).toBeInTheDocument();
@@ -174,7 +199,7 @@ describe("McpPanel（插件与连接器）", () => {
       return Promise.resolve({ ok: true });
     });
     const onError = vi.fn();
-    render(<McpPanel onError={onError} />);
+    render(<PluginsPanel onError={onError} />);
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
     const btns = screen.getAllByRole("button", { name: "重新启用" });
     expect(btns.length).toBe(2); // 红块内 + 行动作各一个
@@ -194,7 +219,7 @@ describe("McpPanel（插件与连接器）", () => {
       if (path === "/plugins/authorize") return Promise.resolve({ ok: true, rebuilt: [] });
       return Promise.resolve({ ok: true });
     });
-    render(<McpPanel onError={vi.fn()} />);
+    render(<PluginsPanel onError={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "+ 安装插件" }));
     // 默认选中「全部工作区」
     expect(screen.getByRole("radio", { name: /全部工作区/ })).toBeChecked();
@@ -218,7 +243,7 @@ describe("McpPanel（插件与连接器）", () => {
 
   // 视觉紧凑化 ①：插件卡动作从竖排全宽大按钮改为卡片底部行内 .plink；卸载保持 danger + uiConfirm
   test("插件卡行内动作：.plug-actions 横排 .plink（授权/升级/卸载），无竖排 .row-actions；卸载走 uiConfirm 拦截", async () => {
-    const { container } = render(<McpPanel onError={vi.fn()} />);
+    const { container } = render(<PluginsPanel onError={vi.fn()} />);
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
     const actions = container.querySelector(".plug-actions");
     expect(actions).not.toBeNull();
@@ -247,7 +272,7 @@ describe("McpPanel（插件与连接器）", () => {
       ] });
       return Promise.resolve({ ok: true });
     });
-    render(<McpPanel onError={vi.fn()} />);
+    render(<PluginsPanel onError={vi.fn()} />);
     await vi.waitFor(() => expect(screen.getByText("p-eff")).toBeInTheDocument());
     // 生效态：角色 tags，无显式 pill
     expect(screen.getByText("developer", { selector: ".plug-role-tag" })).toBeInTheDocument();
@@ -268,7 +293,7 @@ describe("McpPanel（插件与连接器）", () => {
 
   // 视觉紧凑化 ②（兼容行）：一行式短文案，内核版本与原始范围进 title
   test("兼容行一行式：✓ 兼容（短包名 ≥范围）替代冗长叠词；detail 原文进 title", async () => {
-    const { container } = render(<McpPanel onError={vi.fn()} />);
+    const { container } = render(<PluginsPanel onError={vi.fn()} />);
     await vi.waitFor(() => expect(screen.getByText("pi-plugin-jira")).toBeInTheDocument());
     const line = container.querySelector(".plug-compat-detail")!;
     expect(line.textContent).toBe("✓ 兼容（pi-coding-agent ^1.8.0）"); // 不再出现「兼容：兼容：」叠词
@@ -307,11 +332,12 @@ describe("McpPanel（插件与连接器）", () => {
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", { name: "dbx" }, { method: "DELETE" }));
     // 重载后 conn-status 仅承载测试结果（不回退到「已启用」独占一行）
     expect(card.querySelector(".conn-status")!.textContent).toContain("已重载");
-    // 刷新并入连接器标题行；孤行工具条只剩插件区一个
+    // 刷新并入连接器标题行；插件工具条（检查更新）已随插件区迁到 PluginsPanel
     const heads = container.querySelectorAll(".set-head");
-    expect(heads[1].querySelector(".set-head-actions")!.textContent).toContain("刷新");
-    expect(container.querySelectorAll(".set-toolbar")).toHaveLength(1);
-    // 顶部 notice：标题 + 一句话，细节在 title
-    expect(container.querySelector(".notice p")!.getAttribute("title")).toContain("供应链闸门");
+    expect(heads).toHaveLength(1);
+    expect(heads[0].querySelector(".set-head-actions")!.textContent).toContain("刷新");
+    expect(container.querySelectorAll(".set-toolbar")).toHaveLength(0);
+    // 顶部 notice：标题 + 一句话，细节在 title（拆分后为 MCP 接入语义）
+    expect(container.querySelector(".notice p")!.getAttribute("title")).toContain("连接器");
   });
 });

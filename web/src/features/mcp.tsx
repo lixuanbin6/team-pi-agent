@@ -1,5 +1,7 @@
-// mcp.tsx — GOVERNANCE G7「插件与连接器」：插件动态区管理（安装确认卡/授权角色编辑/升级检测/卸载）
-// + MCP 连接器表单化（新增/编辑/删除/启停/测试连接/工具预览 Modal，终结手编 workspace.json）。
+// mcp.tsx — GOVERNANCE G7「插件与连接器」：插件区（安装确认卡/授权角色编辑/升级检测/卸载）+ MCP 连接器表单化
+// （新增/编辑/删除/启停/测试连接/工具预览 Modal，终结手编 workspace.json）。
+// 页壳拆二：PluginsPanel（插件独立菜单，#/plugins 直达）/ McpPanel（只留连接器，#/mcp 老书签不 404）——
+// 两个面板各自持有 reloadTick（pi:refresh 监听）与 notice，helper（compatShort 等）按需独立使用不合并。
 // 后端：POST /plugins/install|authorize|uninstall|upgrade|check-updates|promote、GET /plugins（带 loadErrors/compat/scope）、
 //       GET|POST|DELETE /mcp/servers、GET /mcp/servers/:name/tools、POST /mcp/toggle|test|reload。
 // 升级提醒双通道：本页手动检查 + SSE type:notice（App 全局 toast）。
@@ -478,16 +480,31 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
 }
 
 // ---------- 页壳 ----------
-export function McpPanel({ onError }: { onError: (e: string) => void }) {
-  const [reloadTick, setReloadTick] = useState(0); // 安装/授权/卸载后让两区同步刷新
+// pi:refresh 全局刷新 → reloadTick 递增（插件/连接器两面板拆分后各自监听，互不依赖）
+function useReloadTick() {
+  const [reloadTick, setReloadTick] = useState(0);
   useEffect(() => {
-    const onRefresh = () => setReloadTick((t) => t + 1); // 全局刷新（其他面板改配置后两区同步）
+    const onRefresh = () => setReloadTick((t) => t + 1); // 全局刷新（其他面板改配置后同步）
     window.addEventListener("pi:refresh", onRefresh);
     return () => window.removeEventListener("pi:refresh", onRefresh);
   }, []);
+  return reloadTick;
+}
+
+// 插件独立面板（owner：「把插件增加个菜单独立出来」）：安装/授权/升级/卸载全部自洽；#/plugins 直达
+export function PluginsPanel({ onError }: { onError: (e: string) => void }) {
+  const reloadTick = useReloadTick();
   return <section className="page">
-    <div className="notice"><span>◇</span><div><b>插件与连接器</b><p title="插件=可拿 bash/dbx 权限的代码，安装走供应链闸门（确认卡预览工具与敏感面、默认不授权任何角色）；连接器表单化管理，新会话生效。">在这里装插件、配 MCP 连接器——装好的工具按角色授权后，模型才可见可用。</p></div></div>
+    <div className="notice"><span>◇</span><div><b>插件</b><p title="安装走供应链闸门：确认卡预览工具与敏感面、默认不授权任何角色；升级只提醒不自动升。">装插件即装「供应链闸门」——插件工具默认对模型不可见，授权角色后才可见可用。</p></div></div>
     <PluginsSection onError={onError} reloadTick={reloadTick} />
+  </section>;
+}
+
+// MCP 连接器面板：插件区已拆到 PluginsPanel，本页只留连接器（老 #/mcp 深链仍落这里）；接口测试卡随页保留
+export function McpPanel({ onError }: { onError: (e: string) => void }) {
+  const reloadTick = useReloadTick();
+  return <section className="page">
+    <div className="notice"><span>◇</span><div><b>MCP 连接器</b><p title="连接器表单化管理 workspace.json 登记：本地扩展填 path，HTTP MCP 填服务地址，凭据脱敏回显；启停销毁旧会话，改动新会话生效。">MCP 连接器：项目级 extension 接入与凭据——启停销毁旧会话，改动新会话生效。</p></div></div>
     <ApiTestCard onError={onError} />
     <ConnectorsSection onError={onError} reloadTick={reloadTick} />
   </section>;

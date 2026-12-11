@@ -28,7 +28,7 @@ interface UiStore {
 
 export const useUi = create<UiStore>((set) => ({
   tab: initial.tab,
-  settingsSec: initial.sec ?? "mcp", // 深链旧页时直接落到对应分区；默认 MCP（连接器最常配）
+  settingsSec: initial.sec ?? "plugins", // 深链旧页时直接落到对应分区；默认插件（左栏首项，供应链闸门入口）
   sidebarCollapsed: localStorage.getItem("pi:sidebar-collapsed") === "1",
   kbdHelp: false,
   setTab: (tab) => set({ tab }),
