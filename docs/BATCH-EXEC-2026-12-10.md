@@ -112,8 +112,12 @@
 ### 观察项（不排期，触发即做）
 
 - G1-B reviewer/ops bash allowlist：审计采样 1-2 周（至 12-16 / 12-23）后定名单
-- 记忆 TTL / supersede 全量机制
+- 记忆 TTL / supersede 全量机制：**触发条件已满足**（实测记忆 407 条，mem0 单查封顶 200 逐页清点；此前误读为 50——owner 纠正）
 - G7 可选增强：每周 `bun outdated` 巡检推送
+
+### 已触发待排期（原观察项）
+
+- [ ] **记忆框架升级·重要性评分**（TODO-MEMORY-UPGRADE §1）：407 条远超「>100 条」阈值，且仅少数条目带 correction/convention 标签（G4 写入分级 12 月才上线）——「相似度注入 6 条」信噪比已下降。做法：metadata 加召回计数 / 衰减因子，memSearch 后按 score × weight 重排，UI 显示分数。规模 ~1 天。
 
 ### 设计待选（非开发批次）
 
