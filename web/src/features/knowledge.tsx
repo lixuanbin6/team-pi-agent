@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { renderMd } from "./_renderMd";
+import "./knowledge.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 
 type ScanDoc = { title: string; path: string; summary: string; exists: boolean };
 
@@ -138,7 +139,11 @@ export function KnowledgePanel({ onError }: { onError: (e: string) => void }) {
       <button className={dom === "" ? "on" : ""} onClick={() => setDom("")}>全部域<i>{total}</i></button>
       {doms.map(([d, n]) => <button key={d} className={dom === d ? "on" : ""} onClick={() => setDom(dom === d ? "" : d)}>/{d}<i>{n}</i></button>)}
     </div>}
-    {!sections.length && <p className="mem-empty">当前项目暂无知识索引——在 pi-workflows/projects/{scope}/knowledge/_index.md 建立后自动显示</p>}
+    {!sections.length && <div className="set-empty">
+      <i aria-hidden="true">📚</i>
+      <strong>还没有知识索引</strong>
+      <p title={`pi-workflows/projects/${scope}/knowledge/_index.md`}>在项目的 knowledge/_index.md 建立索引后自动显示，或点右上「从 docs/ 导入」快速收录仓库文档。</p>
+    </div>}
     {!!sections.length && !shownSections.length && <p className="mem-empty">没有匹配的知识条目</p>}
     {shownSections.map((sec) => <div key={sec.title} className="ksec">
       <div className="sec"><span>{sec.title}</span><span className="n">{sec.items.length}</span></div>

@@ -1072,7 +1072,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .settings-rail{position:sticky;top:0;display:grid;gap:2px;padding:6px;background:var(--bg-card);border:1px solid var(--border-light);border-radius:var(--radius-md);box-shadow:var(--shadow-1)}
 .settings-rail button{display:flex;align-items:center;gap:8px;background:transparent;border:0;color:var(--text-3);padding:8px 10px;border-radius:var(--radius-sm);font-size:13px;text-align:left;cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
 .settings-rail button:hover{background:var(--overlay-1);color:var(--text-1)}
-.settings-rail button.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.settings-rail button.active{background:var(--accent-soft);color:var(--accent);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)} /* 覆盖全局 nav button.active 漏进来的 amber 内阴影：选中条统一用 accent */
 .settings-body{min-width:0}
 /* 面板组件自带 .page 外壳，在设置中心语境下剥掉外层 padding（页面级留白由 settings-page 提供） */
 .settings-body .page{padding:0}
@@ -1249,3 +1249,33 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .tools-list{margin:0;padding-left:18px;font-size:12px;color:var(--text-2)}
 .tools-list li{margin:4px 0}
 .tools-list em{display:block;color:var(--text-4);font-size:11px}
+/* ============================================================
+   设置中心分区页公共样式（对齐 Wa-PiAgent 设计语言，owner 原话「简洁易操作」）
+   类契约（样板页 features/mcp.tsx，7 个类，亮暗两套全走 tokens 自动覆盖）：
+   .set-head          分区标题行（> strong 标题 16/800 → 可选 .set-hint 说明 → .set-head-actions 右侧主操作槽）
+   .set-hint          标题旁一行说明（12px --text-3，单行超出省略；技术细节放 title，不占版面）
+   .set-head-actions  标题行右侧操作槽：唯一主 CTA（.primary），次级幽灵钮不进这里
+   .set-toolbar       标题行下方工具条（搜索/次级幽灵小按钮，可无；主 CTA 不放这）
+   .set-field         label 上置表单行（>span 标签 12/500 在上，控件在下；gap 对齐 provider-form-body>label）
+   .set-empty         空状态卡（>i 圆角图标 + >strong 粗体短标题 + >p 一句引导；居中、大留白、dashed 边框）
+   .set-lamp          行内状态小圆点，四态 ok/warn/off/error 用语义色 token
+   层级约定：标题 16/800 > 条目名 14/700（.row-card strong 现状）> 元信息 12/--text-3；
+   卡片/开关/chip/危险操作复用现有 .row-card/.switch/.pill(.ok/.warn)/.danger-btn，勿重复造。
+   ============================================================ */
+.set-head{display:flex;align-items:baseline;gap:10px;margin:18px 0 10px}
+.set-head>strong{font-size:16px;font-weight:var(--fw-display);color:var(--text-1);letter-spacing:-.2px}
+.set-hint{font-size:12px;font-weight:400;color:var(--text-3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-head-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}
+.set-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.set-toolbar button{padding:5px 10px;font-size:12px}
+.set-field{display:grid;gap:7px}
+.set-field>span{font-size:12px;font-weight:500;color:var(--text-2)}
+.set-field>input,.set-field>textarea,.set-field>select{width:100%}
+.set-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:56px 24px;background:var(--bg-card);border:1px dashed var(--border);border-radius:var(--radius-md)}
+.set-empty>i{display:grid;place-items:center;width:56px;height:56px;margin-bottom:6px;border-radius:var(--radius-lg);background:var(--bg-secondary);border:1px solid var(--border-light);font-size:24px;font-style:normal}
+.set-empty>strong{font-size:14px;font-weight:var(--fw-title);color:var(--text-1)}
+.set-empty>p{margin:0;max-width:360px;font-size:12px;color:var(--text-3)}
+.set-lamp{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--text-4);flex-shrink:0;vertical-align:middle}
+.set-lamp.ok{background:var(--success)}
+.set-lamp.warn{background:var(--warning)}
+.set-lamp.error{background:var(--danger)}

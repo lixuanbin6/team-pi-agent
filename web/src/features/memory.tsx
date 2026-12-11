@@ -4,6 +4,7 @@ import { api, base, authHeaders } from "../api";
 import type { Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { onSSE } from "../lib/sse";
+import "./memory.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   type MemCfgUi = { url: string; enabled: boolean; scope: string; resolvedScope: string; active: boolean; healthy: boolean };
   type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; at?: string };
@@ -97,20 +98,29 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   }, [src]);
   const mem0Down = !!cfg?.active && cfg.healthy === false; // F2-4：ping 不通——注入与写入都不会生效
   return <section className="page">
-    <div className="idx-head">
-      <h1>记忆<em>{hits ? hits.length : list?.total ?? list?.items?.length ?? "—"}</em></h1>
-      <span className="idx-sub">{cfg ? (!cfg.active ? "mem0 · 未启用" : mem0Down ? "mem0 · 不可达" : "mem0 · 已启用") : "…"}</span>
-      <button className="gear" aria-label="记忆设置" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>配置</button>
-    </div>
-    {mem0Down && <p className="mem-health-bad" role="status">⚠️ mem0 不可达，记忆未生效</p>}
+    <header className="set-head">
+      <strong>记忆<em className="mem-head-count">{hits ? hits.length : list?.total ?? list?.items?.length ?? "—"}</em></strong>
+      <span className="set-hint" title={cfg ? "mem0 · 会话冷启动注入；对话含「记住/以后/纠正」自动沉淀，也可在列表下方手动添加；记忆按项目 scope 隔离" : "mem0 · 配置加载中"}>
+        {cfg ? (!cfg.active ? "记忆服务未启用" : mem0Down ? "记忆服务不可达，注入与写入暂不生效" : "记忆服务已连接 · 对话里「记住 / 以后 / 纠正」自动沉淀") : "…"}
+      </span>
+      <div className="set-head-actions">
+        <button className="gear" aria-label="记忆设置" aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>配置</button>
+      </div>
+    </header>
+    {mem0Down && <p className="mem-health-bad" role="status" title="mem0 服务 ping 不通，注入与手动添加都不会生效">⚠️ 记忆服务不可达，记忆未生效</p>}
     {drawer && <div className="cfg-drawer">
       <button className={cfg?.active ? "switch on" : "switch"} aria-label="项目记忆开关" onClick={() => saveProject(!(cfg?.enabled ?? false), scope)}><i/></button>
       <span className={cfg?.active ? "pill ok" : "pill warn"}>{cfg?.active ? "已启用" : "未启用"}</span>
-      <label>mem0<input placeholder="http://127.0.0.1:8050" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={saveGlobal}/></label>
-      <label>scope<input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={saveScopeWithConfirm}/></label>
-      <p className="cfg-note">{cfg?.resolvedScope ? (scope ? `生效 ${cfg.resolvedScope}` : `生效 ${cfg.resolvedScope}（继承项目名）`) : "填写 mem0 地址并打开开关后生效"}</p>
+      <label className="set-field">
+        <span>服务地址<span className="set-hint" title="mem0 服务端地址，失焦自动保存到全局配置">失焦自动保存</span></span>
+        <input placeholder="http://127.0.0.1:8050" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={saveGlobal}/>
+      </label>
+      <label className="set-field">
+        <span>作用域<span className="set-hint" title="scope：记忆按项目隔离的范围，未单独配置时继承项目名">按项目隔离</span></span>
+        <input className={scope ? "" : "mem-scope-inherited"} placeholder={cfg?.resolvedScope || "项目名"} title={scope ? "" : `未单独配置，继承项目名 ${cfg?.resolvedScope || ""}`} value={scope} onChange={(e) => setScope(e.target.value)} onBlur={saveScopeWithConfirm}/>
+      </label>
+      <p className="cfg-note">{cfg?.resolvedScope ? (scope ? `生效 ${cfg.resolvedScope}` : `生效 ${cfg.resolvedScope}（继承项目名）`) : "填写服务地址并打开开关后生效"}</p>
     </div>}
-    <p className="spec-hint">会话冷启动注入；对话里含「记住 / 以后 / 纠正」的消息自动沉淀，也可在列表下方手动添加。按项目 scope 隔离。</p>
     <div className="tool wide">
       <input aria-label="语义搜索记忆" placeholder="语义搜索记忆…（意思相近即可命中）" value={query} onChange={(e) => setQuery(e.target.value)}/>
     </div>
@@ -121,7 +131,11 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     {listErr && <p className="pill warn">{listErr}</p>}
     {searching && <p className="mem-empty">语义搜索中…</p>}
     {!searching && q && hits !== null && !hits.length && !listErr && <p className="mem-empty">无语义匹配</p>}
-    {!q && list !== null && !list.total && !listErr && <p className="mem-empty">暂无记忆——对话里说「记住：…」或在下面手动添加</p>}
+    {!q && list !== null && !list.total && !listErr && <div className="set-empty">
+      <i aria-hidden="true">🧠</i>
+      <strong>还没有记忆</strong>
+      <p>对话里说「记住：…」会自动沉淀，也可以在下方手动添加一条。</p>
+    </div>}
     {!searching && shown.length === 0 && src.length > 0 && <p className="mem-empty">没有匹配该分类的记忆</p>}
     <div className="feed" ref={feedRef}>
       {shown.map((it, i) => <div className={`frow${openId === it.id ? " open" : ""}`} key={it.id} onClick={() => setOpenId(openId === it.id ? "" : it.id)} role="button" tabIndex={0} aria-expanded={openId === it.id} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(openId === it.id ? "" : it.id); }}>

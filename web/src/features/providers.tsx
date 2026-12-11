@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Provider, ProviderPreset } from "../ui";
 import { uiConfirm, uiPrompt } from "../ui";
+import "./providers-page.css"; // 分区页私有补充（卡片「⋯」菜单）；公共骨架在 style.css「设置中心分区页公共样式」，表单壳在 ../provider-form.css
 
 interface UsageRun { at: string; model?: string; inTok?: number; outTok?: number; ms?: number }
 interface UsageSummary { operator: string; totals: { inTok: number; outTok: number; ms: number }; byModel: Record<string, { inTok: number; outTok: number; runs: number }>; recent: UsageRun[] }
@@ -84,7 +85,12 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
     try { await api("/providers", body); closeForm(); window.dispatchEvent(new Event("pi:refresh")); refresh(); } catch (e: any) { onError(e.message); } finally { setSaving(false); }
   };
   return <section className="page">
-    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p>密钥写入本人 auth 文件（多人模式各人各 key，互不可见）；模型目录来自共享 models-store.json。key 只写不显（脱敏）。</p></div></div>
+    <div className="notice"><span>⊕</span><div><b>AI 供应商</b><p title="密钥写入本人 auth 文件（多人模式各人各 key，互不可见）；模型目录来自共享 models-store.json，服务端聚合下发。">密钥只写不显，脱敏展示。</p></div></div>
+    <header className="set-head">
+      <strong>AI 供应商</strong>
+      <span className="set-hint" title="从共享目录或厂商预设下拉选择可自动填 Base URL / API / 常用模型（密钥仍需手填）；配置后在角色设置里选默认模型即可调用。">共享目录与厂商预设可自动填模板</span>
+      <div className="set-head-actions"><button className="primary" onClick={openAdd}>+ 新增供应商</button></div>
+    </header>
     {usage && <div className="usage-card" aria-label="我的用量">
       <div className="usage-head"><strong>我的用量{usage.operator && usage.operator !== "legacy" ? ` · ${usage.operator}` : ""}</strong><span className="pill">本人成本聚合</span></div>
       <div className="usage-totals">
@@ -93,32 +99,34 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
         <span>累计 <b>{Math.round(usage.totals.ms / 1000)}s</b></span>
         <span>回合 <b>{Object.values(usage.byModel).reduce((a, b) => a + b.runs, 0)}</b></span>
       </div>
-      {Object.keys(usage.byModel).length > 0 && <div className="usage-bymodel">
-        {Object.entries(usage.byModel).map(([m, v]) => <code key={m} className="usage-model" title={`${m}：输入 ${v.inTok} / 输出 ${v.outTok} tok · ${v.runs} 回合`}>{m} <em>{fmtTok(v.inTok + v.outTok)}tok/{v.runs}回合</em></code>)}
-      </div>}
-      {usage.recent?.length > 0 && <details className="usage-recent"><summary>近期回合（{usage.recent.length}）</summary>
-        <table><tbody>{usage.recent.slice(0, 10).map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString()}</td><td><code>{r.model ?? "-"}</code></td><td>{fmtTok(r.inTok)}→{fmtTok(r.outTok)} tok</td><td>{r.ms ? `${Math.round(r.ms / 1000)}s` : ""}</td></tr>)}</tbody></table>
+      {/* 总数常驻；按模型明细 + 近期回合收进 details（复用 .usage-recent 折叠样式） */}
+      {(Object.keys(usage.byModel).length > 0 || (usage.recent?.length ?? 0) > 0) && <details className="usage-recent">
+        <summary>用量明细（按模型 {Object.keys(usage.byModel).length} · 近期回合 {usage.recent?.length ?? 0}）</summary>
+        {Object.keys(usage.byModel).length > 0 && <div className="usage-bymodel">
+          {Object.entries(usage.byModel).map(([m, v]) => <code key={m} className="usage-model" title={`${m}：输入 ${v.inTok} / 输出 ${v.outTok} tok · ${v.runs} 回合`}>{m} <em>{fmtTok(v.inTok + v.outTok)}tok/{v.runs}回合</em></code>)}
+        </div>}
+        {usage.recent?.length > 0 && <table><tbody>{usage.recent.slice(0, 10).map((r, i) => <tr key={i}><td>{new Date(r.at).toLocaleString()}</td><td><code>{r.model ?? "-"}</code></td><td>{fmtTok(r.inTok)}→{fmtTok(r.outTok)} tok</td><td>{r.ms ? `${Math.round(r.ms / 1000)}s` : ""}</td></tr>)}</tbody></table>}
       </details>}
     </div>}
     {form ? <div className="provider-form-shell">
       <div className="provider-form-head"><div><h2>{form.mode === "add" ? "添加模型供应商" : `编辑供应商 · ${form.name}`}</h2><p>{form.mode === "add" ? "配置一个自定义 API 端点和初始模型。" : "改地址/格式后模型目录保留；可增删模型或改上下文与输出。"}</p></div><button aria-label="关闭" onClick={closeForm}>×</button></div>
       <div className="provider-form-body">
-        {form.mode === "add" && presets.length > 0 && <label><span>厂商预设（自动填模板）</span>
+        {form.mode === "add" && presets.length > 0 && <label className="set-field"><span>厂商预设（自动填模板）</span>
           <select aria-label="厂商预设" value="" onChange={(e) => pickPreset(e.target.value)}>
             <option value="">选择预设…（自动填 Base URL / API / 常用模型）</option>
             {presets.map((x) => <option key={x.name} value={x.name} title={x.evidence}>{x.name} · {x.baseUrl}</option>)}
           </select>
         </label>}
-        {form.mode === "add" && catalog.length > 0 && <label><span>从共享目录添加（自动填模板）</span>
+        {form.mode === "add" && catalog.length > 0 && <label className="set-field"><span>从共享目录添加（自动填模板）</span>
           <select aria-label="共享目录供应商" value="" onChange={(e) => pickCatalog(e.target.value)}>
             <option value="">选择目录项…（自动填 Base URL / API / 模型）</option>
             {catalog.map((p) => <option key={p.name} value={p.name} disabled={configured.some((x) => x.name === p.name)}>{p.name}{configured.some((x) => x.name === p.name) ? "（已配置）" : ""}</option>)}
           </select>
         </label>}
-        <label><span>名称（供应商 ID）</span><input placeholder="如：zhipu-glm" value={form.name} disabled={form.mode === "edit"} title={form.mode === "edit" ? "名称是供应商身份，不可改；如需换名请新建" : undefined} onChange={(e) => patchForm({ name: e.target.value })}/></label>
-        <label><span>Base URL</span><input placeholder="https://api.example.com/v1" value={form.url} onChange={(e) => patchForm({ url: e.target.value })}/></label>
-        <label><span>API Key</span><input type="password" placeholder={form.mode === "add" ? "输入 API Key" : "不填 = 保持现有 Key 不变"} value={form.key} onChange={(e) => patchForm({ key: e.target.value })}/></label>
-        <label><span>API 格式</span><select value={form.api} onChange={(e) => patchForm({ api: e.target.value as Provider["api"], ...(form.mode === "add" ? { models: [] } : {}) })}><option value="anthropic-messages">Anthropic Messages (/v1/messages)</option><option value="openai-completions">Chat Completions (/chat/completions)</option><option value="openai-responses">Responses (/responses)</option></select></label>
+        <label className="set-field"><span>名称（供应商 ID）</span><input placeholder="如：zhipu-glm" value={form.name} disabled={form.mode === "edit"} title={form.mode === "edit" ? "名称是供应商身份，不可改；如需换名请新建" : undefined} onChange={(e) => patchForm({ name: e.target.value })}/></label>
+        <label className="set-field"><span>Base URL</span><input placeholder="https://api.example.com/v1" value={form.url} onChange={(e) => patchForm({ url: e.target.value })}/></label>
+        <label className="set-field"><span>API Key</span><input type="password" placeholder={form.mode === "add" ? "输入 API Key" : "不填 = 保持现有 Key 不变"} value={form.key} onChange={(e) => patchForm({ key: e.target.value })}/></label>
+        <label className="set-field"><span>API 格式</span><select value={form.api} onChange={(e) => patchForm({ api: e.target.value as Provider["api"], ...(form.mode === "add" ? { models: [] } : {}) })}><option value="anthropic-messages">Anthropic Messages (/v1/messages)</option><option value="openai-completions">Chat Completions (/chat/completions)</option><option value="openai-responses">Responses (/responses)</option></select></label>
         <div className="model-builder">
           <div className="model-builder-head"><div><strong>{form.mode === "add" ? "初始模型" : "模型目录"}</strong><small>{form.models.length} 个</small></div>{form.api !== "anthropic-messages" && <button onClick={discover} disabled={!form.url || !form.key || discovering} title={form.mode === "edit" && !form.key ? "现有 Key 不可读——自动获取需重新粘贴一次 Key；不填 Key 也可直接保存只改地址" : undefined}>{discovering ? "获取中…" : "自动获取模型"}</button>}</div>
           <div className="model-input"><input placeholder="输入模型 ID，如 gpt-5.6" value={modelDraft} onChange={(e) => setModelDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addManualModel(); } }}/><button onClick={addManualModel} disabled={!modelDraft.trim()}>+ 添加模型</button></div>
@@ -127,7 +135,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
       </div>
       <div className="provider-form-foot"><p><span>i</span> {form.mode === "add" ? "添加供应商前，请至少添加一个模型。" : "Key 留空 = 保持不变；保存后新会话生效。"}</p><div><button onClick={closeForm}>取消</button><button className="primary" onClick={save} disabled={saving || (form.mode === "add" ? (!form.name.trim() || !form.url.trim() || !form.key || !form.models.length) : (!form.url.trim() || (!form.key && !(items.find((x) => x.name === form.name)?.hasKey))))}>{saving ? "保存中…" : form.mode === "add" ? "添加供应商" : "保存修改"}</button></div></div>
     </div>
-    : <div className="create-bar"><button className="primary" onClick={openAdd}>+ 新增供应商</button></div>}
+    : null /* 主按钮常驻标题行右侧（.set-head-actions），不随表单开合消失 */}
     <div className="provider-grid">{configured.map((p) => <article className={`provider-card ${def.defaultProvider === p.name ? "is-default" : ""}`} key={p.name}>
       <div className="provider-head"><strong>{p.name}</strong><div>{def.defaultProvider === p.name && <span className="pill default-pill">当前默认</span>}<span className="pill">{p.api}</span><span className={p.hasKey ? "pill ok" : "pill warn"}>{p.hasKey ? "已配置密钥" : "未配置"}</span></div></div>
       <div className="prov-rows">
@@ -146,13 +154,19 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
         <table className="last-test-models"><tbody>{lastTests[p.name].models.map((m) => <tr key={m.id}><td><code>{m.id}</code></td><td>{m.ok ? "✓" : "✕"}</td><td>{m.ms != null ? `${m.ms}ms` : ""}</td><td>{m.error ?? ""}</td></tr>)}</tbody></table>
       </details>}
       <div className="provider-links">
-        {def.defaultProvider === p.name
-          ? <span className="plink disabled">当前默认</span>
-          : <button className="plink" onClick={() => setDefaultProvider(p.name)}>设为默认 Provider</button>}
         <button className="plink" onClick={() => test(p.name)}>连接测试</button>
-        <button className="plink" onClick={() => fetchModels(p.name)}>获取模型</button>
         <button className="plink" onClick={() => openEdit(p)}>编辑</button>
-        {p.custom ? <button className="plink del" onClick={() => del(p.name)}>删除</button> : null}
+        {/* 低频操作收进「⋯」菜单：设为默认 / 获取模型 / 删除（danger-btn + uiConfirm） */}
+        <details className="card-menu">
+          <summary aria-label="更多操作" title="设为默认 / 获取模型 / 删除">⋯</summary>
+          <div className="card-menu-pop">
+            {def.defaultProvider === p.name
+              ? <span className="plink disabled">当前默认</span>
+              : <button className="plink" onClick={(e) => { e.currentTarget.closest("details")?.removeAttribute("open"); setDefaultProvider(p.name); }}>设为默认 Provider</button>}
+            <button className="plink" onClick={(e) => { e.currentTarget.closest("details")?.removeAttribute("open"); fetchModels(p.name); }}>获取模型</button>
+            {p.custom && <button className="danger-btn" onClick={() => del(p.name)}>删除</button>}
+          </div>
+        </details>
       </div>
     </article>)}</div>
     {!configured.length && !form && <p className="empty-dir">还没有已配置的供应商——点上方「+ 新增供应商」。</p>}

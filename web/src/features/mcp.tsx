@@ -76,11 +76,16 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
   };
 
   return <section aria-label="插件">
-    <div className="plug-section-title">插件（动态区 · 装了就用）<small>供应链闸门：包名校验 / --ignore-scripts / 安装确认卡预览工具与敏感面 / 默认不授权任何角色</small></div>
-    <div className="plug-toolbar">
-      <button className="primary" onClick={() => setInstallOpen(true)}>+ 安装插件</button>
-      <button onClick={checkUpdates} disabled={checking}>{checking ? "检查中…" : "检查更新"}</button>
-      <button onClick={refresh}>刷新</button>
+    <header className="set-head">
+      <strong>插件</strong>
+      <span className="set-hint" title="供应链闸门：包名校验 / --ignore-scripts / 安装确认卡预览工具与敏感面 / 默认不授权任何角色">装了就用；新装插件默认对模型不可见，授权后才可用</span>
+      <div className="set-head-actions">
+        <button className="primary" onClick={() => setInstallOpen(true)}>+ 安装插件</button>
+      </div>
+    </header>
+    <div className="set-toolbar">
+      <button onClick={checkUpdates} disabled={checking} title="只检测新版本，提醒不自动升级">{checking ? "检查中…" : "检查更新"}</button>
+      <button onClick={refresh} title="重新拉取插件与连接器状态">刷新</button>
     </div>
     {updates && <div className="row-card" style={{ marginBottom: 12, display: "block" }}>
       <strong style={{ fontSize: 13 }}>升级检测结果（只提醒不自动升）</strong>
@@ -124,7 +129,11 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
           </div>
         </article>;
       })}
-      {!plugins.length && <p className="empty-dir">还没有安装插件——点上方「+ 安装插件」（npm:pkg@ver | git:url | path:本地目录）。</p>}
+      {!plugins.length && <div className="set-empty">
+        <i aria-hidden="true">🧩</i>
+        <strong>还没有插件</strong>
+        <p>点右上「+ 安装插件」，支持 npm 包、git 仓库或本地目录。</p>
+      </div>}
     </div>
     {installOpen && <InstallPluginModal roles={roles} onClose={() => setInstallOpen(false)} onDone={() => { setInstallOpen(false); refresh(); }} onError={onError} />}
     {authTarget && <AuthorizeModal plugin={authTarget} roles={roles} onClose={() => setAuthTarget(null)} onDone={() => { setAuthTarget(null); refresh(); }} onError={onError} />}
@@ -169,8 +178,9 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
     <div className="modal pin-modal" role="dialog" aria-label="安装插件">
       <div className="modal-head"><strong>安装插件（供应链闸门：包名校验 / --ignore-scripts）</strong><button className="modal-x" aria-label="关闭" onClick={onClose}>×</button></div>
       {!installed ? <>
-        <label><span style={{ display: "block", fontSize: 12, color: "var(--text-3)", marginBottom: 5 }}>来源（npm:pkg@ver | git:url | path:本地目录；裸 npm spec 亦可）</span>
-          <input className="pin-describe" style={{ minHeight: 0 }} aria-label="插件来源" placeholder="如 npm:@team/pi-plugin-jira@1.2.0 或 git:https://github.com/team/pi-plugin.git"
+        <label className="set-field">
+          <span>插件来源</span>
+          <input className="pin-describe" style={{ minHeight: 0 }} aria-label="插件来源" title="npm:pkg@ver | git:url | path:本地目录；裸 npm spec 亦可" placeholder="如 npm:@team/pi-plugin-jira@1.2.0 或 git:https://github.com/team/pi-plugin.git"
             value={source} onChange={(e) => setSource(e.target.value)} />
         </label>
         {error && <p className="pin-error" role="alert">{error}</p>}
@@ -316,8 +326,12 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
   const patchForm = (p: Partial<McpForm>) => setForm((f) => (f ? { ...f, ...p } : f));
 
   return <section aria-label="MCP 连接器">
-    <div className="plug-section-title">MCP 连接器（表单管理，终结手编 workspace.json）<small>启停销毁旧会话；新会话按当前工作区登记加载</small></div>
-    <div className="plug-toolbar"><button className="primary" onClick={openAdd}>+ 新增连接器</button><button onClick={refresh}>刷新</button></div>
+    <header className="set-head">
+      <strong>连接器</strong>
+      <span className="set-hint" title="启停销毁旧会话；新会话按当前工作区登记加载">MCP 工具的接入开关，改动新会话生效</span>
+      <div className="set-head-actions"><button className="primary" onClick={openAdd}>+ 新增连接器</button></div>
+    </header>
+    <div className="set-toolbar"><button onClick={refresh} title="重新拉取连接器列表">刷新</button></div>
     <div className="list">
       {servers.map((s) => {
         const ready = envReady[s.name];
@@ -332,7 +346,7 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
             </div>
             <code>{s.path || s.testUrl || "-"}</code>
             {Object.keys(s.envValues ?? {}).length > 0 && <div className="plug-roles">{Object.entries(s.envValues ?? {}).map(([k, v]) => <code className="usage-model" key={k} title="脱敏回显：提交原样=不改动">{k}={v}</code>)}</div>}
-            <p>{status[s.name] ?? (s.enabled ? "已启用" : "已停用")}{!hasEnv ? "" : ready ? "" : ` · 在连接器编辑里填 ${s.env} 的值，或写 ~/.pi/workspaces/.env 后「重载会话」免重启生效`}</p>
+            <p><i className={s.enabled ? "set-lamp ok" : "set-lamp"} aria-hidden="true" /> {status[s.name] ?? (s.enabled ? "已启用" : "已停用")}{!hasEnv ? "" : ready ? "" : ` · 在连接器编辑里填 ${s.env} 的值，或写 ~/.pi/workspaces/.env 后「重载会话」免重启生效`}</p>
           </div>
           <div className="row-actions">
             <button onClick={() => test(s)}>连接测试</button>
@@ -343,7 +357,11 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
           </div>
         </article>;
       })}
-      {!servers.length && <p className="empty-dir">还没有连接器——点上方「+ 新增连接器」（本地扩展填 path；HTTP MCP 填 testUrl）。</p>}
+      {!servers.length && <div className="set-empty">
+        <i aria-hidden="true">🔌</i>
+        <strong>还没有连接器</strong>
+        <p>点右上「+ 新增连接器」：本地扩展填 path，HTTP MCP 填服务地址。</p>
+      </div>}
     </div>
     {form && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setForm(null); }}>
       <div className="modal pin-modal" role="dialog" aria-label={form.mode === "add" ? "新增连接器" : `编辑连接器 ${form.name}`}>
@@ -391,7 +409,7 @@ export function McpPanel({ onError }: { onError: (e: string) => void }) {
     return () => window.removeEventListener("pi:refresh", onRefresh);
   }, []);
   return <section className="page">
-    <div className="notice"><span>◇</span><div><b>插件与连接器</b><p>插件=可拿 bash/dbx 权限的代码——安装走供应链闸门（确认卡预览工具与敏感面、默认不授权）；连接器表单化新增/编辑/启停/测试/工具预览，终结手编 workspace.json。</p></div></div>
+    <div className="notice"><span>◇</span><div><b>插件与连接器</b><p title="插件=可拿 bash/dbx 权限的代码，安装走供应链闸门（确认卡预览工具与敏感面、默认不授权任何角色）；连接器表单化管理，新会话生效。">在这里装插件、配 MCP 连接器——装好的工具按角色授权后，模型才可见可用。</p></div></div>
     <PluginsSection onError={onError} reloadTick={reloadTick} />
     <ApiTestCard onError={onError} />
     <ConnectorsSection onError={onError} reloadTick={reloadTick} />

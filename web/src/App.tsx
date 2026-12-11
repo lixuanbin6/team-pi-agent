@@ -198,7 +198,7 @@ export default function App() {
     </aside>
     <main>
       <header>
-        <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{NAV.find((n) => n.id === tab)?.desc}</p></div>
+        <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{tab === "settings" ? (() => { const s = SETTINGS_SECTIONS.find((x) => x.id === settingsSec); return s ? `${s.label} · ${s.desc}` : ""; })() : NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
           {operator ? <span className="op-chip" title={`已登录：${operator}（操作留痕入审计日志）`}><span className="op-dot" aria-hidden="true"/>{operator}</span>
             : <span className="op-chip anon" title="单人模式：TEAM_PI_AUTH=off 或未配置 operators.json（建好即自动开启鉴权）">单人模式</span>}

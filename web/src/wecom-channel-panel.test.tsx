@@ -49,11 +49,11 @@ describe("连接状态灯（四态）", () => {
     expect(screen.getByTitle(/已连接/)).toBeInTheDocument();
     expect(screen.getByTitle(/错误/)).toBeInTheDocument();
     expect(screen.getByTitle("错误：auth failed")).toBeInTheDocument();
-    // 状态灯颜色：outer wrapper 带 title，其首子元素是色点（U1 起 token 化，断言 var() 引用而非硬编码 hex）
-    const dotColors = screen.getAllByTitle(/^(已连接|未连接)$/).map((el) => (el.firstChild as HTMLElement).style.background);
-    expect(dotColors).toContain("var(--success)");   // connected → 绿
-    expect(dotColors).toContain("var(--text-4)");   // 假频道无状态 → 灰
-    expect((screen.getByTitle("错误：auth failed").firstChild as HTMLElement).style.background).toBe("var(--danger)"); // error → 红
+    // 状态灯：outer wrapper 带 title，其首子元素是 .set-lamp 语义类色点（ok/warn/error/off 无修饰）
+    const dotCls = screen.getAllByTitle(/^(已连接|未连接)$/).map((el) => (el.firstChild as HTMLElement).className);
+    expect(dotCls).toContain("set-lamp ok");    // connected → ok
+    expect(dotCls).toContain("set-lamp");       // 假频道无状态 → off（无修饰类）
+    expect((screen.getByTitle("错误：auth failed").firstChild as HTMLElement).className).toBe("set-lamp error"); // error → 红
   });
   test("状态数据来自 /channels/status 轮询", async () => {
     render(<WecomChannelPanel onError={() => {}} />);
@@ -97,7 +97,18 @@ describe("测试发送与单频道启停（请求面）", () => {
 });
 
 describe("保存（delta 重连文案）", () => {
-  test("保存按钮 → POST /channels/save，状态行显示重连/保持/断开计数", async () => {
+  test("新增频道在列表标题行 .set-head-actions（primary）；表单行走 .set-field（标签在上）", async () => {
+    const { container } = render(<WecomChannelPanel onError={() => {}} />);
+    await waitFor(() => expect(screen.getAllByPlaceholderText("目标 chatId").length).toBeGreaterThan(0));
+    const head = container.querySelector(".set-head");
+    expect(head?.querySelector("strong")).toHaveTextContent("频道列表");
+    expect(head?.querySelector(".set-head-actions button.primary")).toHaveTextContent("＋ 新增频道");
+    const field = container.querySelector(".channel-card .set-field");
+    expect(field?.querySelector(":scope > span")).toHaveTextContent("类型");
+    expect(field?.querySelector("select")).toBeInTheDocument();
+    expect(container.querySelectorAll(".channel-card .set-field").length).toBeGreaterThanOrEqual(3); // 类型/Bot ID/Bot Secret/绑定角色/测试发送
+  });
+  test("保存按钮 → POST /channels/save，重连/保持/断开计数走 toast（onError info）", async () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/channels") return Promise.resolve({ channels: [maskedCh] });
       if (path === "/channels/status") return Promise.resolve({ statuses: {} });
@@ -105,8 +116,9 @@ describe("保存（delta 重连文案）", () => {
       if (path === "/channels/save") return Promise.resolve({ ok: true, connected: ["日志机器人"], kept: [], disconnected: [] });
       return Promise.resolve({});
     });
-    render(<WecomChannelPanel onError={() => {}} />);
-    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: /保存并按需重连/ })));
-    expect(await screen.findByText(/重连 日志机器人，保持连接 0，断开 0/)).toBeInTheDocument();
+    const onErr = vi.fn();
+    render(<WecomChannelPanel onError={onErr} />);
+    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: "保存" })));
+    await waitFor(() => expect(onErr).toHaveBeenCalledWith(expect.stringContaining("重连 日志机器人，保持连接 0，断开 0"), "info"));
   });
 });

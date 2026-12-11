@@ -21,6 +21,7 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 	useEffect(() => { api<ModelGroup[]>("/models").then(setGroups).catch(() => {}); }, []);
 	const [name, setName] = useState<string>("");
 	const [draft, setDraft] = useState<RoleCfg | null>(null);
+	const [toolsOpen, setToolsOpen] = useState(false); // 工具 chip 清单（30+）默认折叠
 	const thinking = draft?.model.split(":")[1] ?? "high";
 	const pick = (k: string) => { setName(k); setDraft({ ...roles[k] }); };
 	const save = async () => {
@@ -51,16 +52,21 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 		return typeof cur === "object" && cur.ask ? "ask" : "on";
 	};
 	return <section className="page">
-		<div className="notice"><span>◉</span><div><b>角色配置</b><p>指定角色与边界（工具白名单/工作目录/模型/人设）。保存即热生效，正在运行的会话不受影响，新会话使用新配置。</p></div></div>
-		<div className="create-bar">
+		<header className="set-head">
+			<strong>角色</strong>
+			<span className="set-hint" title="指定角色与边界（工具白名单/工作目录/模型/人设）；保存即热生效，正在运行的会话不受影响，新会话使用新配置">保存即热生效；正在运行的会话不受影响，新会话用新配置</span>
+			<div className="set-head-actions">
+				<button className="primary" title="新建自定义角色" onClick={() => { setName("my-role"); setDraft({ displayName: "自定义角色", general: false, tools: ["read", "grep", "find", "ls"], cwd: "$repo", readOnly: false, model: "glm-5.2:high", systemPrompt: "" }); }}>＋ 新建角色</button>
+			</div>
+		</header>
+		<div className="set-toolbar">
 			<select aria-label="选择角色" className="think-select" value={roles[name] ? name : ""} onChange={(e) => pick(e.target.value)}>
 				<option value="">选择角色…</option>
 				{Object.keys(roles).map((k) => <option key={k} value={k}>{k} · {roles[k].displayName}</option>)}
 			</select>
 			{!roles[name] && name && <em style={{ alignSelf: "center", fontSize: 12, color: "var(--info)" }}>新建：{name}</em>}
-			<button className="ws-add" title="新建自定义角色" onClick={() => { setName("my-role"); setDraft({ displayName: "自定义角色", general: false, tools: ["read", "grep", "find", "ls"], cwd: "$repo", readOnly: false, model: "glm-5.2:high", systemPrompt: "" }); }}>＋ 新建角色</button>
-			{name && roles[name] && <button className="ws-add" title="复制当前角色配置" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
-			{name && roles[name] && draft && <button className="ws-add" title="删除角色" onClick={del}>×</button>}
+			{name && roles[name] && <button title="复制当前角色配置" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
+			{name && roles[name] && draft && <button className="danger-btn" title="正在使用该角色的工单将回退默认角色" onClick={del}>删除角色</button>}
 		</div>
 		{draft && <div className="role-form">
 			<label>角色 key（英文）<input value={name} onChange={(e) => setName(e.target.value.trim())} disabled={roles[name] && !draft} /></label>
@@ -80,10 +86,14 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 			<label>工作目录<input value={draft.cwd} onChange={(e) => setDraft({ ...draft, cwd: e.target.value })} placeholder="$repo 或 $worktree 或绝对路径" /></label>
 			<label className="chk"><input type="checkbox" checked={draft.readOnly} onChange={(e) => setDraft({ ...draft, readOnly: e.target.checked })} />只读角色（不参与阶段门控）</label>
 			<label className="chk"><input type="checkbox" checked={!!draft.general} onChange={(e) => setDraft({ ...draft, general: e.target.checked })} />通用对话角色（不关联工单；会话页「+ 新会话」优先使用）</label>
-			<label>工具边界（点选启停；再点一次 = 每次调用前需确认）</label>
-			<div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools.map((x) => typeof x === "string" ? x : x.name)])].map((t) => { const st = toolState(t); return <button key={t} className={`tool-chip${st !== "off" ? " on" : ""}${st === "ask" ? " ask" : ""}`} title={st === "ask" ? "每次调用前弹卡确认" : st === "on" ? "已启用（点击改为需确认）" : "未启用"} onClick={() => cycleTool(t)}>{t}{st === "ask" && <em>?</em>}</button>; })}</div>
+			<div className="set-field">
+				<span>工具边界</span>
+				<span className="set-hint" title="点选启停；再点一次 = 每次调用前需确认（ask：调用前弹卡确认）">点选启停；再点一次 = 每次调用前需确认</span>
+			</div>
+			<button className="ws-add" style={{ justifySelf: "start" }} aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)}>{toolsOpen ? "收起工具清单" : `已选 ${draft.tools.length} 个 · 展开`}</button>
+			{toolsOpen && <div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools.map((x) => typeof x === "string" ? x : x.name)])].map((t) => { const st = toolState(t); return <button key={t} className={`tool-chip${st !== "off" ? " on" : ""}${st === "ask" ? " ask" : ""}`} title={st === "ask" ? "每次调用前弹卡确认" : st === "on" ? "已启用（点击改为需确认）" : "未启用"} onClick={() => cycleTool(t)}>{t}{st === "ask" && <em>?</em>}</button>; })}</div>}
 			<label>systemPrompt<textarea rows={8} value={draft.systemPrompt ?? ""} onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })} /></label>
-			<button className="primary" onClick={save}>保存（热生效）</button>
+			<button className="primary" title="保存即热生效：正在运行的会话不受影响，新会话使用新配置" onClick={save}>保存</button>
 		</div>}
 	</section>;
 }

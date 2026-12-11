@@ -100,4 +100,30 @@ describe("McpPanel（插件与连接器）", () => {
       envValues: { YUNXIAO_TOKEN: "secret-9" },
     }));
   });
+
+  // Wa 对齐样板断言：分区骨架 .set-head（标题+右侧主操作槽）与空状态 .set-empty；技术细节降为 title 提示
+  test("Wa 骨架：set-head 主操作置顶右侧 + 空列表渲染 set-empty + 括注降为 title", async () => {
+    apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
+      const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
+      if (path === "/plugins") return Promise.resolve({ plugins: [] });
+      if (path === "/mcp") return Promise.resolve([]);
+      if (path === "/mcp/servers" && method === "GET") return Promise.resolve({ servers: [] });
+      if (path === "/roles") return Promise.resolve({});
+      if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
+      return Promise.resolve({ ok: true });
+    });
+    const { container } = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(container.querySelectorAll(".set-head")).toHaveLength(2));
+    const heads = container.querySelectorAll(".set-head");
+    expect(heads[0]).toHaveTextContent("插件");
+    expect(heads[0].querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 安装插件");
+    expect(heads[1]).toHaveTextContent("连接器");
+    expect(heads[1].querySelector(".set-head-actions button.primary")).toHaveTextContent("+ 新增连接器");
+    // 技术括注不在可见文案里，降为 set-hint 的 title 提示
+    expect(heads[0].querySelector(".set-hint")?.getAttribute("title")).toContain("供应链闸门");
+    const empties = container.querySelectorAll(".set-empty");
+    expect(empties).toHaveLength(2);
+    expect(empties[0]).toHaveTextContent("还没有插件");
+    expect(empties[1]).toHaveTextContent("还没有连接器");
+  });
 });

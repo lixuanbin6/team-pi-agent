@@ -140,3 +140,15 @@ describe("KnowledgePanel（F3 编辑/导入/截断）", () => {
     expect(screen.queryByText(/已截断/)).toBeNull();
   });
 });
+
+describe("KnowledgePanel：设置中心分区页结构对齐", () => {
+  test("空索引 → .set-empty 空状态卡 + 一句引导（完整技术路径在 title）", async () => {
+    diskRaw = "";
+    const { container } = render(<KnowledgePanel onError={vi.fn()} />);
+    const empty = await screen.findByText("还没有知识索引");
+    expect(empty.closest(".set-empty")).not.toBeNull();
+    expect(container.querySelector(".set-empty>p")).toHaveTextContent("从 docs/ 导入");
+    expect(container.querySelector(".set-empty>p")).toHaveTextContent("knowledge/_index.md");
+    expect(container.querySelector(".set-empty>p")).toHaveTextContent("建立索引后自动显示");
+  });
+});

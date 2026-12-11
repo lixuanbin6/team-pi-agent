@@ -4,6 +4,7 @@ import { api, base, authHeaders } from "../api";
 import type { ExecRecord, Mcp, Provider, Role, Task } from "../ui";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { cronToText } from "./cron-text";
+import "./schedule.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 
 // F3（任务 2.1）：任务行「最近执行」展开——schedule-history.jsonl 逐次记录（与 history 失败台账互补：带起止时间/计划触发点/补跑标记）
 const ExecList = ({ name, execs }: { name: string; execs: ExecRecord[] }) => {
@@ -40,9 +41,30 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
   const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "" }); };
   return <section className="page">
-    {form ? <div className="sched-form"><input placeholder="任务名" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/><input placeholder="标题（可选）" value={form.title ?? ""} onChange={(e) => setForm({ ...form, title: e.target.value })}/><input placeholder="负责人（可选）" value={form.assignee ?? ""} onChange={(e) => setForm({ ...form, assignee: e.target.value })}/><input placeholder="cron（*/30 * * * *）" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })}/><label className="sched-date">计划开始<input type="date" value={form.planStart ?? ""} onChange={(e) => setForm({ ...form, planStart: e.target.value })}/></label><label className="sched-date">计划完成<input type="date" value={form.planEnd ?? ""} onChange={(e) => setForm({ ...form, planEnd: e.target.value })}/></label><select value={form.status ?? ""} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="">状态（未设）</option><option value="未开始">未开始</option><option value="进行中">进行中</option><option value="已完成">已完成</option><option value="已阻塞">已阻塞</option></select><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select><textarea placeholder="prompt" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/><button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt || saving}>{saving ? "保存中…" : "保存"}</button><button onClick={() => setForm(null)}>取消</button>{formErr && <p className="form-err" role="alert">{formErr}</p>}</div>
+    {form ? <div className="sched-form">
+      {/* set-field：label 上置（原只有 placeholder，字段含义靠猜）；技术细节（cron 写法/prompt 含义）进 title 不占版面 */}
+      <label className="set-field"><span>任务名</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
+      <label className="set-field"><span>标题（可选）</span><input value={form.title ?? ""} onChange={(e) => setForm({ ...form, title: e.target.value })}/></label>
+      <label className="set-field"><span>负责人（可选）</span><input value={form.assignee ?? ""} onChange={(e) => setForm({ ...form, assignee: e.target.value })}/></label>
+      <label className="set-field"><span>执行周期<span className="set-hint" title="cron 表达式：*/30 * * * * 每 30 分钟 · 0 9 * * 1-5 工作日早 9 点；保存时后端做深度校验">cron 表达式</span></span><input placeholder="*/30 * * * *" title="cron 五段表达式，如 */30 * * * *（每 30 分钟）" value={form.cron} onChange={(e) => setForm({ ...form, cron: e.target.value })}/></label>
+      <label className="set-field"><span>计划开始</span><input type="date" value={form.planStart ?? ""} onChange={(e) => setForm({ ...form, planStart: e.target.value })}/></label>
+      <label className="set-field"><span>计划完成</span><input type="date" value={form.planEnd ?? ""} onChange={(e) => setForm({ ...form, planEnd: e.target.value })}/></label>
+      <label className="set-field"><span>状态</span><select value={form.status ?? ""} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="">未设置</option><option value="未开始">未开始</option><option value="进行中">进行中</option><option value="已完成">已完成</option><option value="已阻塞">已阻塞</option></select></label>
+      <label className="set-field"><span>执行角色</span><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select></label>
+      <label className="set-field"><span>任务提示词<span className="set-hint" title="prompt：到达执行时间后交给所选角色执行的完整指令">到点交给角色执行的指令</span></span><textarea placeholder="到达执行时间后交给角色执行的指令…" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/></label>
+      <div className="sched-form-actions">
+        <button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt || saving}>{saving ? "保存中…" : "保存"}</button>
+        <button onClick={() => setForm(null)}>取消</button>
+      </div>
+      {formErr && <p className="form-err" role="alert">{formErr}</p>}
+    </div>
     : <div className="create-bar"><button className="primary" onClick={() => openForm(null)}>+ 新建任务</button></div>}
     <div className="stats"><Stat label="任务数" value={Object.keys(tasks).length}/><Stat label="启用中" value={Object.values(tasks).filter((t) => t.enabled).length}/><Stat label="上次成功" value={Object.values(tasks).filter((t) => t.lastRun?.ok).length}/></div>
+{!Object.keys(tasks).length && <div className="set-empty">
+  <i aria-hidden="true">⏰</i>
+  <strong>还没有定时任务</strong>
+  <p>点上方「+ 新建任务」，让角色按 cron 计划自动干活。</p>
+</div>}
 {Object.keys(tasks).length > 0 && <div className="sched-table-head"><span>任务</span><span>负责人</span><span>计划开始</span><span>计划完成</span><span>状态</span></div>}
 <div className="list">{Object.values(tasks).map((t) => <article className="row-card" key={t.name}><button className={t.enabled ? "switch on" : "switch"} disabled={!!toggling[t.name]} onClick={() => toggle(t)} aria-label={`${t.name} 开关`}><i/></button><div className="row-body"><div><strong>{t.name}</strong>{t.title && <span title={t.title}> · {t.title}</span>}<span className="pill">{roles[t.role]?.displayName ?? t.role}</span>
 {/* F2-1：once 任务徽标替代 cron；普通任务展示人话翻译（悬停看原文），复杂形态回原文 */}

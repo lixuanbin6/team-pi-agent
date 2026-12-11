@@ -88,3 +88,43 @@ describe("Providers：厂商预设下拉（自动填模板，仍可改）", () =
     expect(document.querySelector(".model-row code")).toHaveTextContent("claude-haiku-4-5");
   });
 });
+
+describe("Providers：分区页结构（样式对齐 Wa-PiAgent）", () => {
+  test(".set-head 常驻主按钮（表单开合不消失）；用量明细收进 details；表单用 .set-field", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/providers") return Promise.resolve([provider]);
+      if (path === "/providers/usage") return Promise.resolve({ operator: "lixb", totals: { inTok: 1500, outTok: 2500, ms: 4000 }, byModel: { "glm-5.4": { inTok: 1000, outTok: 2000, runs: 2 } }, recent: [{ at: "2026-12-10T09:00:00.000Z", model: "glm-5.4", inTok: 500, outTok: 800, ms: 1200 }] });
+      return Promise.resolve({});
+    });
+    render(<Providers onError={vi.fn()} />);
+    await screen.findByText(/上次测试/);
+    expect(document.querySelector(".set-head>strong")).toHaveTextContent("AI 供应商");
+    const cta = document.querySelector(".set-head-actions button.primary") as HTMLButtonElement;
+    expect(cta).toHaveTextContent("+ 新增供应商");
+    expect(document.querySelector(".usage-totals")).toBeInTheDocument(); // 总数常驻
+    expect(document.querySelector(".usage-recent>summary")).toHaveTextContent("用量明细"); // 明细折叠
+    fireEvent.click(cta);
+    expect(document.querySelector(".provider-form-shell")).toBeInTheDocument();
+    expect(document.querySelector(".set-head-actions button.primary")).toBe(cta); // 表单开着主按钮仍在
+    expect(document.querySelector(".provider-form-body label.set-field")).not.toBeNull(); // label 上置
+  });
+
+  test("卡片操作收纳：常驻 连接测试/编辑，其余入 ⋯ 菜单（删除为 .danger-btn）；notice 缩为一句", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/providers") return Promise.resolve([{ ...provider, custom: true }]);
+      if (path === "/providers/usage") return Promise.resolve(null); // 无用量数据 → 不渲染用量卡
+      return Promise.resolve({});
+    });
+    render(<Providers onError={vi.fn()} />);
+    await screen.findByText(/上次测试/);
+    expect(screen.getByText("连接测试")).toBeInTheDocument();
+    expect(screen.getByText("编辑")).toBeInTheDocument();
+    const menu = document.querySelector(".provider-card .card-menu");
+    expect(menu).not.toBeNull();
+    expect(menu!.textContent).toContain("获取模型");
+    expect(menu!.textContent).toContain("设为默认 Provider");
+    expect(menu!.querySelector(".danger-btn")).toHaveTextContent("删除");
+    expect(screen.queryByText(/密钥写入本人 auth 文件/)).toBeNull(); // 实现细节进 title，不再平铺
+    expect(document.querySelector(".notice p")).toHaveTextContent("密钥只写不显");
+  });
+});
