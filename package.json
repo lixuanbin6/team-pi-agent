@@ -22,8 +22,8 @@
     "@wecom/aibot-node-sdk": "^1.0.7",
     "dompurify": "^3.5.1",
     "marked": "^18.4.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
@@ -31,7 +31,7 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/bun": "^1.4.5",
-    "@types/react": "^19.2.18",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^44.4.1",
