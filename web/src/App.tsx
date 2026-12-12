@@ -23,6 +23,7 @@ import { useChatStore } from "./stores/chat";
 import { NAV, SETTINGS_SECTIONS, type Tab } from "./nav";
 import { LoginPage } from "./components/LoginPage";
 import { AuditModal } from "./features/audit";
+import { CapabilityMatrixModal } from "./features/capabilities";
 
 // tab 与 URL hash 双向同步：刷新/前进后退/分享链接都停在当前菜单（#/chat 等）
 const TAB_IDS = NAV.map((n) => n.id);
@@ -53,6 +54,7 @@ export default function App() {
   const authRequired = useAuth((s) => s.authRequired);
   const setAuthRequired = useAuth((s) => s.setAuthRequired);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [capsOpen, setCapsOpen] = useState(false);
 
   const [roleHack, setRoleHack] = useState(""); // 看板跳对话时指定角色（提交审查→reviewer）
   const [projModal, setProjModal] = useState(false);
@@ -219,6 +221,7 @@ export default function App() {
           {operator ? <span className="op-chip" title={`已登录：${operator}（操作留痕入审计日志）`}><span className="op-dot" aria-hidden="true"/>{operator}</span>
             : <span className="op-chip anon" title="单人模式：TEAM_PI_AUTH=off 或未配置 operators.json（建好即自动开启鉴权）">单人模式</span>}
           <button className="ws-add" aria-label="审计日志" title="审计日志：谁在何时对什么做了什么（尾读 200 条，新→旧）" onClick={() => setAuditOpen(true)}>⧉</button>
+          <button className="ws-add" aria-label="能力矩阵" title="能力矩阵：三方能力 × 读写边界 × 授权角色 × 护栏（G-T1 只读审计视角）" onClick={() => setCapsOpen(true)}>⚗</button>
           <button className="ws-add" aria-label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} title={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"} onClick={() => setThemeState(toggleTheme())}>{theme === "dark" ? "☀" : "☾"}</button>
           <button className="ws-add" aria-label="全局刷新" title="全局刷新（快捷键 R，输入框内不触发）" onClick={() => refresh()}>⟳</button>
           <label className="ws-picker">
@@ -248,6 +251,7 @@ export default function App() {
       {tab === "settings" && <SettingsCenter section={settingsSec} onSection={goToSettings} roles={roles} onError={onError} onRefreshRoles={() => refresh()} />}
       {projModal && <ProjectModal onClose={() => setProjModal(false)} onError={onError} refresh={refresh}/>}
       {auditOpen && <AuditModal onClose={() => setAuditOpen(false)} onError={onError}/>}
+      {capsOpen && <CapabilityMatrixModal onClose={() => setCapsOpen(false)} onError={onError}/>}
       <Toasts toasts={toasts} dismiss={dismiss} toggle={toggle}/>
       <CmdK open={cmdkOpen} onClose={() => setCmdkOpen(false)} deps={{
         tickets: state.tickets, project: ws.current,

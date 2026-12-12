@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-12T13:35",
-  "routeCount": 117,
+  "generatedAt": "2026-12-12T22:53",
+  "routeCount": 118,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -16,6 +16,7 @@
     "GET /apitest",
     "GET /artifacts",
     "GET /audit",
+    "GET /capabilities",
     "GET /channels",
     "GET /channels/status",
     "GET /commands",

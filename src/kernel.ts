@@ -21,6 +21,7 @@ import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
 import { deployRoutes } from "./routes/deploy";
+import { capabilitiesRoutes } from "./routes/capabilities";
 import { adminRoutes } from "./routes/admin";
 import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
@@ -146,6 +147,8 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     }),
     // G-1 部署编排：只读查询（启用状态/环境选项 + 单票最近发布）；触发仍走 POST /advance confirm 流
     ...deployRoutes(),
+    // G-T1 能力矩阵：三方能力元数据（边界/接缝/护栏）× roles.json 授权反查，只读展示与审计视角
+    ...capabilitiesRoutes(),
     ...adminRoutes({
       currentWorkspace: () => getCurrentWorkspace(),
       setCurrentWorkspace,

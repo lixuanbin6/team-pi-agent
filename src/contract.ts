@@ -14,6 +14,7 @@ import { ARTIFACT_DIR } from "./core/paths";
 import { emit } from "./core/bus";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import { projectTypeOf } from "./core/workflow";
+import { loadProjectAliases } from "./core/capabilities";
 
 // ---------- 纯函数：解析 / 过滤 / 渲染 ----------
 
@@ -60,10 +61,23 @@ export function parseContractEndpoints(section: string): ContractEndpoint[] {
   return eps;
 }
 
-/** 消费端别名：hlk-touch → ["hlk-touch","touch"]（契约里习惯写短名）；mini-program → ["mini-program"] */
-export function consumerAliases(project: string): string[] {
+/** 生产路径的别名装配：从规范包 capabilities.json 的 projectAliases 读（引擎零硬编码规则，G-T1 出清后唯一别名来源）。
+ * 纯函数区不直接依赖 IO——IO 装配层调用本 helper 取值后以 dataAliases 参数传入纯函数。 */
+export function aliasesFor(project?: string): string[] | undefined {
+  const pa = loadProjectAliases();
   const p = String(project ?? "").toLowerCase();
-  return p ? [...new Set([p, p.replace(/^hlk-/, "")])] : [];
+  return p && pa[p]?.length ? pa[p] : undefined;
+}
+
+/** 消费端别名：项目在契约 consumers 标注里的可见别名。
+ * 出清（G-T1/产品原则 7）：不再硬编码任何团队前缀规则——额外别名由规范包数据声明
+ * （capabilities.json 的 `projectAliases` 字段：{ "hlk-touch": ["touch"] } 形态），
+ * 未声明时只认同名。契约里写短名的团队在规范包里声明一次，引擎零专名。 */
+export function consumerAliases(project: string, dataAliases: string[] = []): string[] {
+  const p = String(project ?? "").toLowerCase();
+  if (!p) return [];
+  const extra = dataAliases.map((x) => String(x).toLowerCase().trim()).filter(Boolean);
+  return [...new Set([p, ...extra])];
 }
 
 /**
@@ -78,14 +92,14 @@ export function normalizeConsumers(v: unknown): string[] | undefined {
 }
 
 /** 端点是否对本项目可见（consumers 含本项目别名，或未标注 = "*" 全端可见） */
-export function endpointForProject(ep: ContractEndpoint, project?: string): boolean {
+export function endpointForProject(ep: ContractEndpoint, project?: string, dataAliases?: string[]): boolean {
   if (ep.consumers.includes("*")) return true;
-  return consumerAliases(project ?? "").some((a) => ep.consumers.includes(a));
+  return consumerAliases(project ?? "", dataAliases).some((a) => ep.consumers.includes(a));
 }
 
-/** 定向过滤：只留 consumers 含本项目的端点 */
-export function filterContract(eps: ContractEndpoint[], project?: string): ContractEndpoint[] {
-  return eps.filter((e) => endpointForProject(e, project));
+/** 定向过滤：只留 consumers 含本项目（或其数据声明别名）的端点 */
+export function filterContract(eps: ContractEndpoint[], project?: string, dataAliases?: string[]): ContractEndpoint[] {
+  return eps.filter((e) => endpointForProject(e, project, dataAliases));
 }
 
 /** 注入用渲染：保持契约形态（### 方法 路径 + consumers），前端 reviewer 与 fe-developer 看到的是同一形状 */
@@ -202,18 +216,18 @@ export function extractApiPaths(texts: string[]): string[] {
 }
 
 /** 契约一致性比对：实际调用路径里未命中本端契约（consumers 含本项目的端点）的部分 */
-export function contractConsistencyReport(called: string[], eps: ContractEndpoint[], project?: string): { extras: string[]; allowed: number } {
-  const allowed = filterContract(eps, project);
+export function contractConsistencyReport(called: string[], eps: ContractEndpoint[], project?: string, dataAliases?: string[]): { extras: string[]; allowed: number } {
+  const allowed = filterContract(eps, project, dataAliases ?? aliasesFor(project));
   const extras = called.filter((p) => !allowed.some((e) => pathMatches(p, e.path)));
   return { extras, allowed: allowed.length };
 }
 
 /** 契约里最接近的端点（硬闸 FAIL 依据，供人复核定位「可能想调的是哪个」）：本端可见端点里按「/ 分段公共前缀」最长取 */
-export function nearestContractEndpoint(called: string, eps: ContractEndpoint[], project?: string): ContractEndpoint | undefined {
+export function nearestContractEndpoint(called: string, eps: ContractEndpoint[], project?: string, dataAliases?: string[]): ContractEndpoint | undefined {
   const segs = normalizeCalledPath(called).split("/");
   let best: ContractEndpoint | undefined;
   let bestScore = 100; // 门槛=只共享前导空段+第一级业务段（如 /api）不算「接近」——那种提示没有定位价值
-  for (const e of filterContract(eps, project)) {
+  for (const e of filterContract(eps, project, dataAliases ?? aliasesFor(project))) {
     const t = normalizeCalledPath(e.path).split("/");
     let n = 0;
     while (n < segs.length && n < t.length && segs[n] === t[n]) n++;
@@ -242,6 +256,8 @@ export interface ContractGateInput {
   project?: string;
   /** 逃生口：工单上的人工确认标记（contractWaiver：有意新增端点、等后端补契约） */
   waiver?: boolean;
+  /** 消费端数据别名（capabilities.json projectAliases；缺省走 aliasesFor 从规范包读）——纯函数注入用 */
+  dataAliases?: string[];
 }
 export interface ContractGateResult { fail: boolean; extras: ContractCall[]; note: string }
 /**
@@ -260,7 +276,7 @@ export function contractGateDecision(input: ContractGateInput): ContractGateResu
   if (!called.length) {
     return { fail: false, extras: [], note: `契约一致性附录（契约锚 ${input.anchorId}）：diff 改动文件中未提取到 API 调用路径——视为纯页面骨架/样式改动，请 reviewer 结合实现复核。` };
   }
-  const extras = contractConsistencyReport(called, input.eps, input.project).extras;
+  const extras = contractConsistencyReport(called, input.eps, input.project, input.dataAliases).extras;
   if (!extras.length) {
     return { fail: false, extras: [], note: `契约一致性附录（契约锚 ${input.anchorId}）：实际调用路径 ${called.length} 条全部命中本端契约（consumers 含 ${input.project}），无超出契约的调用。` };
   }
@@ -268,7 +284,7 @@ export function contractGateDecision(input: ContractGateInput): ContractGateResu
   const extrasCalls = input.calls.filter((c) => extras.includes(c.path));
   const lines = extras.map((p) => {
     const src = [...new Set(extrasCalls.filter((c) => c.path === p).map((c) => `${c.file}:${c.line}`))].slice(0, 3).join("、");
-    const near = nearestContractEndpoint(p, input.eps, input.project);
+    const near = nearestContractEndpoint(p, input.eps, input.project, input.dataAliases);
     return `- ${p}（调用出处：${src || "未知"}；契约中最接近的端点：${near ? `${near.method} ${near.path}` : "无（与本端可见端点均无相似段）"}）`;
   });
   if (input.waiver) {
@@ -345,7 +361,7 @@ export async function contractInjectForTicket(id: string): Promise<{ ready: bool
     const found = await findContractSection(b);
     if (!found) continue;
     const eps = parseContractEndpoints(found.section);
-    const mine = filterContract(eps, t.project);
+    const mine = filterContract(eps, t.project, aliasesFor(t.project));
     if (!mine.length) {
       return { ready: false, text: `后端票 ${b.id} 的「## API 契约」段已产出（${found.source}），但没有任何端点 consumers 标注本端（${t.project}）——按契约未就绪处理：只做页面骨架，接口诉求先对齐后端票 ${b.id}。` };
     }
@@ -401,7 +417,7 @@ export async function contractConsistencyGate(t: Ticket, changes: { path: string
     return contractGateDecision({ contractReady: false, anchorId: "", calls: [], eps: [], project: t.project });
   }
   // 契约段已产出但没有任何端点 consumers 标注本端：按 P2.2 定向注入的同一就绪语义处理（软提示，不 FAIL——不能把本端调用一网打尽）
-  if (!filterContract(eps, t.project).length) {
+  if (!filterContract(eps, t.project, aliasesFor(t.project)).length) {
     return contractGateDecision({
       contractReady: false,
       unreadyNote: `契约一致性附录（契约锚 ${anchorId}）：契约段已产出但没有任何端点 consumers 标注本端（${t.project}）——按契约未就绪处理；请 reviewer 核对本票是否只做了页面骨架、接口诉求是否已与后端票 ${anchorId} 对齐。`,
