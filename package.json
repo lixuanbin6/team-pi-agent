@@ -23,7 +23,7 @@
     "dompurify": "^3.5.1",
     "marked": "^18.4.1",
     "react": "^19.3.1",
-    "react-dom": "^19.2.8",
+    "react-dom": "^19.3.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
