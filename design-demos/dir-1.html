@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>dir-1 · 闸门即轨道 — pi-team v12</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+  :root{--ink:#111;--paper:#FBFBFB;--line:#E0E0E0;--dim:#444;--mute:#595959;--red:#E4351E;--redt:#B8291A}
+  html,body{margin:0;background:var(--paper);color:var(--ink);font-family:"IBM Plex Sans","Noto Sans SC",system-ui,sans-serif;font-size:16px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .mono{font-family:"IBM Plex Mono","Noto Sans SC",monospace}
+  .wrap{width:1440px;margin:0 auto}
+  section{padding:0 40px;border-bottom:1px solid var(--line)}
+  section:last-child{border-bottom:0}
+  .kick{display:flex;gap:18px;align-items:baseline;padding:14px 0 10px;font-size:12px;letter-spacing:.08em;color:var(--mute);border-bottom:2px solid var(--ink)}
+  .kick b{color:var(--ink);font-weight:600}
+  .kick .r{margin-left:auto}
+  h2{margin:30px 0 6px;font-size:40px;line-height:1.1;font-weight:600;letter-spacing:-.6px}
+  h2 em{font-style:normal;color:var(--redt)}
+  .lead{max-width:720px;margin:0 0 26px;font-size:18px;line-height:1.6;color:var(--dim)}
+
+  /* 屏 1 轨道 */
+  .lamps{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--ink)}
+  .lamp{padding:18px 0 16px;border-right:1px solid var(--line)}
+  .lamp:last-child{border-right:0}
+  .lamp .t{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mute)}
+  .lamp .t i{width:10px;height:10px;background:var(--ink);display:inline-block}
+  .lamp.bad .t i{background:var(--red)}
+  .lamp .v{font-size:26px;font-weight:600;margin-top:6px;letter-spacing:-.3px}
+  .lamp.bad .v{color:var(--redt)}
+  .lamp .d{font-size:13px;color:var(--mute);margin-top:2px}
+  .railbox{position:relative;height:230px;margin:10px 0 30px}
+  .rail{position:absolute;left:0;right:0;top:130px;height:2px;background:var(--ink)}
+  .st{position:absolute;top:92px;width:1px;height:78px;background:var(--ink)}
+  .st b{position:absolute;top:84px;left:-4px;font-size:14px;font-weight:500;white-space:nowrap}
+  .st em{position:absolute;bottom:88px;left:-10px;font-family:"IBM Plex Mono",monospace;font-style:normal;font-size:12px;color:var(--mute)}
+  .gate{position:absolute;top:80px;width:26px;height:102px;background:var(--ink)}
+  .gate span{position:absolute;top:-22px;left:-2px;font-size:12px;font-weight:600;letter-spacing:.04em;white-space:nowrap}
+  .gate.red{background:var(--red)}
+  .gate.dash{background:repeating-linear-gradient(90deg,var(--ink) 0 6px,transparent 6px 12px)}
+  .tk{position:absolute;top:144px;font-family:"IBM Plex Mono",monospace;font-size:12.5px;white-space:nowrap}
+  .tk i{position:absolute;left:0;top:-14px;width:8px;height:8px;background:var(--ink)}
+  .tk.bad i{background:var(--red)}
+
+  /* 对比 */
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--ink);margin:6px 0 30px}
+  .cmp > div{padding:22px 26px 26px}
+  .cmp > div + div{border-left:1px solid var(--ink)}
+  .cmp .lab{font-size:12px;letter-spacing:.1em;color:var(--mute);margin-bottom:14px}
+  .cmp .lab.bad{color:var(--redt)}
+  .cmp .path{font-family:"IBM Plex Mono",monospace;font-size:14px;line-height:2.1}
+  .cmp .path b{display:inline-block;min-width:112px;font-weight:500}
+  .cmp .path .x{color:var(--redt);font-weight:600}
+  .cmp .path .ok{font-weight:600}
+  .cmp .why{margin-top:14px;font-size:14px;color:var(--dim);line-height:1.6}
+  .cmp .gbar{display:inline-block;vertical-align:middle;width:22px;height:14px;background:var(--ink);margin:0 6px 0 2px}
+  .cmp .gbar.dash{background:repeating-linear-gradient(90deg,var(--ink) 0 4px,transparent 4px 8px)}
+
+  /* 时间轴 */
+  .tl{position:relative;height:180px;margin:10px 0 8px}
+  .tl .axis{position:absolute;left:0;right:0;top:110px;height:1px;background:var(--ink)}
+  .tl .tick{position:absolute;top:104px;width:1px;height:13px;background:var(--ink)}
+  .tl .tick span{position:absolute;top:16px;left:-14px;font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--mute)}
+  .tl .seg{position:absolute;top:62px;height:20px}
+  .tl .seg.before{background:repeating-linear-gradient(90deg,var(--red) 0 6px,rgba(228,53,30,.25) 6px 12px)}
+  .tl .seg.after{background:var(--ink)}
+  .tl .tag{position:absolute;font-size:12px;color:var(--mute)}
+  .tl .tag.red{color:var(--redt);font-weight:600}
+  .tl .evt{position:absolute;top:122px;font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--ink);white-space:nowrap}
+  .tl .evt i{display:block;width:1px;height:10px;background:var(--ink);margin-bottom:3px}
+  .legend{display:flex;gap:26px;font-size:13px;color:var(--mute);margin-bottom:30px}
+  .legend span::before{content:"";display:inline-block;width:18px;height:10px;vertical-align:-1px;margin-right:8px;background:var(--ink)}
+  .legend span.r::before{background:var(--red)}
+  .legend span.d::before{background:repeating-linear-gradient(90deg,var(--red) 0 4px,rgba(228,53,30,.25) 4px 8px)}
+
+  /* 规格表 */
+  table{width:100%;border-collapse:collapse;margin:6px 0 30px;font-size:14.5px}
+  th{text-align:left;font-size:12px;letter-spacing:.08em;color:var(--mute);font-weight:500;padding:8px 10px 8px 0;border-bottom:2px solid var(--ink)}
+  td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.5}
+  td:first-child{font-family:"IBM Plex Mono",monospace;font-size:13px;white-space:nowrap}
+  td.ev{font-family:"IBM Plex Mono",monospace;font-size:13px;color:var(--dim)}
+  td.ev .big{font-size:22px;font-weight:600;color:var(--ink);letter-spacing:-.3px;display:block;line-height:1.1}
+  td .ok{color:var(--dim)}
+  tr.r td:first-child{color:var(--redt)}
+
+  /* 年历 */
+  .cal{display:grid;grid-template-columns:repeat(53,1fr);gap:3px;margin:14px 0 10px;max-width:1000px}
+  .cal i{display:block;aspect-ratio:1;background:#ECECEC}
+  .cal i.on{background:var(--red)}
+  .cal-cap{display:flex;justify-content:space-between;max-width:1000px;font-size:13px;color:var(--mute);margin-bottom:30px}
+  .cal-cap b{color:var(--redt);font-weight:600}
+
+  /* 分叉 */
+  .fork{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:6px 0 30px;border-top:1px solid var(--ink)}
+  .fork > div{padding:18px 22px 22px}
+  .fork > div + div{border-left:1px solid var(--line)}
+  .fork h4{margin:0 0 12px;font-size:14px;font-weight:600}
+  .fork .flow{font-family:"IBM Plex Mono",monospace;font-size:13.5px;line-height:2}
+  .fork .flow .k{display:inline-block;background:var(--ink);color:var(--paper);padding:0 6px}
+  .fork .flow .k.red{background:var(--red)}
+  .fork .note{margin-top:10px;font-size:13.5px;color:var(--dim)}
+
+  /* 依赖 */
+  .dep{display:grid;grid-template-columns:repeat(5,1fr);gap:0;margin:10px 0 30px;border-left:1px solid var(--ink)}
+  .dep .b{border-right:1px solid var(--ink);border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);padding:14px 16px 16px;min-height:150px}
+  .dep .b h5{margin:0 0 10px;font-size:12px;letter-spacing:.08em;color:var(--mute);font-weight:500}
+  .dep .b .n{font-size:28px;font-weight:600;letter-spacing:-.4px;line-height:1}
+  .dep .b ul{margin:10px 0 0;padding:0;list-style:none;font-size:13.5px;line-height:1.9}
+  .dep .b li{display:flex;gap:8px}
+  .dep .b li i{font-style:normal;font-family:"IBM Plex Mono",monospace;color:var(--mute);min-width:22px}
+  .dep .b.first li i{color:var(--redt)}
+  .dep .b .t{margin-top:8px;font-size:12.5px;color:var(--mute)}
+  .arrow{display:flex;justify-content:space-between;max-width:1200px;margin:-22px 0 30px;padding:0 0}
+  .arrow span{font-family:"IBM Plex Mono",monospace;font-size:13px;color:var(--mute)}
+
+  /* 决策 */
+  .dec{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--ink);margin:6px 0 40px}
+  .dec > div{padding:18px 20px 24px;border-right:1px solid var(--line)}
+  .dec > div:last-child{border-right:0}
+  .dec .q{font-size:15px;font-weight:600;line-height:1.45;margin-bottom:12px;min-height:44px}
+  .dec .opt{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5;padding:8px 0;border-top:1px solid var(--line)}
+  .dec .opt i{font-style:normal;font-family:"IBM Plex Mono",monospace;color:var(--mute);min-width:14px}
+  .dec .opt.rec i{color:var(--redt)}
+  .dec .opt.rec{font-weight:600}
+  footer{padding:16px 40px 40px;font-size:12.5px;color:var(--mute);display:flex;justify-content:space-between}
+</style></head>
+<body>
+<div class="wrap">
+
+<!-- 屏 1 -->
+<section>
+  <div class="kick"><b>闸门</b><span>pi-team v12 改进项</span><span class="r mono">2026-12-07 · 基线 80e2908 · 对标 Wa 768ce22</span></div>
+  <div class="lamps">
+    <div class="lamp bad"><div class="t"><i></i>审查闸门</div><div class="v">放行 1 次</div><div class="d">verdict 为空 → done 直接推进</div></div>
+    <div class="lamp"><div class="t"><i></i>排队消息</div><div class="v">3 条待投</div><div class="d">WAL 未串行，重启可能重投</div></div>
+    <div class="lamp bad"><div class="t"><i></i>复盘任务</div><div class="v">逾期</div><div class="d">cron 只在每年 1 月 1 日命中</div></div>
+    <div class="lamp bad"><div class="t"><i></i>代码</div><div class="v">68 提交未推送</div><div class="d">只存在于这台机器</div></div>
+  </div>
+  <h2>工单只能沿轨道走，<em>闸门</em>是唯一能拦住它的东西。</h2>
+  <p class="lead">七阶段状态机里有两道人工闸门和两道机器闸门。12-07 13:58，HLKCRM-4377 在 done 阶段审查无结论，机器闸门没有拦。这张页面把 19 个改进项按「闸门守住了没 / 消息丢了没 / 无人值守正不正常」重新讲一遍。</p>
+  <div class="railbox">
+    <div class="rail"></div>
+    <div class="st" style="left:2%"><em>01</em><b>picked</b></div>
+    <div class="gate" style="left:17%"><span>confirmed ⏎ 人工</span></div>
+    <div class="st" style="left:33%"><em>03</em><b>developing</b></div>
+    <div class="st" style="left:50%"><em>04</em><b>done</b></div>
+    <div class="st" style="left:66%"><em>05</em><b>cased</b></div>
+    <div class="st" style="left:81%"><em>06</em><b>testing</b></div>
+    <div class="gate red" style="left:94%"><span>deployed ⏎ 人工</span></div>
+    <div class="tk" style="left:6%"><i></i>HLKCRM-4391</div>
+    <div class="tk" style="left:40%"><i></i>HLKCRM-4381</div>
+    <div class="tk bad" style="left:54%"><i></i>HLKCRM-4377 · verdict 空</div>
+    <div class="tk" style="left:84%"><i></i>HLKMD5-52</div>
+  </div>
+</section>
+
+<!-- 屏 2 -->
+<section>
+  <div class="kick"><b>B1</b><span>正确性</span><span class="r mono">已复核 · execStage</span></div>
+  <h2>审查失败，<em>工单被放行了</em>。</h2>
+  <p class="lead">advance 只拦 FAIL。verdict 为 undefined 时直接落到 stage = to。reviewer 这一轮没产出有效回复时，execStage 拿到的是同一会话上一轮的旧回复——它发 prompt 前不清 lastReplyOf，全程不看 lastErrorOf。</p>
+  <div class="cmp">
+    <div>
+      <div class="lab bad">修复前 · 闸门是虚线，能穿过</div>
+      <div class="path">
+        <b>13:41</b>developer 提交审查 · mvn test 42 pass<br>
+        <b>13:58</b>reviewer 回合结束，无 VERDICT 行<br>
+        <b>13:58</b>execStage：<span class="x">lastReplyOf.get → 上一轮旧回复</span><br>
+        <b>13:58</b>verdict = <span class="x">undefined</span><br>
+        <b>13:58</b><span class="gbar dash"></span>done → cased <span class="x">放行</span>
+      </div>
+      <div class="why">两个机器闸门（done: review-pass，testing: test-pass）在失败路径上都形同虚设。</div>
+    </div>
+    <div>
+      <div class="lab">修复后 · 闸门是实线</div>
+      <div class="path">
+        <b>13:41</b>developer 提交审查 · mvn test 42 pass<br>
+        <b>13:58</b>reviewer 回合结束，无 VERDICT 行<br>
+        <b>13:58</b>execStage：<span class="ok">prompt 前 lastReplyOf.delete</span><br>
+        <b>13:58</b>reply 空 / lastErrorOf 有值 → <span class="ok">verdict = FAIL</span><br>
+        <b>13:58</b><span class="gbar"></span>done <span class="ok">停住，产物写明原因</span>
+      </div>
+      <div class="why">改动约 6 行。验收：模型报错 → stage 不变、artifact.verdict = FAIL、reply 含原因。</div>
+    </div>
+  </div>
+</section>
+
+<!-- 屏 3 -->
+<section>
+  <div class="kick"><b>B2 · B3</b><span>正确性</span><span class="r mono">已复核 · 看门狗 / WAL</span></div>
+  <h2>看门狗的 2 分钟，<em>只在工具调用之前有效</em>。</h2>
+  <p class="lead">tool_execution_start 把预算切到 20 分钟，但全文件没有 tool_execution_end 分支把它切回来。一轮里只要调过一次工具，之后模型流静默断掉要等 20 分钟才判死。12-03 那次是工具调用之前断的，所以 watchArm 修好了它；同根因的变体还在。</p>
+  <div class="tl">
+    <div class="axis"></div>
+    <div class="tick" style="left:0%"><span>0:00</span></div>
+    <div class="tick" style="left:20%"><span>0:20</span></div>
+    <div class="tick" style="left:40%"><span>0:40</span></div>
+    <div class="tick" style="left:60%"><span>1:00</span></div>
+    <div class="tick" style="left:80%"><span>1:20</span></div>
+    <div class="tick" style="left:99%"><span>1:40</span></div>
+    <div class="seg after" style="left:0%;width:9%"></div>
+    <div class="tag" style="left:0%;top:36px">模型响应 · 2 分钟档</div>
+    <div class="seg after" style="left:9%;width:22%"></div>
+    <div class="tag" style="left:9%;top:36px">工具执行 · 20 分钟档（合理）</div>
+    <div class="seg before" style="left:31%;width:69%"></div>
+    <div class="tag red" style="left:31%;top:36px">工具结束后静默 · 仍是 20 分钟档（应为 2 分钟）</div>
+    <div class="evt" style="left:9%"><i></i>tool_start</div>
+    <div class="evt" style="left:31%"><i></i>tool_end</div>
+    <div class="evt" style="left:60%"><i></i>流断 · 无人知晓</div>
+    <div class="evt" style="left:97%"><i></i>20:00 判死</div>
+  </div>
+  <div class="legend"><span>2 分钟档</span><span class="d">应为 2 分钟档、实际 20 分钟</span><span class="r">修复前失效区间</span></div>
+  <p class="lead" style="margin-top:-6px">修法：订阅回调补一行 <span class="mono">tool_execution_end → watchTouch(key, false)</span>。</p>
+  <table>
+    <tr><th>项</th><th>问题</th><th>证据</th><th>改法</th><th>验收</th></tr>
+    <tr class="r"><td>B3</td><td>排队 WAL 读写未串行化。walRemove 读全量→过滤→写回，walAppend 追加写，各自独立</td><td class="ev">Wa 12-01 事故同根因：ack × enqueue 并发 300 次，214 次把已确认条目写回，重启后已完成对话重跑</td><td>两函数统一「读全量→改→临时文件+rename」，进同一按 key 的 Promise 链</td><td>并发 ack×N 与 enqueue×N 后 WAL 无复活条目</td></tr>
+  </table>
+</section>
+
+<!-- 屏 4 -->
+<section>
+  <div class="kick"><b>A</b><span>交付安全</span><span class="r mono">A1 实测 · A2 实测 · A3 代码确认</span></div>
+  <h2>先把东西<em>保住</em>，再谈改进。</h2>
+  <table>
+    <tr><th>项</th><th>问题</th><th>证据</th><th>改法</th><th>验收</th></tr>
+    <tr class="r"><td>A1</td><td>68 个提交从未推送；5 个文件未提交，含 12-03「发送无响应」的根治</td><td class="ev"><span class="big">68</span>origin/main 停在 11-01 bebb581；本地领先 68 / 落后 0</td><td>先完成 A3 再提交；git push</td><td>status 干净；origin/main == HEAD</td></tr>
+    <tr class="r"><td>A2</td><td>内核监听 :: 全接口且无鉴权</td><td class="ev">lsof: *:9800；192.168.10.46:9800/agents → 200；防火墙关闭</td><td>默认绑回环；Windows 绑 ::1；TEAM_PI_BIND 显式开启</td><td>非回环地址连接被拒</td></tr>
+    <tr class="r"><td>A3</td><td>企微文件回复：频道成员发一句 xxx/docs/a.md 即可收到文件；resolveFile 无 realpath</td><td class="ev">replyWithAttachments 兜底段纯字符串匹配，不经模型；软链可绕目录限制</td><td>realpath 校验；根目录改为本工单 worktree；兜底补发去掉</td><td>路径穿越 / 软链用例被拒</td></tr>
+  </table>
+</section>
+
+<!-- 屏 5 -->
+<section>
+  <div class="kick"><b>C1</b><span>无人值守</span><span class="r mono">已复核 · maybeRetro</span></div>
+  <h2>复盘任务，<em>一年只跑一次</em>。</h2>
+  <p class="lead">maybeRetro 创建的任务 cron 是 0 0 1 1 *，注释写「调度器下一分钟会扫到」。cronMatches 是标准 5 字段匹配，全年只在 1 月 1 日 00:00–00:59 为真。state.retros 已标记完成，任务却要等到元旦。</p>
+  <div class="cal" id="cal"></div>
+  <div class="cal-cap"><span>2026 年每一分钟扫一次，<span class="mono">cronMatches("0 0 1 1 *")</span> 命中的分钟</span><span><b>命中 1 天 / 365</b> · 今天 12-07 不命中</span></div>
+  <table>
+    <tr><th>项</th><th>问题</th><th>证据</th><th>改法</th><th>验收</th></tr>
+    <tr class="r"><td>C1</td><td>复盘任务 cron 写错为年度</td><td class="ev">全年命中天数 = 1（隔离测试）</td><td>SchedTask 加 once?: true，调度器跳 cron 判断，跑完置 enabled=false</td><td>once 任务下一 tick 执行且只执行一次</td></tr>
+    <tr><td>C2</td><td>阶段执行用 execSync 跑 git（各 10s 超时），阻塞整个内核</td><td class="ev">agent.ts:857–858</td><td>改 execFile 异步</td><td>长命令期间 /agents 仍即时响应</td></tr>
+    <tr><td>C3</td><td>process.env 作跨模块配置总线；yunxiaoDraftSrc 单全局</td><td class="ev">YUNXIAO_* ×4、*_MCP_CONFIG ×3</td><td>改按会话 key 的 Map，经 DefaultResourceLoader 参数传入</td><td>两工作区并发会话配置互不覆盖</td></tr>
+  </table>
+</section>
+
+<!-- 屏 6 -->
+<section>
+  <div class="kick"><b>B4 · B5</b><span>正确性</span><span class="r mono">代码确认 · channels.ts</span></div>
+  <h2>保存一次频道配置，<em>行为就变了</em>。</h2>
+  <p class="lead">两份企微消息处理器已经分叉。启动时的处理器和 UI 保存后的回调，在会话键、会话登记、历史落盘、生成中插话四件事上做法不同，直到重启内核才恢复。</p>
+  <div class="fork">
+    <div>
+      <h4>启动时的处理器 · startChannels</h4>
+      <div class="flow">
+        会话键 <span class="k">wecom:日志机器人</span><br>
+        upsertChannelConv · 登记频道会话<br>
+        appendHist · 用户消息落历史<br>
+        生成中 → <span class="k">steer</span>，失败回退排队<br>
+        角色变更 → 该频道开新线
+      </div>
+    </div>
+    <div>
+      <h4>保存后的处理器 · saveWecomChannels</h4>
+      <div class="flow">
+        会话键 <span class="k red">__global__</span> · 所有频道共用<br>
+        <span class="mono" style="color:var(--mute)">（无登记）</span><br>
+        <span class="mono" style="color:var(--mute)">（无历史）</span> · UI 看不到用户侧<br>
+        生成中 → 直接 prompt → <span class="k red">失败丢消息</span><br>
+        角色变更 → 无
+      </div>
+      <div class="note">另：启动处理器把 t.project 改写为当前工作区，多工作区下是错的。</div>
+    </div>
+  </div>
+  <table>
+    <tr><th>项</th><th>问题</th><th>证据</th><th>改法</th><th>验收</th></tr>
+    <tr><td>B4</td><td>两份处理器分叉</td><td class="ev">见上</td><td>抽成一个函数两处共用；去掉 project 改写</td><td>保存频道前后处理路径一致</td></tr>
+    <tr><td>B5</td><td>编辑任意角色 → 下一条企微消息到达时中止所有角色的在跑会话</td><td class="ev">refreshRolesIfChanged 对全部角色 disposeSessionsOfRole</td><td>按角色内容哈希，只处理变更角色；流式中的只标脏</td><td>改角色 A 不影响角色 B 的会话</td></tr>
+  </table>
+</section>
+
+<!-- 屏 7 -->
+<section>
+  <div class="kick"><b>D</b><span>工程闸门</span><span class="r mono">D2 D3 D4 D5 实测 · D1 代码确认</span></div>
+  <h2>让下次不靠<em>记忆</em>。</h2>
+  <table>
+    <tr><th>项</th><th>问题</th><th>证据</th><th>改法</th><th>验收</th></tr>
+    <tr class="r"><td>D1</td><td>硬编码个人路径与组织标识</td><td class="ev">/Users/lixb ×2、hlk-be-parent/repo、云效 org/space 默认值 ×5</td><td>从 WF_ROOT / workspace 配置推导；org/space 必填</td><td>grep 无 /Users/lixb</td></tr>
+    <tr><td>D2</td><td>模型目录不按 type 过滤；缺 maxTokens</td><td class="ev">41 模型 / 26 缺 maxTokens；Wa 12-06 同问题整页白屏</td><td>listProviders 出口补 type === "chat"</td><td>接口不吐非 chat 模型</td></tr>
+    <tr><td>D3</td><td>无 typecheck 脚本、无 CI</td><td class="ev">tsc --noEmit 当前 0 错误（98 文件）</td><td>加 typecheck + verify；GitHub workflow</td><td>PR 上自动跑</td></tr>
+    <tr><td>D4</td><td>测试只有单元层；concurrency.test.ts 测的是内联拷贝</td><td class="ev">92 用例 / 18 文件；真实 withAgentSlot 无覆盖</td><td>withAgentSlot 抽成可 import；补 B1/B3/C1 单测</td><td>真实 withAgentSlot 被测试覆盖</td></tr>
+    <tr><td>D5</td><td>170 个 catch 中 53 个为空；无 request id</td><td class="ev">grep 计数</td><td>空 catch 至少 warn；HTTP 加自增 id 带进 SSE 帧</td><td>能按 id 对上帧</td></tr>
+  </table>
+</section>
+
+<!-- 屏 8 -->
+<section>
+  <div class="kick"><b>执行</b><span>五批次 · 依赖</span><span class="r mono">约 3 天</span></div>
+  <h2>先保住，<em>再修正</em>，最后加闸。</h2>
+  <div class="dep">
+    <div class="b first"><h5>批次 1 · 0.5d</h5><div class="n">A</div><ul><li><i>A3</i>企微 realpath + 去兜底</li><li><i>A1</i>提交 + 推送</li><li><i>A2</i>绑回环</li></ul><div class="t">完成：origin/main == HEAD；局域网访问被拒</div></div>
+    <div class="b"><h5>批次 2 · 0.5d</h5><div class="n">B</div><ul><li><i>B1</i>审查失败判 FAIL</li><li><i>B2</i>tool_end 切回 2 分钟</li><li><i>B3</i>WAL 串行化</li></ul><div class="t">完成：三个单测绿</div></div>
+    <div class="b"><h5>批次 3 · 0.5d</h5><div class="n">B·C</div><ul><li><i>B4</i>处理器合一</li><li><i>B5</i>角色哈希</li><li><i>C1</i>once 任务</li><li><i>C2</i>git 异步</li></ul><div class="t">完成：复盘任务按期跑</div></div>
+    <div class="b"><h5>批次 4 · 1d</h5><div class="n">C·D</div><ul><li><i>C3</i>配置会话级</li><li><i>D1</i>去硬编码</li><li><i>D2</i>目录过滤</li><li><i>D3</i>CI</li></ul><div class="t">完成：无硬编码；CI 绿</div></div>
+    <div class="b"><h5>批次 5 · 0.5d</h5><div class="n">D</div><ul><li><i>D4</i>真实槽位测试</li><li><i>D5</i>request id</li></ul><div class="t">完成：withAgentSlot 有测试</div></div>
+  </div>
+  <div class="arrow"><span>A3 ──► A1</span><span>B4 ──► B5</span><span>D4 依赖 B1 · B3 · C1 先落地</span></div>
+</section>
+
+<!-- 屏 9 -->
+<section>
+  <div class="kick"><b>决策</b><span>三件需要你拍板的事</span></div>
+  <h2>三个<em>分叉</em>，你来定。</h2>
+  <div class="dec">
+    <div><div class="q">A3 · 企微兜底自动补发，留不留？</div>
+      <div class="opt rec"><i>→</i>去掉。只认模型显式输出的 📎文件: 行</div>
+      <div class="opt"><i></i>保留，但只认本轮新生成的文件</div>
+    </div>
+    <div><div class="q">A2 · 局域网访问，开不开？</div>
+      <div class="opt rec"><i>→</i>默认关闭。需要时 TEAM_PI_BIND + TEAM_PI_TOKEN</div>
+      <div class="opt"><i></i>维持现状（全接口无鉴权）</div>
+    </div>
+    <div><div class="q">C3 · 配置隔离，改多大范围？</div>
+      <div class="opt rec"><i>→</i>云效 + 三组 MCP 配置一起改</div>
+      <div class="opt"><i></i>只改云效写窗口</div>
+    </div>
+  </div>
+</section>
+
+<footer><span>dir-1 · Müller-Brockmann「闸门即轨道」 · 黑白 + 一红 · IBM Plex</span><span>form 来自内容：状态机是轨道，闸门是轨道上的横杆</span></footer>
+</div>
+<script>
+  // 年历：53 列 × 7 行 = 371 格，按 2026-01-01（周四）起排；只点亮 1 月 1 日
+  const cal = document.getElementById('cal');
+  const start = new Date(2026, 0, 1); const startDow = (start.getDay() + 6) % 7; // 周一=0
+  for (let i = 0; i < startDow; i++) cal.appendChild(document.createElement('i'));
+  const end = new Date(2026, 11, 31);
+  for (let d = new Date(2026, 0, 1); d <= end; d = new Date(d.getTime() + 864e5)) {
+    const i = document.createElement('i');
+    if (d.getMonth() === 0 && d.getDate() === 1) i.className = 'on';
+    cal.appendChild(i);
+  }
+</script>
+</body></html>

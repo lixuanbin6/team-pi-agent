@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>v12 改进项 · 六候选缩略图</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;900&display=swap">
+<style>
+  html,body{margin:0;background:#5a5a5a;font-family:"IBM Plex Sans","Noto Sans SC",system-ui,sans-serif;color:#111}
+  .sheet{padding:28px 32px 40px;width:1440px}
+  .sheet h1{margin:0 0 6px;font-size:20px;font-weight:600;color:#f3f3f3}
+  .sheet p.sub{margin:0 0 22px;font-size:13px;color:#cfcfcf}
+  .grid{display:grid;grid-template-columns:repeat(3,480px);gap:28px 24px}
+  .cell{background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+  .cap{display:flex;justify-content:space-between;align-items:baseline;padding:7px 10px 6px;font-size:12px;color:#eee;background:#2b2b2b}
+  .cap b{font-weight:600;font-size:12.5px}
+  .cap span{color:#a9a9a9;font-family:"IBM Plex Mono",monospace}
+  .frame{width:480px;height:300px;overflow:hidden;position:relative}
+  .frame > .sc{transform-origin:0 0;transform:scale(.4);width:1200px;height:750px;position:absolute;left:0;top:0}
+
+  /* ===== 1 Müller-Brockmann 轨道 ===== */
+  .m1{background:#FBFBFB;color:#111;font-size:16px;line-height:1.4;position:relative;width:1200px;height:750px}
+  .m1 .top{display:flex;gap:28px;align-items:baseline;padding:14px 40px;border-bottom:1px solid #111}
+  .m1 .top b{font-size:22px;letter-spacing:-.3px}
+  .m1 .top .lamp{display:flex;align-items:center;gap:8px;font-size:14px}
+  .m1 .lamp i{display:inline-block;width:10px;height:10px;background:#111}
+  .m1 .lamp.bad i{background:#E4351E}
+  .m1 .top .r{margin-left:auto;font-family:"IBM Plex Mono",monospace;font-size:13px;color:#444}
+  .m1 .rail{position:absolute;left:40px;right:40px;top:300px;height:2px;background:#111}
+  .m1 .st{position:absolute;top:262px;width:1px;height:78px;background:#111}
+  .m1 .st b{position:absolute;top:84px;left:-6px;font-size:14px;font-weight:500;white-space:nowrap}
+  .m1 .st em{position:absolute;bottom:88px;left:-14px;font-family:"IBM Plex Mono",monospace;font-style:normal;font-size:12px;color:#444}
+  .m1 .gate{position:absolute;top:250px;width:26px;height:102px;background:#111}
+  .m1 .gate.red{background:#E4351E}
+  .m1 .gate span{position:absolute;top:-24px;left:-2px;font-size:12px;font-weight:600;letter-spacing:.5px}
+  .m1 .tk{position:absolute;top:314px;font-family:"IBM Plex Mono",monospace;font-size:12.5px;color:#111;white-space:nowrap}
+  .m1 .tk i{position:absolute;left:0;top:-14px;width:8px;height:8px;background:#111}
+  .m1 .tk.bad i{background:#E4351E}
+  .m1 .flow{position:absolute;left:40px;right:40px;top:470px;display:grid;grid-template-columns:120px 1fr 160px;font-size:14px}
+  .m1 .flow div{padding:8px 0;border-top:1px solid #E0E0E0}
+  .m1 .flow .h{border-top:2px solid #111;font-weight:600;font-size:13px;color:#444}
+  .m1 .flow .m{font-family:"IBM Plex Mono",monospace;font-size:13px;color:#444}
+  .m1 .flow .e{color:#E4351E}
+
+  /* ===== 2 杉浦曼荼罗 ===== */
+  .m2{background:#F2EFE8;color:#111;position:relative;width:1200px;height:750px;font-size:16px}
+  .m2 h2{position:absolute;left:60px;top:48px;margin:0;font-size:24px;font-weight:600;letter-spacing:.3em}
+  .m2 .sub{position:absolute;left:62px;top:86px;font-size:14px;color:#444;letter-spacing:.2em}
+  .m2 svg{position:absolute;left:60px;top:120px}
+  .m2 .lg{position:absolute;left:760px;top:130px;width:380px;font-size:14px}
+  .m2 .lg div{display:flex;gap:12px;align-items:baseline;padding:9px 0;border-bottom:1px solid #CFC9BC}
+  .m2 .lg b{font-family:"IBM Plex Mono",monospace;font-weight:500;width:40px}
+  .m2 .lg .x{color:#E4351E;font-weight:600}
+
+  /* ===== 3 Linear 闸门卡 ===== */
+  .m3{background:#1a1a1a;color:#e0e0e0;position:relative;width:1200px;height:750px;font-size:15.5px;line-height:1.55}
+  .m3 .bar{position:absolute;left:0;right:0;top:0;height:44px;background:#202020;border-bottom:1px solid #3a3a3a;display:flex;align-items:center;gap:22px;padding:0 22px;font-size:13px;color:#a0a0a0}
+  .m3 .bar b{color:#f5f5f5;font-weight:600;font-size:14px}
+  .m3 .bar .k{font-family:"IBM Plex Mono",monospace;font-size:12px;color:#9a9a9a}
+  .m3 .bar .w{color:#ffb74d}
+  .m3 .bar .e{color:#ef5350}
+  .m3 .list{position:absolute;left:0;top:44px;width:330px;bottom:0;border-right:1px solid #3a3a3a;padding:14px 0}
+  .m3 .list .grp{padding:6px 18px;font-size:12px;color:#9a9a9a;font-family:"IBM Plex Mono",monospace}
+  .m3 .list .row{display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center;padding:9px 18px;font-size:14px}
+  .m3 .list .row.on{background:#2a2a2a;box-shadow:inset 2px 0 0 #ffb74d}
+  .m3 .list .row i{width:6px;height:6px;border-radius:50%;background:#66bb6a}
+  .m3 .list .row i.w{background:#ffb74d}
+  .m3 .list .row i.e{background:#ef5350}
+  .m3 .list .row code{font-family:"IBM Plex Mono",monospace;font-size:13px;color:#e0e0e0}
+  .m3 .list .row span{font-size:12px;color:#9a9a9a}
+  .m3 .main{position:absolute;left:330px;right:0;top:44px;bottom:0;padding:26px 30px}
+  .m3 .main h2{margin:0 0 2px;font-size:20px;font-weight:600;color:#f5f5f5}
+  .m3 .main .stg{font-size:13px;color:#9a9a9a;margin-bottom:18px}
+  .m3 .card{background:#252525;border:1px solid #3a3a3a;border-radius:8px;padding:18px 20px}
+  .m3 .card .h{display:flex;justify-content:space-between;font-size:13px;color:#a0a0a0;margin-bottom:12px}
+  .m3 .card .h b{color:#f5f5f5;font-size:14px}
+  .m3 .chk{display:grid;grid-template-columns:18px 1fr;gap:12px;padding:10px 0;border-top:1px solid #333}
+  .m3 .chk .s{font-family:"IBM Plex Mono",monospace;font-size:14px}
+  .m3 .chk .ok .s{color:#66bb6a}.m3 .chk .ok .t{color:#bdbdbd}
+  .m3 .chk .wn .s{color:#ffb74d}.m3 .chk .wn .t{color:#f5f5f5;font-weight:500}
+  .m3 .chk .er .s{color:#ef5350}.m3 .chk .er .t{color:#f5f5f5;font-weight:500}
+  .m3 .chk .t{font-size:14.5px}
+  .m3 .chk .d{grid-column:2;font-size:13px;color:#a0a0a0;margin-top:2px;font-family:"IBM Plex Mono",monospace}
+  .m3 .card .act{display:flex;gap:10px;margin-top:14px}
+  .m3 .card .act span{padding:6px 12px;font-size:13px;border:1px solid #4a4a4a;border-radius:6px;color:#e0e0e0}
+  .m3 .card .act span.pri{background:#ffb74d;color:#1a1a1a;border-color:#ffb74d;font-weight:600}
+
+  /* ===== 4 进度条墙 ===== */
+  .m4{background:#FBFBFB;color:#111;position:relative;width:1200px;height:750px;font-size:14px}
+  .m4 .hd{display:flex;gap:16px;align-items:baseline;padding:12px 36px;border-bottom:1px solid #111}
+  .m4 .hd b{font-size:20px}.m4 .hd .r{margin-left:auto;font-family:"IBM Plex Mono",monospace;font-size:13px;color:#444}
+  .m4 .wall{position:absolute;left:36px;right:36px;top:62px;bottom:30px;display:grid;grid-template-columns:repeat(7,1fr);gap:0}
+  .m4 .col{border-right:1px solid #E0E0E0;padding:0 8px}
+  .m4 .col h5{margin:0 0 10px;font-size:12px;font-weight:600;color:#444;letter-spacing:.5em;padding:8px 0;border-bottom:1px solid #E0E0E0}
+  .m4 .col.gate h5{color:#111;border-bottom:2px solid #111}
+  .m4 .col.gate{outline:2px solid #111;outline-offset:-2px}
+  .m4 .strip{border:1px solid #111;padding:6px 8px;margin-bottom:8px;background:#fff;line-height:1.3}
+  .m4 .strip code{font-family:"IBM Plex Mono",monospace;font-size:13px;display:block}
+  .m4 .strip span{font-size:12px;color:#444}
+  .m4 .strip .wait{font-weight:700}
+  .m4 .strip.e{border-color:#E4351E}.m4 .strip.e::before{content:"✕ ";color:#E4351E;font-weight:700}
+
+  /* ===== 5 像素横版（不选，画出来说明为什么） ===== */
+  .m5{background:#1b1b2b;color:#e8e8f0;position:relative;width:1200px;height:750px;font-family:"IBM Plex Mono",monospace;image-rendering:pixelated}
+  .m5 .sky{position:absolute;left:0;right:0;top:0;height:300px;background:linear-gradient(#1b1b2b,#3a2a5a)}
+  .m5 .gr{position:absolute;left:0;right:0;bottom:0;height:180px;background:#2d6a4f;box-shadow:0 -8px 0 #1f4d39}
+  .m5 .px{position:absolute;background:#8ecae6;width:40px;height:40px}
+  .m5 .lbl{position:absolute;left:40px;top:40px;font-size:22px;color:#ffd166;letter-spacing:1px}
+  .m5 .x{position:absolute;right:40px;top:36px;font-size:13px;color:#ef5350;letter-spacing:.2em}
+
+  /* ===== 6 「闸」字 ===== */
+  .m6{background:#EFEBE1;color:#0E0E0E;position:relative;width:1200px;height:750px;font-family:"Noto Sans SC",system-ui,sans-serif}
+  .m6 .big{position:absolute;left:34px;top:22px;width:600px;height:700px}
+  .m6 .mono{position:absolute;left:690px;top:34px;font:500 13px "IBM Plex Mono",monospace;letter-spacing:.3em;color:#555}
+  .m6 h1{position:absolute;left:690px;top:62px;margin:0;font:900 64px/1.1 "Noto Sans SC";letter-spacing:-.01em}
+  .m6 h1 em{font-style:normal;color:#E4351E}
+  .m6 .lead{position:absolute;left:692px;top:232px;width:420px;font:400 18px/1.8 "Noto Sans SC";color:#222}
+  .m6 .cds{position:absolute;left:690px;top:340px;display:flex;gap:10px}
+  .m6 .cd{width:80px;border-top:2px solid #0E0E0E;padding-top:6px}
+  .m6 .cd b{display:block;font:500 12px "IBM Plex Mono",monospace;color:#0E0E0E}
+  .m6 .cd span{display:block;margin-top:4px;font:500 14px "Noto Sans SC";letter-spacing:.1em}
+  .m6 .cd i{display:block;font:400 11.5px "Noto Sans SC";color:#555;margin-top:2px;font-style:normal}
+  .m6 .cd.red{border-top-color:#E4351E}
+  .m6 .info{position:absolute;left:690px;right:48px;bottom:36px;border-top:2px solid #0E0E0E;padding-top:14px;display:grid;grid-template-columns:auto 1fr;gap:6px 26px;font:500 16px/1.5 "Noto Sans SC"}
+  .m6 .info i{font-style:normal;color:#E4351E;font-weight:900;letter-spacing:.2em}
+</style></head>
+<body>
+<div class="sheet">
+  <h1>pi-team v12 改进项 · 六候选</h1>
+  <p class="sub">同一份内容（PLAN-v12），六种骨架。每格 480×300，内容是 1200×750 缩 0.4。S=28。</p>
+  <div class="grid">
+
+    <div>
+      <div class="cap"><b>1 · Müller-Brockmann｜闸门即轨道</b><span>选 → dir-1</span></div>
+      <div class="frame" data-thumb="1"><div class="sc m1">
+        <div class="top"><b>闸门</b><span class="lamp"><i></i>审查闸门</span><span class="lamp bad"><i></i>失败放行 ×1</span><span class="lamp"><i></i>队列 WAL 3</span><span class="lamp bad"><i></i>复盘任务 逾期</span><span class="r">2026-12-07 14:02</span></div>
+        <div class="rail"></div>
+        <div class="st" style="left:110px"><em>01</em><b>picked</b></div>
+        <div class="gate" style="left:290px"><span>confirmed ⏎</span></div>
+        <div class="st" style="left:480px"><em>03</em><b>developing</b></div>
+        <div class="st" style="left:650px"><em>04</em><b>done</b></div>
+        <div class="st" style="left:820px"><em>05</em><b>cased</b></div>
+        <div class="st" style="left:970px"><em>06</em><b>testing</b></div>
+        <div class="gate red" style="left:1090px"><span>deployed ⏎</span></div>
+        <div class="tk" style="left:150px"><i></i>HLKCRM-4390</div>
+        <div class="tk" style="left:530px"><i></i>HLKCRM-4381</div>
+        <div class="tk bad" style="left:700px"><i></i>HLKCRM-4377 · verdict 空</div>
+        <div class="tk" style="left:1000px"><i></i>HLKMD5-52</div>
+        <div class="flow">
+          <div class="h">时间</div><div class="h">事件</div><div class="h">证据</div>
+          <div class="m">13:58</div><div>reviewer 回合结束，无 VERDICT 行</div><div class="m">HLKCRM-4377</div>
+          <div class="m">13:58</div><div class="e">advance → cased（闸门未拦）</div><div class="m e">verdict=undefined</div>
+          <div class="m">13:41</div><div>developer 提交审查</div><div class="m">mvn test 42 pass</div>
+          <div class="m">13:20</div><div>企微 · 日志机器人 回复</div><div class="m">wecom:日志机器人</div>
+        </div>
+      </div></div>
+    </div>
+
+    <div>
+      <div class="cap"><b>2 · 杉浦康平｜事件曼荼罗</b><span>备选</span></div>
+      <div class="frame" data-thumb="2"><div class="sc m2">
+        <h2>工单 HLKCRM-4377</h2>
+        <div class="sub">24H 事件密度 · 内环阶段 · 外环时间</div>
+        <svg width="660" height="580" viewBox="0 0 660 580">
+          <g fill="none" stroke="#111" stroke-width="1">
+            <circle cx="330" cy="290" r="250"/><circle cx="330" cy="290" r="200"/><circle cx="330" cy="290" r="150"/><circle cx="330" cy="290" r="100"/>
+          </g>
+          <g stroke="#CFC9BC" stroke-width="1">
+            <line x1="330" y1="40" x2="330" y2="540"/><line x1="80" y1="290" x2="580" y2="290"/>
+            <line x1="153" y1="113" x2="507" y2="467"/><line x1="507" y1="113" x2="153" y2="467"/>
+          </g>
+          <g fill="#111">
+            <rect x="296" y="140" width="68" height="24" transform="rotate(0 330 152)"/>
+            <rect x="296" y="416" width="68" height="24" transform="rotate(0 330 428)"/>
+            <rect x="176" y="278" width="68" height="24" transform="rotate(90 210 290)"/>
+            <rect x="416" y="278" width="68" height="24" transform="rotate(90 450 290)"/>
+          </g>
+          <g stroke="#111" stroke-width="2">
+            <line x1="330" y1="90" x2="330" y2="60"/><line x1="330" y1="90" x2="330" y2="60" transform="rotate(25 330 290)"/>
+            <line x1="330" y1="90" x2="330" y2="60" transform="rotate(50 330 290)"/>
+          </g>
+          <g stroke="#E4351E" stroke-width="3">
+            <line x1="330" y1="90" x2="330" y2="48" transform="rotate(118 330 290)"/>
+            <line x1="330" y1="90" x2="330" y2="48" transform="rotate(124 330 290)"/>
+          </g>
+          <circle cx="330" cy="290" r="22" fill="#111"/><text x="330" y="296" text-anchor="middle" fill="#F2EFE8" font-family="IBM Plex Mono" font-size="12">4377</text>
+        </svg>
+        <div class="lg">
+          <div><b>工具</b><span>38 次 · git diff / mvn / read</span></div>
+          <div><b>模型</b><span>12 回合 · zai/glm-5.3-flash</span></div>
+          <div class="x"><b>错误</b><span>2 次 · 13:58 verdict 空、14:01 WAL 复活</span></div>
+          <div><b>闸门</b><span>1 次 · done→cased 未拦</span></div>
+        </div>
+      </div></div>
+    </div>
+
+    <div>
+      <div class="cap"><b>3 · Linear｜闸门卡</b><span>选 → dir-2</span></div>
+      <div class="frame" data-thumb="3"><div class="sc m3">
+        <div class="bar"><b>闸门</b><span class="k">●</span><span>审查闸门 <span class="e">✕ 1 张放行</span></span><span>队列 WAL <span class="w">▲ 3 条待投</span></span><span>复盘任务 <span class="e">✕ 逾期</span></span><span class="k" style="margin-left:auto">9800 · 本机</span></div>
+        <div class="list">
+          <div class="grp">DEVELOPING · 2</div>
+          <div class="row"><i class="w"></i><code>HLKCRM-4381</code><span>42m</span></div>
+          <div class="row"><i></i><code>HLKCRM-4390</code><span>3h</span></div>
+          <div class="grp">DONE · 1</div>
+          <div class="row on"><i class="e"></i><code>HLKCRM-4377</code><span>6m</span></div>
+          <div class="grp">TESTING · 1</div>
+          <div class="row"><i></i><code>HLKMD5-52</code><span>1d</span></div>
+        </div>
+        <div class="main">
+          <h2>HLKCRM-4377 · 审查闸门</h2>
+          <div class="stg">done → cased · 等待 6 分钟</div>
+          <div class="card">
+            <div class="h"><b>闸门卡</b><span>正在等谁：reviewer 回合已结束</span></div>
+            <div class="chk er"><div class="s">✕</div><div class="t">审查无效：verdict 为空，已放行</div><div class="d">execStage 取到上一轮旧回复；未读 lastErrorOf</div></div>
+            <div class="chk wn"><div class="s">▲</div><div class="t">排队 WAL 3 条待投递</div><div class="d">pending/HLKCRM-4381_developer.jsonl</div></div>
+            <div class="chk ok"><div class="s">●</div><div class="t">看门狗：工具中 · 预算 20 分钟</div><div class="d">inTool=true（工具结束后不会切回 2 分钟）</div></div>
+            <div class="act"><span class="pri">回退到 developing</span><span>查看回合</span></div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+
+    <div>
+      <div class="cap"><b>4 · 塔台进度条｜七列墙</b><span>备选</span></div>
+      <div class="frame" data-thumb="4"><div class="sc m4">
+        <div class="hd"><b>七列</b><span>今日 12 票 · 2 等闸门 · 1 异常</span><span class="r">按更新时间</span></div>
+        <div class="wall">
+          <div class="col"><h5>PICKED</h5><div class="strip"><code>4391</code><span>analyst · 12m</span></div></div>
+          <div class="col gate"><h5>CONFIRMED ⏎</h5><div class="strip"><code>4390</code><span class="wait">等 3h</span></div></div>
+          <div class="col"><h5>DEVELOPING</h5><div class="strip"><code>4381</code><span>developer · 42m</span></div><div class="strip"><code>4388</code><span>developer · 2h</span></div></div>
+          <div class="col"><h5>DONE</h5><div class="strip e"><code>4377</code><span>verdict 空 · 已放行</span></div></div>
+          <div class="col"><h5>CASED</h5><div class="strip"><code>4370</code><span>analyst · 1d</span></div></div>
+          <div class="col"><h5>TESTING</h5><div class="strip"><code>52</code><span>tester · 1d</span></div></div>
+          <div class="col gate"><h5>DEPLOYED ⏎</h5><div class="strip"><code>4366</code><span class="wait">等 6h</span></div></div>
+        </div>
+      </div></div>
+    </div>
+
+    <div>
+      <div class="cap"><b>5 · 秒数轮盘 网页 9｜像素横版叙事</b><span>不选</span></div>
+      <div class="frame" data-thumb="5"><div class="sc m5">
+        <div class="sky"></div><div class="gr"></div>
+        <div class="px" style="left:160px;top:400px"></div><div class="px" style="left:260px;top:360px;background:#ef5350"></div><div class="px" style="left:420px;top:400px;background:#ffd166"></div>
+        <div class="lbl">STAGE 04 · DONE</div>
+        <div class="x">去掉像素，信息更清楚 → 过头</div>
+      </div></div>
+    </div>
+
+    <div>
+      <div class="cap"><b>6 · 秒数轮盘 东亚 5｜一个「闸」字</b><span>选 → dir-3</span></div>
+      <div class="frame" data-thumb="6"><div class="sc m6">
+        <svg class="big" viewBox="0 0 600 700">
+          <g fill="#0E0E0E">
+            <rect x="60" y="60" width="44" height="580"/>
+            <rect x="496" y="60" width="44" height="580"/>
+            <rect x="60" y="60" width="480" height="40"/>
+            <rect x="104" y="596" width="392" height="44"/>
+            <rect x="190" y="170" width="220" height="44"/>
+            <rect x="282" y="170" width="44" height="320"/>
+            <rect x="190" y="446" width="220" height="44"/>
+          </g>
+          <g fill="#E4351E"><rect x="282" y="520" width="44" height="80"/></g>
+        </svg>
+        <div class="mono">ZHÁ · GATE · 7 STAGES · 2 HUMAN GATES</div>
+        <h1>两道门框，<br>一张票<em>过不去</em></h1>
+        <div class="lead">审查闸门本该拦住 verdict 为空的工单。12-07 13:58，它没拦。</div>
+        <div class="cds">
+          <div class="cd red"><b>A</b><span>交付安全</span><i>3 项 · 未推送</i></div>
+          <div class="cd red"><b>B</b><span>正确性</span><i>5 项 · 放行</i></div>
+          <div class="cd"><b>C</b><span>无人值守</span><i>3 项</i></div>
+          <div class="cd"><b>D</b><span>工程闸门</span><i>5 项</i></div>
+          <div class="cd"><b>E</b><span>后续</span><i>不排期</i></div>
+        </div>
+        <div class="info"><i>当前</i><span>HLKCRM-4377 停在 done · 建议回退 developing</span><i>决策</i><span>企微兜底补发：去掉 / 限本轮新文件</span></div>
+      </div></div>
+    </div>
+
+  </div>
+</div>
+</body></html>
