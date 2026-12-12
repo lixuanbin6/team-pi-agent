@@ -7,7 +7,7 @@ import { onSSE } from "../lib/sse";
 import "./memory.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
   type MemCfgUi = { url: string; enabled: boolean; scope: string; resolvedScope: string; active: boolean; healthy: boolean };
-  type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; at?: string };
+  type MemItemUi = { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; at?: string; hits?: number };
   type MemPageUi = { items: MemItemUi[]; page: number; pageSize: number; total: number; hasMore: boolean };
   const PER = 50; // 与后端默认一致；后端上限 2000（hasMore+total 提示该清理了）
   const [cfg, setCfg] = useState<MemCfgUi | null>(null);
@@ -144,6 +144,8 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
         <span className="no">{String(i + 1).padStart(2, "0")}</span>
         {it.kind === "correction" && <span className="pill info mem-kind">纠偏</span>}
         {it.kind === "convention" && <span className="pill ok mem-kind">约定</span>}
+        {/* §1 重要性评分：召回次数小标（仅列表接口 /memory/list 透传 hits；搜索结果不带召回小标；无召回不显示） */}
+        {(it.hits ?? 0) > 0 && <span className="pill info mem-hits" title="注入排序按召回次数加权">召回 {it.hits} 次</span>}
         <span className="tag">{topicOf(it.memory)}</span>
         {dateOf(it) && <span className="mem-date">{dateOf(it).slice(0, 10)}</span>}
         <p className="txt">{strip(it.memory)}</p>

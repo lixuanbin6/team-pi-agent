@@ -7,7 +7,7 @@
 // 升级提醒双通道：本页手动检查 + SSE type:notice（App 全局 toast）。
 // PC-2：加载失败标红（连败 3 次自动停用提示）/ 兼容结论（peerDependencies×SDK）/ 安装作用域（默认全部工作区+推广）/
 //       敏感工具授权后默认逐次确认。私有样式见 ./mcp.css（公共骨架在 style.css）。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { uiConfirm } from "../ui";
 import "./mcp.css";
@@ -29,7 +29,9 @@ export interface PluginUpdateInfo { name: string; installed?: string; latest?: s
 export interface McpServer {
   name: string; path: string; testUrl?: string; enabled: boolean;
   env?: string; envValues?: Record<string, string>; masked?: boolean; // envValues 值=***尾4 脱敏回显
+  roles?: string[]; // 生效角色（PC-3 4.9）：空/缺省 = 全部角色生效；非空 = 仅清单内角色的会话装配
 }
+export interface CuratedPlugin { pkg: string; name: string; category: string; blurb: string; suggestRoles: string[] } // PC-4 精选目录（后端 GET /plugins 下发，建议清单可调）
 
 // ---------- 插件区 ----------
 // 兼容结论一行式：detail 里的 `pkg@range` 压成「短包名 + 范围」（>=→≥）；内核版本与原始范围留在 title（PC-2 视觉紧凑化）
@@ -53,6 +55,13 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
   const [busy, setBusy] = useState<Record<string, true>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [loadErrors, setLoadErrors] = useState<Record<string, PluginLoadError>>({}); // PC-2 #1：装配侧收集的加载错误
+  const [curated, setCurated] = useState<CuratedPlugin[]>([]); // PC-4（4.10）：精选目录
+  const [curatedTarget, setCuratedTarget] = useState<CuratedPlugin | null>(null); // 一键安装的精选项（进确认卡）
+
+  // 已安装判定：插件名或 npm 来源命中精选包名（npm: 前缀与裸 spec、@ver 后缀都算）
+  const curatedInstalled = (pkg: string) =>
+    plugins.some((p) => p.name === pkg || p.source === pkg || p.source === `npm:${pkg}`
+      || p.source.startsWith(`npm:${pkg}@`) || p.source.startsWith(`${pkg}@`));
 
   const promote = async (p: PluginEntry) => {
     if (busy[p.name]) return;
@@ -71,7 +80,7 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
   };
 
   const refresh = () => {
-    api<{ plugins: PluginEntry[]; loadErrors?: Record<string, PluginLoadError> }>("/plugins").then((d) => { setPlugins(d.plugins ?? []); setLoadErrors(d.loadErrors ?? {}); }).catch((e) => onError(e.message));
+    api<{ plugins: PluginEntry[]; loadErrors?: Record<string, PluginLoadError>; curated?: CuratedPlugin[] }>("/plugins").then((d) => { setPlugins(d.plugins ?? []); setLoadErrors(d.loadErrors ?? {}); setCurated(d.curated ?? []); }).catch((e) => onError(e.message));
     api<Record<string, unknown>[]>("/mcp").then((list) => {
       const map: Record<string, boolean> = {};
       for (const x of list) if (typeof x.name === "string") map[x.name] = Boolean(x.enabled);
@@ -118,13 +127,39 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
       <strong>插件</strong>
       <span className="set-hint" title="供应链闸门：包名校验 / --ignore-scripts / 安装确认卡预览工具与敏感面 / 默认不授权任何角色">装了就用；新装插件默认对模型不可见，授权后才可用</span>
       <div className="set-head-actions">
-        <button className="primary" onClick={() => setInstallOpen(true)}>+ 安装插件</button>
+        <button className="primary" onClick={() => { setCuratedTarget(null); setInstallOpen(true); }}>+ 安装插件</button>
       </div>
     </header>
     <div className="set-toolbar">
       <button onClick={checkUpdates} disabled={checking} title="只检测新版本，提醒不自动升级">{checking ? "检查中…" : "检查更新"}</button>
       <button onClick={refresh} title="重新拉取插件与连接器状态">刷新</button>
     </div>
+    {/* PC-4（4.10）精选目录：候选卡（名称/一句话/类别/推荐授权），未装一键安装（走安装确认卡+按推荐预勾授权），已装只读态 */}
+    {curated.length > 0 && <div className="curated" aria-label="精选插件">
+      <div className="curated-head">
+        <strong>精选</strong>
+        <span className="curated-tip" title="内置验证过的候选清单，宁少勿错；按团队需要调整">建议清单，可调</span>
+      </div>
+      <div className="curated-grid">
+        {curated.map((c) => {
+          const installed = curatedInstalled(c.pkg);
+          return <article className={`curated-card${installed ? " installed" : ""}`} key={c.pkg}>
+            <div className="plug-head">
+              <strong>{c.name}</strong>
+              <span className="pill" title="类别">{c.category}</span>
+            </div>
+            <code className="curated-pkg" title="npm 安装来源">{c.pkg}</code>
+            <p className="curated-blurb">{c.blurb}</p>
+            <div className="curated-foot">
+              <span className="curated-roles" title="安装后在确认卡/插件行「授权角色」按此勾选（roles.json 白名单）">推荐授权：{c.suggestRoles.length ? c.suggestRoles.join("、") : "无工具或按需"}</span>
+              {installed
+                ? <span className="curated-done">已安装</span>
+                : <button className="curated-install" aria-label={`一键安装 ${c.name}`} title="一键安装：走供应链闸门（确认卡预览工具与敏感面），安装后按推荐授权预勾" onClick={() => { setInstallOpen(false); setCuratedTarget(c); }}>安装</button>}
+            </div>
+          </article>;
+        })}
+      </div>
+    </div>}
     {updates && <div className="row-card" style={{ marginBottom: 12, display: "block" }}>
       <strong style={{ fontSize: 13 }}>升级检测结果（只提醒不自动升）</strong>
       {updates.map((u) => <div className="upd-row" key={u.name}>
@@ -190,13 +225,15 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
       </div>}
     </div>
     {installOpen && <InstallPluginModal roles={roles} onClose={() => setInstallOpen(false)} onDone={() => { setInstallOpen(false); refresh(); }} onError={onError} />}
+    {curatedTarget && <InstallPluginModal roles={roles} preset={{ source: `npm:${curatedTarget.pkg}`, suggestRoles: curatedTarget.suggestRoles }} onClose={() => setCuratedTarget(null)} onDone={() => { setCuratedTarget(null); refresh(); }} onError={onError} />}
     {authTarget && <AuthorizeModal plugin={authTarget} roles={roles} onClose={() => setAuthTarget(null)} onDone={() => { setAuthTarget(null); refresh(); }} onError={onError} />}
   </section>;
 }
 
-/** 安装对话框：source+scope → POST /plugins/install（后端闸门+扫描+兼容比对）→ 确认卡预览工具/敏感面/兼容结论 → 授权角色（可跳过；敏感工具后端默认带 ask:true） */
-function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string[]; onClose: () => void; onDone: () => void; onError: (m: string, level?: any) => void }) {
-  const [source, setSource] = useState("");
+/** 安装对话框：source+scope → POST /plugins/install（后端闸门+扫描+兼容比对）→ 确认卡预览工具/敏感面/兼容结论 → 授权角色（可跳过；敏感工具后端默认带 ask:true）。
+ *  PC-4：preset（精选一键安装）→ 进卡即按 npm:<pkg> 自动安装，确认卡按推荐授权预勾可用角色并提示。 */
+function InstallPluginModal({ roles, onClose, onDone, onError, preset }: { roles: string[]; onClose: () => void; onDone: () => void; onError: (m: string, level?: any) => void; preset?: { source: string; suggestRoles: string[] } }) {
+  const [source, setSource] = useState(preset?.source ?? "");
   const [scope, setScope] = useState<"all" | "workspace">("all"); // PC-2 #3：默认全部工作区（与卸载对称）
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -216,10 +253,13 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
       setInstalled({ ...r.plugin, scanned: r.scanned }); setSensitive(r.sensitive ?? []); setSensitiveTools(r.sensitiveTools ?? []); setNote(r.note ?? ""); setCompat(r.plugin.compat ?? null);
       const pre: Record<string, boolean> = {};
       for (const r2 of r.plugin.effectiveRoles ?? []) pre[r2] = true;
+      if (preset) for (const r2 of preset.suggestRoles) if (roles.includes(r2)) pre[r2] = true; // 精选推荐授权：预勾本工作区可用角色
       setPicked(pre);
     } catch (e: any) { setError(String(e?.message ?? e)); }
     finally { setBusy(false); }
   };
+  const autoRan = useRef(false); // StrictMode 双触发守卫：精选一键安装只发一次（busy 闭包拦不住双 effect 并发）
+  useEffect(() => { if (preset && !autoRan.current) { autoRan.current = true; install(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const authorize = async () => {
     if (!installed || authBusy) return;
     setAuthBusy(true);
@@ -263,8 +303,9 @@ function InstallPluginModal({ roles, onClose, onDone, onError }: { roles: string
         <code className="plug-src">{installed.source} → {installed.entry}</code>
         <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>声明工具清单（{installed.tools?.length ?? 0}）</div>
         <ul className="plug-tools" style={{ columns: 2 }}>{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code>{sensitiveTools.includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>
-        {(sensitive.length > 0) && <div className="plug-sens"><strong>敏感权限面（供应链风险预览）</strong><ul className="plug-sens">{sensitive.map((s) => <li key={s}>{s}</li>)}</ul></div>}
+        {sensitive.length > 0 && <div className="plug-sens"><strong>敏感权限面（供应链风险预览）</strong><ul className="plug-sens">{sensitive.map((s) => <li key={s}>{s}</li>)}</ul></div>}
         {note && <p className="plug-note">{note}</p>}
+        {preset && <p className="plug-note curated-hint">精选推荐授权：{preset.suggestRoles.length ? preset.suggestRoles.join("、") : "无工具或按需，无需授权"}{preset.suggestRoles.some((r) => roles.includes(r)) ? "（已预勾可用角色）" : ""}</p>}
         <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>授权角色（默认不授权任何角色——勾选后模型才可见这些工具{sensitiveTools.length ? "；敏感工具授权后默认逐次确认" : ""}）</div>
         <div className="plug-check-row">
           {roles.map((r) => <label key={r}><input type="checkbox" checked={!!picked[r]} onChange={(e) => setPicked((p) => ({ ...p, [r]: e.target.checked }))} />{r}{(installed.effectiveRoles ?? []).includes(r) ? " ✓" : ""}</label>)}
@@ -319,7 +360,7 @@ function AuthorizeModal({ plugin, roles, onClose, onDone, onError }: { plugin: P
 }
 
 // ---------- 连接器区（MCP 表单化） ----------
-type McpForm = { mode: "add" | "edit"; name: string; path: string; testUrl: string; enabled: boolean; env: string; envValues: { k: string; v: string }[] };
+type McpForm = { mode: "add" | "edit"; name: string; path: string; testUrl: string; enabled: boolean; env: string; envValues: { k: string; v: string }[]; roles: string[] };
 
 function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level?: any) => void; reloadTick: number }) {
   const [servers, setServers] = useState<McpServer[]>([]);
@@ -331,6 +372,7 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
   const [toggling, setToggling] = useState<Record<string, true>>({});
   const [toolsView, setToolsView] = useState<{ name: string; ok: boolean; message: string; tools?: { name: string; description?: string }[] } | null>(null);
   const [toolsLoading, setToolsLoading] = useState("");
+  const [roleList, setRoleList] = useState<string[]>([]); // roles.json 角色清单（生效角色多选）
 
   const refresh = () => {
     api<{ servers: McpServer[] }>("/mcp/servers").then((d) => setServers(d.servers ?? [])).catch((e) => onError(e.message));
@@ -339,13 +381,15 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
       for (const x of list) if (typeof x.name === "string") { ready[x.name] = Boolean(x.envReady); names[x.name] = String(x.env ?? ""); }
       setEnvReady(ready); setEnvName(names);
     }).catch(() => {});
+    api<Record<string, unknown>>("/roles").then((r) => setRoleList(Object.keys(r))).catch(() => {}); // 生效角色多选选项
   };
   useEffect(() => { refresh(); }, [reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const openAdd = () => setForm({ mode: "add", name: "", path: "", testUrl: "", enabled: true, env: "", envValues: [] });
+  const openAdd = () => setForm({ mode: "add", name: "", path: "", testUrl: "", enabled: true, env: "", envValues: [], roles: [] }); // roles 空 = 全部角色生效
   const openEdit = (s: McpServer) => setForm({
     mode: "edit", name: s.name, path: s.path ?? "", testUrl: s.testUrl ?? "", enabled: s.enabled,
     env: s.env ?? "", envValues: Object.entries(s.envValues ?? {}).map(([k, v]) => ({ k, v })), // masked 值原样回传=不改
+    roles: s.roles ?? [], // 已有限制时回显当前角色
   });
   const save = async () => {
     if (!form || saving) return;
@@ -354,7 +398,7 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
       const envValues = Object.fromEntries(form.envValues.filter((x) => x.k.trim()).map((x) => [x.k.trim(), x.v]));
       await api("/mcp/servers", {
         name: form.name.trim(), ...(form.path.trim() ? { path: form.path.trim() } : {}), ...(form.testUrl.trim() ? { testUrl: form.testUrl.trim() } : {}),
-        enabled: form.enabled, ...(form.env.trim() ? { env: form.env.trim() } : {}), envValues,
+        enabled: form.enabled, ...(form.env.trim() ? { env: form.env.trim() } : {}), envValues, roles: form.roles, // 空数组=后端规范化回缺省（全部角色生效）
       });
       onError(`连接器 ${form.name.trim()} 已保存（新会话生效）`, "info");
       setForm(null); refresh();
@@ -415,6 +459,7 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
             <div className="plug-head"><strong>{s.name}</strong>
               {hasEnv && <span className={ready ? "pill ok" : "pill warn"}>{ready ? "凭据就绪" : `缺 ${s.env}`}</span>}
               {s.masked && <span className="pill" title="envValues 服务端脱敏（尾4位回显；原样回传=不改）">凭据已脱敏</span>}
+              {(s.roles?.length ?? 0) > 0 && <span className="pill" title="仅这些角色的会话装配此连接器（PC-3 4.9）">角色：{s.roles!.join("、")}</span>}
               <span className={s.enabled ? "pill ok" : "pill warn"} title="启停销毁旧会话，新会话按当前登记加载"><i className={s.enabled ? "set-lamp ok" : "set-lamp"} aria-hidden="true" />{s.enabled ? "已启用" : "已停用"}</span>
             </div>
             <code className="conn-path" title={s.path || s.testUrl || ""}>{s.path || s.testUrl || "-"}</code>
@@ -458,6 +503,14 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
               <button className="mcp-kv-del" aria-label={`删除凭据 ${i + 1}`} onClick={() => patchForm({ envValues: form.envValues.filter((_, k) => k !== i) })}>×</button>
             </div>)}
             <button className="mcp-kv-add" onClick={() => patchForm({ envValues: [...form.envValues, { k: "", v: "" }] })}>+ 加一条凭据</button>
+          </div>
+          <div>
+            <span style={{ display: "block", fontSize: 12, color: "var(--text-3)", marginBottom: 4 }}>生效角色（不勾 = 全部角色生效；勾选后仅这些角色的会话装配此连接器）</span>
+            {/* PC-3（4.9）：复用插件授权的 plug-check-row 多选交互；编辑时回显当前限制 */}
+            <div className="plug-check-row" role="group" aria-label="生效角色">
+              {roleList.map((r) => <label key={r}><input type="checkbox" checked={form.roles.includes(r)} onChange={(e) => patchForm({ roles: e.target.checked ? [...form.roles, r] : form.roles.filter((x) => x !== r) })} />{r}</label>)}
+              {!roleList.length && <span style={{ fontSize: 12, color: "var(--text-4)" }}>角色清单不可用（留空 = 全部角色）</span>}
+            </div>
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}><input type="checkbox" checked={form.enabled} onChange={(e) => patchForm({ enabled: e.target.checked })} /><span style={{ margin: 0 }}>保存后立即启用</span></label>
         </div>

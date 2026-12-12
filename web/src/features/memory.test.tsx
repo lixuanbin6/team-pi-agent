@@ -207,3 +207,21 @@ describe("MemoryPanel：记忆行展开态结构（mem 修饰）", () => {
     await vi.waitFor(() => expect(screen.queryByText("记住：交付前跑 verify")).toBeNull()); // 删除后行移除
   });
 });
+
+describe("MemoryPanel：召回计数小标（§1 重要性评分列表透出）", () => {
+  test("hits>0 显示「召回 N 次」，无召回不显示", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/memory/config") return Promise.resolve(cfg);
+      if (path.startsWith("/memory/list")) return Promise.resolve({ items: [
+        { id: "mem-rec-1", memory: "【SQL|分页】Oracle 分页用 FETCH NEXT", kind: "convention", hits: 3 },
+        { id: "mem-rec-2", memory: "【SQL|索引】查询带 WHERE 才走索引", kind: "convention", hits: 0 },
+      ], page: 1, pageSize: 50, total: 2, hasMore: false });
+      return Promise.resolve({});
+    });
+    render(<MemoryPanel onError={vi.fn()} />);
+    const badge = await screen.findByText("召回 3 次");
+    expect(badge).toHaveClass("mem-hits");
+    expect(badge.closest('[role="button"]')).toContainElement(screen.getByText("Oracle 分页用 FETCH NEXT"));
+    expect(screen.queryByText("召回 0 次")).toBeNull(); // 无召回不显示
+  });
+});

@@ -462,7 +462,8 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         const { query, limit } = await req.json();
         if (typeof query !== "string" || !query.trim()) return Response.json({ error: "query 必填" }, { status: 400 });
         const lim = Number(limit) > 0 ? Math.min(Math.floor(Number(limit)), 20) : 6;
-        const hits = await memSearch(mc, query.trim(), lim);
+        // §1 审查修复：UI 人工检索不算召回（与 meta.ts 健康探测同口径）——否则「越搜→权重越高」自增强污染评分
+        const hits = await memSearch(mc, query.trim(), lim, { record: false });
         return Response.json({ scope: mc.scope, hits });
       } catch (e: any) { return Response.json({ error: `mem0 不可达：${e.message}` }, { status: 502 }); }
     },

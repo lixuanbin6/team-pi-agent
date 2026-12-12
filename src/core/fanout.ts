@@ -6,7 +6,7 @@ import { loadState, saveState, upsert, pinWorktree, type Ticket } from "./ticket
 import { ensureWorktree } from "./worktree";
 import { appendHist } from "./history";
 import { emit } from "./bus";
-import { ROLES, WORKFLOW, resolveStage, projectTypeOf, type Stage } from "./workflow";
+import { ROLES, getWorkflowFor, resolveStage, projectTypeOf, type Stage } from "./workflow";
 import { normalizeConsumers } from "../contract";
 import { getCurrentWorkspace } from "./workspace";
 import {
@@ -116,8 +116,10 @@ export async function fanout(opts: FanoutOpts): Promise<FanoutResult> {
     if (run && !r.readOnly) {
       try { worktree = ensureWorktree(p.id, project).worktree; }
       catch (e: any) { children.push({ id: p.id, role: p.role, started: false, error: e.message }); continue; }
-      // 阶段门控预检（runRole 也会拦，这里提前给可读错误）——绑定关系按分流后角色判（risk/light/frontend 覆盖节同源）
-      const boundStage = (Object.keys(WORKFLOW) as Stage[]).find((k) => resolveStage(undefined, WORKFLOW[k], st.scale, projectTypeOf(project)).role === p.role);
+      // 阶段门控预检（runRole 也会拦，这里提前给可读错误）——绑定关系按分流后角色判（risk/light/frontend 覆盖节同源）；
+      // TODO-v6.2 #1：已知项目走项目级覆盖（无覆盖文件 = 全局，行为不变）
+      const wf = getWorkflowFor(project);
+      const boundStage = (Object.keys(wf) as Stage[]).find((k) => resolveStage(undefined, wf[k], st.scale, projectTypeOf(project)).role === p.role);
       if (boundStage && st.stage !== boundStage) {
         children.push({ id: p.id, role: p.role, started: false, worktree, error: `角色 ${p.role} 绑定阶段 ${boundStage}，当前 ${st.stage}——先 advance 或改用只读角色` });
         continue;

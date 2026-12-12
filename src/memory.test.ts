@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -7,6 +7,7 @@ import {
   memScope, memCfgOf, shouldRemember, memoryKindOf, renderMemoryBlock, MEMORY_FRAMEWORK,
   memSearch, memAdd, memList, sanitizeMemError, type MemCfg,
 } from "./memory";
+import { MEMORY_HITS_FILE, memoryHitsOf } from "./core/memory-hits";
 
 const tmp = () => {
   const dir = mkdtempSync(join(tmpdir(), "team-pi-mem-"));
@@ -187,4 +188,62 @@ test("sanitizeMemError: 抹 URL/IP/密钥，留短分类原因", () => {
   expect(sanitizeMemError("auth failed sk-live-abcdef1234567890")).toContain("<key>");
   expect(sanitizeMemError("  mem0   502  Bad Gateway  ")).toBe("mem0 502 Bad Gateway"); // 无敏感信息时保留原语义
   expect(sanitizeMemError("x".repeat(500)).length).toBeLessThanOrEqual(80); // 短原因
+});
+
+// ---------- §1 重要性评分（TODO-MEMORY-UPGRADE）：注入重排 / 退化兼容 / 列表透出 ----------
+// sidecar 落 preload 的临时 WF_ROOT；用独立 id 前缀（wh-/wl-）+ 用例结束清文件，不污染同进程其他用例。
+
+test("memSearch 重排：有召回的老条目赢过无召回的新条目；被选中条目记召回（fire-and-forget 落盘）", async () => {
+  const now = Date.now();
+  writeFileSync(MEMORY_HITS_FILE, JSON.stringify({ "wh-old": { hits: 15, firstSeen: now - 86_400_000 } }));
+  const m = mockMem0({
+    searchResults: [
+      { id: "wh-new", memory: "新观察，零召回", score: 0.9 },
+      { id: "wh-old", memory: "高频约定", score: 0.8, metadata: { at: new Date(now - 86_400_000).toISOString() } },
+    ],
+  });
+  try {
+    const hits = await memSearch(memCfgOfUrl(`http://127.0.0.1:${m.server.port}`), "约定");
+    // 0.8×(1+15×0.1)×30/31≈1.16 > 0.9×0.4=0.36（新条目无时间戳 → 中性老龄 0.4，不再压老存量）→ 高频老条目反超到首位
+    expect(hits.map((h) => h.id)).toEqual(["wh-old", "wh-new"]);
+    expect(hits[0]).not.toHaveProperty("finalScore"); // 对外返回形状不变（MemHit，权重只进内部）
+    expect(memoryHitsOf("wh-old")?.hits).toBe(16); // 15+1：被选中才计数（memSearch 同步落盘后再返回）
+    expect(memoryHitsOf("wh-new")?.hits).toBe(1);
+  } finally { rmSync(MEMORY_HITS_FILE, { force: true }); m.stop(); }
+});
+
+test("memSearch 退化兼容：无 sidecar/无 createdAt → 纯相似度序（旧注入行为不变）；不存在的 sidecar 文件不报错", async () => {
+  rmSync(MEMORY_HITS_FILE, { force: true }); // 确保干净起点（防御并发残留）
+  const m = mockMem0({
+    searchResults: [
+      { id: "b1", memory: "相似度最高", score: 0.9 },
+      { id: "b2", memory: "次高", score: 0.85 },
+      { id: "b3", memory: "最低", score: 0.5 },
+    ],
+  });
+  try {
+    const hits = await memSearch(memCfgOfUrl(`http://127.0.0.1:${m.server.port}`), "测试");
+    expect(hits.map((h) => h.id)).toEqual(["b1", "b2", "b3"]); // 顺序逐位一致
+    expect(memoryHitsOf("b1")?.hits).toBe(1); // 退化只影响排序，计数照常
+  } finally { rmSync(MEMORY_HITS_FILE, { force: true }); m.stop(); }
+});
+
+test("memList 透出：每条附 hits 与 weight（召回×时效；weight 与 query 无关）", async () => {
+  const now = Date.now();
+  writeFileSync(MEMORY_HITS_FILE, JSON.stringify({ "wl-1": { hits: 5, firstSeen: now - 86_400_000 } }));
+  const m = mockMem0({
+    allMemories: [
+      { id: "wl-1", memory: "高频约定", metadata: { at: new Date(now - 86_400_000).toISOString() } },
+      { id: "wl-2", memory: "零召回新条" },
+    ],
+  });
+  try {
+    const page = await memList(memCfgOfUrl(`http://127.0.0.1:${m.server.port}`), { page: 1, pageSize: 50 });
+    const hit = page.items.find((x) => x.id === "wl-1")!;
+    expect(hit.hits).toBe(5);
+    expect(hit.weight).toBeCloseTo(1.5 * (30 / 31), 2); // ageDays=1：1.5×0.968
+    const bare = page.items.find((x) => x.id === "wl-2")!;
+    expect(bare.hits).toBe(0);
+    expect(bare.weight).toBeCloseTo(30 / 75, 5); // 无召回且无时间 → 中性老龄 45 天衰减因子 0.4（存量不豁免）
+  } finally { rmSync(MEMORY_HITS_FILE, { force: true }); m.stop(); }
 });

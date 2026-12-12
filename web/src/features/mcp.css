@@ -54,3 +54,20 @@
 .page>.notice>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
 .page>.notice b{white-space:nowrap}
 .page>.notice p{margin:0}
+
+/* PC-4（4.10）精选目录：插件区候选卡网格（名称/类别 pill/包名/一句话/推荐授权 + 一键安装/已安装态） */
+.curated{margin:2px 0 14px}
+.curated-head{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.curated-head strong{font-size:13px}
+.curated-tip{font-size:11px;color:var(--text-4)}
+.curated-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.curated-card{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;background:var(--bg-card)}
+.curated-card.installed{opacity:.72}
+.curated-pkg{font-size:11px;color:var(--text-3);word-break:break-all}
+.curated-blurb{margin:0;font-size:12px;line-height:1.5;color:var(--text-2)}
+.curated-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
+.curated-roles{font-size:11px;color:var(--text-3)}
+.curated-install{font-size:12px;padding:3px 14px;border-radius:var(--radius-pill)}
+.curated-install:hover{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent)}
+.curated-done{font-size:12px;color:var(--success);white-space:nowrap}
+.plug-note.curated-hint{color:var(--accent)}

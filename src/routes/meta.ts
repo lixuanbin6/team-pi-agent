@@ -99,7 +99,8 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       const mc = d.memCfgCurrent();
       // F2-4：健康探测——复用 memSearch 通道（内置 3s 超时）ping 一条；server 停止时 UI 如实显示「不可达」
       let healthy = false;
-      if (mc) { try { await memSearch(mc, "健康检查", 1); healthy = true; } catch { healthy = false; } }
+      // §1 重要性评分：探测不算召回（record=false），防 UI 反复开面板把权重灌给「健康检查」碰巧命中的那条记忆
+      if (mc) { try { await memSearch(mc, "健康检查", 1, { record: false }); healthy = true; } catch { healthy = false; } }
       return Response.json({ url, enabled: p.enabled, scope: p.scope, resolvedScope: mc?.scope ?? "", active: Boolean(mc), healthy });
     },
 "GET /knowledge/index": () => {

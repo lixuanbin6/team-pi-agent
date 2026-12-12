@@ -72,3 +72,53 @@ export function knowledgeIndexBlock(roleName: string, rawIndex: string, ticketCt
   if (hits.length === items.length) return knowledgeBlock(rawIndex); // 全命中：逐字保持现状
   return knowledgeBlock([...structurals, ...hits].join("\n\n"));
 }
+
+// ---------- TODO-MEMORY-UPGRADE §1 重要性评分（CrewAI 式）：相似度 × 召回次数 × 时效衰减 ----------
+// 纯函数：finalScore = score × (1 + min(hits,20)×0.1) × (30/(30+ageDays))。触发证据：记忆 407 条后
+// 「相似度注入 6 条」信噪比下降——高频有效约定占坑，琐碎观察沉底（memSearch 宽召回后在此重排再截取）。
+
+export const RECENCY_HORIZON_DAYS = 30;   // 衰减视界：ageDays=30 时时效因子减半，一年老条目只剩 ~0.08
+export const HITS_CAP = 20;               // 召回封顶：×3.0 为上限，防单条热记忆永久霸坑
+/** 存量中性老龄：无 createdAt/firstSeen 时按 45 天计衰减——按 0 会让评分上线前的 407 条老存量永不衰减、反压新条目（审查修复） */
+export const UNKNOWN_AGE_DAYS = 45;
+
+/**
+ * ageDays 起算：条目 createdAt（mem0 metadata，若有）→ sidecar firstSeen → 都没有按中性老龄 UNKNOWN_AGE_DAYS（存量不豁免衰减）。
+ * createdAt 解析失败同样逐级回退；未来时间钳到 0。
+ */
+export function ageDaysOf(createdAt?: string, firstSeenMs?: number, now = Date.now()): number {
+  const ms = (() => {
+    if (createdAt) { const t = Date.parse(createdAt); if (Number.isFinite(t)) return t; }
+    if (Number.isFinite(firstSeenMs) && (firstSeenMs as number) > 0) return firstSeenMs as number;
+    return NaN;
+  })();
+  if (!Number.isFinite(ms)) return UNKNOWN_AGE_DAYS; // 未知来源 → 中性老龄（全体一致，相对序仍纯相似度）
+  return Math.max(0, (now - ms) / 86_400_000);
+}
+
+/** 权重因子（列表透出的 weight 即它：与 query 无关的召回 × 时效部分；score=0 时 finalScore 恒 0） */
+export const weightFactor = (hits: number, ageDays: number): number =>
+  (1 + Math.min(Math.max(0, hits || 0), HITS_CAP) * 0.1) * (RECENCY_HORIZON_DAYS / (RECENCY_HORIZON_DAYS + Math.max(0, ageDays)));
+
+/**
+ * 重排：宽召回候选（mem0 已按相似度降序）按 finalScore 降序。稳定排序 → 无 sidecar/无 createdAt 时
+ * finalScore 全等 score，顺序退化为纯相似度（向后兼容，行为与旧版逐位一致）。
+ * sidecar 形状与 memory-hits.json 一致：{ [id]: { hits?, firstSeen? } }。
+ */
+export function rerankByWeight<T extends { id: string; score?: number; createdAt?: string }>(
+  items: T[],
+  sidecar: Record<string, { hits?: number; firstSeen?: number }>,
+  now = Date.now(),
+): (T & { finalScore: number })[] {
+  return items
+    .map((item) => {
+      const sc = sidecar[item.id];
+      const hits = Math.max(0, Math.floor(Number(sc?.hits)) || 0);
+      const score = Number(item.score) || 0;
+      return { ...item, finalScore: score * weightFactor(hits, ageDaysOf(item.createdAt, sc?.firstSeen, now)) };
+    })
+    .sort((a, b) => b.finalScore - a.finalScore);
+}
+
+/** 宽召回倍数：截取 N 先取 3N（封顶 30）候选，重排才有「截取前」可言；无 sidecar 时结果与窄取一致 */
+export const wideFetchLimit = (limit: number): number => Math.max(1, Math.min(Math.max(1, Math.floor(limit)) * 3, 30));

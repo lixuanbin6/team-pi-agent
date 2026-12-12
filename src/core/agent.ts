@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
-import { WORKFLOW, ROLES, NEXT, PREV, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
+import { ROLES, NEXT, PREV, getWorkflowFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
 import { readHistFile, histFile, curSeq, ekey, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
@@ -20,7 +20,7 @@ import { authPathFor, currentOperator, isLegacyOperator } from "./auth";
 import { audit } from "./audit";
 import { runWithTicket } from "./call-context"; // A2 遗留：工单号进共享 ALS，云效写扩展经 globalThis 桥读取用于审计
 import { recordOperatorUsage } from "./operator-usage";
-import { listMcp, resolvePath, type McpConnector } from "../mcp-config";
+import { connectorsForRole, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
 import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
 import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
@@ -243,8 +243,10 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
   // 否则 fe-developer 会因「查不到绑定阶段」绕过阶段门控（PLAN-FE-BE-WORKFLOW P1/P2）
   const kindOf = (t as { kind?: TicketKind }).kind;
   const ptOf = projectTypeOf(t.project);
-  const stageBindsRole = (st: Stage) => resolveStage(kindOf, WORKFLOW[st], (t as { scale?: TicketScale }).scale, ptOf).role === roleName;
-  const boundStage = (Object.keys(WORKFLOW) as Stage[]).find(stageBindsRole);
+  // TODO-v6.2 #1：已知项目走项目级覆盖（无覆盖文件 = 全局同一引用，行为不变）
+  const wf = getWorkflowFor(t.project);
+  const stageBindsRole = (st: Stage) => resolveStage(kindOf, wf[st], (t as { scale?: TicketScale }).scale, ptOf).role === roleName;
+  const boundStage = (Object.keys(wf) as Stage[]).find(stageBindsRole);
   if (!isGlobal && !role.readOnly && boundStage && t.stage !== boundStage) {
     throw new Error(`角色 ${roleName} 绑定阶段 ${boundStage}，当前 ${t.stage}，拒绝召唤（工单 ${t.id}）`);
   }
@@ -298,7 +300,9 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
   if (!session) {
     const workspaceName = t.project ?? getCurrentWorkspace();
     const wFile = workspaceConfigFile(workspaceName);
-    const enabledExtensions = listMcp(wFile).filter((x) => x.enabled).map((x) => resolvePath(WF_ROOT, x.path));
+    // PC-3（4.9 治理类钩子按角色启用）：按当前角色过滤连接器——roles 空/缺省全角色生效（向后兼容）；
+    // 频道（wecom:*）与定时任务（sched:*）会话同走 runRole，按各自绑定角色天然继承同一过滤
+    const enabledExtensions = connectorsForRole(wFile, roleName).map((x) => resolvePath(WF_ROOT, x.path));
     // 云效写扩展：空间配置经环境注入（yunxiao-write.ts 读取；写令牌走闸门，见 /yunxiao/confirm）
     const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
     // G1-A1 mem0 接线：此前 12 处 mem0_search 声明全是死声明（配置变量零注入 → 工具永不注册）。
@@ -567,8 +571,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
 
 // 阶段执行：产物落盘 + verdict 解析
 export async function execStage(id: string, stage: Stage): Promise<Artifact> {
-  const cfg = WORKFLOW[stage];
   const t = upsert(id);
+  const cfg = getWorkflowFor(t.project)[stage]; // TODO-v6.2 #1：已知项目走项目级覆盖（无覆盖文件 = 全局，行为不变）
   // 阶段分流三层叠加：kind=risk 走 risk 节（优先）；scale=light 走 light 覆盖节（G3 分档）；project.type=frontend 走 frontend 覆盖节；其余走主配置
   const scale = (t as { scale?: TicketScale }).scale;
   const projectType = projectTypeOf(t.project);
@@ -725,8 +729,8 @@ export const busyTickets = new Set<string>();
 // 已注入过产物摘要的会话（进程内一次性）
 export const sessionPromptedInjected = new Set<string>();
 
-/** 阶段是否人工闸门（在 WORKFLOW[to] 可用前判定用；advance 里 audit/gate 事件需要） */
-const cfgGateIsHuman = (to: Stage): boolean => WORKFLOW[to]?.gate === "human";
+/** 阶段是否人工闸门（在 WORKFLOW[to] 可用前判定用；advance 里 audit/gate 事件需要）；已知项目走项目级覆盖 */
+const cfgGateIsHuman = (to: Stage, project?: string): boolean => getWorkflowFor(project)[to]?.gate === "human";
 
 /**
  * 风险票定性回修：向 developer 会话注入修码指令（入队，不直发）。
@@ -754,11 +758,11 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   // TEAM-DEPLOY A2：操作者入审计（含人工闸确认）；确认事件进事件流（gate 类型，activity 台账可查）
   const operator = currentOperator();
   audit(operator, "advance", id, `${t.stage} → ${to}${confirm ? "（confirm）" : ""}${backward ? "（回退）" : ""}`);
-  if (cfgGateIsHuman(to) && confirm) emit({ key: `${id}:system`, type: "gate", operator, action: "confirm", stage: to, from: t.stage, at: new Date().toISOString() });
+  if (cfgGateIsHuman(to, t.project) && confirm) emit({ key: `${id}:system`, type: "gate", operator, action: "confirm", stage: to, from: t.stage, at: new Date().toISOString() });
   // TEAM-DEPLOY A4：非 owner 推进——仅提示不硬禁（软约束），事件流记录（gate 事件）+ 响应带 ownerNotice
   const ownerNotice = ownerNoticeFor(t, operator);
   if (ownerNotice) emit({ key: `${id}:system`, type: "gate", operator, action: "advance-as-non-owner", stage: to, owner: (t as { owner?: string }).owner, at: new Date().toISOString() });
-  const cfg = WORKFLOW[to];
+  const cfg = getWorkflowFor(t.project)[to];
   // 回退：退回的人工闸门阶段不需要 confirm（它本来就是往安全方向走）；回退不跑 execStage
   if (backward) {
     const st = loadState();

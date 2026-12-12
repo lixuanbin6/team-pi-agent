@@ -46,6 +46,17 @@ function registerByScope(wfRoot: string, wsFile: string, name: string, entryRel:
   return upsertPluginConnectorInAllWorkspaces(wfRoot, name, entryRel, enabled);
 }
 
+/** PC-4（4.10）精选目录：内置验证过的候选清单（宁少勿错；包名均经 npm registry 核实存在且为 pi 扩展）。
+ *  只读常量随 GET /plugins 下发，前端插件页「精选」区一键安装 + 确认卡按推荐授权预勾。建议清单，可调。 */
+export interface CuratedPlugin { pkg: string; name: string; category: string; blurb: string; suggestRoles: string[] }
+const CURATED_PLUGINS: readonly CuratedPlugin[] = [
+  { pkg: "pi-web-search", name: "联网搜索", category: "联网", blurb: "给模型接入网页搜索工具，实时查证外部资料", suggestRoles: ["developer", "common-develop"] },
+  { pkg: "billion-context", name: "上下文压缩", category: "上下文", blurb: "长会话自动压缩历史，省 token 不丢关键信息（无工具或按需授权）", suggestRoles: [] },
+  { pkg: "pi-otel", name: "可观测追踪", category: "可观测", blurb: "OpenTelemetry 埋点追踪调用链路，看每次会话的耗时与工具足迹", suggestRoles: ["pi"] },
+  { pkg: "pi-token-speed", name: "生成速度", category: "界面", blurb: "界面实时显示 token 生成速率（界面型，无工具，无需授权）", suggestRoles: [] },
+  { pkg: "pi-background-tasks", name: "后台任务", category: "任务", blurb: "长耗时命令转后台执行，完成后回收结果（敏感面，授权后逐次确认）", suggestRoles: ["developer"] },
+];
+
 export const pluginsRoutes = (d: PluginsDeps): RouteTable => {
   const wsFile = defaultWsFile(d);
   const wfRoot = d.wfRoot ?? (() => WF_ROOT);
@@ -74,6 +85,7 @@ export const pluginsRoutes = (d: PluginsDeps): RouteTable => {
       const loadErrors = getPluginLoadErrors(); // PC-2 #1：装配侧 resourceLoader 收集的加载错误（按插件名内存汇总）
       return Response.json({
         dynamicDir: DYN_DIR, manifestFile: MANIFEST_FILE, loadErrors,
+        curated: CURATED_PLUGINS, // PC-4（4.10）：精选目录（建议清单，可调）
         plugins: m.plugins.map((p) => ({
           ...p,
           connector: `plugin:${p.name}`,

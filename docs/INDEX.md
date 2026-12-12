@@ -6,9 +6,12 @@
 
 | 文档 | 作用 |
 |---|---|
+| `PRODUCT-PLAN-2026-12-12.md` | **整体产品规划**（Why/What 层）：愿景、产品原则、四阶段演进（单人工具→产品化打磨→团队平台→规范网络效应）、战略赌注、开放问题 |
+| `ROADMAP-2026-12-12.md` | **优先级总览**（When 层）：Now/Next/Later 路线图 + 不做清单 + 12-12 四项拍板记录（暂缓部署/记忆评分开工/AGENTS-WS 排 Next/UI 选 dir-2） |
 | `DESIGN.md` | 当前架构规范（工单流水线，工单一等公民） |
 | `BATCH-EXEC-2026-12-10.md` | **现行执行清单**：六计划逐条落地核对 + 剩余项分批（批次 0 回归修复与防呆 → 批次 4 插件能力 → 批次 5 部署上线） |
 | `PLAN-PLUGIN-CAPABILITY.md` | **现行计划**：插件能力补全（无界面会话的扩展承载 / 失败可见与兼容校验 / 治理类钩子进工作流 / 精选目录；PC-1~PC-4，排入 BATCH-EXEC 批次 4） |
+| `PLAN-AGENTS-WS.md` | **待拍板计划**：agent 工作区产品化管理（agents/<ws> 运行时目录的 API/UI/备份；来源：工作流优化分析三层调查） |
 | `PLAN-FE-BE-WORKFLOW.md` | **P1-P3 已落地**（12-09）：前后端结合工作流（星型契约锚）；遗留收硬项见 BATCH-EXEC |
 | `PLAN-UI-ALIGN.md` | **U1-U3 已落地**（12-09）：WebUI 设计对齐 WaPi 设计语言；遗留字体/胶囊数据源见 BATCH-EXEC |
 | `PLAN-AGENT-GOVERNANCE.md` | **G0-G7 已落地**（12-09）：智能体治理；遗留观察项见 BATCH-EXEC |
@@ -32,7 +35,7 @@
 | GOVERNANCE G1-B/C | reviewer/ops bash allowlist 名单（审计采样 1-2 周后定）；nacos_call 是否对只读角色硬禁用（BATCH-EXEC 批次 1 默认硬禁用，可否决） |
 | 双拷贝发布路径 | roles/workflow「运行时权威」与 agent 批次改动（仓库侧）并存：已补 `sync-bootstrap.sh --promote` + 防丢失守卫；是否把对账并入 verify 闸门待定 |
 | FE-BE P3 | 契约一致性由「软附录」升级为硬机器闸的力度（BATCH-EXEC 批次 3 前确认） |
-| TEAM-DEPLOY §6 | 部署位置（内网 vs 公网）；首批用户名单与 token 签发；与 FE-BE 的实施顺序 |
+| TEAM-DEPLOY §6 | ~~部署位置（内网 vs 公网）~~ **已拍板暂缓部署**（12-12，重启条件见 ROADMAP Later）；首批用户名单与 token 签发随部署重启再定 |
 | PLUGIN-CAPABILITY §6 | 安装作用域默认值；治理类钩子是否默认对企微 / 定时会话启用；精选目录首批清单 |
 
 ## 触发即做 TODO（条件满足才实施）

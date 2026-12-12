@@ -4,6 +4,7 @@
 // 网络层桩：mock ../api 按 path 分发（全部 resolve——vi.fn rejected promise 在 vitest5 计未处理拒绝）。
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { StrictMode } from "react";
 import { McpPanel, PluginsPanel } from "./mcp";
 
 const apiMock = vi.fn();
@@ -102,8 +103,81 @@ describe("PluginsPanel / McpPanel（插件与连接器）", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", {
       name: "yunxiao", testUrl: "https://mcp.devx.com/mcp", enabled: true, env: "YUNXIAO_TOKEN",
-      envValues: { YUNXIAO_TOKEN: "secret-9" },
+      envValues: { YUNXIAO_TOKEN: "secret-9" }, roles: [], // 空 = 全部角色生效（后端规范化回缺省）
     }));
+  });
+
+  // PC-3（4.9）连接器生效角色：卡片角色 pill；编辑回显当前限制并可改选；新增默认空 = 全部角色（文案明确）
+  test("连接器生效角色多选：卡片显当前角色；编辑回显可改选保存；新增默认不勾 = 全部角色", async () => {
+    apiMock.mockImplementation((path: string, body?: unknown, opts?: { method?: string }) => {
+      const method = opts?.method ?? (body !== undefined ? "POST" : "GET");
+      if (path === "/plugins") return Promise.resolve({ plugins: [], curated: [] });
+      if (path === "/mcp") return Promise.resolve([]);
+      if (path === "/mcp/servers" && method === "GET") return Promise.resolve({ servers: [
+        { name: "dbx", path: "_shared/extensions/dbx.ts", enabled: true, roles: ["developer"] },
+        { name: "nacos", testUrl: "https://nacos.example.com/mcp", enabled: true },
+      ] });
+      if (path === "/roles") return Promise.resolve({ developer: {}, reviewer: {}, analyst: {} });
+      if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
+      return Promise.resolve({ ok: true });
+    });
+    const { container } = render(<McpPanel onError={vi.fn()} />);
+    await vi.waitFor(() => expect(screen.getByText("dbx")).toBeInTheDocument());
+    // 已有限制的连接器：卡片显当前角色 pill
+    const dbxCard = screen.getByText("dbx").closest("article")!;
+    expect(screen.getByText("角色：developer", { selector: ".pill" })).toBeInTheDocument();
+    expect(dbxCard.textContent).toContain("角色：developer");
+    // 编辑：回显当前限制（developer 已勾）；改选 analyst 后保存载荷透传 roles
+    fireEvent.click(dbxCard.querySelector(".card-menu>summary")!);
+    fireEvent.click([...dbxCard.querySelectorAll(".card-menu-pop button")].find((b) => b.textContent === "编辑")!);
+    const modal = await screen.findByRole("dialog", { name: "编辑连接器 dbx" });
+    expect(modal.textContent).toContain("不勾 = 全部角色生效");
+    expect(screen.getByRole("checkbox", { name: "developer" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "reviewer" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "analyst" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", expect.objectContaining({ name: "dbx", roles: ["developer", "analyst"] })));
+    // 新增：默认不勾 = 全部角色生效 → 保存载荷 roles: []
+    fireEvent.click(await screen.findByRole("button", { name: "+ 新增连接器" }));
+    expect(screen.getByRole("checkbox", { name: "developer" })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("连接器名称"), { target: { value: "bare-mcp" } });
+    fireEvent.change(screen.getByLabelText("testUrl"), { target: { value: "https://bare.example.com/mcp" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/mcp/servers", expect.objectContaining({ name: "bare-mcp", roles: [] })));
+    expect(container.querySelectorAll(".plug-check-row").length).toBeGreaterThan(0); // 复用插件授权多选交互
+  });
+
+  // PC-4 精选一键安装：StrictMode 双 effect 不并发重装（ref 守卫）；裸 npm spec（无 npm: 前缀）也判已安装
+  test("精选一键安装 StrictMode 只发一次 /plugins/install；裸 spec 来源判已安装态", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/plugins") return Promise.resolve({
+        plugins: [{ ...plugin, name: "pi-token-speed", source: "pi-token-speed@0.3.1", tools: [], connector: "plugin:pi-token-speed" }], // 裸 spec（无 npm: 前缀）
+        curated: [
+          { pkg: "pi-web-search", name: "联网搜索", category: "联网", blurb: "b1", suggestRoles: [] },
+          { pkg: "pi-token-speed", name: "生成速度", category: "界面", blurb: "b2", suggestRoles: [] },
+        ],
+      });
+      if (path === "/mcp") return Promise.resolve([]);
+      if (path === "/mcp/servers") return Promise.resolve({ servers: [] });
+      if (path === "/roles") return Promise.resolve({ developer: {} });
+      if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
+      if (path === "/plugins/install") return new Promise((res) => setTimeout(() => res({
+        ok: true, plugin: { ...plugin, name: "pi-web-search", source: "npm:pi-web-search", tools: [], grantedRoles: [], effectiveRoles: [] },
+        sensitive: [], sensitiveTools: [], scanned: true, note: "n",
+      }), 30)); // 延迟 resolve：若双触发两请求都在断言前发出
+      return Promise.resolve({ ok: true });
+    });
+    render(<StrictMode><PluginsPanel onError={vi.fn()} /></StrictMode>);
+    // 裸 spec 已安装态（curatedInstalled 裸 npm spec 补配）
+    await vi.waitFor(() => expect(screen.getByText("建议清单，可调")).toBeInTheDocument());
+    const doneCard = screen.getByText("生成速度").closest("article")!;
+    expect(doneCard).toHaveClass("installed");
+    expect(screen.queryByRole("button", { name: "一键安装 生成速度" })).toBeNull();
+    // StrictMode 下 effect 双触发：一键安装只发一次请求
+    fireEvent.click(screen.getByRole("button", { name: "一键安装 联网搜索" }));
+    await vi.waitFor(() => expect(screen.getByText("pi-web-search")).toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 50)); // 等潜在双发落网
+    expect(apiMock.mock.calls.filter((c) => c[0] === "/plugins/install")).toHaveLength(1);
   });
 
   // Wa 对齐样板断言：拆分后各面板一个 .set-head（标题+右侧主操作槽）与空状态 .set-empty；技术细节降为 title 提示
@@ -339,5 +413,60 @@ describe("PluginsPanel / McpPanel（插件与连接器）", () => {
     expect(container.querySelectorAll(".set-toolbar")).toHaveLength(0);
     // 顶部 notice：标题 + 一句话，细节在 title（拆分后为 MCP 接入语义）
     expect(container.querySelector(".notice p")!.getAttribute("title")).toContain("连接器");
+  });
+
+  // PC-4（4.10）精选目录：卡片渲染（名称/类别/一句话/推荐授权 + 建议清单可调小字）；
+  // 已装包只读态（已安装，无安装按钮）；未装包一键安装 → POST /plugins/install + 确认卡按推荐授权预勾
+  test("精选区：候选卡渲染与「建议清单，可调」；已装包已安装态；一键安装走 /plugins/install 并按推荐授权预勾", async () => {
+    const curated = [
+      { pkg: "pi-web-search", name: "联网搜索", category: "联网", blurb: "给模型接入网页搜索工具，实时查证外部资料", suggestRoles: ["developer", "common-develop"] },
+      { pkg: "billion-context", name: "上下文压缩", category: "上下文", blurb: "长会话自动压缩历史，省 token 不丢关键信息", suggestRoles: [] },
+      { pkg: "pi-otel", name: "可观测追踪", category: "可观测", blurb: "OpenTelemetry 埋点追踪调用链路", suggestRoles: ["pi"] },
+      { pkg: "pi-token-speed", name: "生成速度", category: "界面", blurb: "界面实时显示 token 生成速率（界面型，无工具）", suggestRoles: [] },
+      { pkg: "pi-background-tasks", name: "后台任务", category: "任务", blurb: "长耗时命令转后台执行（敏感面）", suggestRoles: ["developer"] },
+    ];
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/plugins") return Promise.resolve({
+        plugins: [{ ...plugin, name: "pi-token-speed", source: "npm:pi-token-speed@0.3.1", tools: [], connector: "plugin:pi-token-speed" }],
+        curated,
+      });
+      if (path === "/mcp") return Promise.resolve([]);
+      if (path === "/mcp/servers") return Promise.resolve({ servers: [] });
+      if (path === "/roles") return Promise.resolve({ developer: {}, reviewer: {}, analyst: {} });
+      if (path === "/apitest") return Promise.resolve({ cfg: null, credReady: false });
+      if (path === "/plugins/install") return Promise.resolve({
+        ok: true, plugin: { ...plugin, name: "pi-web-search", source: "npm:pi-web-search", tools: ["web_search"], grantedRoles: [], effectiveRoles: [] },
+        sensitive: [], sensitiveTools: [], scanned: true, note: "已安装并登记到全部工作区（新会话生效）。",
+      });
+      if (path === "/plugins/authorize") return Promise.resolve({ ok: true, rebuilt: [] });
+      return Promise.resolve({ ok: true });
+    });
+    const onError = vi.fn();
+    render(<PluginsPanel onError={onError} />);
+    // 渲染：区块 + 顶部小字 + 五张候选卡的名称/类别/一句话/推荐授权
+    await vi.waitFor(() => expect(screen.getByText("建议清单，可调")).toBeInTheDocument());
+    expect(screen.getByText("联网搜索")).toBeInTheDocument();
+    expect(screen.getByText("上下文压缩")).toBeInTheDocument();
+    expect(screen.getByText("可观测追踪")).toBeInTheDocument();
+    expect(screen.getByText("后台任务")).toBeInTheDocument();
+    expect(screen.getByText("给模型接入网页搜索工具，实时查证外部资料")).toBeInTheDocument();
+    expect(screen.getByText("联网", { selector: ".curated-card .pill" })).toBeInTheDocument();
+    expect(screen.getByText(/推荐授权：developer、common-develop/)).toBeInTheDocument();
+    expect(screen.getAllByText(/推荐授权：无工具或按需/).length).toBe(2); // billion-context + pi-token-speed
+    // 已安装态：pi-token-speed 已装 → 只读「已安装」，不出一键安装按钮
+    const doneCard = screen.getByText("生成速度").closest("article")!;
+    expect(doneCard).toHaveClass("installed");
+    expect(screen.getByText("已安装")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "一键安装 生成速度" })).toBeNull();
+    // 一键安装：直接 POST /plugins/install（source=npm:<pkg>，默认全部工作区），确认卡带推荐授权提示与预勾
+    fireEvent.click(screen.getByRole("button", { name: "一键安装 联网搜索" }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/install", { source: "npm:pi-web-search", scope: "all" }));
+    await vi.waitFor(() => expect(screen.getByText("已安装并登记到全部工作区（新会话生效）。")).toBeInTheDocument());
+    expect(screen.getByText(/精选推荐授权：developer、common-develop（已预勾可用角色）/)).toBeInTheDocument();
+    expect(screen.getByText("web_search")).toBeInTheDocument(); // 确认卡工具清单
+    // 授权提交：common-develop 不在角色清单 → 只预勾 developer
+    fireEvent.click(screen.getByRole("button", { name: /按勾选授权并完成/ }));
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/plugins/authorize", { name: "pi-web-search", roles: ["developer"] }));
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("授权完成"), "info");
   });
 });

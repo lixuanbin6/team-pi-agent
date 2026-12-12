@@ -2,6 +2,8 @@
 // 设计文档: docs/DESIGN-MEMORY.md。全局 memory.json 存 {url}；项目 workspace.json 存 {enabled,scope}。
 // scope=项目 name（workspace.json 已有），读写都从 memScope() 单点解析，kernel 其他代码不感知。
 import { readFileSync, writeFileSync } from "node:fs";
+import { readAllMemoryHits, recordMemoryHits } from "./core/memory-hits";
+import { ageDaysOf, rerankByWeight, weightFactor, wideFetchLimit } from "./core/memory-inject";
 
 export interface MemoryGlobal { url: string }
 export interface MemoryProject { enabled: boolean; scope: string }
@@ -71,10 +73,22 @@ const mem0 = (url: string, path: string, method: string, body?: unknown, timeout
 
 // mem0 OSS REST server 契约（无 /v1 /v2 前缀）：POST /search、POST /memories、GET /memories、DELETE /memories/{id}
 // 官方文档 https://docs.mem0.ai/open-source/features/rest-api；server 路由有差异只改这 4 个函数
-export async function memSearch(cfg: MemCfg, query: string, limit = 6): Promise<MemHit[]> {
-  const r = await mem0(cfg.url, "/search", "POST", { query, filters: { user_id: cfg.scope }, limit });
+// TODO-MEMORY-UPGRADE §1：注入选择处重排。宽召回 3×（封顶 30）→ finalScore = score × 召回 × 时效 重排 →
+// 截取前 N（与现注入条数一致）；被选中条目 fire-and-forget 记召回（写失败只 console.error）。
+// 无 sidecar/无 createdAt 时权重因子全 1，稳定排序退化为纯相似度序（向后兼容，旧调用方无感）。
+// opts.record=false 供健康探测等「非召回」调用跳过计数，防探测流量污染权重。
+export async function memSearch(cfg: MemCfg, query: string, limit = 6, opts: { record?: boolean } = {}): Promise<MemHit[]> {
+  const r = await mem0(cfg.url, "/search", "POST", { query, filters: { user_id: cfg.scope }, limit: wideFetchLimit(limit) });
   // G4：metadata.at 恢复透传——mem0 存了写入时间但检索链路此前丢弃，注入块每条带日期靠它
-  return (r?.results ?? []).map((x: any) => ({ id: String(x.id), memory: String(x.memory ?? "").slice(0, 200), at: String(x.metadata?.at ?? x.created_at ?? "") || undefined }));
+  const cands: (MemHit & { score: number; createdAt?: string })[] = (r?.results ?? []).map((x: any) => ({
+    id: String(x.id), memory: String(x.memory ?? "").slice(0, 200),
+    at: String(x.metadata?.at ?? x.created_at ?? "") || undefined,
+    score: Number(x.score) || 0, createdAt: String(x.metadata?.at ?? x.created_at ?? "") || undefined,
+  }));
+  const ranked = rerankByWeight<MemHit & { score: number; createdAt?: string }>(cands, readAllMemoryHits());
+  const chosen = ranked.slice(0, Math.max(1, Math.floor(limit) || 6));
+  if (opts.record !== false) recordMemoryHits(chosen.map((h) => h.id)); // fire-and-forget：不 await，不阻断
+  return chosen.map((h) => ({ id: h.id, memory: h.memory, at: h.at })); // 对外仍 MemHit 形状（权重/分数只进内部）
 }
 // 全量列表（UI 查看/清理）：GET /memories?user_id=<scope>；带回溯源（ticket/时间）供详情展示。
 // F2-5 分页：mem0 OSS REST 无 offset（server 侧只有 limit=top_k），按前 N*pageSize 条拉取后切片；
@@ -86,17 +100,26 @@ export async function memList(cfg: MemCfg, opts: MemListOpts = {}): Promise<MemL
   const pageSize = Math.min(200, Math.max(1, Math.floor(Number(opts.pageSize) || 50)));
   const want = Math.min(page * pageSize, 2000);
   const r = await mem0(cfg.url, `/memories?user_id=${encodeURIComponent(cfg.scope)}&limit=${want}`, "GET");
-  const all = (Array.isArray(r) ? r : r?.results ?? []).map((x: any) => ({
-    id: String(x.id),
-    memory: String(x.memory ?? x.data ?? "").slice(0, 300),
-    ticket: x.metadata?.ticket || "",
-    attributedTo: x.attributed_to || "",
-    createdAt: x.created_at || x.metadata?.at || "",
-    kind: (x.metadata?.kind === "correction" || x.metadata?.kind === "convention") ? x.metadata.kind : "",
-  }));
+  const sidecar = readAllMemoryHits(); // §1 列表透出：每条附召回次数 hits 与权重 weight（weightFactor=召回×时效，不含相似度）
+  const all = (Array.isArray(r) ? r : r?.results ?? []).map((x: any) => {
+    const id = String(x.id);
+    const createdAt = x.created_at || x.metadata?.at || "";
+    const sc = sidecar[id];
+    const hits = Math.max(0, Math.floor(Number(sc?.hits)) || 0);
+    return {
+      id,
+      memory: String(x.memory ?? x.data ?? "").slice(0, 300),
+      ticket: x.metadata?.ticket || "",
+      attributedTo: x.attributed_to || "",
+      createdAt,
+      kind: (x.metadata?.kind === "correction" || x.metadata?.kind === "convention") ? x.metadata.kind : "",
+      hits,
+      weight: weightFactor(hits, ageDaysOf(createdAt || undefined, sc?.firstSeen)),
+    };
+  });
   return { items: all.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total: all.length, hasMore: all.length >= want };
 }
-export interface MemItem { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string }
+export interface MemItem { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; hits?: number; weight?: number }
 // kind：纠偏=一次性（correction）/ 约定=长期（convention）；metadata 带 at 日期，检索透传后注入块可见
 export async function memAdd(cfg: MemCfg, userText: string, replyText: string, ticket?: string, kind: MemKind = "convention") {
   // ponytail: add 走 LLM 抽取，实测 ~10s；3s 会把真实写入全掐死

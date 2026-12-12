@@ -1,8 +1,10 @@
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { isAbsolute, join as pathJoin } from "node:path";
 import { maskSecret, isMaskedSecret } from "./wecom-secret";
+import { WF_ROOT } from "./core/paths";
 
-export interface McpConnector { name: string; path: string; enabled: boolean; env?: string; testUrl?: string; envValues?: Record<string, string> }
+// PC-3（4.9 治理类钩子按角色启用）：连接器可选 roles（生效角色清单）——空/缺省 = 对全部角色生效（向后兼容）
+export interface McpConnector { name: string; path: string; enabled: boolean; env?: string; testUrl?: string; envValues?: Record<string, string>; roles?: string[] }
 type WorkspaceConfig = { mcp?: McpConnector[]; [key: string]: unknown };
 
 // path 支持相对 pi-workflows 根（团队分发），绝对路径继续兼容
@@ -10,6 +12,28 @@ export const resolvePath = (wfRoot: string, p: string) => isAbsolute(p) ? p : pa
 
 const read = (file: string): WorkspaceConfig => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } };
 export const listMcp = (file: string): McpConnector[] => read(file).mcp ?? [];
+
+// roles.json 真源（懒读，兼容 {roles:{…}} 包一层 / 平铺两种形态）；读不到 = 空表（校验 fail-closed）
+const knownRoles = (): string[] => {
+  try {
+    const all = JSON.parse(readFileSync(pathJoin(WF_ROOT, "roles.json"), "utf8"));
+    return Object.keys((all.roles ?? all) as Record<string, unknown>);
+  } catch { return []; }
+};
+
+/** 连接器角色过滤（PC-3 4.9）：roles 空/缺省 = 全角色生效；非空 = 当前角色在清单内才装配。
+ * 被过滤且 roles 引用了已不在 roles.json 的旧角色名 → console.warn 一行（角色名 + 连接器名）——
+ * 否则角色改名/删除后连接器对所有现存角色静默失效，无人知道为什么加载不到。 */
+export const roleAllowsConnector = (x: McpConnector, roleName: string): boolean => {
+  if (!x.roles?.length || x.roles.includes(roleName)) return true;
+  const stale = x.roles.filter((r) => !knownRoles().includes(r));
+  if (stale.length) console.warn(`[mcp] 连接器 ${x.name} 的生效角色 ${stale.join("、")} 已不在 roles.json——对所有现存角色均不加载，请修正 roles 或删除该连接器`);
+  return false;
+};
+
+/** 会话装配取用（runRole 的 additionalExtensionPaths）：enabled + 生效角色一次过滤到位。 */
+export const connectorsForRole = (file: string, roleName: string): McpConnector[] =>
+  listMcp(file).filter((x) => x.enabled && roleAllowsConnector(x, roleName));
 
 export function toggleMcp(file: string, name: string, enabled: boolean): McpConnector {
   const config = read(file);
@@ -28,7 +52,7 @@ const atomicWrite = (file: string, config: WorkspaceConfig): void => {
 };
 
 // ---------- G7 #3：MCP 安装 UI 化后端（表单增删改，终结手编 workspace.json） ----------
-export interface McpUpsertInput { name: string; path?: string; testUrl?: string; enabled?: boolean; env?: string; envValues?: Record<string, string> }
+export interface McpUpsertInput { name: string; path?: string; testUrl?: string; enabled?: boolean; env?: string; envValues?: Record<string, string>; roles?: string[] }
 
 /** 新增/更新一条连接器（按 name 合并）。envValues 合并语义对齐 H8-b：masked（***xxx）/空值不覆盖盘上真实值。
  * path 与 testUrl 至少其一；同名既存条目的其它字段保留（表单只提交自己管的字段）。返回合并后的连接器。 */
@@ -44,6 +68,15 @@ export function upsertMcp(file: string, input: McpUpsertInput): McpConnector {
   if (input.testUrl !== undefined) next.testUrl = String(input.testUrl).trim() || undefined;
   if (input.env !== undefined) next.env = String(input.env).trim() || undefined;
   if (input.enabled !== undefined) next.enabled = Boolean(input.enabled);
+  // PC-3（4.9）：生效角色可选清单——逐个校验存在于 roles.json；空数组 = 全部生效，规范成缺省（不落 roles 字段）
+  if (input.roles !== undefined) {
+    const roles = Array.isArray(input.roles) ? input.roles.map((r) => String(r).trim()).filter(Boolean) : [];
+    const known = knownRoles();
+    const unknown = roles.filter((r) => !known.includes(r));
+    if (unknown.length) throw new Error(`未知角色 ${unknown.join("、")}（roles.json）——生效角色必须是已存在角色`);
+    if (roles.length) next.roles = [...new Set(roles)];
+    else delete next.roles;
+  }
   if (!next.path && !next.testUrl) throw new Error(`连接器 ${name} 需 path（本地扩展）或 testUrl（HTTP MCP）至少其一`);
   // envValues 合并：masked/空 不覆盖；显式新明文覆盖；键级合并（只动提交过的键）
   if (input.envValues && typeof input.envValues === "object") {
@@ -56,7 +89,11 @@ export function upsertMcp(file: string, input: McpUpsertInput): McpConnector {
     if (Object.keys(merged).length) next.envValues = merged;
     else delete next.envValues;
   }
-  if (prev) Object.assign(prev, next);
+  if (prev) {
+    Object.assign(prev, next);
+    // 键级同步：Object.assign 不删目标侧多余键——规范化为缺省的 roles（空数组/显式清空）要从 prev 上槫掉
+    if (input.roles !== undefined && !next.roles) delete prev.roles;
+  }
   else list.push(next);
   atomicWrite(file, config);
   return next;

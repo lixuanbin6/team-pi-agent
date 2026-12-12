@@ -1,5 +1,5 @@
 // workflow.ts — pi-workflows 配置（workflow.json + roles.json，MR 评审后生效）
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT, workspaceConfigFile } from "./paths";
 
@@ -37,6 +37,55 @@ export interface RoleCfg {
 }
 export const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
 export const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));
+
+// ---------- TODO-v6.2 #1：项目级 workflow 覆盖（projects/<project>/workflow.json 深合并到全局之上） ----------
+// 形状与 workflow.json 同（{stage: 覆盖节}）；无覆盖文件 / 无项目 = 全局原样（返回同一引用，行为不变）。
+
+const isPlainObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 深合并纯函数（TODO-v6.2 #1）：对象递归、标量与数组直接覆盖（数组整体替换符合覆盖直觉，避免“保留全局尾部”式潜伏雷）；不改任何入参。
+ * 未被覆盖的键保留 base 的引用（与全局行为一致：resolveStage/execStage 均不原地改 cfg）。
+ * 顶层键合法性（⊆ 全局阶段）由 getWorkflowFor 在读盘后把关——纯函数本身不感知阶段语义。 */
+export function deepMergeWorkflow(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(override ?? {})) {
+    const b = out[k];
+    out[k] = isPlainObj(b) && isPlainObj(v) ? deepMergeWorkflow(b, v) : v;
+  }
+  return out;
+}
+
+// mtime 缓存：会话装配/阶段执行每次都来取，文件没动不重读不重合并；mtime 变了（保存/修复）才重来。
+const projWfCache = new Map<string, { mtimeMs: number; wf: Record<Stage, StageCfg> }>();
+
+/** 已知项目的生效 workflow：projects/<project>/workflow.json 存在则深合并（项目覆盖全局），否则全局。
+ * 奇名防御：带路径分隔符的 project 一律回落全局（不读越界路径）。解析失败回落全局并告警（坏 JSON 不该炸断工单流水线）。 */
+export function getWorkflowFor(project?: string): Record<Stage, StageCfg> {
+  if (!project || /[\\/]/.test(project) || project.startsWith(".")) return WORKFLOW;
+  const file = join(WF_ROOT, "projects", project, "workflow.json");
+  let mtimeMs: number;
+  try { mtimeMs = statSync(file).mtimeMs; }
+  catch { projWfCache.delete(project); return WORKFLOW; } // 无覆盖文件 = 全局（旧项目行为不变）
+  const hit = projWfCache.get(project);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.wf;
+  let override: Record<string, unknown>;
+  try { override = JSON.parse(readFileSync(file, "utf8")); }
+  catch (e) {
+    projWfCache.delete(project);
+    console.error(`[workflow] 项目覆盖文件解析失败，回落全局配置 ${file}: ${(e as Error)?.message ?? e}`);
+    return WORKFLOW;
+  }
+  // 阶段门控防线：顶层键必须 ⊆ 全局 WORKFLOW 的阶段键——未知键（伪阶段）会绕过 NEXT/PREV 状态机，
+  // 不进合并，console.error 丢弃不静默（配置笔误当场可见）
+  const unknownKeys = Object.keys(override).filter((k) => !(k in WORKFLOW));
+  if (unknownKeys.length) {
+    console.error(`[workflow] 项目覆盖 ${file} 含未知顶层键 ${unknownKeys.join("、")}（非 workflow 阶段）——已丢弃，不进合并`);
+    override = Object.fromEntries(Object.entries(override).filter(([k]) => k in WORKFLOW));
+  }
+  const wf = deepMergeWorkflow(WORKFLOW, override) as Record<Stage, StageCfg>;
+  projWfCache.set(project, { mtimeMs, wf });
+  return wf;
+}
 
 // ponytail: NEXT 正向流转；PREV 反向回退（部署后不可退，review-pass 弹回除外）
 export const NEXT: Record<Stage, Stage[]> = {
