@@ -81,6 +81,15 @@ JSON
 step "route snapshot (scripts/snapshot-routes.ts --check)" env PI_WORKFLOWS_ROOT="$SNAP_ISO/wf" TEAM_PI_AGENT_DIR="$SNAP_ISO/agent" "$BUN" scripts/snapshot-routes.ts --check
 rm -rf "$SNAP_ISO"
 
+# Bootstrap 双拷贝对账（G-S1 / INDEX 悬而未决项落地）：pi-workflows-bootstrap（首装源）与运行时（权威）的漂移检查。
+# 本地才跑：CI runner 无 ~/.pi 运行时目录，自动跳过。只读模式，退出码 = 差异数，>0 即闸门红——
+# 提示先跑 scripts/sync-bootstrap.sh --fix（收编运行时手工改动）或 --promote（发布仓库批次改动）。
+if [ -d "${HOME}/.pi/workspaces/pi-workflows" ]; then
+  step "bootstrap sync check (双拷贝漂移对账，只读)" bash scripts/sync-bootstrap.sh
+else
+  echo "▶ bootstrap sync check：跳过（本机无运行时目录，CI 场景）"
+fi
+
 if [ "$DO_WEB" -eq 1 ]; then
   WEB_OUT="$ROOT/.ekko-tmp/verify-ui"
   rm -rf "$WEB_OUT"; mkdir -p "$WEB_OUT"
