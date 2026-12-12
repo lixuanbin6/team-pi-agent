@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
 import { ROLES, NEXT, PREV, getWorkflowFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
 import { readHistFile, histFile, curSeq, ekey, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
-import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, type Ticket, type Artifact, type FileChange } from "./tickets";
+import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, appendTicketEvent, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
 import { cronMatches } from "./scheduler";
 import { loadSkillsList } from "./skills";
@@ -48,6 +48,8 @@ import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForR
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
 import { maybeRetro } from "./retro";
+// G-1 部署编排 v1：deployed 闸门通过后把「发布执行」收进内核（适配器与编排均在 core/deploy，本文件只调用一处）
+import { scheduleDeploy } from "./deploy/flow";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
@@ -747,7 +749,7 @@ export function queueFixLoopPrompt(id: string): { key: string; msgId: string; pr
   const msgId = enqueueQueued(key, prompt);
   return { key, msgId, prompt };
 }
-export async function advance(id: string, to: Stage, confirm = false): Promise<Ticket & { artifact?: Artifact; ownerNotice?: string }> {
+export async function advance(id: string, to: Stage, confirm = false, opts?: { environment?: string }): Promise<Ticket & { artifact?: Artifact; ownerNotice?: string }> {
   if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
   busyTickets.add(id);
   try {
@@ -777,6 +779,8 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
       console.log(`[fixLoop] ${id} 定性回修：${injected ? "已入队 developer 修码指令" : "无定性报告，未注入（人工介入）"}`);
     }
     tk.stage = to; tk.updatedAt = new Date().toISOString(); saveState(st);
+    // G-1：工单事件史（回退也记——「这张票身上发生过什么」要能回溯，不只正向流转）
+    appendTicketEvent(id, { type: "stage", at: tk.updatedAt, detail: `${t.stage} → ${to}（回退）${operator && operator !== "legacy" ? ` · ${operator}` : ""}` });
     return ownerNotice ? { ...tk, ownerNotice } : tk;
   }
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
@@ -857,6 +861,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   //   落 stage 前必须重新 loadState，只改 stage/updatedAt 两个键。
   const st2 = loadState();
   st2.tickets[id]!.stage = to; st2.tickets[id]!.updatedAt = new Date().toISOString(); saveState(st2);
+  const stageEventAt = st2.tickets[id]!.updatedAt; // 事件时间 = 落阶段时间（下面末尾统一 append，避开 st2 旧快照整包覆盖）
   // N6: 企微通知（WECOM_WEBHOOK 存在时推送阶段完成消息）
   if (process.env.WECOM_WEBHOOK) {
     const hook = process.env.WECOM_WEBHOOK;
@@ -885,6 +890,17 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
     }
   }
   if (to === "deployed") saveState(st2);
+  // G-1：工单事件史（stage 类型：at+detail，与 deploy/deploy-done 同一条时间线）。
+  // 位置纪律：必须在所有 `saveState(st2)` 之后——st2 是 execStage 后的快照，后面几处整包 saveState(st2)
+  // 会把这里刚 append 的 events 覆盖回旧值（同上面「修 read-modify-write 覆盖坑」的坑，一次栽过就别再栽）。
+  appendTicketEvent(id, { type: "stage", at: stageEventAt, detail: `${t.stage} → ${to}${confirm ? "（人工确认）" : ""}${operator && operator !== "legacy" ? ` · ${operator}` : ""}` });
+  // G-1 部署编排 v1：deployed 人工闸门通过后，把「发布执行」收进状态机（人拍板的决策已在弹窗里完成：confirm + 环境）。
+  // 未配置 deploy.json 的 adapter / 该 project 无目标映射 → scheduled:false，一个字节都不写（行为同现状）。
+  // 非阻塞：触发 + 轮询都在后台跑，advance 的响应不等发布结果（发布是分钟级长任务）。
+  if (to === "deployed") {
+    const plan = scheduleDeploy({ ticketId: id, project: st2.tickets[id]!.project, environment: opts?.environment });
+    if (plan.scheduled) console.log(`[deploy] ${id} 已按闸门确认触发发布（环境=${opts?.environment ?? "未指定"}），后台回读发布状态`);
+  }
   // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）
   if (to === "developing") {
     const s4 = loadState();

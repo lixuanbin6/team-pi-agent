@@ -5,6 +5,36 @@ import { WF_ROOT, STATE_FILE } from "./paths";
 
 export interface FileChange { path: string; st: string; add?: number; del?: number }
 export interface RunStat { model?: string; inTok?: number; outTok?: number; ms?: number }
+
+// ---------- G-1 部署编排：工单事件历史 + 最近一次发布摘要 ----------
+// Ticket.events：工单自己的轻量事件史（at+detail），与全局 events/ JSONL 台账分工不同——
+// 台账是全内核流水（按天滚动 7 天），这里是「这张票身上发生过什么」，随 state.json 长期保存、深度上限截断。
+//   stage      = 阶段流转（advance 的唯一入口写入，含回退）
+//   recover    = 中断恢复（预留：崩溃后由恢复路径补记，v1 尚无写入点）
+//   deploy     = 发布已触发（detail 含 adapter / deployId / 环境）
+//   deploy-done= 发布终态（success / failure / unknown，含原因）
+export interface TicketEvent {
+  type: "stage" | "recover" | "deploy" | "deploy-done";
+  at: string;
+  detail: string;
+  adapter?: string;
+  deployId?: string;
+  environment?: string;
+  state?: string;
+}
+/** 最近一次发布摘要（看板卡片直接读它，无需再拉 /deploy/:id）：state 只影响徽标，不动 stage */
+export interface DeploySummary {
+  at: string;
+  state: import("./deploy/adapter").DeployState;
+  adapter: string;
+  target?: string;
+  deployId?: string;
+  environment?: string;
+  detail?: string;
+  url?: string;
+}
+/** 事件史深度上限（只留最近 40 条：state.json 是全量读写，无限长会拖慢每次 advance） */
+export const TICKET_EVENTS_MAX = 40;
 interface Artifact { at: string; verdict?: "PASS" | "FAIL"; ref: string; reply?: string; changes?: FileChange[]; changesTruncated?: boolean; run?: RunStat; classification?: import("../risk-classification").RiskClassification } // 风险票定性结论（execStage 落产物时解析写入；看板定性闸门优先读字段）
 export interface Ticket {
   id: string; stage: import("./workflow").Stage; worktree?: string; project?: string; sprint?: string;
@@ -21,6 +51,8 @@ export interface Ticket {
   contractAt?: string; // 契约指纹最近落盘时间
   fanParent?: string; fanRole?: string; // fanout 拆出的并行子任务标记（GET /fanout 列进度用）
   consumers?: string[]; // 消费端（批次 3 任务 3.2）：哪些前端项目消费本票产物——与契约端点 consumers 标注同源命名（小写项目名/短别名，"*"=全端）；可选，旧票无此字段行为不变
+  events?: TicketEvent[]; // G-1：工单事件史（stage/deploy/deploy-done；见 appendTicketEvent）
+  deploy?: DeploySummary; // G-1：最近一次发布状态（看板徽标 + GET /deploy/:ticketId 的来源）
   artifacts?: Partial<Record<string, import("./workflow").StageCfg & any>>;
 }
 export type { Artifact };
@@ -62,6 +94,32 @@ export function setTicketArtifact(id: string, stage: string, artifact: Artifact)
   const s = loadState();
   s.tickets[id]!.artifacts = { ...(s.tickets[id]!.artifacts ?? {}), [stage]: artifact };
   saveState(s);
+}
+
+// ---------- G-1：工单事件史写入 ----------
+/** 追加一条工单事件（load→push→截断→save 独立一轮：不与调用方的 state 操作共用快照，防互相覆盖）。
+ *  未知工单/无效 id 不抛错（事件是旁证，不该中断主流程）——返回 null。 */
+export function appendTicketEvent(id: string, ev: TicketEvent): Ticket | null {
+  if (!id || id === "undefined") return null;
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t) return null;
+  const list = Array.isArray(t.events) ? t.events : [];
+  list.push(ev);
+  t.events = list.slice(-TICKET_EVENTS_MAX);
+  saveState(s);
+  return t;
+}
+
+/** 落「最近一次发布」摘要（整体替换：同一工单只关心最新一次；历史在 events 里） */
+export function setTicketDeploy(id: string, deploy: DeploySummary): Ticket | null {
+  if (!id || id === "undefined") return null;
+  const s = loadState();
+  const t = s.tickets[id];
+  if (!t) return null;
+  t.deploy = deploy;
+  saveState(s);
+  return t;
 }
 
 // ---------- TEAM-DEPLOY A4：工单 owner 认领 ----------

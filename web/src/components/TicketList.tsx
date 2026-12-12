@@ -3,7 +3,7 @@
 // 第二批任务5：↑↓ 移动选中行（高亮+滚入视野）、Enter 进对话；输入框/弹层/按钮聚焦时不触发
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { groupTickets, prevStage, stageAction, STAGES, type Stage, type Ticket, chatRoleFor } from "../model";;
+import { groupTickets, prevStage, stageAction, STAGES, deployBadgeOf, type Stage, type Ticket, chatRoleFor } from "../model";;
 import { STAGE_NAME } from "../lib";
 import { StageTrack } from "./StageTrack";
 import { Ico } from "./icons";
@@ -12,10 +12,11 @@ import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
-export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu, claim, me = "" }: {
+export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, showDeploy, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu, claim, me = "" }: {
   tickets: Record<string, Ticket>; busy: string[];
   onChat: (id: string, chatRole?: string) => void; advance: (t: Ticket) => void;
   pickerFor: (t: Ticket) => void; showArtifacts: (t: Ticket) => void;
+  showDeploy?: (t: Ticket) => void; // G-1 发布徽标点开详情（列表视图与看板共用同一套展示口径）
   setAlias: (t: Ticket) => void; setSprint: (t: Ticket) => void; setRelated: (t: Ticket) => void; patchPlan: (t: Ticket, fields: Partial<Ticket>) => void;
   yxDrift: (t: Ticket) => boolean;
   openTicketMenu: (t: Ticket, extra?: { value: string; label: string }[]) => void;
@@ -94,6 +95,7 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
               <span className={`tl-status ${t.stage}`}>{STAGE_NAME[t.stage]}</span>
               {isBusy && <em className="tl-busy">执行中</em>}
               {arts.map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict === "PASS" ? "✓ PASS" : v.verdict === "FAIL" ? "✕ FAIL" : v.verdict ?? "产物"}</button>)}
+              {t.deploy && (() => { const db = deployBadgeOf(t.deploy!); return <button className={`verdict-badge ${db.cls}`} title={`${db.title}${showDeploy ? "（点击查看发布事件）" : ""}`} onClick={(e) => { e.stopPropagation(); showDeploy?.(t); }}>{db.label}</button>; })()}
             </span>
             {/* ponytail: 云效状态行内直改（选择即回写）；P0 起独占状态列第二行，不再和日期挤一格 */}
             <select className={`plan-select${t.yxStatus === "已完成" ? " st-done" : t.yxStatus === "进行中" ? " st-doing" : t.yxStatus === "已阻塞" ? " st-block" : ""}`} defaultValue={t.yxStatus ?? ""} aria-label="云效状态" onChange={(e) => { const v = e.target.value; patchPlan(t, { yxStatus: v }); if (v && /^HLKCRM-\d+$/.test(t.id)) { setYxSyncing(true); api<{ ok: boolean; message: string }>("/meta/yxsync", { id: t.id, yxStatus: v }).then((r) => { if (!r.ok && r.message) onError(`云效回写失败：${r.message}`, "warn"); }).catch((e2: any) => onError(`云效回写失败：${e2.message}`, "warn")).finally(() => setYxSyncing(false)); } }} disabled={yxSyncing}><option value="">--</option><option>未开始</option><option>进行中</option><option>已完成</option><option>已阻塞</option></select>

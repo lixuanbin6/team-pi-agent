@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { groupTickets, stageAction, devKickoffPrompt } from "./model";
+import { groupTickets, stageAction, devKickoffPrompt, deployBadgeOf } from "./model";
 
 const tickets = {
   A: { id: "A", stage: "picked", updatedAt: "2026-01-01" },
@@ -86,5 +86,39 @@ describe("feKickoffPrompt：前端票开发指令镜像 workflow.json developing
     expect(p).toContain("consumers 含本端的端点");
     expect(p).toContain("构建+lint");
     expect(p).toContain("不建云效父子任务");
+  });
+});
+
+// G-1：发布徽标展示口径（看板卡片 / 列表行 / 详情弹窗共用同一套文案与配色）
+describe("deployBadgeOf", () => {
+  const at = "2026-12-12T10:00:00.000Z";
+  const base = { at, adapter: "x", environment: "prestg", deployId: "j#1" } as const;
+
+  test("四种状态各自的标签与配色类（复用 verdict-badge 的 pass/fail/doc）", () => {
+    expect(deployBadgeOf({ ...base, state: "running" })).toMatchObject({ label: "⟳ 发布中", cls: "doc" });
+    expect(deployBadgeOf({ ...base, state: "success" })).toMatchObject({ label: "✓ 已发布", cls: "pass" });
+    expect(deployBadgeOf({ ...base, state: "failure" })).toMatchObject({ label: "✕ 发布失败", cls: "fail" });
+    expect(deployBadgeOf({ ...base, state: "unknown" })).toMatchObject({ label: "? 发布未知", cls: "doc" });
+  });
+
+  test("title 里带环境/适配器/发布号，人不用点开就知道发到哪了", () => {
+    const t = deployBadgeOf({ ...base, state: "success", detail: "发布成功" }).title;
+    expect(t).toContain("环境 prestg");
+    expect(t).toContain("适配器 x");
+    expect(t).toContain("发布号 j#1");
+    expect(t).toContain("发布成功");
+  });
+
+  test("unknown 的文案必须诚实：不写成失败也不写成成功（回读超时/队列过期都落这里）", () => {
+    const t = deployBadgeOf({ ...base, state: "unknown" }).title;
+    expect(t).toContain("未知");
+    expect(t).not.toContain("成功");
+    expect(t).not.toContain("失败");
+  });
+
+  test("缺环境/发布号时降级文案不出现 undefined", () => {
+    const b = deployBadgeOf({ at, state: "running", adapter: "x" });
+    expect(b.title).toContain("环境未指定");
+    expect(b.title).not.toContain("undefined");
   });
 });

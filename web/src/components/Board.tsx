@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
-import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, feKickoffPrompt, isFrontendProject, type Stage, type Ticket, type RelatedSummary, chatRoleFor } from "../model";;
+import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, feKickoffPrompt, isFrontendProject, deployBadgeOf, type Stage, type Ticket, type RelatedSummary, type DeploySummary, chatRoleFor } from "../model";;
 import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
@@ -109,6 +109,21 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       riskDoneTo = cls === "INDEX" ? "cased" : "developing";
       if (cls === "INDEX" ? !(await uiConfirm(`定性 INDEX：确认已按 DBA 建议稿执行索引变更？确认后进入修复复查（riskbot 自动对比前后指标）`, {})) : !(await uiConfirm(`定性 ${cls}：确认进入修复阶段？工单回到「开发中」（fixLoop），对话按钮将切到开发者，在 hotfix 分支修码`, {}))) return;
     }
+    // G-1 部署编排 v1：deployed 闸门先选「部署环境」（配置了发布适配器才会弹）。
+    // 交互口径（产品拍板 12-12）：一切人工选择点统一弹窗——自动化的是**执行**，不是**决策**；
+    // 环境在选择的那一刻就随 /advance 带上去（不新增触发接口），后端 confirm 通过后自动触发发布。
+    let environment: string | undefined;
+    if (a.to === "deployed") {
+      // silent：内核没配发布（or 老版本）时静默跳过，不打扰「确认部署」这条主流程
+      const dc = await apiSafe<{ enabled: boolean; adapter: string | null; registered: boolean; environments: { id: string; label?: string }[] }>("/deploy/config", undefined, { silent: true });
+      if (dc?.enabled) {
+        if (dc.environments.length) {
+          const picked = await uiPick(`部署到哪个环境？（发布由 ${dc.adapter} 执行，确认后立即触发并回读状态${dc.registered ? "" : "；注意：该适配器当前未注册，会记一条「发布未知」"}）`, dc.environments.map((e) => ({ value: e.id, label: e.label ?? e.id })));
+          if (picked === null) return; // 取消选环境 = 取消本次部署（不静默用缺省环境）
+          environment = picked;
+        }
+      }
+    }
     // 人工闸门：显式确认，写清去向（confirm:true 只是参数，这里才是“人拍板”）
     // G3：下游文案按 scale 分流——light 票无云效建任务，不误导
     const effects: Partial<Record<Stage, string>> = {
@@ -118,12 +133,13 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       deployed: "清除 worktree 提示会出现；云效状态同步待接入",
     };
     // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
-    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}`, { danger: a.to === "deployed" }))) return;
+    const envNote = environment ? `（部署环境：${environment}；确认后自动触发发布，状态回看板）` : "";
+    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}${envNote}`, { danger: a.to === "deployed" }))) return;
     if (a.to === "done") onError(t.kind === "risk" ? "定性报告完成，已切到 riskbot 对话——阅读报告后在此确认定性结论（INDEX/CODE）再推进" : "审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
     try {
-      const adv = await api<{ ownerNotice?: string; relatedSummary?: RelatedSummary[] }>("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm });
+      const adv = await api<{ ownerNotice?: string; relatedSummary?: RelatedSummary[]; deploy?: DeploySummary }>("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm, ...(environment ? { environment } : {}) });
       // TEAM-DEPLOY A4：非 owner 推进——后端软约束提示（事件已记录），toast 展示即可
       if (adv?.ownerNotice) onError(adv.ownerNotice, "warn");
       // FE-BE P3：deployed 确认响应带 relatedSummary[] → 关联票状态汇总弹窗（软提示）
@@ -176,6 +192,11 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   const [stateHack, setStateHack] = useState<{ busy: string[] }>({ busy: [] });
   const busy = stateHack.busy;
   const [artifacts, setArtifacts] = useState<{ stage: string; verdict?: string; at: string; ref: string; reply?: string; changes?: { path: string; st: string; add?: number; del?: number }[]; changesTruncated?: boolean; run?: { model?: string; inTok?: number; outTok?: number; ms?: number } }[] | null>(null);
+  // G-1 发布详情（GET /deploy/:ticketId）：徽标点开看「发生了什么」——事件时间线比一句状态更能定位问题
+  const [deployInfo, setDeployInfo] = useState<{ id: string; deploy: DeploySummary | null; events: { type: string; at: string; detail: string; state?: string }[]; running: boolean; timeline: { type: string; at: string; detail: string }[] } | null>(null);
+  const showDeploy = (t: Ticket) => api<{ deploy: DeploySummary | null; events: { type: string; at: string; detail: string; state?: string }[]; running: boolean; timeline: { type: string; at: string; detail: string }[] }>(`/deploy/${encodeURIComponent(t.id)}`)
+    .then((d) => setDeployInfo({ id: t.id, ...d }))
+    .catch((e: any) => onError(e.message));
   const [events, setEvents] = useState<{ at: string; type: string; detail: string }[]>([]);
   const [artId, setArtId] = useState("");
   const [diff, setDiff] = useState<{ path: string; diff: string } | null>(null);
@@ -230,7 +251,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
     })()}</span><input ref={idInputRef} aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单类型" value={kind} onChange={(e) => setKind(e.target.value as "requirement" | "risk" | "bug")} className="think-select" title="工单类型：需求=完整流程（分析→开发→审查→回归）；缺陷修复=快车道（跳过方案分析，直达修复→审查→回归，各阶段用缺陷修复指令）；风险排查=诊断定性→修复复查。仅建票时可选"><option value="requirement">需求</option><option value="bug">缺陷修复</option><option value="risk">风险排查</option></select><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="FE-BE P2.3 智能拆票：粘贴需求描述 → LLM 建议拆票（后端 1 + 前端 N）→ 人工确认批量建票并互联契约锚" onClick={() => setPinOpen(true)}>⚡ 智能拆票</button><select aria-label="视图切换" value={view} onChange={(e) => { const next = e.target.value as "list" | "board" | "req"; setView(next); localStorage.setItem("pi:board-view", next); }} className="think-select" title="列表=云效风工单表；看板=七阶段卡片；需求组=按 related[] 聚合的后端锚+前端成员进度网格"><option value="list">列表</option><option value="board">看板</option><option value="req">需求组</option></select></div>
-    {view === "req" ? <ReqGroups tickets={Object.values(visible)} busy={busy} onChat={onChat}/> : view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu} claim={claim} me={me}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
+    {view === "req" ? <ReqGroups tickets={Object.values(visible)} busy={busy} onChat={onChat}/> : view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} showDeploy={showDeploy} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu} claim={claim} me={me}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
         <div className="ticket-top"><code role="button" title="点击设置别名（对话/搜索用）" style={{cursor:"pointer"}} onClick={(e) => { e.stopPropagation(); setAlias(t); }}>{t.alias ?? t.id}</code><span role="button" title="点击归入迭代" style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setSprint(t); }}>{isBusy ? "⟳ 执行中" : t.sprint ? `${t.sprint}` : t.project ?? "hlk"}</span>{t.contractStale && <span className="contract-stale-badge" title="FE-BE P3：后端契约在本票开发期间有更新——重读最新契约核对后回炉 developing 即清除">⚠️ 契约已更新</span>}{t.owner
@@ -241,6 +262,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
         {isSharedRepo(t) && !isBusy && <button className="shared-warn" title="与其他工单共享 repo，点击创建独立 worktree 并行开发" onClick={(e) => { e.stopPropagation(); createWorktree(t); }}>共享工作区 · 点击隔离</button>}
         <small title={t.worktree}>{new Date(t.updatedAt).toLocaleString()}</small>
         {Object.keys(ticketArts).length > 0 && <div className="artifacts-row">{Object.entries(ticketArts).map(([st, v]: [string, any]) => <button key={st} className={`verdict-badge ${v.verdict === "PASS" ? "pass" : v.verdict === "FAIL" ? "fail" : "doc"}`} title={`${STAGE_NAME[st as Stage] ?? st} 产物，点击查看`} onClick={(e) => { e.stopPropagation(); showArtifacts(t); }}>{v.verdict === "PASS" ? "✓ PASS" : v.verdict === "FAIL" ? "✕ FAIL" : `${v.verdict ?? "产物"} ${STAGE_NAME[st as Stage] ?? st}`}</button>)}</div>}
+        {t.deploy && (() => { const db = deployBadgeOf(t.deploy!); return <div className="artifacts-row"><button className={`verdict-badge ${db.cls}`} title={`${db.title}\n点击查看发布事件时间线`} onClick={(e) => { e.stopPropagation(); showDeploy(t); }}>{db.label}</button></div>; })()}
         <div className="ticket-actions"><button onClick={(e) => { e.stopPropagation(); onChat(t.id, chatRoleFor(t)); }}>对话</button>{action && <button className="accent" disabled={isBusy} title={isBusy ? "阶段执行中…" : action.confirm ? `人工闸门 → ${STAGE_NAME[action.to]}` : undefined} onClick={(e) => { e.stopPropagation(); advance(t); }}>{isBusy ? "执行中" : action.label}{!isBusy && action.confirm ? " ⏎" : ""}</button>}{hasFail(t) && (t.fixAttempts ?? 0) < 2 && <button className="ws-add repair" title="一键回修（带 FAIL 摘要回 developing）" onClick={(e) => { e.stopPropagation(); repair(t); }}>⟳ 回修{(t.fixAttempts ?? 0) ? ` ${t.fixAttempts}/2` : ""}</button>}{/* P3.1 契约硬闸逃生口：done + 契约机器闸 FAIL → 安静行内按钮（仅命中时出现） */}<ContractWaiverButton t={t}/>{t.stage === "developing" && t.kind !== "risk" && <button className="ws-add" title={isFrontendProject(t.project ?? project) ? "一键开发：fe-developer 按契约在 worktree 实现（前端票）" : "一键开发：developer 按设计要点在 worktree 实现"} onClick={(e) => { e.stopPropagation(); const feKick = isFrontendProject(t.project ?? project); onChat(t.id, feKick ? "fe-developer" : "developer"); api("/prompt", { id: t.id, ...(feKick ? {} : { role: "developer" }), message: feKick ? feKickoffPrompt() : `先 find docs/ 定位设计文档（文件名含 ${t.id}），read 理解后按设计实现。不要重新分析需求，不要读 claude-README.md（无关）。完成后跑测试并汇报改动清单。` }).then(() => onRefresh()).catch((err) => onError(err.message)); }}><Ico name="play"/></button>}<button className="ws-add" title={`回退到 ${STAGE_NAME[prevStage(t.stage)!]}`} onClick={(e) => { e.stopPropagation(); goBack(t); }}><Ico name="back"/></button><button className="ws-add" title="改 worktree（目录浏览器）" onClick={(e) => { e.stopPropagation(); pickerFor(t); }}><Ico name="wt"/></button><button className="ws-add" title="更多操作：设 worktree / 关联工单（原右键菜单）" onClick={(e) => { e.stopPropagation(); openTicketMenu(t); }}><Ico name="more"/></button>{t.stage === "deployed" && t.worktree && <button className="ws-add" title="清理 worktree（MR 合并后）" onClick={(e) => { e.stopPropagation(); cleanupWorktree(t); }}><Ico name="trash"/></button>}{t.stage === "deployed" && <button className="ws-add" title="归档：工单出看板，对话移入 history/archive" onClick={(e) => { e.stopPropagation(); doArchive(t, true); }}><Ico name="archive"/></button>}<button className="ws-add" title="移除工单（历史与产物保留在磁盘）" onClick={(e) => { e.stopPropagation(); removeTicket(t); }}><Ico name="close"/></button></div>
       </article>; })}
       {loadError ? <div className="empty load-failed" role="alert">加载失败：{loadError}</div> : !loaded ? <div className="empty tl-loading">⟳ 加载中…</div> : !groups[stage].length && <div className="empty">暂无工单——在「迭代」栏输入工单号新建，或切换迭代筛选</div>}
@@ -255,6 +277,12 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
           {a.changes?.length ? <div className="changes-list">{a.changes.map((c) => <button key={c.path} className="change-row" title="点击看 diff" onClick={() => loadDiff(c.path)}><code className={`st-${c.st}`}>{c.st}</code><span className="p">{c.path}</span>{c.add != null && <em className="add">+{c.add}</em>}{c.del != null && <em className="del">−{c.del}</em>}</button>)}{a.changesTruncated && <em className="chg-trunc">超出 200 文件已截断</em>}</div> : null}
           {diff && <pre className="diff-pre" key={diff.path}>{diff.diff || "（无未暂存 diff，可能已提交）"}</pre>}
           <pre>{a.reply || "（全文见 " + a.ref + "）"}</pre></details>)}
+      </div>
+    </div>}
+    {deployInfo && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setDeployInfo(null); }}>
+      <div className="modal artifacts-modal"><div className="modal-head"><strong>发布状态 · {deployInfo.id}</strong><button className="ws-add" title="重新拉取（发布是异步的，running 时点这里刷新）" onClick={() => { const t = state.tickets[deployInfo.id]; if (t) showDeploy(t); }}>⟳</button><button className="modal-x" aria-label="关闭" onClick={() => setDeployInfo(null)}>×</button></div>
+        {deployInfo.deploy ? <div className="deploy-summary"><span className={`verdict-badge ${deployBadgeOf(deployInfo.deploy).cls}`}>{deployBadgeOf(deployInfo.deploy).label}</span>{deployInfo.running && <em className="tl-busy">回读中…</em>}<p>{deployInfo.deploy.detail ?? "（无详情）"}</p><p className="deploy-meta">适配器 {deployInfo.deploy.adapter}{deployInfo.deploy.environment ? ` · 环境 ${deployInfo.deploy.environment}` : ""}{deployInfo.deploy.target ? ` · 目标 ${deployInfo.deploy.target}` : ""}{deployInfo.deploy.deployId ? ` · 发布号 ${deployInfo.deploy.deployId}` : ""} · {new Date(deployInfo.deploy.at).toLocaleString()}</p>{deployInfo.deploy.url && <p className="deploy-meta"><a href={deployInfo.deploy.url} target="_blank" rel="noreferrer">打开发布后端页面</a></p>}</div> : <p className="empty">这张工单还没有发布记录（未配置发布适配器，或尚未从 deployed 闸门确认过）</p>}
+        {deployInfo.timeline.length > 0 && <details open className="events-box"><summary>工单事件（{deployInfo.timeline.length}）</summary>{[...deployInfo.timeline].reverse().map((ev, i) => <div className="event-row" key={i}><code className={`event-type ${ev.type}`}>{ev.type}</code><span>{ev.detail}</span><em title={new Date(ev.at).toLocaleString()}>{relativeAge(ev.at)}前</em></div>)}</details>}
       </div>
     </div>}
     {wtPick && <WorktreeModal title={wtPick.title} apply={(p) => { wtPick.apply(p); setWtPick(null); }} onClose={() => setWtPick(null)} onError={onError}/>}

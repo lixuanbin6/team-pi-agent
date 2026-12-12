@@ -20,6 +20,7 @@ import { classifyPinDescribe } from "./pin-suggest";
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
+import { deployRoutes } from "./routes/deploy";
 import { adminRoutes } from "./routes/admin";
 import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
@@ -143,6 +144,8 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       workspaceFile,
       repairTicket: agent.repairTicket,
     }),
+    // G-1 部署编排：只读查询（启用状态/环境选项 + 单票最近发布）；触发仍走 POST /advance confirm 流
+    ...deployRoutes(),
     ...adminRoutes({
       currentWorkspace: () => getCurrentWorkspace(),
       setCurrentWorkspace,
@@ -221,6 +224,12 @@ if (import.meta.main) {
         if (c && req.method === "POST") {
           const named = routes["POST /commands/:name"];
           if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(c[1])); }
+        }
+        // G-1 动态参数路由：GET /deploy/:ticketId（单票最近发布状态；/deploy/config 是精确键，已在上方命中）
+        const dp = /^\/deploy\/([^/]+)$/.exec(url.pathname);
+        if (dp && req.method === "GET") {
+          const named = routes["GET /deploy/:ticketId"];
+          if (named) { h = named; pathReq = withRouteParam(req, "ticketId", decodeURIComponent(dp[1])); }
         }
       }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，

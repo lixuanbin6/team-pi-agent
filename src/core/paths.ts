@@ -25,6 +25,12 @@ export const workspaceConfigFile = (name: string) => {
   return existsSync(project) ? project : join(WF_ROOT, "agents", name, "workspace.json");
 };
 
+// ---------- 发布编排（G-1）：deploy.json 与 workflow.json/roles.json 同属规范包层 ----------
+// 函数式取值（不在模块加载期固化）：单测/多实例可用 TEAM_PI_DEPLOY_FILE 指向独立文件
+// （env 在 paths.ts 加载期已从 WF_ROOT/.env 回填，未显式设置时才轮到缺省路径）
+export const DEPLOY_FILE = join(WF_ROOT, "deploy.json");
+export const deployConfigFile = () => process.env.TEAM_PI_DEPLOY_FILE ?? DEPLOY_FILE;
+
 // ---------- 会话历史（落盘，kernel 重启不丢）----------
 export const HIST_DIR = join(WF_ROOT, "history");
 export const PI_SESSION_DIR = join(HIST_DIR, "sessions");

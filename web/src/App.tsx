@@ -119,6 +119,12 @@ export default function App() {
       if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState();
       if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
       if (d.type === "contract-stale") { pullState(); notify(String(d.message ?? "契约已更新"), "warn"); } // 契约变更打标：即时刷看板徽标 + 提醒
+      // G-1 部署编排：发布触发 / 终态事件即时刷看板发布徽标（stage 不动，只刷 Ticket.deploy）
+      if (d.type === "deploy") pullState();
+      if (d.type === "deploy-done") {
+        pullState();
+        notify(`发布${d.state === "success" ? "成功" : d.state === "failure" ? "失败" : "状态未知"}：${String(d.ticket ?? "")}${d.detail ? ` —— ${String(d.detail).slice(0, 120)}` : ""}`, d.state === "failure" ? "warn" : "info");
+      }
       if (d.type === "notice") notify(String(d.message ?? ""), "info"); // G7：升级提醒等（只提醒不自动动）
     });
     const offDown = onSseDown(setSseDown);

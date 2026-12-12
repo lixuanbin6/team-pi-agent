@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-11T07:15",
-  "routeCount": 115,
+  "generatedAt": "2026-12-12T13:35",
+  "routeCount": 117,
   "routes": [
     "DELETE /conversations",
     "DELETE /convs",
@@ -22,6 +22,8 @@
     "GET /context",
     "GET /conversations",
     "GET /convs",
+    "GET /deploy/:ticketId",
+    "GET /deploy/config",
     "GET /events",
     "GET /fanout",
     "GET /history",

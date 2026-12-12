@@ -1,7 +1,10 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
 // TEAM-DEPLOY A4：owner（认领/转让，POST /tickets/claim；看板按人筛选）；FE-BE P3：contractStale 契约变更打标
-export type Ticket = { id: string; kind?: "requirement" | "risk" | "bug"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean;
+// G-1：deploy = 最近一次发布摘要（GET /state 直接透出，卡片徽标读它；详情走 GET /deploy/:ticketId）
+export type DeployState = "running" | "success" | "failure" | "unknown";
+export interface DeploySummary { at: string; state: DeployState; adapter: string; target?: string; deployId?: string; environment?: string; detail?: string; url?: string }
+export type Ticket = { id: string; kind?: "requirement" | "risk" | "bug"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean; deploy?: DeploySummary; events?: { type: string; at: string; detail: string; state?: string; adapter?: string; deployId?: string; environment?: string }[];
   // P3.1 契约硬闸逃生口：POST /meta {contractWaiver} 设置；GET /state 原样透传（By/At 落盘可追责）；回炉 developing 自动作废
   contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string };
 
@@ -100,3 +103,20 @@ export function contractGateFail(t: Pick<Ticket, "stage" | "artifacts">): boolea
 // 回退：每个阶段的上一阶段（deployed 不可回退）
 const PREV_STAGE: Partial<Record<Stage, Stage>> = { confirmed: "picked", developing: "confirmed", done: "developing", cased: "done", testing: "cased", deployed: "testing" };
 export const prevStage = (stage: Stage) => PREV_STAGE[stage];
+
+/**
+ * G-1 发布徽标的纯函数展示口径（看板卡片 / 列表行 / 详情弹窗共用；有单测）：
+ * - 四种状态各自一个词，不玩进度条——发布是异步长任务，人只关心「还在跑 / 成了 / 砸了 / 不知道」；
+ * - running 一律带 ⟳、success 带 ✓、failure 带 ✕、unknown 带 ?（unknown 不是失败也不是成功：
+ *   回读超时、队列项过期、发布后端没配目标都会落这里，文案必须诚实，不能诱人当成成功）；
+ * - cls 复用既有 verdict-badge 的 pass/fail/doc 配色，不新增 CSS。
+ */
+export function deployBadgeOf(d: DeploySummary): { label: string; cls: "pass" | "fail" | "doc"; title: string } {
+  const env = d.environment ? `环境 ${d.environment}` : "环境未指定";
+  const when = d.at ? new Date(d.at).toLocaleString() : "时间未知";
+  const tail = [d.adapter ? `适配器 ${d.adapter}` : "", d.deployId ? `发布号 ${d.deployId}` : "", d.detail ?? ""].filter(Boolean).join(" · ");
+  if (d.state === "success") return { label: "✓ 已发布", cls: "pass", title: `发布成功：${when}（${env}）${tail ? " · " + tail : ""}` };
+  if (d.state === "failure") return { label: "✕ 发布失败", cls: "fail", title: `发布失败：${when}（${env}）${tail ? " · " + tail : ""}` };
+  if (d.state === "running") return { label: "⟳ 发布中", cls: "doc", title: `发布进行中：${when} 触发（${env}）${tail ? " · " + tail : ""}` };
+  return { label: "? 发布未知", cls: "doc", title: `发布状态未知（回读超时/无法追溯）：${when}（${env}）${tail ? " · " + tail : ""}` };
+}

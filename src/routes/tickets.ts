@@ -10,6 +10,7 @@ import { currentOperator } from "../core/auth";
 import { audit } from "../core/audit";
 import { normalizePinSuggestion, starLink, classifyPinDescribe, type PinSuggestion } from "../pin-suggest";
 import { ensureWorktree } from "../core/worktree";
+import { loadDeployConfig, validateDeployEnvironment, type DeployConfig } from "../core/deploy/config";
 import type { RouteTable } from "./types";
 
 export interface TicketDeps {
@@ -26,7 +27,7 @@ export interface TicketDeps {
   watchStop: (key: string) => void;
   markAborted: (key: string) => void; // pi 1.8：中断收尾标记——收尾处理器据它跳过 turn/计划卡全勾（详见 core/agent.ts abortedKeys）
   disposeSession: (key: string) => void;
-  advance: (id: string, to: any, confirm?: boolean) => Promise<any>;
+  advance: (id: string, to: any, confirm?: boolean, opts?: { environment?: string }) => Promise<any>;
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
@@ -36,6 +37,8 @@ export interface TicketDeps {
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
   // pin 智能拆票（P2.3）：describe → LLM 分类建议；kernel 注入 classifyPinDescribe（单测可替身）
   pinClassify?: (describe: string) => Promise<{ suggestion?: PinSuggestion; error?: string }>;
+  // G-1 部署编排：发布配置读取（缺省 loadDeployConfig；单测注入替身，不需真实 deploy.json）
+  deployConfig?: () => DeployConfig | null;
 }
 
 export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
@@ -320,9 +323,19 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       }
     },
     "POST /advance": async (req) => {
-      const { id, to, confirm } = await req.json();
+      const { id, to, confirm, environment } = await req.json();
+      // G-1 部署编排 v1：部署环境在 deployed 闸门弹窗里选，随本请求带上来（不新增触发 API）。
+      // 校验挡在状态变更之前——否则会出现「已 deployed 但发布参数是错的」（stage 不能回滚，人已拍板的记录被污染）
+      if (environment !== undefined && environment !== null && typeof environment !== "string") {
+        return Response.json({ error: "environment 必须是字符串（部署环境 id）" }, { status: 400 });
+      }
+      if (to === "deployed" && typeof environment === "string" && environment.trim()) {
+        const cfg = (d.deployConfig ?? loadDeployConfig)();
+        const v = validateDeployEnvironment(cfg, environment.trim());
+        if (!v.ok) return Response.json({ error: v.error }, { status: 400 });
+      }
       try {
-        const r = await d.advance(id, to, confirm);
+        const r = await d.advance(id, to, confirm, typeof environment === "string" && environment.trim() ? { environment: environment.trim() } : undefined);
         // 风险票定性回修（done → developing）：advance 已把修码指令入队 developer WAL；路由层负责把队列真正送达。
         // 5019 实况的第二段坑：fixLoop 常发生在人还没跟 developer 对过话的时候（诊断是 riskbot 跑的），
         //   sessions.get(devKey) 为 undefined → 此前静默跳过，注入滞留队列+WAL 直到重启回灌，「自动注入」从未送达。
