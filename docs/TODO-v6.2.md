@@ -16,7 +16,7 @@
 
 ## v6.2 前后端迭代闭环（前置 → 主体）
 
-1. **loadWorkflow 深合并**（前置，~10 行）：支持 `projects/<project>/workflow.json` 覆盖全局 workflow.json，只写差异
+1. ✅ **已完成（2026-12-11，批次 6）**：`getWorkflowFor(project)` 深合并 `projects/<project>/workflow.json`（mtime 缓存、数组整体替换、未知顶层键拒绝），已知项目的阶段解析全部走合并配置——原任务描述：**loadWorkflow 深合并**（前置，~10 行）：支持 `projects/<project>/workflow.json` 覆盖全局 workflow.json，只写差异
 2. **related 字段**（~18 行）：Ticket.related[]，走 setTicketMeta patch 通道；看板右键「关联工单」uiPick（同 sprint 内选）；卡片 `⇄ 3824` 徽章
 3. **relatedContext(id) helper**（~10 行）：related 票的 picked.md 路径+500字摘要+cased 链接；挂进 /pin 分析 prompt、闭环补齐、developer 自动任务模板（接口契约以 BE 设计要点为准）
 4. **cased 合并 + FE testing 人肉**：cased prompt 加「有 related Case 则合并两端功能点为一份文档」；FE 项目 workflow 覆盖 `testing: {auto:false}`（人肉点验后 advance）；BE 不建覆盖=走全局
