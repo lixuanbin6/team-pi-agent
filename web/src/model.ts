@@ -1,7 +1,7 @@
 export const STAGES = ["picked", "confirmed", "developing", "done", "cased", "testing", "deployed"] as const;
 export type Stage = typeof STAGES[number];
 // TEAM-DEPLOY A4：owner（认领/转让，POST /tickets/claim；看板按人筛选）；FE-BE P3：contractStale 契约变更打标
-export type Ticket = { id: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean;
+export type Ticket = { id: string; kind?: "requirement" | "risk" | "bug"; scale?: "light" | "full"; fixLoop?: boolean; stage: Stage; updatedAt: string; worktree?: string; project?: string; alias?: string; sprint?: string; related?: string[]; consumers?: string[]; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; yxAssignee?: string; fixAttempts?: number; artifacts?: Record<string, unknown>; pendingGate?: { stage: Stage; requestedAt: string }; fanParent?: string; fanRole?: string; owner?: string; contractStale?: boolean;
   // P3.1 契约硬闸逃生口：POST /meta {contractWaiver} 设置；GET /state 原样透传（By/At 落盘可追责）；回炉 developing 自动作废
   contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string };
 

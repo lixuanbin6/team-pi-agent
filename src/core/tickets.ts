@@ -11,7 +11,7 @@ export interface Ticket {
   alias?: string; updatedAt: string; channel?: string; archived?: boolean; planStart?: string; planEnd?: string;
   yxStatus?: string; yxAssignee?: string; related?: string[]; fixAttempts?: number;
   owner?: string; // TEAM-DEPLOY A4：工单 owner（POST /tickets/claim 认领/转让；非 owner 推进仅提示不硬禁）
-  kind?: "requirement" | "risk"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）
+  kind?: "requirement" | "risk" | "bug"; fixLoop?: boolean; // 风险票：定性后回 developing 修码（UI 对话按钮切 developer）；bug 票（G-2 缺陷修复快车道）：跳过方案分析直达修复→审查→回归
   scale?: "light" | "full"; // G3 工单规模分档：light=轻量流程（不建云效任务/单文件设计要点/免腾讯文档/免文档一致性 FAIL），full=现状（缺省不落盘，向后兼容旧票）
   contractStale?: boolean; // P3 契约变更打标：契约锚的后端票契约段变更后，消费端前端票被打标（回炉 developing 即清除=人工确认已对齐）
   contractWaiver?: boolean; // P3 契约硬闸逃生口：人工经 /meta 确认标记（「契约外端点为有意新增、等后端补契约」）——硬闸不据此 FAIL；回炉 developing 即作废（发 contract-waiver-voided 通知），重进 done 重新判定

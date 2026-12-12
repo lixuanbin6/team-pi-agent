@@ -12,6 +12,9 @@ export interface StageCfg {
   risk?: { role?: string; prompt?: string; auto?: boolean }; // 工单 kind=risk 时的阶段覆盖；auto 未显式给视为 true（机器阶段），false = 人工闸门
   light?: { role?: string; prompt?: string }; // G3 scale=light 时的阶段覆盖（复用 risk 节分流模式）：auto 不支持改档——分档只影响 prompt 指令与文档闸，不动状态机/自动性
   frontend?: { role?: string; prompt?: string }; // PLAN-FE-BE-WORKFLOW：project.type=frontend 时的阶段覆盖（复用 risk/light 覆盖节模式）：role/prompt 可覆盖，auto 沿用主配置
+  // G-2 缺陷修复快车道：kind=bug 时的阶段覆盖（复用 risk/light 覆盖节模式）：role/prompt/auto 可覆盖（缺省沿用主配置）；
+  // gate 不在覆盖面内——机器闸（review-pass/test-pass）与人工闸永远继承主配置（advance 直读 cfg.gate，覆盖节无 gate 字段）
+  bug?: { role?: string; prompt?: string; auto?: boolean };
 }
 
 // project.type（PLAN-FE-BE-WORKFLOW §5A/P2）：workspace.json 的 type 字段（backend|frontend，缺省 backend）。
@@ -97,18 +100,25 @@ export const PREV: Record<Stage, Stage[]> = {
   cased: ["done"], testing: ["cased"], deployed: ["testing"], picked: [],
 };
 
-// 阶段分流（risk 按 kind、light 按 scale、frontend 按 project.type，三层叠加，短路顺序=优先级）：
-// - risk 工单优先走 risk 节（风险排查/定性/复查无 light/前端语义——必须全流程）；
+// 阶段分流（risk/bug 按 kind、light 按 scale、frontend 按 project.type，四层叠加，短路顺序=优先级 risk > bug > light > frontend > 主配置）：
+// - risk 工单优先走 risk 节（风险排查/定性/复查无 bug/light/前端语义——必须全流程）；
+// - bug 工单（G-2 缺陷修复快车道）：cfg.bug 覆盖节替换阶段角色与指令（auto 缺省沿用主配置，可显式覆盖）；
+//   无 bug 节 = 不短路，继续落 light/frontend/主配置（旧 workflow.json 向后兼容，不能炸）；risk/bug 互斥（同一张票只会是一种 kind），
+//   bug 短路在 risk 之后只为防御误配；
 // - light 工单：cfg.light 覆盖节替换阶段指令（role/auto 沿用主配置）；无 light 节 = 行为不变（旧 workflow.json 向后兼容）；
 //   （light 短路在前：light 前端票 v1 暂回落主配置角色——pin 拆票不产 light 票，两类正交属性暂不叠加，需要时再把 frontend.role 提进 light 短路）
 // - project.type=frontend：cfg.frontend 覆盖节替换阶段角色与指令（auto 沿用主配置）；无 frontend 节 = 走主配置（旧配置/后端票行为不变）。
-export type TicketKind = "requirement" | "risk";
+export type TicketKind = "requirement" | "risk" | "bug";
 export function resolveStage(kind: TicketKind | undefined, cfg: StageCfg, scale?: TicketScale, projectType?: ProjectType): { role?: string; prompt?: string; auto?: boolean } {
   // risk 工单整体短路：有 risk 节走 risk 节；无 risk 节落主配置（旧行为）——两种情况 light/frontend 覆盖节都不生效
   if (kind === "risk") {
     if (cfg.risk) return { role: cfg.risk.role ?? cfg.role, prompt: cfg.risk.prompt ?? cfg.prompt, auto: cfg.risk.auto ?? true };
     return { role: cfg.role, prompt: cfg.prompt, auto: cfg.auto };
   }
+  // G-2 bug 工单：cfg.bug 覆盖节换角色/指令（auto 缺省沿用主配置——bug 档只换阶段指令不动状态机自动性，与 light/frontend 同款）。
+  // 无 bug 节不短路：继续落 light/frontend/主配置（bug 票是需求流程变体，旧 workflow.json 向后兼容且前端 bug 票仍能取 fe-developer）。
+  // gate 不进覆盖面：done/testing 的机器闸由 advance 直读主配置 cfg.gate，天然继承
+  if (kind === "bug" && cfg.bug) return { role: cfg.bug.role ?? cfg.role, prompt: cfg.bug.prompt ?? cfg.prompt, auto: cfg.bug.auto ?? cfg.auto };
   // G3 light 分档：cfg.light 覆盖节替换阶段指令（role/auto 沿用主配置；无 light 节 = 行为不变，向后兼容）
   if (scale === "light" && cfg.light) return { role: cfg.light.role ?? cfg.role, prompt: cfg.light.prompt ?? cfg.prompt, auto: cfg.auto };
   // 前端工单：cfg.frontend 覆盖节（developing → fe-developer 等）；auto 沿用主配置（分流转角色不改变状态机自动性）

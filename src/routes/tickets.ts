@@ -30,7 +30,7 @@ export interface TicketDeps {
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
-  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }) => unknown;
+  setTicketMeta: (id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" | "bug"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }) => unknown;
   currentWorkspace: () => string;
   workspaceFile: () => string;
   repairTicket?: (id: string) => Promise<{ ok: boolean; attempts: number; message: string }>;
@@ -157,10 +157,11 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       return Response.json({ ok: true });
     },
     "POST /pin": async (req) => {
-      const { id, worktree, project, scale, describe, confirm, suggestion } = await req.json();
-      // G3：建票时选规模档（light=轻量流程：不建云效任务/单文件设计要点/免腾讯文档）。非法值在这里拍 400，
+      const { id, worktree, project, kind, scale, describe, confirm, suggestion } = await req.json();
+      // G3：建票时选规模档（light=轻量流程）。G-2：建票时选工单类型（bug=缺陷修复快车道，跳过方案分析直达修复）。非法值在这里拍 400，
       // 而不是让 setTicketMeta 的异常变成 500；中途（非 picked）改档不阻断建单——静默忽略
       if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
+      if (kind !== undefined && !["requirement", "risk", "bug"].includes(kind)) return Response.json({ error: `kind 只允许 requirement|risk|bug（收到 ${kind}）` }, { status: 400 });
       // P2.3 pin 智能拆票（第一段）：describe → LLM 分类建议，suggestOnly 不建票——路由知识进上下文、权限进代码：
       // LLM 只建议（拆几票/各端 project/别名），人一键确认后经 confirm 分支批量建票
       if (typeof describe === "string" && describe.trim() && !confirm) {
@@ -210,10 +211,15 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       const wt = worktree || cfgPath || join(WF_ROOT, "projects", pname, "repo");
       if (!existsSync(pathResolve(wt))) return Response.json({ error: `worktree 路径不存在：${wt}` }, { status: 400 });
       const pinned = pinWorktree(id, wt, project);
-      // G3：scale 落盘（light 落，full 为缺省语义不落盘）；票已在后续阶段时忽略（setTicketMeta 会拒，不阻断建单）
+      // G3：scale 落盘（light 落，full 为缺省语义不落盘）；票已在后续阶段时忽略（setTicketMeta 会拒，不阻断建单）。
+      // G-2：kind 同款——bug/risk 落盘，requirement 为缺省语义不落盘
       if (scale !== undefined) {
         const st = loadState().tickets[id];
         if (!st || st.stage === "picked") { try { d.setTicketMeta(id, { scale }); } catch {} }
+      }
+      if (kind !== undefined) {
+        const st = loadState().tickets[id];
+        if (!st || st.stage === "picked") { try { d.setTicketMeta(id, { kind }); } catch {} }
       }
       if (/^HLKCRM-\d+$/.test(id)) d.autoPairRelated(id).then((paired) => { if (paired.length) d.emit({ type: "yunxiao-draft", pending: false }); }).catch(() => {});
       // F1：建单即自动触发 picked 分析（异步跑，不阻塞建单响应；已有产物或 busy 则跳过）
@@ -262,8 +268,9 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
     "POST /meta": async (req) => {
       const { id, sprint, alias, related, archived, planStart, planEnd, yxStatus, kind, scale, contractWaiver } = await req.json();
       if (!id) return Response.json({ error: "id 必填" }, { status: 400 });
-      // G3：scale 非法值拍 400（合法值但票已在后续阶段时由 setTicketMeta 拒绝，语义同 kind）
+      // G3：scale 非法值拍 400（合法值但票已在后续阶段时由 setTicketMeta 拒绝，语义同 kind）。G-2：kind 加 bug 同款
       if (scale !== undefined && !["light", "full"].includes(scale)) return Response.json({ error: `scale 只允许 light|full（收到 ${scale}）` }, { status: 400 });
+      if (kind !== undefined && !["requirement", "risk", "bug"].includes(kind)) return Response.json({ error: `kind 只允许 requirement|risk|bug（收到 ${kind}）` }, { status: 400 });
       // ponytail: related 传数组=全量替换（[] 即解除关联）；undefined=不改
       if (Array.isArray(related)) {
         const s = loadState();

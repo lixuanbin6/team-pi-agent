@@ -39,7 +39,7 @@ export { advance } from "./core/agent";
 const memCfgCurrent = (): MemCfg | null => memCfgOf(MEMORY_GLOBAL_FILE, workspaceFile());
 
 // 工单属性直改（sprint 等元数据；不碰 stage——状态机唯一入口是 advance）
-export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }): Ticket {
+export function setTicketMeta(id: string, patch: { sprint?: string; alias?: string; archived?: boolean; planStart?: string; planEnd?: string; yxStatus?: string; kind?: "requirement" | "risk" | "bug"; scale?: "light" | "full"; contractWaiver?: boolean; contractWaiverBy?: string; contractWaiverAt?: string }): Ticket {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`);
   const s = loadState();
   const t = s.tickets[id] ?? { id, stage: "picked" as Stage, updatedAt: "" };
@@ -49,11 +49,12 @@ export function setTicketMeta(id: string, patch: { sprint?: string; alias?: stri
   if (patch.planStart !== undefined) t.planStart = patch.planStart || undefined;
   if (patch.planEnd !== undefined) t.planEnd = patch.planEnd || undefined;
   if (patch.yxStatus !== undefined) t.yxStatus = patch.yxStatus || undefined;
-  // 风险项标记：只允许 picked 阶段设置/改判（定性完成后身份不可变——排查与修复共用一票，回改会污染已产出的报告口径）
+  // 工单类型标记：只允许 picked 阶段设置/改判（定性完成后身份不可变——排查与修复共用一票，回改会污染已产出的报告口径）。
+  // G-2：kind=bug 缺陷修复快车道（阶段分流取 cfg.bug 节）；requirement 为缺省语义不落盘（state.json 不留冗余，向后兼容旧票）
   if (patch.kind !== undefined) {
-    if (!["requirement", "risk"].includes(patch.kind)) throw new Error(`kind 只允许 requirement|risk（收到 ${patch.kind}）`);
+    if (!["requirement", "risk", "bug"].includes(patch.kind)) throw new Error(`kind 只允许 requirement|risk|bug（收到 ${patch.kind}）`);
     if (t.stage !== "picked") throw new Error(`kind 只允许在 picked 阶段设置（当前 ${t.stage}）`);
-    (t as { kind?: string }).kind = patch.kind === "risk" ? "risk" : undefined;
+    (t as { kind?: string }).kind = patch.kind === "risk" || patch.kind === "bug" ? patch.kind : undefined;
   }
   // G3 工单规模分档：只允许 picked 阶段设置/改判（中途改档会与已产出物脱节——半路 light 升 full，
   // 已跳过的云效任务/腾讯文档补不回来）。full 为缺省语义不落盘（state.json 不留冗余，向后兼容旧票）

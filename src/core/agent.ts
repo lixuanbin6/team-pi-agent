@@ -573,7 +573,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
 export async function execStage(id: string, stage: Stage): Promise<Artifact> {
   const t = upsert(id);
   const cfg = getWorkflowFor(t.project)[stage]; // TODO-v6.2 #1：已知项目走项目级覆盖（无覆盖文件 = 全局，行为不变）
-  // 阶段分流三层叠加：kind=risk 走 risk 节（优先）；scale=light 走 light 覆盖节（G3 分档）；project.type=frontend 走 frontend 覆盖节；其余走主配置
+  // 阶段分流四层叠加：kind=risk 走 risk 节（优先）；kind=bug 走 bug 节（G-2 缺陷修复快车道，无 bug 节回落主配置）；scale=light 走 light 覆盖节（G3 分档）；project.type=frontend 走 frontend 覆盖节；其余走主配置
   const scale = (t as { scale?: TicketScale }).scale;
   const projectType = projectTypeOf(t.project);
   const eff = resolveStage((t as { kind?: TicketKind }).kind, cfg, scale, projectType);
@@ -588,7 +588,7 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || "（内容不可读，见 " + a.ref + "）"}`];
   });
   const ctx = [
-    `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : "需求"}，规模：${scale ?? "full"}），阶段 ${stage}。`,
+    `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : (t as { kind?: TicketKind }).kind === "bug" ? "缺陷修复" : "需求"}，规模：${scale ?? "full"}），阶段 ${stage}。`,
     t.worktree ? `worktree: ${t.worktree}` : "",
     ...prior,
     prior.length ? "" : "（无前序产物——本工单跳过了分析，直接按工单号与代码现状推进）",
@@ -842,7 +842,7 @@ export async function advance(id: string, to: Stage, confirm = false): Promise<T
   // 风险项工单：诊断完成（developing）后预建 worktree（hotfix 分支）——done 闸门确认 CODE 后可直接开工，不用回 picked 补环境
   const kindRisk = (loadState().tickets[id] as { kind?: TicketKind } | undefined)?.kind === "risk";
   if (kindRisk && to === "done") { try { ensureWorktree(id); } catch (e) { console.error(`[advance] risk 工单 ${id} 预建 worktree 失败（不阻断）:`, (e as Error).message); } }
-  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求工单维持 workflow.json 的 auto 语义；
+  // 分流后的阶段配置：risk 工单的诊断/复查/核验是机器阶段（risk 节即视为 auto），需求/bug 工单维持 workflow.json 的 auto 语义（bug 节可显式覆盖，缺省沿用主配置）；
   // scale=light 只换指令不动自动性（G3）；project.type=frontend 换角色/指令同样不动自动性（frontend 覆盖节）
   const tkNow = loadState().tickets[id]!;
   const effTo = resolveStage((tkNow as { kind?: TicketKind }).kind, cfg, (tkNow as { scale?: TicketScale }).scale, projectTypeOf(tkNow.project));
