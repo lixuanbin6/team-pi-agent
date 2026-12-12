@@ -17,6 +17,7 @@ import * as agent from "./core/agent";
 import { runTask, startScheduler, startChannels } from "./core/channels";
 import { channelsRoutes } from "./routes/channels";
 import { classifyPinDescribe } from "./pin-suggest";
+import { classifyDispatch, dispatchEnabled } from "./core/dispatch"; // G-R1 对话智能路由（灰度：DISPATCH_ENABLED）
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -165,7 +166,11 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       syncYunxiaoStatus: agent.syncYunxiaoStatus,
       ticketOf: (id: string) => loadState().tickets[id],
     }),
-    ...agentRoutes({ ag: agent }),
+    // G-R1 对话智能路由：灰度开关 DISPATCH_ENABLED=1 才挂判定器（不挂 = 独立对话零行为变化）
+    ...agentRoutes({
+      ag: agent,
+      ...(dispatchEnabled() ? { dispatch: { classify: (m: string) => classifyDispatch(m) } } : {}),
+    }),
     ...fanoutRoutes(),
     ...convsRoutes(),
     ...channelsRoutes(),

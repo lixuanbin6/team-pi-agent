@@ -112,6 +112,9 @@ beforeAll(async () => {
   writeFileSync(join(ISO, "projects", "hlk-touch", "workspace.json"), JSON.stringify({ name: "hlk-touch", type: "frontend", path: TOUCH_REPO }));
   writeFileSync(join(ISO, "projects", "hlk-be-parent", "workspace.json"), JSON.stringify({ name: "hlk-be-parent", path: BE_REPO }));
 
+  // G-T1：契约消费端别名数据化（capabilities.json projectAliases）——前端票契约过滤依赖它，fixture 必须声明
+  writeFileSync(join(ISO, "capabilities.json"), JSON.stringify({ projectAliases: { "hlk-touch": ["touch"] } }));
+
   writeFileSync(join(ISO, "workflow.json"), JSON.stringify({
     picked: { role: "analyst", auto: true },
     confirmed: { gate: "human" },

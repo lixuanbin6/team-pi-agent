@@ -5,8 +5,9 @@ import { mkdirSync, renameSync, existsSync } from "node:fs";
 import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../core/paths";
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { upsert } from "../core/tickets";
-import { isConvId, convTicket, touchConv } from "../core/conv-store";
+import { isConvId, convTicket, touchConv, patchConv } from "../core/conv-store";
 import { auditHere } from "../core/audit";
+import type { DispatchDecision } from "../core/dispatch"; // G-R1 对话智能路由（判定实现在 core/dispatch）
 import { getWorkflowFor, resolveStage, projectTypeOf, type TicketKind, type TicketScale } from "../core/workflow";
 import { contractInjectForTicket } from "../contract";
 import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
@@ -17,9 +18,10 @@ import { routeParam } from "./types";
 import type * as Agent from "../core/agent";
 import type { RouteTable } from "./types";
 
-export interface AgentDeps { ag: typeof Agent }
+// G-R1：独立对话路由判定器（kernel 按灰度开关 DISPATCH_ENABLED 注入；缺省 = 不启用，路由行为完全不变）
+export interface AgentDeps { ag: typeof Agent; dispatch?: { classify: (message: string) => Promise<DispatchDecision> } }
 
-export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
+export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
     "GET /events": () => {
       const enc = new TextEncoder();
       const stream = new ReadableStream({
@@ -55,12 +57,35 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
     "POST /prompt": async (req): Promise<Response> => {
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
       try {
-        const { id, message, role, thinking, model, image, steer, msgId } = await req.json();
+        const { id, message, role, thinking, model, image, steer, msgId, dispatch: dispatchReq } = await req.json();
         const t = isConvId(id) ? convTicket(id) : upsert(id); // v11：c- 会话不落 state.json
         // 默认角色按分流后的绑定关系解析（PLAN-FE-BE-WORKFLOW P2.1）：前端工单 developing 默认落 fe-developer；
         // 显式传 role 仍照常（门控在 runRole）——前端 UI 批次会把「开始开发」按钮的显式 developer 改为默认解析，后端先保证默认路径正确
-        const roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, getWorkflowFor(t.project)[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
+        let roleName = role ?? resolveStage((t as { kind?: TicketKind }).kind, getWorkflowFor(t.project)[t.stage], (t as { scale?: TicketScale }).scale, projectTypeOf(t.project)).role;
         if (!roleName) return Response.json({ error: `阶段 ${t.stage} 无绑定角色，显式传 role` }, { status: 400 });
+        // ---------- G-R1 对话智能路由（仅独立会话 c-*；灰度，挂不上判定器则整段跳过=旧行为） ----------
+        // 一次轻量分类（不跑工具）定三态：answer=只读角色直答 / to-ticket=写操作转工单（不直答） / ask=人工选角色。
+        // 排除：插话（steer 是同一回合的补充，不换角色）、斜杠命令（扩展命令自管语义）、会话正忙（消息要入队，队列按会话线隔离，换角色会串线）。
+        let dispatchInfo: DispatchDecision | undefined;
+        const isConvMsg = Boolean(dispatch) && isConvId(id) && !steer && dispatchReq !== false && typeof message === "string" && Boolean(message.trim()) && !message.trim().startsWith("/");
+        if (isConvMsg && dispatch) {
+          const convKey = `${id}:${roleName}`;
+          if (!ag.pendingQueue(convKey).length && !ag.sessions.get(convKey)?.agent.state.isStreaming) {
+            const d = await dispatch.classify(message);
+            auditHere("dispatch", `${id}:${d.action}`, `${d.role ?? "-"} ${d.reason}`);
+            if (d.action !== "answer") {
+              // to-ticket：写操作类诉求不直答（专业角色只在自己的工单阶段动手）；ask：候选角色交前端弹窗单选
+              return Response.json({ reply: "", async: false, dispatch: d });
+            }
+            // answer：换到路由到的只读角色跑本轮——会话 key 沿用 convs 既有机制（id:role），角色边界（工具白名单×cwd）照常生效。
+            // 空会话（尚无消息）把路由结果落进 conv 角色：会话身份随之稳定，刷新/重开仍能看到这轮答案；有内容的会话不动角色（不遮旧线）。
+            if (d.role && d.role !== roleName) {
+              try { if (!loadHist(`${id}:${roleName}`).length) patchConv(id, { role: d.role }); } catch { /* 落库失败不影响本轮 */ }
+              roleName = d.role;
+            }
+            dispatchInfo = { ...d, role: roleName };
+          }
+        }
         auditHere("prompt", `${id}:${roleName}`, message.slice(0, 100)); // A2：对话审计（operator 由 kernel 上下文注入）
         // 超长输入前置校验：避免 GLM 400（内容超上下文）转成难懂的 502
         if (message.length > 200_000) return Response.json({ error: `消息过长（${message.length} 字符）。请精简后分批发送，或存为文件让 agent 用 read 读取。` }, { status: 400 });
@@ -200,7 +225,7 @@ export const agentRoutes = ({ ag }: AgentDeps): RouteTable => ({
           try { await session.waitForIdle(); } catch {}
           emit({ key: ag.ekey(key), type: "done" }); // 终态帧必发：即使 agent_end 被静默断流吞掉，UI 也不挂 busy（与 scheduler runPromptSafe 无条件发 done 同口径，重复 done UI 已兼容）
         });
-        return Response.json({ reply: "", async: true });
+        return Response.json({ reply: "", async: true, ...(dispatchInfo ? { dispatch: dispatchInfo } : {}) });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
     // PC-1 4.3：扩展命令列表（⌘K 面板数据源）——只读；会话不存在时先建（绑定后命令才注册得上）

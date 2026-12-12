@@ -1,7 +1,7 @@
 // ConvsPage.tsx — v11 独立会话页：c-* 会话域 UI（工单层零依赖；复用 MessageList/Composer/useStream/SSE 单例）
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
-import { uiConfirm } from "../ui";
+import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import type { PlanStep } from "./PlanCard";
 import { planFromHistoryStream } from "./PlanCard";
@@ -11,6 +11,7 @@ import { useStream } from "./chat/useStream";
 import { relativeAge } from "../lib";
 import { exportChatMd } from "./chat/export-md";
 import { TokenCapsules } from "./chat/TokenCapsules";
+import { dispatchSwitchRole, dispatchCandidateList, dispatchToTicketText, dispatchAnswerNote, type DispatchInfo } from "./dispatch-ui"; // G-R1 路由三态的前端纯逻辑
 
 type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; count: number; updatedAt: string };
 type Cur = { id: string; role: string; seq: number };
@@ -225,18 +226,64 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     setPlan, setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
   });
 
+  // G-R1 路由三态落地（对话页）：
+  //   answer    → 已由路由到的只读角色跑完本轮（只切视图线，角色标注在标题栏：roles[cur.role].displayName）；
+  //   to-ticket → 写操作类诉求不直答：确认后建票，本条消息作初始上下文进流水线（不新增写 API，走既有 /pin + /prompt）；
+  //   ask       → 弹窗单选角色（一切人工选择点统一弹窗），选定后带 dispatch:false 重发（不再二次分类）。
+  const applyDispatch = async (d: DispatchInfo, q: string, img: string) => {
+    if (!cur) return;
+    const label = (r: string) => roles[r]?.displayName ?? r;
+    const switchLine = (role: string) => {
+      if (role === cur.role) return; // 同线不折腾：不丢本地回显、不重拉历史
+      setCur({ ...cur, role });
+      localStorage.setItem(LAST_CONV, `${cur.id}:${role}`);
+      activeKey.current = `${cur.id}:${role}`; // 直播帧按 id:role 过滤——换线必须先换 key，否则答案画不进本视图
+      setHistory([]);
+      loadHistory(cur.id, role);
+    };
+    if (d.action === "answer") {
+      onError(dispatchAnswerNote(d, label), "info"); // 角色标注：谁在答、为什么
+      const role = dispatchSwitchRole(d, cur.role);
+      if (role) switchLine(role);
+      return;
+    }
+    setBusy(false); // 这两种都没有角色回合在跑：清掉发送时点亮的 busy
+    if (d.action === "to-ticket") {
+      const ok = await uiConfirm(dispatchToTicketText(d, label));
+      if (!ok) return;
+      const tid = ((await uiPrompt("工单号（云效子项号）；建票后可在看板继续 pin worktree / 推进阶段")) ?? "").trim();
+      if (!tid) return;
+      try {
+        const project = convs.find((c) => c.id === cur.id)?.project;
+        await api("/pin", { id: tid, ...(project ? { project } : {}) });
+        await api("/prompt", { id: tid, message: q }); // 初始上下文 = 用户消息；角色按 picked 阶段默认解析（写角色受阶段门控，不在此直召）
+        onError(`已建工单 ${tid}，这条消息已作为初始上下文送进流水线`, "info");
+      } catch (e: any) { onError(e.message); }
+      return;
+    }
+    const pick = await uiPick(`路由不确定：${d.reason ?? "看不出这条消息该由谁处理"}\n\n交给哪个角色？`, dispatchCandidateList(d, roles));
+    if (!pick) return;
+    switchLine(pick);
+    setBusy(true);
+    turnStartRef.current = Date.now();
+    try {
+      await api("/prompt", { id: cur.id, role: pick, message: q, thinking, model: modelRef || undefined, image: img || undefined, dispatch: false });
+    } catch (e: any) { onError(e.message); setBusy(false); }
+  };
   const send = async () => {
     if (!cur || (!message.trim() && !imgPreview)) return;
     const q = message;
+    const img = imgPreview; // 弹窗后重发（ask 选角色）要用原图：state 已清空，这里取闭包值
     setMessage(""); setImgPreview(""); setBusy(true);
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
     setPlan(null); // 新回合不复用上一张计划卡
     try {
       sendingRef.current = true;
       turnStartRef.current = Date.now();
-      const r = await api<{ reply?: string; cleared?: boolean; seq?: number; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
+      const r = await api<{ reply?: string; cleared?: boolean; seq?: number; queued?: boolean; queue?: { id: string; text: string }[]; dispatch?: DispatchInfo }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
       if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); setPlan(null); }
       if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
+      if (r.dispatch) await applyDispatch(r.dispatch, q, img);
     } catch (e: any) { onError(e.message); setBusy(false); }
     finally { sendingRef.current = false; refreshConvs(); }
   };
