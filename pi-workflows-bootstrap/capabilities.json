@@ -1,0 +1,220 @@
+{
+  "projectAliases": {
+    "hlk-touch": [
+      "touch"
+    ],
+    "mini-program": [
+      "mini"
+    ]
+  },
+  "read": {
+    "boundary": "read",
+    "seam": "",
+    "guard": "文件读取（worktree/产物内）"
+  },
+  "grep": {
+    "boundary": "read",
+    "seam": "",
+    "guard": "内容搜索"
+  },
+  "ls": {
+    "boundary": "read",
+    "seam": "",
+    "guard": "目录列表"
+  },
+  "find": {
+    "boundary": "read",
+    "seam": "",
+    "guard": "文件查找"
+  },
+  "edit": {
+    "boundary": "write",
+    "seam": "",
+    "guard": "文件编辑（写角色，阶段门控）"
+  },
+  "write": {
+    "boundary": "write",
+    "seam": "",
+    "guard": "文件写入（写角色，阶段门控）"
+  },
+  "bash": {
+    "boundary": "side-effect",
+    "seam": "",
+    "guard": "进程级 safe_bash 白名单拦截；写角色仅 developing 阶段可召唤"
+  },
+  "codegraph_explore": {
+    "boundary": "read",
+    "seam": "codegraph",
+    "guard": "代码图只读探索"
+  },
+  "mem0_search": {
+    "boundary": "read",
+    "seam": "mem0",
+    "guard": "记忆检索（只读）"
+  },
+  "dbx_describe_table": {
+    "boundary": "read",
+    "seam": "dbx",
+    "guard": "dbxGuard 扩展拦截"
+  },
+  "dbx_execute_query": {
+    "boundary": "read",
+    "seam": "dbx",
+    "guard": "只允许 SELECT/EXPLAIN；dbxGuard 拦截"
+  },
+  "dbx_list_connections": {
+    "boundary": "read",
+    "seam": "dbx",
+    "guard": "连接清单（脱敏）"
+  },
+  "dbx_list_tables": {
+    "boundary": "read",
+    "seam": "dbx",
+    "guard": "表清单"
+  },
+  "prodlog_aggregate": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_list_indices": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_nginx_slow_requests": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_nginx_slow_to_trace": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_nginx_stats": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_search": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "prodlog_search_trace": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（白名单索引）"
+  },
+  "testlog_aggregate": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（测试日志白名单索引）"
+  },
+  "testlog_list_indices": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（测试日志白名单索引）"
+  },
+  "testlog_search": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（测试日志白名单索引）"
+  },
+  "testlog_search_trace": {
+    "boundary": "read",
+    "seam": "es",
+    "guard": "ES 只读查询（测试日志白名单索引）"
+  },
+  "nacos_call": {
+    "boundary": "read",
+    "seam": "nacos",
+    "guard": "nacosGuard 白名单拦截（读配置）"
+  },
+  "nacos_list": {
+    "boundary": "read",
+    "seam": "nacos",
+    "guard": "nacosGuard 白名单拦截（清单）"
+  },
+  "yunxiao_call": {
+    "boundary": "read",
+    "seam": "req-source",
+    "guard": "云效 API 网关（只读口径；写操作走专用工具并留审计）"
+  },
+  "yunxiao_list_tools": {
+    "boundary": "read",
+    "seam": "req-source",
+    "guard": "工具清单"
+  },
+  "yunxiao_create_task": {
+    "boundary": "write",
+    "seam": "req-source",
+    "guard": "云效写操作，留审计"
+  },
+  "yunxiao_update_task": {
+    "boundary": "write",
+    "seam": "req-source",
+    "guard": "云效写操作，留审计"
+  },
+  "tencent_docs_read": {
+    "boundary": "read",
+    "seam": "docs",
+    "guard": "PRD/文档读取"
+  },
+  "tencent_docs_create": {
+    "boundary": "write",
+    "seam": "docs",
+    "guard": "Case 交付文档创建，留审计"
+  },
+  "browser_open": {
+    "boundary": "read",
+    "seam": "browser",
+    "guard": "打开被测页面"
+  },
+  "browser_snapshot": {
+    "boundary": "read",
+    "seam": "browser",
+    "guard": "页面快照（只读）"
+  },
+  "browser_click": {
+    "boundary": "write",
+    "seam": "browser",
+    "guard": "页面交互（测试环境验证）"
+  },
+  "api_call": {
+    "boundary": "write",
+    "seam": "mcp",
+    "guard": "被测环境接口调用验证（可能改变测试数据）"
+  },
+  "api_login": {
+    "boundary": "side-effect",
+    "seam": "mcp",
+    "guard": "建立认证会话（外部副作用）"
+  },
+  "zai_call": {
+    "boundary": "read",
+    "seam": "llm",
+    "guard": "LLM 生成调用（不落外部持久状态）"
+  },
+  "zai_list_tools": {
+    "boundary": "read",
+    "seam": "llm",
+    "guard": "工具清单"
+  },
+  "zai_vision_call": {
+    "boundary": "read",
+    "seam": "llm",
+    "guard": "视觉理解调用"
+  },
+  "zai_vision_list": {
+    "boundary": "read",
+    "seam": "llm",
+    "guard": "工具清单"
+  },
+  "prd_fetch": {
+    "boundary": "read",
+    "seam": "docs",
+    "guard": "PRD 文档读取（云效附件/文档）"
+  }
+}
