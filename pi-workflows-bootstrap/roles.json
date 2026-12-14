@@ -82,7 +82,64 @@
    "zai_vision_call",
    "zai_vision_list",
    "nacos_list",
-   "nacos_call"
+   "nacos_call",
+   {
+    "name": "using-git-worktrees",
+    "ask": true
+   },
+   {
+    "name": "test-driven-development",
+    "ask": true
+   },
+   {
+    "name": "systematic-debugging",
+    "ask": true
+   },
+   {
+    "name": "chinese-git-workflow",
+    "ask": true
+   },
+   "using-superpowers",
+   "dispatching-parallel-agents",
+   "chinese-code-review",
+   "executing-plans",
+   {
+    "name": "finishing-a-development-branch",
+    "ask": true
+   },
+   {
+    "name": "chinese-documentation",
+    "ask": true
+   },
+   "brainstorming",
+   "workflow-runner",
+   "diagnosing-superpowers",
+   {
+    "name": "writing-plans",
+    "ask": true
+   },
+   {
+    "name": "requesting-code-review",
+    "ask": true
+   },
+   "receiving-code-review",
+   {
+    "name": "writing-skills",
+    "ask": true
+   },
+   {
+    "name": "chinese-commit-conventions",
+    "ask": true
+   },
+   {
+    "name": "mcp-builder",
+    "ask": true
+   },
+   "verification-before-completion",
+   {
+    "name": "subagent-driven-development",
+    "ask": true
+   }
   ],
   "cwd": "$worktree",
   "readOnly": false,

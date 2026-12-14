@@ -2,7 +2,7 @@
 // 聚合原 8 个低频 tab（MCP/供应商/技能/角色/频道/记忆/知识库/定时任务）；各面板组件原样复用零改造，
 // 仅在 settings 语境下剥掉自带 .page 的外层 padding（见 style.css .settings-body .page）
 import { SETTINGS_SECTIONS, type SettingsSection } from "../nav";
-import { Schedule, MemoryPanel, KnowledgePanel, McpPanel, PluginsPanel, Providers, SkillsPanel, AgentsWsPanel } from "../panels";
+import { Schedule, MemoryPanel, KnowledgePanel, McpPanel, PluginsPanel, Providers, SkillsPanel, AgentsWsPanel, DeployConfigPanel } from "../panels";
 import { RolesPanel } from "../roles-panel";
 import { WecomChannelPanel } from "../wecom-channel-panel";
 import type { Role } from "../ui";
@@ -37,6 +37,7 @@ export function SettingsCenter({
         {section === "plugins" && <PluginsPanel onError={onError} />}
         {section === "mcp" && <McpPanel onError={onError} />}
         {section === "agents" && <AgentsWsPanel onError={onError} />}
+        {section === "deploy" && <DeployConfigPanel onError={onError} />}
         {section === "providers" && <Providers onError={onError} />}
         {section === "skills" && <SkillsPanel onError={onError} />}
         {section === "roles" && <RolesPanel roles={roles} onError={onError} onRefresh={onRefreshRoles} />}

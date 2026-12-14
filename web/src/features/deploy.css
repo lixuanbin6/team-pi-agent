@@ -1,0 +1,41 @@
+/* deploy.css —「发布配置」分区私有补充（PLAN-DEPLOY-CONFIG-UI 阶段 2）。
+   公共骨架（notice/set-head/row-card/pill/set-field/pin-modal/pin-error/danger-btn…）见 style.css，
+   此处只加本页新形态（沿用 agents.css/mcp.css 私有样式模式：本页专用形态不进公共层）。 */
+
+/* 连接卡与环境卡：表单区在卡片内左对齐排布（row-card 内嵌 set-field，宽压到可读行宽） */
+.dep-card{align-items:stretch}
+.dep-form{display:flex;flex-direction:column;gap:10px;margin-top:10px;max-width:640px}
+.dep-cred-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dep-loading{font-size:12.5px;color:var(--text-3)}
+
+/* 测试连接：按钮 + 结果（成功绿 / 失败红带人话原因；原始 error 兜底展示不吞细节） */
+.dep-test-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.dep-test-row button{font-size:12px;padding:4px 14px}
+.dep-test-result{font-size:12px;word-break:break-all}
+.dep-test-result.ok{color:var(--success)}
+.dep-test-result.bad{color:var(--danger)}
+
+/* 环境动态行：id 短列 + 显示名长列 + 删除（行内幽灵化，对齐 agents 文件行动作形态） */
+.dep-env-row{display:flex;gap:8px;align-items:center;margin-top:8px;max-width:640px}
+.dep-env-row input{flex:1;min-width:0}
+.dep-env-row input:first-child{flex:0 0 160px}
+.dep-env-row button{font-size:11.5px;padding:3px 9px}
+.dep-env-add{margin-top:8px}
+.dep-env-add button{font-size:12px}
+.dep-none{font-size:12px;color:var(--text-4);margin:8px 0 0}
+
+/* 其他已存连接提示行（v1 表单外原样保留的连接名清单） */
+.dep-others{font-size:11.5px;color:var(--text-3);margin:10px 0 0;word-break:break-all}
+
+/* 首次发布引导 Modal（Board deployed 闸门；复用 pin-modal 骨架） */
+.dep-guide{max-height:84vh;overflow:auto}
+.dep-guide-note{font-size:12.5px;color:var(--text-2);margin:0 0 10px}
+.dep-guide-grid{display:flex;flex-direction:column;gap:10px}
+.dep-guide-grid .set-field input,.dep-guide-grid .set-field select{width:100%}
+.dep-jobs-hint{font-size:11.5px;color:var(--warning);margin:0;word-break:break-all}
+.dep-map-head{font-size:12px;font-weight:500;color:var(--text-2)}
+.dep-map-row{display:flex;gap:8px;align-items:center}
+.dep-map-row code{flex:0 0 120px;font-size:12px;color:var(--text-2);word-break:break-all}
+.dep-map-row input{flex:1;min-width:0}
+.dep-remember{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;color:var(--text-1);cursor:pointer}
+.dep-remember input{margin-top:2px}

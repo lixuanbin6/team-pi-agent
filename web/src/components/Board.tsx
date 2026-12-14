@@ -13,6 +13,8 @@ import { WorktreeModal } from "./WorktreeModal";
 import { PinSuggestModal } from "./PinSuggest";
 import { DeployedSummaryModal } from "./DeployedSummary";
 import { ContractWaiverButton } from "./ContractWaiverButton";
+// PLAN-DEPLOY-CONFIG-UI 阶段 2：deployed 闸门在项目无 publish 块时弹首次发布引导（连接+job+环境一次配齐）
+import { FirstPublishGuide, type DeployCfgView, type PublishBlock } from "../features/deploy";
 import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
 import { useAuth } from "../stores/auth";
@@ -48,6 +50,8 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   // FE-BE P2.3：pin 智能拆票入口弹窗；FE-BE P3：deployed 确认后关联票状态汇总
   const [pinOpen, setPinOpen] = useState(false);
   const [relsum, setRelsum] = useState<{ id: string; summary: RelatedSummary[] } | null>(null);
+  // PLAN-DEPLOY-CONFIG-UI 阶段 2：首次发布引导弹窗（promise 化：onResolve 回填 advance 载荷，取消/关闭 = null）
+  const [deployGuide, setDeployGuide] = useState<{ ticketId: string; config: DeployCfgView; resolve: (r: { publish?: PublishBlock; environment?: string } | null) => void } | null>(null);
   const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, kind, scale }); setId(""); setWorktree(""); setKind("requirement"); setScale("full"); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
   // 新建工单：worktree 目录浏览器（P1-b 声明式 WorktreeModal，替代 innerHTML 拼接）
   const [wtPick, setWtPick] = useState<{ title: string; apply: (p: string) => void } | null>(null);
@@ -112,15 +116,33 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     // G-1 部署编排 v1：deployed 闸门先选「部署环境」（配置了发布适配器才会弹）。
     // 交互口径（产品拍板 12-12）：一切人工选择点统一弹窗——自动化的是**执行**，不是**决策**；
     // 环境在选择的那一刻就随 /advance 带上去（不新增触发接口），后端 confirm 通过后自动触发发布。
+    // v2（PLAN-DEPLOY-CONFIG-UI）：项目已有 publish 块 → 环境下拉照旧；无 publish 块 → 首次发布引导
+    // （连接+job+环境参数值一次配齐，确认即随 advance 落盘+触发；引导弹窗内已含全信息拍板，不再叠通用确认）。
     let environment: string | undefined;
+    let publishBlock: PublishBlock | undefined;
+    let guided = false; // 首次引导已拍板 → 跳过通用 uiConfirm（与风险票定性闸门同款定制确认先例）
     if (a.to === "deployed") {
       // silent：内核没配发布（or 老版本）时静默跳过，不打扰「确认部署」这条主流程
-      const dc = await apiSafe<{ enabled: boolean; adapter: string | null; registered: boolean; environments: { id: string; label?: string }[] }>("/deploy/config", undefined, { silent: true });
+      const dc = await apiSafe<DeployCfgView>("/deploy/config", undefined, { silent: true });
       if (dc?.enabled) {
-        if (dc.environments.length) {
-          const picked = await uiPick(`部署到哪个环境？（发布由 ${dc.adapter} 执行，确认后立即触发并回读状态${dc.registered ? "" : "；注意：该适配器当前未注册，会记一条「发布未知」"}）`, dc.environments.map((e) => ({ value: e.id, label: e.label ?? e.id })));
-          if (picked === null) return; // 取消选环境 = 取消本次部署（不静默用缺省环境）
-          environment = picked;
+        const pub = await apiSafe<{ publish: PublishBlock }>(`/projects/${encodeURIComponent(t.project ?? project)}/publish`, undefined, { silent: true });
+        if (pub?.publish) {
+          if (dc.environments.length) {
+            const picked = await uiPick(`部署到哪个环境？（发布由 ${dc.adapter} 执行，确认后立即触发并回读状态${dc.registered ? "" : "；注意：该适配器当前未注册，会记一条「发布未知」"}）`, dc.environments.map((e) => ({ value: e.id, label: e.label ?? e.id })));
+            if (picked === null) return; // 取消选环境 = 取消本次部署（不静默用缺省环境）
+            environment = picked;
+          }
+        } else if (dc.connections && Object.keys(dc.connections).length) {
+          // 无 publish 块 → 首次发布引导（发布目标/环境翻译表配齐后一次完成：落盘 workspace.json + 触发）
+          const r = await new Promise<{ publish?: PublishBlock; environment?: string } | null>((resolve) => setDeployGuide({ ticketId: t.id, config: dc, resolve }));
+          if (r === null) return; // 取消引导 = 取消本次部署
+          guided = true;
+          if (r.publish) publishBlock = r.publish;
+          if (r.environment) environment = r.environment;
+        } else if (dc.environments.length) {
+          // 有环境但一条连接都没有：引导没法配目标——人话提示去「设置 · 发布配置」先建连接
+          onError("还没有发布连接：先到「设置 · 发布配置」保存连接（地址/凭据），再回来确认部署", "warn");
+          return;
         }
       }
     }
@@ -134,12 +156,12 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     };
     // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
     const envNote = environment ? `（部署环境：${environment}；确认后自动触发发布，状态回看板）` : "";
-    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}${envNote}`, { danger: a.to === "deployed" }))) return;
+    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !guided && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}${envNote}`, { danger: a.to === "deployed" }))) return;
     if (a.to === "done") onError(t.kind === "risk" ? "定性报告完成，已切到 riskbot 对话——阅读报告后在此确认定性结论（INDEX/CODE）再推进" : "审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
     try {
-      const adv = await api<{ ownerNotice?: string; relatedSummary?: RelatedSummary[]; deploy?: DeploySummary }>("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm, ...(environment ? { environment } : {}) });
+      const adv = await api<{ ownerNotice?: string; relatedSummary?: RelatedSummary[]; deploy?: DeploySummary }>("/advance", { id: t.id, to: riskDoneTo ?? a.to, confirm: a.confirm, ...(environment ? { environment } : {}), ...(publishBlock ? { publish: publishBlock } : {}) });
       // TEAM-DEPLOY A4：非 owner 推进——后端软约束提示（事件已记录），toast 展示即可
       if (adv?.ownerNotice) onError(adv.ownerNotice, "warn");
       // FE-BE P3：deployed 确认响应带 relatedSummary[] → 关联票状态汇总弹窗（软提示）
@@ -288,5 +310,6 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     {wtPick && <WorktreeModal title={wtPick.title} apply={(p) => { wtPick.apply(p); setWtPick(null); }} onClose={() => setWtPick(null)} onError={onError}/>}
     {pinOpen && <PinSuggestModal onClose={() => setPinOpen(false)} onCreated={() => { setPinOpen(false); onRefresh(); }} onError={onError}/>}
     {relsum && <DeployedSummaryModal id={relsum.id} summary={relsum.summary} onClose={() => setRelsum(null)}/>}
+    {deployGuide && <FirstPublishGuide ticketId={deployGuide.ticketId} config={deployGuide.config} onResolve={deployGuide.resolve} onClose={() => setDeployGuide(null)}/>}
   </section>;
 }

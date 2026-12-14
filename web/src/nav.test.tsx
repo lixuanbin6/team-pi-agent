@@ -20,6 +20,19 @@ describe("nav：插件独立菜单", () => {
     const settings = NAV.find((n) => n.id === "settings");
     expect(settings?.desc).toContain("插件");
   });
+
+  test("PLAN-DEPLOY-CONFIG-UI：deploy 分区存在、label「发布配置」、紧跟 agents 之后（左栏顺序即数组顺序）", () => {
+    const ids = SETTINGS_SECTIONS.map((s) => s.id);
+    expect(ids).toContain("deploy");
+    expect(isSettingsSection("deploy")).toBe(true);
+    expect(SETTINGS_SECTIONS.find((s) => s.id === "deploy")).toMatchObject({ label: "发布配置" });
+    expect(ids.indexOf("deploy")).toBe(ids.indexOf("agents") + 1);
+  });
+
+  test("顶部 NAV settings 的 desc 含发布配置（与 SETTINGS_SECTIONS 同步）", () => {
+    const settings = NAV.find((n) => n.id === "settings");
+    expect(settings?.desc).toContain("发布配置");
+  });
 });
 
 describe("深链：#/plugins 与 #/mcp（stores/ui tabFromHash，模块加载时读 hash）", () => {
