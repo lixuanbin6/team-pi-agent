@@ -454,7 +454,12 @@ function npmEntry(target: string, pkg: string): { entry: string; version?: strin
   const pjPath = join(pkgDir, "package.json");
   if (!existsSync(pjPath)) throw new Error(`安装完成但未找到 ${pkg}/package.json（包内容与预期不符）`);
   const pj = JSON.parse(readFileSync(pjPath, "utf8"));
-  const main = pj.main ?? pj.module;
+  // 入口优先级：pi 包规范的 pi.extensions[0]（存在才用）→ main/module → 兜底探测。
+  // 不能直接信 main：billion-context 的 main 是它的 CLI（dist/index.js），真扩展入口在 pi.extensions
+  // （dist/agent/billion-context.js）——错用 main 会把 CLI 当扩展加载，连败 3 次自动停用（2026-12-14 实测事故）。
+  const piExt = Array.isArray(pj.pi?.extensions) ? pj.pi.extensions : [];
+  const piEntry = piExt.map((e: unknown) => String(e ?? "").replace(/^\.\//, "")).find((e: string) => e && existsSync(join(pkgDir, e)));
+  const main = piEntry ?? (pj.main ?? pj.module);
   const rel = typeof main === "string" && main && existsSync(join(pkgDir, main)) ? join("node_modules", pkg, main) : join("node_modules", pkg, detectEntry(pkgDir));
   return { entry: rel, version: typeof pj.version === "string" ? pj.version : undefined };
 }

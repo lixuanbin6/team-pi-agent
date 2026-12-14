@@ -141,6 +141,41 @@ describe("installPlugin：三通道 + 失败回滚", () => {
     // 重装同名拒绝（升级走 /plugins/upgrade）
     await expect(installPlugin("npm:mock-pkg@2.0.0", { deps: { run } })).rejects.toThrow(/已存在/);
   });
+  test("npm 入口优先 pi.extensions——main 是 CLI 而真扩展在 pi.extensions 时不能错用 main（billion-context 事故回归）", async () => {
+    const calls: { cmd: string; args: string[]; cwd: string }[] = [];
+    const run = async (cmd: string, args: string[], cwd: string) => {
+      calls.push({ cmd, args, cwd });
+      const pkgName = "cli-pkg";
+      const dir = join(cwd, "node_modules", pkgName);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({
+        name: pkgName, version: "1.2.3",
+        main: "dist/cli.js",
+        pi: { extensions: ["./dist/agent/ext.js"] },
+      }));
+      mkdirSync(join(dir, "dist/agent"), { recursive: true });
+      writeFileSync(join(dir, "dist/cli.js"), "#!/usr/bin/env node\nexport {};");
+      writeFileSync(join(dir, "dist/agent/ext.js"), `export default (pi) => pi.registerTool("cli_pkg_tool");`);
+    };
+    const r = await installPlugin("npm:cli-pkg@1.2.3", { deps: { run } });
+    expect(r.entry).toContain("dist/agent/ext.js");
+    expect(r.tools).toContain("cli_pkg_tool");
+  });
+  test("npm 入口退化：pi.extensions 指向不存在的文件时回落 main", async () => {
+    const run = async (cmd: string, args: string[], cwd: string) => {
+      const pkgName = "ghost-ext-pkg";
+      const dir = join(cwd, "node_modules", pkgName);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({
+        name: pkgName, version: "1.0.0", main: "dist/index.js",
+        pi: { extensions: ["./dist/ghost.js"] },
+      }));
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      writeFileSync(join(dir, "dist/index.js"), `export default (pi) => pi.registerTool("ghost_tool");`);
+    };
+    const r = await installPlugin("npm:ghost-ext-pkg@1.0.0", { deps: { run } });
+    expect(r.entry).toContain("dist/index.js");
+  });
   test("npm 通道失败：半截目录回滚（manifest 不留、动态区不留）", async () => {
     const run = async () => { throw new Error("network down"); };
     await expect(installPlugin("npm:boom-pkg@1.0.0", { deps: { run } })).rejects.toThrow(/network down/);
