@@ -23,7 +23,9 @@ interface AccountEntry {
 }
 
 const accountsFile = () => join(DECISION_DIR(), "accounts.json");
-const allowlistFile = (workspace: string) => join(DECISION_DIR(), "allowlist", `${workspace}.json`);
+// workspace 名经 encodeURIComponent 编码后再拼路径：含 / 或 .. 的名字被压成单段安全文件名，
+// 不会经 mkdirSync/renameSync 逃出 DECISION_DIR（防路径穿越）；读写共用本函数保证往返命中同一文件。
+const allowlistFile = (workspace: string) => join(DECISION_DIR(), "allowlist", `${encodeURIComponent(workspace)}.json`);
 
 /** tmp+rename 原子替换：先写同目录临时文件，再 rename 覆盖（全局约束） */
 function atomicWriteJson(file: string, value: unknown): void {
