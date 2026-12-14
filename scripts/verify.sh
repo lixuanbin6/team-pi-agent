@@ -98,6 +98,8 @@ if [ "$DO_WEB" -eq 1 ]; then
   # 前端组件测试（vitest + happy-dom，PLAN-v12 E 组）：web/src 的 .test.tsx；
   # bun test 不吃这些文件（见根 bunfig.toml pathIgnorePatterns），两套 runner 各管各的后缀。
   step "web tests (vitest run: 组件渲染测试，见 web/vitest.config.ts)" "$BUN" run test:web
+  # UI 纪律（G-R1 弹窗体系防复发）：web 界面禁用浏览器原生 prompt/confirm/alert，统一走 ui.tsx 原语
+  step "web native-dialog check (禁浏览器原生弹窗)" bash scripts/check-native-dialogs.sh
 fi
 
 echo
