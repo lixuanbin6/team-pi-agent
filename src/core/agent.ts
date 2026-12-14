@@ -49,7 +49,8 @@ import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定�
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
 import { maybeRetro } from "./retro";
 // G-1 部署编排 v1：deployed 闸门通过后把「发布执行」收进内核（适配器与编排均在 core/deploy，本文件只调用一处）
-import { scheduleDeploy } from "./deploy/flow";
+// 从 index 出口引入（副作用拉起内置适配器自注册）：否则注册表为空，advance 触发时 adapter not found
+import { scheduleDeploy } from "./deploy/index";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();

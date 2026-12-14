@@ -3,9 +3,8 @@
 //   GET /deploy/:ticketId   单票最近一次发布状态 + 发布事件史（看板徽标点开详情；内核重启后也是这一份真相）
 // 两条都是只读：不改状态、不触发发布（触发只有 advance(confirm:true) 一个人口，人拍板不可绕过）。
 import { loadState } from "../core/tickets";
-import { deployEnvironments, loadDeployConfig, type DeployConfig } from "../core/deploy/config";
-import { deployingTickets, isDeploying } from "../core/deploy/flow";
-import { listDeployAdapters } from "../core/deploy/adapter";
+// 统一从 index 出口引入（副作用拉起内置适配器自注册——否则 GET /deploy/config 的 registered 恒为 false）
+import { deployEnvironments, loadDeployConfig, deployingTickets, isDeploying, listDeployAdapters, type DeployConfig } from "../core/deploy/index";
 import { routeParam, type RouteTable } from "./types";
 
 export interface DeployRouteDeps {

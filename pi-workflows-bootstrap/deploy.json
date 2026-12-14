@@ -1,0 +1,36 @@
+{
+  "_comment": "主业务（HLKCRM service-*）的 testhlk/预生产 job 名待 Jenkins 可达后从 /api/json 拉清单确认补 targets；当前仅配已核实的 monitor 两 job（env=prestg-hlk/prestg2-hlk，branch 需 origin/ 前缀）",
+  "adapter": "jenkins",
+  "environments": [
+    {
+      "id": "prestg-hlk",
+      "label": "测试环境"
+    },
+    {
+      "id": "prestg2-hlk",
+      "label": "测试环境2"
+    }
+  ],
+  "targets": {
+    "hlk-monitor": {
+      "target": "hlk-prestg_hlk-service-monitor",
+      "params": {
+        "branch": "origin/main"
+      }
+    },
+    "hlk-monitor-frontend": {
+      "target": "hlk-prestg_hlk-monitor-frontend",
+      "params": {
+        "branch": "origin/main"
+      }
+    }
+  },
+  "options": {
+    "url": "https://jenkins-dev.meiguanjia.net/jenkins",
+    "envParam": "env"
+  },
+  "poll": {
+    "intervalMs": 10000,
+    "timeoutMs": 1800000
+  }
+}
