@@ -58,19 +58,26 @@ const countEntries = (dir: string, skillMode = false): number => {
   return n;
 };
 
-// 递归统计（. 开头跳过；symlink 跳过；坏条目按 0；深度限 8 防异常嵌套）
-const walkStats = (dir: string, depth = 0): { files: number; bytes: number } => {
-  if (depth > 8) return { files: 0, bytes: 0 };
+// 递归统计（. 开头跳过；symlink 跳过；坏条目按 0；深度限 8 防异常嵌套）。
+// maxMtimeMs：内容指纹用（阶段 3 自动快照跳过依据）——同字节数的内容改写 mtime 必变，指纹才不会漏检。
+export const walkStats = (dir: string, depth = 0): { files: number; bytes: number; maxMtimeMs: number } => {
+  if (depth > 8) return { files: 0, bytes: 0, maxMtimeMs: 0 };
   let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return { files: 0, bytes: 0 }; }
-  let files = 0, bytes = 0;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return { files: 0, bytes: 0, maxMtimeMs: 0 }; }
+  let files = 0, bytes = 0, maxMtimeMs = 0;
   for (const e of entries) {
     if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
     const p = join(dir, e.name);
-    if (e.isDirectory()) { const s = walkStats(p, depth + 1); files += s.files; bytes += s.bytes; }
-    else { files++; try { bytes += statSync(p).size; } catch {} }
+    if (e.isDirectory()) {
+      const s = walkStats(p, depth + 1);
+      files += s.files; bytes += s.bytes;
+      if (s.maxMtimeMs > maxMtimeMs) maxMtimeMs = s.maxMtimeMs;
+    } else {
+      files++;
+      try { const st = statSync(p); bytes += st.size; if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs; } catch {}
+    }
   }
-  return { files, bytes };
+  return { files, bytes, maxMtimeMs };
 };
 
 export function overviewOf(name: string): AgentWsOverview {

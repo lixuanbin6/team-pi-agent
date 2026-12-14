@@ -1,4 +1,4 @@
-// agents-ws.ts — agent 工作区产品化路由（PLAN-AGENTS-WS 阶段 1：工作区 CRUD 2 条 + scripts/prompts 文件管理 4 条 + 列表 1 条）
+// agents-ws.ts — agent 工作区产品化路由（PLAN-AGENTS-WS：阶段 1 CRUD/文件管理 7 条 + 阶段 3 备份 3 条）
 //   GET    /agents/workspaces         概览列表（current + 每工作区 hasConfig/计数/字节）
 //   POST   /agents/workspaces/create  创建（不自动切换当前工作区；可选 skills symlink all-or-nothing）
 //   DELETE /agents/workspaces         删除 = 强制快照 + 移入回收目录（当前工作区有流式会话须 force）
@@ -6,8 +6,12 @@
 //   GET    /agents/files/read         读文本（256KB 截断 + truncated；NUL 嗅探拒二进制）
 //   PUT    /agents/files              写文本（512KB 上限；hash 冲突 409 复刻 PUT /knowledge/index）
 //   DELETE /agents/files              单文件移入回收目录
-// 阶段 3 备份三路由（backup/backups/restore）本阶段不加。kernel 可变状态经 deps 注入，不 import kernel（防环，
-// 照 meta.ts 头注释惯例）；路由表是精确键 Record，参数一律 query/body 传（同 GET /knowledge/file），不动 kernel fetch 层。
+// 阶段 3 备份三路由（PLAN §1.3：独立快照，不扩 sync-bootstrap）：
+//   POST   /agents/workspaces/backup  手工备份（快照 + 20 份裁剪）
+//   GET    /agents/workspaces/backups 清单（新→旧，含 files/bytes）
+//   POST   /agents/workspaces/restore 回滚（confirm:true；当前工作区 409 先切走；覆盖前强制 preRestore 快照，无旁路）
+// kernel 可变状态经 deps 注入，不 import kernel（防环，照 meta.ts 头注释惯例）；路由表是精确键 Record，
+// 参数一律 query/body 传（同 GET /knowledge/file），不动 kernel fetch 层。
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync, cpSync, statSync, lstatSync, readdirSync, symlinkSync } from "node:fs";
 import { join, dirname, basename, resolve as pathResolve } from "node:path";
 import { WF_ROOT, WS_CURRENT_FILE } from "../core/paths";
@@ -18,6 +22,9 @@ import {
   agentWsRoot, agentWsExists, listAgentWorkspaces, isTextFile, TEXT_EXTS, headHasNul, readFileHead,
   READ_LIMIT, WRITE_LIMIT, agentTrashRoot, nextStampedDir, snapshotAgentWs,
 } from "../core/agents-ws";
+import {
+  createBackup, listBackups, pruneBackups, restoreBackup, resolveBackupEntry,
+} from "../core/agents-backup";
 import type { RouteTable } from "./types";
 
 export interface AgentsWsDeps {
@@ -228,6 +235,47 @@ export const agentsWsRoutes = (d: AgentsWsDeps): RouteTable => {
         auditHere("agents-ws.file.delete", `${w}/${dd}/${path}`, `回收:${trash}`);
         return Response.json({ ok: true, trash });
       } catch (e: any) { return Response.json({ error: `删除失败：${e.message}` }, { status: 500 }); }
+    },
+
+    // ---------- 备份（阶段 3：独立快照不扩 sync-bootstrap；append-only 结构上不可能写反） ----------
+    // 工作区名形状校验同 DELETE 前置（拒 agents 根/. 开头/带分隔符），拼路径前先按名字形状拦一道
+    "POST /agents/workspaces/backup": async (req) => {
+      try {
+        const { name } = await req.json();
+        const n = String(name ?? "");
+        if (!n || n.startsWith(".") || n.includes("/") || n.includes("\\")) return Response.json({ error: "工作区名非法" }, { status: 400 });
+        if (!agentWsExists(n)) return Response.json({ error: `工作区 ${n} 不存在` }, { status: 404 });
+        const b = createBackup(n); // stamp 目录 + 排除 .DS_Store/*.log（复用阶段 1 快照实现）
+        const pruned = pruneBackups(n); // 保留策略每工作区 20 份，手工与自动同一条 retention
+        auditHere("agents-ws.backup", n, `snapshot:${b.dir} files:${b.files} bytes:${b.bytes} pruned:${pruned.length}`);
+        return Response.json({ ok: true, backup: b.dir, files: b.files, bytes: b.bytes });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+
+    "GET /agents/workspaces/backups": (req) => {
+      const n = new URL(req.url).searchParams.get("name") ?? "";
+      if (!n || n.startsWith(".") || n.includes("/") || n.includes("\\")) return Response.json({ error: "name 必填，且只能是单层工作区名" }, { status: 400 });
+      return Response.json({ list: listBackups(n) }); // 新→旧；无备份返回空数组（不算错）
+    },
+
+    "POST /agents/workspaces/restore": async (req) => {
+      try {
+        const { name, backup, confirm } = await req.json();
+        if (confirm !== true) return Response.json({ error: "confirm:true 必填" }, { status: 400 });
+        const n = String(name ?? "");
+        if (!n || n.startsWith(".") || n.includes("/") || n.includes("\\")) return Response.json({ error: "工作区名非法" }, { status: 400 });
+        if (!agentWsExists(n)) return Response.json({ error: `工作区 ${n} 不存在` }, { status: 404 });
+        // 当前工作区 409：restore 会整目录替换运行时，正被使用的会话/打开文件必须先切走（风险表 #4）
+        if (n === d.currentWorkspace()) return Response.json({ error: `工作区 ${n} 是当前工作区，请先切换到其他工作区再 restore` }, { status: 409 });
+        if (typeof backup !== "string" || !backup) return Response.json({ error: "backup 必填（GET /agents/workspaces/backups 返回的 dir 或其 basename）" }, { status: 400 });
+        // 越界 409 / 不存在 404：双防线判定在 core（restoreBackup 内部还会复验，路由层先给准确错误码）
+        const dir = resolveBackupEntry(backup);
+        if (!dir) return Response.json({ error: `备份 ${backup} 越界（必须落在备份根内）` }, { status: 409 });
+        if (!existsSync(dir)) return Response.json({ error: `备份 ${backup} 不存在` }, { status: 404 });
+        const r = restoreBackup(n, backup); // 覆盖前强制 preRestore 快照，无 force 旁路（失败向上抛则什么都不动）
+        auditHere("agents-ws.restore", n, `backup:${backup} preRestore:${r.preRestoreSnapshot} files:${r.files}`);
+        return Response.json({ ok: true, restored: n, preRestoreSnapshot: r.preRestoreSnapshot });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 409 }); }
     },
   };
 };

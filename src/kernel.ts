@@ -18,6 +18,7 @@ import { runTask, startScheduler, startChannels } from "./core/channels";
 import { channelsRoutes } from "./routes/channels";
 import { classifyPinDescribe } from "./pin-suggest";
 import { classifyDispatch, dispatchEnabled } from "./core/dispatch"; // G-R1 对话智能路由（灰度：DISPATCH_ENABLED）
+import { startAgentsBackupWatch } from "./core/agents-backup"; // PLAN-AGENTS-WS 阶段 3：agent 工作区每日自动快照（指纹未变跳过）
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -269,5 +270,6 @@ if (import.meta.main) {
   await startChannels();
   startScheduler();
   startPluginUpdateWatch();
+  startAgentsBackupWatch(); // 每日快照：首轮延迟 30s（不阻塞启动）；指纹未变跳过，同 startPluginUpdateWatch 模式
 }
 
