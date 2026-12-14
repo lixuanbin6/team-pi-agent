@@ -186,8 +186,9 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .ticket-actions .ws-add{flex:0 0 auto;color:var(--faint);padding:5px 7px}
 .ticket-actions .ws-add:hover{color:var(--danger);background:var(--danger-soft);border-color:var(--danger-border)}
 .empty{padding:32px 8px;color:var(--muted);font-size:11px;text-align:center;border:1px dashed var(--border-strong);border-radius:9px}
-/* 对话：三栏 = 会话列表 / 主区 / 角色面板 */
-.chat-layout{display:grid;grid-template-columns:280px 1fr 240px;gap:14px;height:calc(100vh - 82px);padding-bottom:16px}
+.shell > main.chat-mode{height:100vh;height:100dvh;overflow:hidden}
+/* 对话：三栏 = 会话列表 / 主区 / 角色面板；flex:1 + min-height:0 吃掉 main 剩余高度，header/横幅多高都自动吸收，消息区内部滚动 */
+.chat-layout{display:grid;grid-template-columns:280px 1fr 240px;grid-template-rows:minmax(0,1fr);gap:14px;flex:1;min-height:0;padding-bottom:16px}
 .chat-main{border:1px solid var(--border-light);border-radius:10px;display:grid;grid-template-rows:auto 1fr auto;min-height:0;background:var(--bg)}
 .chat-meta{padding:11px 15px;border-bottom:1px solid var(--border-light);display:flex;align-items:center;gap:10px;flex-wrap:wrap;row-gap:6px}
 .chat-meta span,.chat-meta small,.chat-meta button{white-space:nowrap}
@@ -258,7 +259,7 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .conv-delete{position:absolute;right:5px;top:5px;width:30px;height:30px;padding:0;border:0;background:transparent;color:var(--faint)}
 .conv-delete:hover{background:var(--danger-soft);color:var(--danger)}
 /* 角色面板 */
-.role-panel{border:1px solid var(--border-light)!important;border-radius:10px;padding:16px!important;background:var(--bg-sidebar)!important}
+.role-panel{border:1px solid var(--border-light)!important;border-radius:10px;padding:16px!important;background:var(--bg-sidebar)!important;min-height:0;overflow:auto}
 .role-panel h3{margin:0 0 15px;font-size:12px;font-weight:500}
 .role-panel select{width:100%;margin-bottom:18px}
 .role-panel label{display:block;color:var(--faint);font-size:10.5px;text-transform:uppercase;margin:15px 0 7px;letter-spacing:.6px}
@@ -391,7 +392,7 @@ header{padding-left:14px;padding-right:14px}
 .ws-picker select{min-width:110px}
 .page{padding:16px 14px}
 .board{grid-template-columns:repeat(7,210px)}
-@media(max-width:900px){.chat-layout{grid-template-columns:1fr;height:auto}.conv-panel,.role-panel{display:none}}
+@media(max-width:900px){.chat-layout{grid-template-columns:1fr}.conv-panel,.role-panel{display:none}}
 .chat-main{min-height:60vh}
 .conv-panel{max-height:220px}
 }
@@ -476,7 +477,7 @@ header{padding-left:14px;padding-right:14px}
 .sidebar-collapsed .sidebar-toggle{position:absolute;top:58px;left:18px;margin:0;background:var(--bg-sidebar);border:1px solid var(--border-light);border-radius:50%;z-index:2}
 .sidebar-collapsed nav button{justify-content:center;gap:0;padding-left:0;padding-right:0;font-size:0}
 .sidebar-collapsed nav button span{font-size:16px}
-.chat-layout{display:grid;grid-template-columns:var(--conv-w,300px) 1fr 240px;gap:14px;height:calc(100vh - 82px);padding-bottom:16px}
+.chat-layout{display:grid;grid-template-columns:var(--conv-w,300px) 1fr 240px;grid-template-rows:minmax(0,1fr);gap:14px;flex:1;min-height:0;padding-bottom:16px}
 .conv-resizer{position:absolute;right:-9px;top:0;bottom:0;width:9px;cursor:col-resize;z-index:5;border-radius:3px}
 .conv-resizer:hover{background:var(--overlay-2)}
 .message{max-width:100%;margin:0 0 14px}

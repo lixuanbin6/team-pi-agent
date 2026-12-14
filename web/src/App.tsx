@@ -214,7 +214,7 @@ export default function App() {
         <button key={n.id} className={tab === n.id ? "active" : ""} title={`${n.label}（快捷键 ${i + 1}）`} onClick={() => setTabAndHash(n.id)}><span className="no">{n.no}</span><span className="lb">{n.label}</span></button>])}</nav>
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
-    <main>
+    <main className={(tab === "chat" || tab === "convs") ? "chat-mode" : undefined}>
       <header>
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{tab === "settings" ? (() => { const s = SETTINGS_SECTIONS.find((x) => x.id === settingsSec); return s ? `${s.label} · ${s.desc}` : ""; })() : NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">
