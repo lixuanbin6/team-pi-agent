@@ -3,5 +3,6 @@ export { Schedule } from "./features/schedule";
 export { MemoryPanel } from "./features/memory";
 export { KnowledgePanel } from "./features/knowledge";
 export { McpPanel, PluginsPanel } from "./features/mcp";
+export { AgentsWsPanel } from "./features/agents"; // PLAN-AGENTS-WS 阶段 2：智能体工作区分区
 export { Providers } from "./features/providers";
 export { SkillsPanel } from "./features/skills";

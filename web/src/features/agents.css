@@ -1,0 +1,55 @@
+/* agents.css —「智能体工作区」分区私有补充（PLAN-AGENTS-WS 阶段 2）。
+   公共骨架（notice/set-head/row-card/pill/plug-check-row/pin-modal/pin-error/danger-btn…）见 style.css，
+   此处只加本页新形态（沿用 mcp.css 私有样式模式：本页专用形态不进公共层）。 */
+
+/* 概览 pills 行：scripts/prompts/skills 计数 + 大小（行内紧凑，不换行撑卡） */
+.ws-pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.ws-desc{margin:6px 0 0;font-size:12px;color:var(--text-2)}
+
+/* 卡片右侧动作：与 row-actions（纵向幽灵钮）对齐，删除用 danger-btn */
+.ws-card .row-actions button{font-size:11.5px;padding:3px 9px}
+
+/* 创建 Modal：技能多选行（形态复用 plug-check-row，私有一份避免跨页样式依赖） */
+.ws-check-row{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0}
+.ws-check-row label{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--text-1);cursor:pointer}
+.ws-skill-src{font-size:10.5px;color:var(--text-4)}
+.ws-none{font-size:12px;color:var(--text-4)}
+.pin-note{font-size:12.5px;color:var(--text-2);margin:0 0 8px}
+
+/* 逐字确认（删除 409 → force）：流式会话清单 + 逐字输入 */
+.ws-busy-list{margin:8px 0;padding:8px 10px;border:1px solid var(--warning);border-radius:8px;background:var(--warn-soft,var(--bg-secondary))}
+.ws-busy-list code{display:block;font-size:11.5px;word-break:break-all}
+
+/* 文件管理 Modal：目录 tab + 文件列表 */
+.ws-modal{max-height:84vh;overflow:auto}
+.ws-tabs{display:flex;gap:6px;margin:2px 0 10px}
+.ws-tabs button{border:1px solid var(--border-light);background:transparent;color:var(--text-2);border-radius:8px;padding:4px 14px;font-size:12px;cursor:pointer}
+.ws-tabs button.on{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent)}
+.ws-file-list{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow:auto}
+.ws-file-row{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--border-light);border-radius:8px;background:var(--bg-card);font-size:12.5px}
+.ws-file-row.is-binary{opacity:.55} /* binary 置灰：列表判定与读路径同款，置灰的一定读不开 */
+.ws-file-name{font-weight:600;word-break:break-all;min-width:0}
+.ws-file-meta{color:var(--text-3);font-size:11px;white-space:nowrap}
+.ws-file-actions{margin-left:auto;display:flex;gap:4px;flex-shrink:0}
+.ws-file-actions button{border:0;background:transparent;color:var(--muted,#a0a0a0);font-size:12px;padding:2px 6px;cursor:pointer;border-radius:6px}
+.ws-file-actions button:hover{background:var(--overlay-1);color:var(--text-1)}
+.ws-file-actions button:disabled{cursor:default;color:var(--faint,#777);opacity:.7;background:transparent}
+.ws-file-actions button.danger{color:var(--danger-deep)}
+.ws-new-row{display:flex;gap:8px;margin-top:10px}
+.ws-new-row input{flex:1;min-width:0}
+
+/* 编辑器视图：textarea + 工具行 */
+.ws-editor{display:flex;flex-direction:column;gap:8px}
+.ws-editor-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.ws-editor-tools .primary{font-size:12px;padding:4px 14px}
+.ws-editor-tools button:not(.primary){border:1px solid var(--border-light);background:transparent;color:var(--text-2);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer}
+.ws-editor-tools button:not(.primary):hover{color:var(--text-1)}
+.ws-editor-spacer{flex:1}
+.ws-truncated{font-size:11px;color:var(--warning)}
+.ws-editor textarea{width:100%;min-height:280px;font-family:var(--font-mono,monospace);font-size:12px;line-height:1.5;resize:vertical}
+
+/* 409 冲突：diff 概要 + 服务端现文只读展示（绝不静默覆盖；[重新加载] 以服务端现文重置编辑框） */
+.ws-conflict{border:1px solid var(--danger-border,var(--danger));background:var(--danger-soft,transparent);border-radius:8px;padding:10px;margin:4px 0}
+.ws-conflict strong{display:block;margin-bottom:4px;color:var(--danger);font-size:12px}
+.ws-conflict .ws-diff{font-size:11.5px;color:var(--text-2);margin:0 0 6px}
+.ws-conflict pre{margin:0;max-height:160px;overflow:auto;font-family:var(--font-mono,monospace);font-size:11px;white-space:pre-wrap;word-break:break-all;color:var(--text-1);background:var(--bg-secondary);border-radius:6px;padding:8px}
