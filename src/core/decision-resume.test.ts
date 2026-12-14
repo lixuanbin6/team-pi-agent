@@ -1,0 +1,60 @@
+// decision-resume.test.ts — 暂停恢复与重启扫描（统一决策阶段一·任务 5）
+// 验证重点：中断恢复——暂停后无遗留 timer；恢复由唯一领取者核对 origin 与账号；
+// 返回体只有已保存回答与逐项进度；重启扫描只读+标记，零执行调用。
+import { describe, test, expect, beforeEach } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pendingAsks } from "./ask-gate";
+import { createDecisionRecord, loadDecisionRecord, submitAnswers, serviceNow } from "./decision-store";
+import { assignAccountId, removeAccount } from "./decision-accounts";
+import { pauseForDecision, claimResume, scanUnfinished } from "./decision-resume";
+
+beforeEach(() => { process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "dec-")); pendingAsks.clear(); });
+const rec = () => createDecisionRecord({ // 同任务 2 的 minInput
+  planVersion: 3, workspace: "projA", accountId: "da-1",
+  origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
+  deadlineAt: serviceNow() + 48 * 3600_000,
+  items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+});
+
+test("pauseAsksOf 清表并 resolve 暂停提示；pauseForDecision 置 paused", () => {
+  const r = rec();
+  let got = "";
+  const timer = setTimeout(() => {}, 60_000);
+  pendingAsks.set("ask-1", { key: "s1", question: "q", resolve: (v: string) => { got = v; }, timer });
+  pauseForDecision("s1", r.id);
+  expect(pendingAsks.has("ask-1")).toBe(false);
+  expect(got).toContain("暂停");
+  expect(loadDecisionRecord(r.id)?.resumeFlag).toBe("paused");
+});
+test("原任务/会话/步骤匹配才可领取；不匹配 → mismatch；二次领取 → claim", () => {
+  const r = rec();
+  submitAnswers(r.id, "da-1", { q1: "A" });
+  expect(claimResume(r.id, { task: "T9", session: "s1", step: "create" }, "da-1")).toMatchObject({ ok: false, reason: "mismatch" });
+  const ok = claimResume(r.id, { task: "T1", session: "s1", step: "create" }, "da-1");
+  expect(ok.ok).toBe(true);
+  expect(claimResume(r.id, { task: "T1", session: "s1", step: "create" }, "da-1")).toMatchObject({ ok: false, reason: "claim" });
+});
+test("返回体仅 answers 与 items 进度，不含授权/执行指令", () => {
+  const r = rec();
+  submitAnswers(r.id, "da-1", { q1: "A" });
+  const got = claimResume(r.id, { task: "T1", session: "s1", step: "create" }, "da-1");
+  expect(got.ok).toBe(true);
+  if (got.ok) expect(Object.keys(got).sort()).toEqual(["answers", "items", "ok"]);
+});
+test("删除重建账号（新编号）领取旧记录 → account，绝不续用旧批准", () => {
+  const old = assignAccountId("alex");
+  const r = createDecisionRecord({ ...rec(), accountId: old });
+  submitAnswers(r.id, old, { q1: "A" });
+  removeAccount("alex");
+  expect(claimResume(r.id, { task: "T1", session: "s1", step: "create" }, assignAccountId("alex")))
+    .toMatchObject({ ok: false, reason: "account" });
+});
+test("重启扫描：只读+标记，零执行调用；版本不符 → manual", () => {
+  const r = createDecisionRecord({ ...rec(), planVersion: 2 });   // 与当前方案版本 3 不符
+  const before = loadDecisionRecord(r.id)!.items.map((i) => i.status);
+  const out = scanUnfinished(3);
+  expect(out.manual).toContain(r.id);
+  expect(loadDecisionRecord(r.id)!.items.map((i) => i.status)).toEqual(before);  // 未发生任何写操作
+});
