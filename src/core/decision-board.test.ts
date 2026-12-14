@@ -266,6 +266,53 @@ describe("listDecisions / listSessionDecisions", () => {
   });
 });
 
+// ---------- 修复循环第 1 轮（控制者三项裁定）：形状损坏的合法 JSON 免疫 ----------
+// 宽松读路径（loadDecisionRecord 只校验 id）会加载形状损坏但合法的 JSON：
+// items:null / itemIds 非数组 / deadlineAt:null 等。裁定①：derive 入口规整，不抛错；
+// 裁定②：畸形空清单 approval 恒落待答（按实际行为钉死）；裁定③：deadlineAt 非法值
+// 不参与过期判定（与 sortByDeadline 的 typeof number + isFinite 守卫同口径）。
+describe("修复循环第 1 轮：形状损坏记录免疫", () => {
+  const writeRaw = (id: string, patch: Record<string, unknown>) => {
+    mkdirSync(join(DECISION_DIR(), "records"), { recursive: true });
+    writeFileSync(
+      join(DECISION_DIR(), "records", `${id}.json`),
+      JSON.stringify({
+        id, planVersion: 3, workspace: "projA", accountId: "da-1",
+        origin: { task: "T1", session: "s1", step: "create" }, source: "web",
+        deadlineAt: NOW + 48 * 3600_000, answers: null, approval: null, resumeFlag: "none",
+        items: [item("i1")],
+        ...patch,
+      }),
+    );
+  };
+
+  test("① items:null 视同空清单（question 形态）：不抛错，未答 → 待答（口径钉死）", () => {
+    writeRaw("dc-broken-items", { items: null });
+    expect(deriveDecisionState(loadRec("dc-broken-items"), NOW)).toBe("pending");
+  });
+  test("① approval.itemIds 非数组视同空清单：不抛错 → 待答（与空清单裁定同口径）", () => {
+    const r = createDecisionRecord(minInput());
+    setApproval(r.id, { by: "da-1", at: NOW, itemIds: "junk" as unknown as string[], expiresAt: NOW + 60_000 });
+    expect(deriveDecisionState(loadRec(r.id), NOW)).toBe("pending");
+  });
+  test("② 畸形空清单 approval 恒落待答（非顺延已答）——按实际行为钉死", () => {
+    const r = createDecisionRecord(minInput());
+    seedApproval(r.id, []); // 直写 setApproval 可落盘空清单（approveItems 已校验非空）
+    expect(deriveDecisionState(loadRec(r.id), NOW)).toBe("pending");
+  });
+  test("③ deadlineAt:null 非法值不参与过期判定（与排序口径统一）→ 待答 而非 失效", () => {
+    writeRaw("dc-broken-dl", { deadlineAt: null });
+    expect(deriveDecisionState(loadRec("dc-broken-dl"), NOW)).toBe("pending");
+  });
+  test("listDecisions 端到端免疫：形状损坏记录不抛错、照常入列且态为待答", () => {
+    writeRaw("dc-broken-items", { items: null });
+    const ok = createDecisionRecord(minInput());
+    const list = listDecisions();
+    expect(list.map((x) => x.id)).toEqual(expect.arrayContaining(["dc-broken-items", ok.id]));
+    expect(list.find((x) => x.id === "dc-broken-items")?.state).toBe("pending");
+  });
+});
+
 // ---------- 辅助 ----------
 function loadRec(id: string) {
   const rec = loadDecisionRecord(id);

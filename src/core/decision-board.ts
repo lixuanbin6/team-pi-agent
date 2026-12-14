@@ -44,29 +44,40 @@ export const STATE_LABEL: Record<DecisionState, string> = {
 
 // ---------- 十态推导：纯函数，无 IO，now 由调用方注入 ----------
 export function deriveDecisionState(record: DecisionRecord, now: number): DecisionState {
+  // 形状规整（修复循环第 1 轮·裁定①）：宽松读路径会加载形状损坏但合法的 JSON
+  // （items:null / 缺键、approval.itemIds 非数组），直接 .some/.map 会抛 TypeError
+  // 击穿 listDecisions 的损坏文件免疫。入口一次性规整：损坏 items/itemIds 视同空清单
+  // （question 记录形态，未答→待答、已答→已答），后续判定只用规整后的局部变量。
+  const items: DecisionItem[] = Array.isArray(record.items) ? record.items : [];
+  // 修复循环第 1 轮·裁定③：deadlineAt 规整口径与 sortByDeadline 统一（typeof number +
+  // isFinite）——非法值（如 null，`now > null` 会误判失效）不参与过期判定，视同无期限，
+  // 消除“参与过期却不参与排序”的错位
+  const hasValidDeadline = typeof record.deadlineAt === "number" && Number.isFinite(record.deadlineAt);
   // 1. 撤销：cancelled 存在即命中，压过一切（含完成）——取消即终止，盘上批准/答案
   //    保留仅供审计，不改变状态归属
   if (record.cancelled) return "cancelled";
   // 2. 失败：任一 item failed
-  if (record.items.some((x) => x.status === "failed")) return "failed";
+  if (items.some((x) => x.status === "failed")) return "failed";
   // 3. 待核实：任一 item verify，或恢复标记 manual（重启扫描判定需人工接手）
-  if (record.items.some((x) => x.status === "verify") || record.resumeFlag === "manual") return "verify";
+  if (items.some((x) => x.status === "verify") || record.resumeFlag === "manual") return "verify";
   // 4. 完成：items 非空且全部 ∈{done, skipped}（空 items 的 question 记录不算完成）
-  if (record.items.length > 0 && record.items.every((x) => x.status === "done" || x.status === "skipped")) {
+  if (items.length > 0 && items.every((x) => x.status === "done" || x.status === "skipped")) {
     return "done";
   }
-  // 批准域快照：approval.itemIds 映射到实际 items；清单引用不存在的 itemId → undefined
-  // → 非终态（fail-closed，与 checkActionAllowed 同口径）
-  const approvedItems: Array<DecisionItem | undefined> = record.approval
-    ? record.approval.itemIds.map((itemId) => record.items.find((x) => x.itemId === itemId))
+  // 批准域快照：approval.itemIds 规整后映射到实际 items；清单引用不存在的 itemId →
+  // undefined → 非终态（fail-closed，与 checkActionAllowed 同口径）；itemIds 非数组时
+  // 规整为空清单（裁定①），与“畸形空清单恒落待答”同一条路径
+  const approvedItems: Array<DecisionItem | undefined> = record.approval && Array.isArray(record.approval.itemIds)
+    ? record.approval.itemIds.map((itemId) => items.find((x) => x.itemId === itemId))
     : [];
   const isTerminal = (x: DecisionItem | undefined): boolean => !!x && (x.status === "done" || x.status === "skipped");
   const allApprovedTerminal = approvedItems.every(isTerminal);
-  // 5. 失效：①now>deadlineAt 且无 answers（期限耗尽无人答；deadlineAt 缺失/非法时
-  //    比较为 false，视同无期限不因此过期）；②approval 存在、now>approval.expiresAt
+  // 5. 失效：①now>deadlineAt 且无 answers（期限耗尽无人答；deadlineAt 非法/缺失时
+  //    视同无期限不因此过期——裁定③口径统一）；②approval 存在、now>approval.expiresAt
   //    且批准项未全终态（批准过期但没干完 = 授权失效；全终态即 grant-consumed，
-  //    由更高优先的"完成/部分完成"呈现，不算失效）
-  if ((now > record.deadlineAt && !record.answers) || (record.approval && now > record.approval.expiresAt && !allApprovedTerminal)) {
+  //    由更高优先的“完成/部分完成”呈现，不算失效）
+  if ((hasValidDeadline && now > record.deadlineAt && !record.answers)
+    || (record.approval && now > record.approval.expiresAt && !allApprovedTerminal)) {
     return "expired";
   }
   // 6. 执行中：approval 存在且任一批准项 claimed（执行只发生在批准清单内）
@@ -74,8 +85,10 @@ export function deriveDecisionState(record: DecisionRecord, now: number): Decisi
   // 7. 部分完成：部分批准项 ∈{done,skipped} 且未全终态（此处批准项只可能剩
   //    done/skipped/pending——failed/verify/claimed 已被更高优先态拦截）
   if (approvedItems.some(isTerminal) && !allApprovedTerminal) return "partial";
-  // 8. 已批准未执行：approval 存在且全部批准项 ∈{pending}（清单为空的畸形 approval
-  //    不落入此态，顺延到已答/待答，防御直写 setApproval 的非法形态）
+  // 8. 已批准未执行：approval 存在且全部批准项 ∈{pending}。畸形空清单 approval（直写
+  //    setApproval 可落盘；approveItems 已校验非空）不落入此态——修复循环第 1 轮·裁定②：
+  //    该形态恒落“待答”（第 9 条已答要求无 approval 也不命中），属盘上垃圾数据按实际
+  //    行为钉死（空清单经裁定①规整后 allApprovedTerminal/vacuous 与 length 双不命中）
   if (approvedItems.length > 0 && approvedItems.every((x) => !!x && x.status === "pending")) return "approved";
   // 9. 已答：answers 存在且无 approval（有 approval 的已答记录由批准域状态呈现）
   if (record.answers && !record.approval) return "answered";
