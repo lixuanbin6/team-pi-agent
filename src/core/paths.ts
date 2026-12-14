@@ -49,6 +49,9 @@ export const WS_CURRENT_FILE = join(WF_ROOT, "current-workspace");
 // ---------- 项目记忆（mem0）----------
 export const MEMORY_GLOBAL_FILE = join(WF_ROOT, "memory.json");
 
+// ---------- 决策域（统一决策阶段一）：决策记录/账号/名单/锁的唯一根 ----------
+export const DECISION_DIR = () => process.env.TEAM_PI_DECISION_DIR ?? join(WF_ROOT, "decisions");
+
 // ---------- 供应商（读 pi auth.json + models-store.json；写回 auth.json）----------
 export const AUTH_FILE = join(AGENT_DIR, "auth.json");
 export const MODELS_FILE = join(AGENT_DIR, "models-store.json");
