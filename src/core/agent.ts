@@ -208,6 +208,13 @@ export function disposeSession(key: string) {
   if (s?.agent.state.isStreaming) { markAborted(key); void s.abort().catch(() => {}); }
   s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key); sessionOperator.delete(key);
 }
+/** 按前缀销毁会话（含角色/线变体）：频道会话删除时 id 不带角色，而内存 key 是 id:role[#seq]——精确匹配会漏。
+ *  用途：DELETE /convs 删除 wecom:* 频道会话时销毁内存会话，使该用户下一条消息真正开新会话。 */
+export function disposeSessionsByPrefix(prefix: string): number {
+  let n = 0;
+  for (const k of [...sessions.keys()]) if (k.startsWith(prefix)) { disposeSession(k); n++; }
+  return n;
+}
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
   await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查
