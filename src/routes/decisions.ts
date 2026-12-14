@@ -12,6 +12,15 @@
 //   gateReady false 时写 API 一律 503（先于 body 校验，"一律"语义），读接口不受限。
 // - 落盘失败不装成功：store 抛错原样捕获 → 500 且返回体含 error，记录保持原状。
 // - 每次成功变更 emit(bus,"pi:decision",{id,state})；冲突/失败不是变更，不发事件。
+//   修复循环第 1 轮·🟡 裁定：同值重投（store 去重返回 ok:true 不落盘）也 emit——store 接口
+//   已钉死无法区分"本次写入"与"去重命中"，路由层不造第二份判定；前端按 {id,state} 幂等
+//   消费，重复帧无害（与 cancel 侧幂等再取消也 emit 口径一致）。
+// - id 格式闸（修复循环第 1 轮·🔴 路径穿越裁决）：服务端生成的记录 id 恒为 dc-N（
+//   decision-store nextRecordId），解码后不匹配 /^dc-\d+$/ 的一律 400——kernel 对编码
+//   pathname 跑 [^/]+ 后 decodeURIComponent，%2F 可穿透进 id；store 的 recordFile 是
+//   join(records, `${id}.json`)，无格式闸则 ../ 读原语可读 records 外任意含字符串 id 的
+//   JSON、写原语可覆盖无 deadlineAt 字段的 JSON（过期关卡对 undefined 恒 false）。
+//   校验放路由入口（非 kernel：格式语义属决策域；非 store：拒绝应在触盘前）。
 // - 无模块级内存状态：每次请求即读 DECISION_DIR()，状态经 deriveDecisionState 现推导。
 //
 // summary 语义（计划未钉死字段内容，此处落裁定并注释）：记录自带 string summary 时
@@ -40,6 +49,11 @@ const ANSWER_ERROR: Record<"answered" | "expired" | "not-found" | "cancelled", s
 /** 写闸未就绪的统一 503（决策写 API 一律 503；读不受限） */
 const gateUnavailable = () =>
   Response.json({ ok: false, error: "决策写闸未就绪（kernel 未取得工作区决策锁），决策写接口暂不可用，请稍后重试" }, { status: 503 });
+
+/** id 格式闸：合法记录 id 恒为 dc-N；非法（含穿越形态）一律 400，不触达 store */
+const DECISION_ID = /^dc-\d+$/;
+const badId = (id: string) =>
+  Response.json({ ok: false, error: `决策 id 格式非法（应为 dc-N）：${id}` }, { status: 400 });
 
 /** 成功变更后发 SSE：pi:decision {id,state}，state 由落盘记录现推导（不内存缓存） */
 function emitDecisionChanged(id: string): void {
@@ -77,6 +91,7 @@ export const decisionsRoutes = (): RouteTable => ({
   // GET /decisions/:id → 完整记录 + state；半截/缺失（loadDecisionRecord null）→ 404
   "GET /decisions/:id": (req) => {
     const id = routeParam(req, "id");
+    if (!DECISION_ID.test(id)) return badId(id);
     const record = loadDecisionRecord(id);
     if (!record) return Response.json({ ok: false, error: `决策记录不存在或已损坏：${id}` }, { status: 404 });
     return Response.json({ ...record, state: deriveDecisionState(record, serviceNow()) });
@@ -86,6 +101,7 @@ export const decisionsRoutes = (): RouteTable => ({
   "POST /decisions/:id/answers": async (req) => {
     const id = routeParam(req, "id");
     if (!gateReady()) return gateUnavailable(); // 一律 503，先于 body 校验
+    if (!DECISION_ID.test(id)) return badId(id);
     const body = (await req.json().catch(() => null)) as { by?: unknown; values?: unknown } | null;
     const by = typeof body?.by === "string" ? body.by : "";
     const values = body?.values !== null && typeof body?.values === "object" && !Array.isArray(body.values)
@@ -111,6 +127,7 @@ export const decisionsRoutes = (): RouteTable => ({
   "POST /decisions/:id/cancel": async (req) => {
     const id = routeParam(req, "id");
     if (!gateReady()) return gateUnavailable();
+    if (!DECISION_ID.test(id)) return badId(id);
     const body = (await req.json().catch(() => null)) as { by?: unknown; reason?: unknown } | null;
     const by = typeof body?.by === "string" ? body.by : "";
     if (!by) return Response.json({ ok: false, error: "body 需含 by（string）" }, { status: 400 });

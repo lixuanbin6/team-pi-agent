@@ -11,7 +11,7 @@
 // 模式：既有路由测试同款——直接调 handler（参数路由经 withRouteParam 注入 id）；
 // bus 断言经 core/bus subscribe 收帧。
 import { describe, test, expect, beforeEach } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DECISION_DIR } from "../core/paths";
@@ -113,9 +113,10 @@ describe("决策 REST API（routes/decisions）", () => {
   test("②GET /decisions/:id 半截/缺失 404；完好记录回完整记录+state", async () => {
     const rec = mkRecord();
     mkdirSync(join(DECISION_DIR(), "records"), { recursive: true });
-    writeFileSync(join(DECISION_DIR(), "records", "dc-half.json"), `{"id":"dc-half","ans`);
-    expect((await byId("dc-half")).status).toBe(404); // 半截 JSON：宁空勿崩 → 404
-    expect((await byId("dc-999")).status).toBe(404); // 缺失
+    // 半截 JSON（文件名格式合法，id 格式闸放行后才论内容）：宁空勿崩 → 404
+    writeFileSync(join(DECISION_DIR(), "records", "dc-9998.json"), `{"id":"dc-9998","ans`);
+    expect((await byId("dc-9998")).status).toBe(404);
+    expect((await byId("dc-999")).status).toBe(404); // 缺失（格式合法，无记录）
     const res = await byId(rec.id);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, any>;
@@ -191,7 +192,8 @@ describe("决策 REST API（routes/decisions）", () => {
     }
   });
 
-  test("⑦落盘抛错（records 目录只读）→ 500 且返回体 error、不装成功", async () => {
+  // root 环境权限注入失效（chmod 不阻写）：skipIf 跳过，防假红（修复循环第 1 轮·连带③）
+  test.skipIf(process.getuid?.() === 0)("⑦落盘抛错（records 目录只读）→ 500 且返回体 error、不装成功", async () => {
     initDecisionGate("projA");
     const rec = mkRecord();
     const recordsDir = join(DECISION_DIR(), "records");
@@ -207,6 +209,40 @@ describe("决策 REST API（routes/decisions）", () => {
       expect(loadDecisionRecord(rec.id)?.answers).toBeNull();
     } finally {
       chmodSync(recordsDir, 0o755); // 还原权限，保临时目录可清理
+    }
+  });
+
+  test("⑧🔴 穿越拒绝：解码后 id 非 dc-N 格式一律 400（读/答/取消三路同闸）", async () => {
+    initDecisionGate("projA"); // 闸就绪：让 id 校验真正被执行到（gate false 时写路一律 503，是④的领地）
+    mkdirSync(join(DECISION_DIR(), "records"), { recursive: true });
+    // records 外的可读 JSON：含字符串 id 即可被读原语捞回（审查复现场景）
+    writeFileSync(join(DECISION_DIR(), "secret.json"), JSON.stringify({ id: "dc-evil", note: "越界内容" }));
+    // 解码后形态（kernel decodeURIComponent 之后 handler 实收的就是它）：RED 时这里曾是 200（读越界成功）
+    expect((await byId("../secret")).status).toBe(400);
+    // 编码形态（%2F 可穿透 kernel 的 [^/]+）：同样 400，不落到 store
+    expect((await byId("..%2Fsecret")).status).toBe(400);
+    expect((await byId("..%2F..%2Fid-seq")).status).toBe(400); // 审查点名的形态
+    // POST 同路：写原语覆盖越界 JSON；RED 时曾是 200
+    expect((await postAnswers("../secret", { by: "user", values: { q: "A" } })).status).toBe(400);
+    expect((await postCancel("../secret", { by: "user" })).status).toBe(400);
+    // 非法 id 未触达 store：越界文件原封不动
+    expect(JSON.parse(readFileSync(join(DECISION_DIR(), "secret.json"), "utf8")).note).toBe("越界内容");
+  });
+
+  test("⑧b 同值重投：返回 200 且仍发 pi:decision（幂等消费裁定钉住）", async () => {
+    initDecisionGate("projA");
+    const rec = mkRecord();
+    await postAnswers(rec.id, { by: "user", values: { q: "A" } });
+    const { frames, unsub } = collectFrames();
+    try {
+      const res = await postAnswers(rec.id, { by: "user", values: { q: "A" } }); // 同值重投：store 去重不落盘
+      expect(res.status).toBe(200);
+      // 🟡 裁定：仍 emit（store 接口无法区分写入/去重，路由层不造第二份判定；前端幂等消费）
+      expect(frames.filter((f) => f.type === "pi:decision")).toEqual([
+        { type: "pi:decision", id: rec.id, state: "answered" },
+      ]);
+    } finally {
+      unsub();
     }
   });
 });
