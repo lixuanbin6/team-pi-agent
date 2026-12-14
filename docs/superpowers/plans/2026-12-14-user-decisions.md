@@ -118,7 +118,7 @@ claimResume(recordId: string, origin: DecisionRecord["origin"], accountId: strin
   | { ok: false; reason: "claim" | "mismatch" | "manual" | "account" | "expired" | "not-found" }
   // 先 setResumeFlag "claimed" 再返回（先持久领取）；origin 三元组逐项比对；record.accountId ≠ accountId → "account"
   // 返回体仅已保存回答与逐项进度，不含任何授权或执行指令（普通回答不可重放写操作）
-scanUnfinished(currentPlanVersion?: number): { manual: string[]; resumable: string[] }
+scanUnfinished(currentPlanVersion?: number): { manual: string[]; paused: string[] }  // 勘误 2026-12-14：落地字段为 paused（可领取即恢复），原稿 resumable
   // 只读+标记，零执行调用；record.planVersion ≠ currentPlanVersion（或缺 origin 上下文）→ manual；缺省参数视为全部匹配
 
 // ask-gate.ts（+1 导出）
@@ -552,7 +552,7 @@ test("通过条件2：第二个服务不能写", () => {
 test("通过条件3：重启不重发", () => {
   const r = rec(); approveItems(r.id, "da-1", ["i1"], serviceNow());
   const out = scanUnfinished();                                            // 等价重启后扫描
-  expect(out.resumable).toContain(r.id);
+  expect(out.paused).toContain(r.id); // 勘误：落地字段 paused
   expect(loadDecisionRecord(r.id)!.items.every((i) => i.status === "pending")).toBe(true);  // 零重放
 });
 ```
