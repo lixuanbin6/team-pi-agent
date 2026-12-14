@@ -1,0 +1,127 @@
+// decision-lock.ts — 工作区独占写入锁（统一决策阶段一·任务 3）
+//
+// 规格锚点："首版只支持同一台机器上每工作区一个决策写入服务……未取得锁、共享网络盘
+// 或多机部署不启用"；"统一检查放在实际写入前"。
+//
+// 接口（不得改名）：
+//   acquireDecisionLock(workspace): {ok:true;token:string}|{ok:false;reason:"held"|"multi-host";holder:string}
+//   releaseDecisionLock(workspace, token): void   // token 不匹配不动
+//   assertWriter(workspace, token): void          // 非当前持锁者 throw
+//
+// 判定顺序（宁拒勿放）：锁文件 host ≠ os.hostname() → "multi-host"（多机/共享盘保险丝，
+// 先于一切判定）；host 一致而 pid 已死 → 视为遗留锁可领取（重启恢复）；否则 "held"。
+// 进程存活检测 process.kill(pid, 0)：ESRCH=已死，EPERM=存活但无权（视为存活），成功=存活。
+//
+// 全局约束：本模块无任何模块级内存状态——锁的全部真相在 DECISION_DIR()/locks/ 落盘，
+// 每次操作即读盘判定；测试经 beforeEach 重指临时目录即完全隔离。所有写入 tmp+rename
+// 原子替换。锁的正确性优先于一切：decision-store 序号自增不做 CAS，正确性依赖本锁串行化，
+// 因此 assertWriter 每次即读盘校验（锁存在、token 匹配、pid 存活、host 一致），任何写入
+// 路径在落盘前都过这道闸——文件内容（而非进程内存里的自以为持锁）才是唯一真相。
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { hostname } from "node:os";
+import { DECISION_DIR } from "./paths";
+
+// ---------- 类型（接口节已定，不得改名）----------
+export type DecisionLockResult =
+  | { ok: true; token: string }
+  | { ok: false; reason: "held" | "multi-host"; holder: string };
+
+interface LockContents {
+  host: string;
+  pid: number;
+  token: string;
+  holder: string;
+  at: number;
+}
+
+// 控制者裁决：workspace 名经 encodeURIComponent 编码后再拼路径——含 / 或 .. 的名字被压成
+// 单段安全文件名，不会经 mkdirSync/renameSync 逃出 DECISION_DIR（防路径穿越）；
+// 读写共用本函数保证往返命中同一文件（参照 decision-accounts.ts 的 allowlistFile 先例）。
+const lockFile = (workspace: string) => join(DECISION_DIR(), "locks", `${encodeURIComponent(workspace)}.lock`);
+
+/** tmp+rename 原子替换：先写同目录临时文件，再 rename 覆盖（全局约束）。读方永不见半截文件 */
+function atomicWriteJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${randomBytes(6).toString("hex")}`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2));
+  renameSync(tmp, file);
+}
+
+/** 读锁文件：缺文件/半截 JSON/结构不合法 → null（按无锁处理，宁空勿崩） */
+function loadLock(workspace: string): LockContents | null {
+  if (!existsSync(lockFile(workspace))) return null;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(lockFile(workspace), "utf8"));
+    const c = parsed as Partial<LockContents>;
+    if (
+      parsed && typeof parsed === "object" &&
+      typeof c.host === "string" && typeof c.pid === "number" &&
+      typeof c.token === "string" && typeof c.holder === "string" && typeof c.at === "number"
+    ) return c as LockContents;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 进程存活检测：signal 0 只探活不杀；ESRCH=已死；EPERM=存活但无权（视为存活） */
+function pidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+const selfHolder = () => `${hostname()}/${process.pid}`;
+
+/** 取得工作区独占写入锁；未取得（含多机保险丝拒放）返回原因与持有者，绝不放行 */
+export function acquireDecisionLock(workspace: string): DecisionLockResult {
+  const existing = loadLock(workspace);
+  if (existing) {
+    // 判定顺序宁拒勿放：先 host 保险丝，后 pid 存活，遗留锁才可领取
+    if (existing.host !== hostname()) return { ok: false, reason: "multi-host", holder: existing.holder };
+    if (pidAlive(existing.pid)) return { ok: false, reason: "held", holder: existing.holder };
+    // host 一致 + pid 已死 → 遗留锁（持有服务已崩溃），可领取（重启恢复）
+  }
+  const token = randomBytes(16).toString("hex");
+  atomicWriteJson(lockFile(workspace), {
+    host: hostname(),
+    pid: process.pid,
+    token,
+    holder: selfHolder(),
+    at: Date.now(),
+  });
+  // 落盘后回读校验：并发下最后写入者胜出，败者在此识破而非自以为持锁
+  // （即便窗口内误判，assertWriter 以磁盘文件为准兜底，越权写入必被拦下）
+  const now = loadLock(workspace);
+  if (!now || now.token !== token) {
+    return { ok: false, reason: "held", holder: now?.holder ?? "unknown" };
+  }
+  return { ok: true, token };
+}
+
+/** 释放锁：token 与锁文件不匹配 → 原样不动（不得踢掉他人的锁）；匹配 → 删除锁文件 */
+export function releaseDecisionLock(workspace: string, token: string): void {
+  const existing = loadLock(workspace);
+  if (!existing || existing.token !== token) return;
+  try {
+    unlinkSync(lockFile(workspace));
+  } catch {
+    // 锁文件已被并发移走（他人领取后重写）→ 目标已不存在，释放语义达成
+  }
+}
+
+/** 写入前统一检查：锁存在、token 匹配、pid 存活、host 一致，任一不满足即 throw。
+ *  即读即判（不缓存任何状态），decision-store 全部写入路径经此闸串行化。 */
+export function assertWriter(workspace: string, token: string): void {
+  const lock = loadLock(workspace);
+  if (!lock) throw new Error(`decision-lock: 工作区 ${workspace} 无有效写入锁，拒绝写入`);
+  if (lock.host !== hostname()) throw new Error(`decision-lock: 锁属于其他主机 ${lock.host}，拒绝写入`);
+  if (!pidAlive(lock.pid)) throw new Error(`decision-lock: 持锁进程 ${lock.pid} 已死，锁已失效，请重新取得锁`);
+  if (lock.token !== token) throw new Error(`decision-lock: token 不匹配，当前持锁者是 ${lock.holder}，拒绝写入`);
+}
