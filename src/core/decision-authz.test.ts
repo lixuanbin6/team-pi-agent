@@ -29,13 +29,15 @@ beforeEach(() => {
   setApproveAllowlist("projA", ["da-1"]);
 });
 
-const rec = () =>
+const rec = (
+  items = [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+) =>
   createDecisionRecord({
-    // 同任务 2 的 minInput
+    // 同任务 2 的 minInput（items 可注入，缺省同任务 2 单条 i1）
     planVersion: 3, workspace: "projA", accountId: "da-1",
     origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
     deadlineAt: serviceNow() + 48 * 3600_000,
-    items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+    items,
   });
 
 test("清单内 + 已批准 + 未过期 → allowed", () => {
@@ -96,4 +98,33 @@ test("账号存活但不在批准名单 → false 且不落盘（名单变化不
   setApproveAllowlist("projA", []); // 账号存活，但名单清空
   expect(approveItems(r.id, "da-1", ["i1"], serviceNow())).toBe(false);
   expect(loadDecisionRecord(r.id)!.approval).toBeNull(); // 不落盘
+});
+
+// ---- 控制者裁决（修复第 1 轮）：grant-consumed 按批准清单判定，非记录全集 ----
+
+const twoItems = () => [
+  { itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const },
+  { itemId: "i2", kind: "yunxiao.delete", title: "删除", payload: {}, status: "pending" as const },
+];
+
+test("部分批准：批准清单全终态即失效，未批准的 pending item 不让授权存活", () => {
+  const r = rec(twoItems());
+  approveItems(r.id, "da-1", ["i1"], serviceNow()); // 只批准 i1
+  setItemStatus(r.id, "i1", "done"); // i2 仍 pending，但不在批准清单内
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "grant-consumed" });
+});
+test("批准清单未全终态 → 非 grant-consumed（对照：i1 done、i2 pending 且 i2 在清单）", () => {
+  const r = rec(twoItems());
+  approveItems(r.id, "da-1", ["i1", "i2"], serviceNow()); // 清单含两条
+  setItemStatus(r.id, "i1", "done"); // i2 仍 pending 且在清单内 → 授权未消耗
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: true });
+});
+test("清单引用记录不存在的 item → 按未终态处理，不触发 grant-consumed（fail-closed 不抛错）", () => {
+  const r = rec(); // 记录仅 i1
+  approveItems(r.id, "da-1", ["i1", "ghost"], serviceNow()); // ghost 不在 record.items
+  setItemStatus(r.id, "i1", "done");
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: true });
 });

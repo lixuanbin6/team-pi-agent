@@ -2,7 +2,9 @@
 //
 // 规格锚点："回答只提供信息，任何字句都不签发授权"——授权仅来自 approveItems 这一个
 // 显式批准动作，回答文本无论措辞如何都到不了落盘层；"仅允许匹配该清单的操作"——
-// 逐 item 核对清单成员与 kind；"已批准后最多 30 分钟且完成即失效"；"逐次核对服务时间"。
+// 逐 item 核对清单成员与 kind；"已批准后最多 30 分钟且完成即失效"——失效范围是批准
+// 清单本身（控制者裁决，修复第 1 轮）：approval.itemIds 对应 items 全部终态即失效，
+// 未批准的 pending item 不让已完成授权永久存活；"逐次核对服务时间"。
 //
 // 控制者裁决（任务 1 审查，落实"删除重建不得继承""名单变化不能转移旧批准"）：
 // approveItems 签发前必须核验 ①by 是当前存活账号——liveOperatorOfId 反查出现存
@@ -47,8 +49,14 @@ export function checkActionAllowed(
   if (now < record.approval.at) return { allowed: false, reason: "clock-invalid" };
   // 4. 超过 30 分钟 → grant-expired（恰好到期仍有效，与 submitAnswers 到期语义一致）
   if (now > record.approval.expiresAt) return { allowed: false, reason: "grant-expired" };
-  // 5. 全部 item ∈ {done, skipped} → grant-consumed（完成即失效）
-  if (record.items.every((x) => x.status === "done" || x.status === "skipped")) {
+  // 5. 批准清单（approval.itemIds）对应 items 全部 ∈ {done, skipped} → grant-consumed
+  //    （完成即失效，按批准清单判定——控制者裁决，修复第 1 轮；清单引用记录中不存在
+  //    的 item 时按未终态处理，fail-closed 不抛错）
+  if (
+    record.approval.itemIds
+      .map((approvedId) => record.items.find((x) => x.itemId === approvedId))
+      .every((x) => !!x && (x.status === "done" || x.status === "skipped"))
+  ) {
     return { allowed: false, reason: "grant-consumed" };
   }
   return { allowed: true };
