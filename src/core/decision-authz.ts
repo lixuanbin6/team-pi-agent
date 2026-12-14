@@ -1,0 +1,55 @@
+// decision-authz.ts — 授权范围校验（统一决策阶段一·任务 4，验证重点：范围授权）
+//
+// 规格锚点："回答只提供信息，任何字句都不签发授权"——授权仅来自 approveItems 这一个
+// 显式批准动作，回答文本无论措辞如何都到不了落盘层；"仅允许匹配该清单的操作"——
+// 逐 item 核对清单成员与 kind；"已批准后最多 30 分钟且完成即失效"；"逐次核对服务时间"。
+//
+// 控制者裁决（任务 1 审查，落实"删除重建不得继承""名单变化不能转移旧批准"）：
+// approveItems 签发前必须核验 ①by 是当前存活账号——liveOperatorOfId 反查出现存
+// operator 且 accountIdOf(operator) 恰为 by（被删账号即使编号残留在名单里也不能签发，
+// 先反查后复核，换绑/删除在两步间发生也会被拒，fail-closed）；②canApprove(
+// record.workspace, by) 为 true。两条任一不满足返回 false 且不落盘。
+//
+// 全局约束：本模块无任何模块级内存状态（GRANT_TTL_MS 为常量，不承载决策数据），
+// 判定即读盘、签发经 decision-store 的 setApproval 原子落盘（tmp+rename）；判定
+// 顺序按接口注释短路，逐次调 serviceNow() 取服务时间，不信任本地时钟单调。
+import { loadDecisionRecord, setApproval, serviceNow, type DecisionRecord } from "./decision-store";
+import { accountIdOf, canApprove, liveOperatorOfId } from "./decision-accounts";
+
+const GRANT_TTL_MS = 30 * 60_000; // 已批准后最多 30 分钟
+
+export function approveItems(id: string, by: string, itemIds: string[], now: number): boolean {
+  const record = loadDecisionRecord(id);
+  if (!record) return false;
+  // 裁决①：by 必须是当前存活账号（反查现存 operator，再经 accountIdOf 复核映射恰为 by）
+  const operator = liveOperatorOfId(by);
+  if (!operator || accountIdOf(operator) !== by) return false;
+  // 裁决②：by 必须列入该记录工作区的批准名单
+  if (!canApprove(record.workspace, by)) return false;
+  // 仅此显式动作签发授权；expiresAt = now + 30 * 60_000；经 setApproval 原子落盘后返回 true
+  return setApproval(id, { by, at: now, itemIds: [...itemIds], expiresAt: now + GRANT_TTL_MS });
+}
+
+export function checkActionAllowed(
+  record: DecisionRecord,
+  itemId: string,
+  action: { kind: string },
+): { allowed: true } | { allowed: false; reason: "no-approval" | "not-in-list" | "grant-expired" | "grant-consumed" | "clock-invalid" } {
+  // 1. 无 approval → no-approval（回答文本永不能产生 approval，天然被此处拦截）
+  if (!record.approval) return { allowed: false, reason: "no-approval" };
+  // 2. item 不在 approval.itemIds 或 kind 不符 → not-in-list（批准 A 不能借去做 B）
+  const item = record.items.find((x) => x.itemId === itemId);
+  if (!item || !record.approval.itemIds.includes(itemId) || item.kind !== action.kind) {
+    return { allowed: false, reason: "not-in-list" };
+  }
+  const now = serviceNow(); // 逐次按服务时间核对，不信任本地时钟单调
+  // 3. 时钟回拨（now < 批准时刻）→ clock-invalid，不复活授权
+  if (now < record.approval.at) return { allowed: false, reason: "clock-invalid" };
+  // 4. 超过 30 分钟 → grant-expired（恰好到期仍有效，与 submitAnswers 到期语义一致）
+  if (now > record.approval.expiresAt) return { allowed: false, reason: "grant-expired" };
+  // 5. 全部 item ∈ {done, skipped} → grant-consumed（完成即失效）
+  if (record.items.every((x) => x.status === "done" || x.status === "skipped")) {
+    return { allowed: false, reason: "grant-consumed" };
+  }
+  return { allowed: true };
+}

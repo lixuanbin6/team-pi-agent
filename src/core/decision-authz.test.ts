@@ -1,0 +1,99 @@
+// decision-authz.test.ts — 授权范围校验（统一决策阶段一·任务 4，验证重点：范围授权）
+//
+// 简报七条用例逐字保留；另按控制者裁决（任务 1 审查）增补两条：账号存活核验与
+// 批准名单核验（属只增，提交信息不变）。
+//
+// beforeEach 除简报的两行隔离/时钟复位外，还种子化一个存活账号（operator "alice"
+// ↔ 编号 "da-1"）并把 "da-1" 列入 projA 批准名单——裁决①要求签发前核验 by 是
+// 存活账号，简报用例硬编码 by="da-1"，故须先让 "da-1" 真实存活，七条用例才与
+// 裁决共存。assignAccountId 只能生成随机号，测试固件直接按 accounts.json 存储
+// 形态写入已知编号（仓库既有惯例：decision-store.test.ts 也直接手写记录文件）。
+import { describe, test, expect, beforeEach } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, setClock, serviceNow } from "./decision-store";
+import { removeAccount, setApproveAllowlist } from "./decision-accounts";
+import { DECISION_DIR } from "./paths";
+import { approveItems, checkActionAllowed } from "./decision-authz";
+
+beforeEach(() => {
+  process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "dec-"));
+  setClock(() => Date.now());
+  // 种子：operator "alice" 映射到编号 "da-1"（存活账号），并列入 projA 批准名单
+  mkdirSync(DECISION_DIR(), { recursive: true });
+  writeFileSync(
+    join(DECISION_DIR(), "accounts.json"),
+    JSON.stringify({ alice: { id: "da-1", createdAt: 0 } }),
+  );
+  setApproveAllowlist("projA", ["da-1"]);
+});
+
+const rec = () =>
+  createDecisionRecord({
+    // 同任务 2 的 minInput
+    planVersion: 3, workspace: "projA", accountId: "da-1",
+    origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
+    deadlineAt: serviceNow() + 48 * 3600_000,
+    items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+  });
+
+test("清单内 + 已批准 + 未过期 → allowed", () => {
+  const r = rec();
+  expect(approveItems(r.id, "da-1", ["i1"], serviceNow())).toBe(true);
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" })).toEqual({ allowed: true });
+});
+test("清单外动作 → not-in-list", () => {
+  const r = rec();
+  approveItems(r.id, "da-1", ["i1"], serviceNow());
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.delete" }))
+    .toEqual({ allowed: false, reason: "not-in-list" });
+});
+test("仅回答文本含“确认创建”，无批准动作 → no-approval", () => {
+  const r = rec();
+  submitAnswers(r.id, "da-1", { q1: "确认创建" });
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "no-approval" });
+});
+test("否定回答不产生批准 → no-approval", () => {
+  const r = rec();
+  submitAnswers(r.id, "da-1", { q1: "不创建" });
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "no-approval" });
+});
+test("批准后超过 30 分钟 → grant-expired", () => {
+  const r = rec();
+  approveItems(r.id, "da-1", ["i1"], 0);
+  setClock(() => 31 * 60_000);
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "grant-expired" });
+});
+test("全部终态 → grant-consumed（完成即失效）", () => {
+  const r = rec();
+  approveItems(r.id, "da-1", ["i1"], serviceNow());
+  setItemStatus(r.id, "i1", "done");
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "grant-consumed" });
+});
+test("时钟回拨（now < 批准时刻）→ clock-invalid，不复活授权", () => {
+  const r = rec();
+  approveItems(r.id, "da-1", ["i1"], 10_000);
+  setClock(() => 5_000);
+  expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+    .toEqual({ allowed: false, reason: "clock-invalid" });
+});
+
+// ---- 控制者裁决增补（只增）：签发前核验账号存活与批准名单，任一不满足 false 且不落盘 ----
+
+test("被删账号即使编号残留在名单里也不能签发（删除重建不得继承）", () => {
+  const r = rec();
+  removeAccount("alice"); // 编号 "da-1" 的映射已删，名单里仍残留 "da-1"
+  expect(approveItems(r.id, "da-1", ["i1"], serviceNow())).toBe(false);
+  expect(loadDecisionRecord(r.id)!.approval).toBeNull(); // 不落盘
+});
+test("账号存活但不在批准名单 → false 且不落盘（名单变化不能转移旧批准）", () => {
+  const r = rec();
+  setApproveAllowlist("projA", []); // 账号存活，但名单清空
+  expect(approveItems(r.id, "da-1", ["i1"], serviceNow())).toBe(false);
+  expect(loadDecisionRecord(r.id)!.approval).toBeNull(); // 不落盘
+});

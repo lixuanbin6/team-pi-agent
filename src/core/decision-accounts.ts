@@ -91,6 +91,16 @@ export function accountIdOf(operator: string): string | null {
   return loadAccounts()[operator]?.id ?? null;
 }
 
+/** 编号反查现存 operator：映射已删（账号被删）→ null。任务 4 裁决①签发核验的
+ * 存活性反查用——approveItems 只持有编号 by，须先反查出现存 operator，再经
+ * accountIdOf(operator) 复核映射值恰为 by，删除/换绑的旧编号即被拒之门外。 */
+export function liveOperatorOfId(accountId: string): string | null {
+  for (const [operator, entry] of Object.entries(loadAccounts())) {
+    if (entry.id === accountId) return operator;
+  }
+  return null;
+}
+
 /** 名单默认空 → 任何编号都禁止批准；仅显式列入名单的编号放行 */
 export function canApprove(workspace: string, accountId: string): boolean {
   return loadAllowlist(workspace).includes(accountId);
