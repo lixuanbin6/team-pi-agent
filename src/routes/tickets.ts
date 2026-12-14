@@ -10,7 +10,7 @@ import { currentOperator } from "../core/auth";
 import { audit } from "../core/audit";
 import { normalizePinSuggestion, starLink, classifyPinDescribe, type PinSuggestion } from "../pin-suggest";
 import { ensureWorktree } from "../core/worktree";
-import { loadDeployConfig, validateDeployEnvironment, type DeployConfig } from "../core/deploy/config";
+import { loadDeployConfig, validateDeployEnvironment, validatePublishBlock, type DeployConfig, type PublishBlock } from "../core/deploy/config";
 import type { RouteTable } from "./types";
 
 export interface TicketDeps {
@@ -27,7 +27,7 @@ export interface TicketDeps {
   watchStop: (key: string) => void;
   markAborted: (key: string) => void; // pi 1.8：中断收尾标记——收尾处理器据它跳过 turn/计划卡全勾（详见 core/agent.ts abortedKeys）
   disposeSession: (key: string) => void;
-  advance: (id: string, to: any, confirm?: boolean, opts?: { environment?: string }) => Promise<any>;
+  advance: (id: string, to: any, confirm?: boolean, opts?: { environment?: string; publish?: PublishBlock }) => Promise<any>;
   runRole: (ticketId: string, roleName: string, opts?: any) => Promise<any>;
   autoPairRelated: (serial: string) => Promise<string[]>;
   emit: (event: object) => void;
@@ -323,19 +323,36 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       }
     },
     "POST /advance": async (req) => {
-      const { id, to, confirm, environment } = await req.json();
+      const { id, to, confirm, environment, publish } = await req.json();
       // G-1 部署编排 v1：部署环境在 deployed 闸门弹窗里选，随本请求带上来（不新增触发 API）。
       // 校验挡在状态变更之前——否则会出现「已 deployed 但发布参数是错的」（stage 不能回滚，人已拍板的记录被污染）
       if (environment !== undefined && environment !== null && typeof environment !== "string") {
         return Response.json({ error: "environment 必须是字符串（部署环境 id）" }, { status: 400 });
+      }
+      // v2 发布配置（PLAN-DEPLOY-CONFIG-UI）：deployed 确认可带可选 publish 块（首次发布引导一次完成：落盘+触发）。
+      // 校验在 kernel（validatePublishBlock：connection 必须存在于 connections、target 非空），前端校验只是体验；
+      // 校验失败 400 且不落盘不推进——publish 只在推进到 deployed 的确认里生效，别的阶段带上直接拒绝（防静默丢弃）。
+      if (publish !== undefined && publish !== null && (typeof publish !== "object" || Array.isArray(publish))) {
+        return Response.json({ error: "publish 必须是对象（含 connection/target，可选 envParams/params）" }, { status: 400 });
+      }
+      if (publish != null && to !== "deployed") {
+        return Response.json({ error: "publish 块只在推进到 deployed 的确认里生效（其余阶段不接受）" }, { status: 400 });
       }
       if (to === "deployed" && typeof environment === "string" && environment.trim()) {
         const cfg = (d.deployConfig ?? loadDeployConfig)();
         const v = validateDeployEnvironment(cfg, environment.trim());
         if (!v.ok) return Response.json({ error: v.error }, { status: 400 });
       }
+      if (to === "deployed" && publish != null) {
+        const cfg = (d.deployConfig ?? loadDeployConfig)();
+        const pv = validatePublishBlock(cfg, publish);
+        if (!pv.ok) return Response.json({ error: pv.error }, { status: 400 });
+      }
+      const advOpts: { environment?: string; publish?: PublishBlock } = {};
+      if (typeof environment === "string" && environment.trim()) advOpts.environment = environment.trim();
+      if (publish != null && to === "deployed") advOpts.publish = publish as PublishBlock;
       try {
-        const r = await d.advance(id, to, confirm, typeof environment === "string" && environment.trim() ? { environment: environment.trim() } : undefined);
+        const r = await d.advance(id, to, confirm, Object.keys(advOpts).length ? advOpts : undefined);
         // 风险票定性回修（done → developing）：advance 已把修码指令入队 developer WAL；路由层负责把队列真正送达。
         // 5019 实况的第二段坑：fixLoop 常发生在人还没跟 developer 对过话的时候（诊断是 riskbot 跑的），
         //   sessions.get(devKey) 为 undefined → 此前静默跳过，注入滞留队列+WAL 直到重启回灌，「自动注入」从未送达。

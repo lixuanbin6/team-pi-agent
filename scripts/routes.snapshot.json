@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-14T01:36",
-  "routeCount": 128,
+  "generatedAt": "2026-12-14T07:25",
+  "routeCount": 132,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -31,6 +31,7 @@
     "GET /convs",
     "GET /deploy/:ticketId",
     "GET /deploy/config",
+    "GET /deploy/jobs",
     "GET /events",
     "GET /fanout",
     "GET /history",
@@ -45,6 +46,7 @@
     "GET /memory/list",
     "GET /models",
     "GET /plugins",
+    "GET /projects/:ws/publish",
     "GET /projects/scan",
     "GET /providers",
     "GET /providers/catalog",
@@ -81,6 +83,7 @@
     "POST /conversations/rename",
     "POST /conversations/select",
     "POST /convs",
+    "POST /deploy/test-connection",
     "POST /fanout",
     "POST /mcp/reload",
     "POST /mcp/servers",
@@ -127,6 +130,7 @@
     "POST /yunxiao/confirm",
     "POST /yunxiao/discard",
     "PUT /agents/files",
+    "PUT /deploy/config",
     "PUT /knowledge/index",
     "PUT /memory/global",
     "PUT /memory/project"

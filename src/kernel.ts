@@ -248,6 +248,12 @@ if (import.meta.main) {
           const named = routes["GET /deploy/:ticketId"];
           if (named) { h = named; pathReq = withRouteParam(req, "ticketId", decodeURIComponent(dp[1])); }
         }
+        // PLAN-DEPLOY-CONFIG-UI 动态参数路由：GET /projects/:ws/publish（项目发布块读取，看板/设置面展示）
+        const pp = /^\/projects\/([^/]+)\/publish$/.exec(url.pathname);
+        if (pp && req.method === "GET") {
+          const named = routes["GET /projects/:ws/publish"];
+          if (named) { h = named; pathReq = withRouteParam(req, "ws", decodeURIComponent(pp[1])); }
+        }
       }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。

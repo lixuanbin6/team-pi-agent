@@ -50,7 +50,8 @@ import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载�
 import { maybeRetro } from "./retro";
 // G-1 部署编排 v1：deployed 闸门通过后把「发布执行」收进内核（适配器与编排均在 core/deploy，本文件只调用一处）
 // 从 index 出口引入（副作用拉起内置适配器自注册）：否则注册表为空，advance 触发时 adapter not found
-import { scheduleDeploy } from "./deploy/index";
+// v2（PLAN-DEPLOY-CONFIG-UI）：advance 可带 publish 块（首次发布引导）——校验/落盘/触发均在此收口
+import { scheduleDeploy, loadDeployConfig, validatePublishBlock, writePublishBlock, type PublishBlock } from "./deploy/index";
 // ---------- 角色会话（边界：工具白名单 × cwd × bash 子命令过滤）----------
 export const sessions = new Map<string, AgentSession>();     // key: `${ticketId}:${role}`
 export const lastReplyOf = new Map<string, string>();
@@ -757,7 +758,7 @@ export function queueFixLoopPrompt(id: string): { key: string; msgId: string; pr
   const msgId = enqueueQueued(key, prompt);
   return { key, msgId, prompt };
 }
-export async function advance(id: string, to: Stage, confirm = false, opts?: { environment?: string }): Promise<Ticket & { artifact?: Artifact; ownerNotice?: string }> {
+export async function advance(id: string, to: Stage, confirm = false, opts?: { environment?: string; publish?: PublishBlock }): Promise<Ticket & { artifact?: Artifact; ownerNotice?: string }> {
   if (busyTickets.has(id)) throw new Error(`工单 ${id} 阶段执行中，勿重复推进`);
   busyTickets.add(id);
   try {
@@ -792,6 +793,12 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
     return ownerNotice ? { ...tk, ownerNotice } : tk;
   }
   if (cfg?.gate === "human" && !confirm) throw new Error(`阶段 ${to} 是人工闸门，需 confirm:true`);
+  // v2 发布配置：deployed 确认带 publish 块 → 校验挡在状态变更之前（kernel 兜底，路由层已前置校验一次；
+  // 抛错由路由层转 400——此时 stage 尚未推进、workspace.json 未落盘，不会出现「已 deployed 但发布配置是错的」）
+  if (to === "deployed" && opts?.publish) {
+    const pv = validatePublishBlock(loadDeployConfig(), opts.publish);
+    if (!pv.ok) throw new Error(pv.error);
+  }
 
   // 闭环补齐：picked 阶段的分析发生在对话里（不走 execStage），过人工闸门前把 analyst 会话成果落成 artifact
   // ponytail: 只补 picked（developing 的入口产物）；优先 lastReplyOf（本轮），无则回捞 analyst 历史里最后一条长回复
@@ -906,7 +913,11 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
   // 未配置 deploy.json 的 adapter / 该 project 无目标映射 → scheduled:false，一个字节都不写（行为同现状）。
   // 非阻塞：触发 + 轮询都在后台跑，advance 的响应不等发布结果（发布是分钟级长任务）。
   if (to === "deployed") {
-    const plan = scheduleDeploy({ ticketId: id, project: st2.tickets[id]!.project, environment: opts?.environment });
+    const tkD = st2.tickets[id]!;
+    // v2 首次发布引导：confirm 带 publish 块 → 先落 workspace.json（写前重读+原子写+审计）再按 publish 触发；
+    // 不带 publish → scheduleDeploy 自行读项目 publish 块（已有块=按既有触发；无块=现状不触发、零副作用）
+    if (opts?.publish) writePublishBlock(tkD.project ?? getCurrentWorkspace(), opts.publish);
+    const plan = scheduleDeploy({ ticketId: id, project: tkD.project, environment: opts?.environment });
     if (plan.scheduled) console.log(`[deploy] ${id} 已按闸门确认触发发布（环境=${opts?.environment ?? "未指定"}），后台回读发布状态`);
   }
   // F2：进入 developing 时 worktree 是共享 repo 根 → 自动建独立 worktree（并行保护前置，不弹回用户）

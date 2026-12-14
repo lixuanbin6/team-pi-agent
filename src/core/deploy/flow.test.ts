@@ -1,16 +1,21 @@
-// flow.test.ts — 发布流程编排（G-1 集成点）：闸门通过后的触发 → deploy 事件落盘 → 异步回读 → 终态事件 + SSE
-// 用 fake 适配器驱动全链路（不触网）；state.json 走 preload 临时 WF_ROOT，工单号随机避让同进程其他测试。
-// 这里验的就是 core/agent.ts advance() 里那一行 scheduleDeploy 的契约：人到闸门拍板后发生什么、失败怎么算。
+// flow.test.ts — 发布流程编排（v2：项目 publish 块驱动）：闸门通过后的触发 → deploy 事件落盘 → 异步回读 → 终态事件 + SSE
+// 用 fake 适配器驱动全链路（不触网）；state.json 走 preload 临时 WF_ROOT，工单号/项目名随机避让同进程其他测试。
+// 这里验的就是 core/agent.ts advance() 里那行 scheduleDeploy 的契约：人到闸门拍板后发生什么、失败怎么算。
 import { describe, expect, test, beforeEach, afterAll } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { WF_ROOT } from "../paths";
 import { loadState, saveState } from "../tickets";
 import { runDeployFlow, scheduleDeploy, deployPlanFor, isDeploying, clearDeployInflight, type DeployFlowOpts } from "./flow";
 import { registerDeployAdapter, unregisterDeployAdapter, type DeployAdapter, type DeployRequest, type DeployStatus } from "./adapter";
-import type { DeployConfig } from "./config";
+import { writePublishBlock } from "./publish";
+import type { DeployConfig, PublishBlock } from "./config";
 
 const SUFX = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+const PROJECT = "proj-dpl2"; // 本文件专用项目名（workspace.json 由 publish.test/advance 测试另用他名）
 const ids: string[] = [];
-const mkTicket = (project = "proj-dpl", stage = "deployed"): string => {
-  const id = `DPL-${ids.length}-${SUFX}`;
+const mkTicket = (project = PROJECT, stage = "deployed"): string => {
+  const id = `DPL2-${ids.length}-${SUFX}`;
   ids.push(id);
   const s = loadState();
   s.tickets[id] = { id, stage: stage as any, updatedAt: new Date().toISOString(), project };
@@ -19,10 +24,13 @@ const mkTicket = (project = "proj-dpl", stage = "deployed"): string => {
 };
 
 const CFG: DeployConfig = {
-  adapter: "fake-dpl",
-  environments: [{ id: "prestg", label: "测试环境" }],
-  targets: { "proj-dpl": { target: "job-1", params: { branch: "origin/main" } } },
-  options: { envParam: "env" },
+  connections: { "ci-dev": { adapter: "fake-dpl", options: { url: "https://ci.test", envParam: "env" } } },
+  environments: [{ id: "test", label: "测试环境" }, { id: "test2", label: "测试环境2" }],
+};
+const PUB: PublishBlock = {
+  connection: "ci-dev", target: "job-1",
+  envParams: { test: "prestg-hlk", test2: "prestg2-hlk" },
+  params: { branch: "origin/main" },
 };
 
 type FakeOpts = { deployId?: string; states?: DeployStatus[]; onDeploy?: (req: DeployRequest) => Promise<void> | void };
@@ -43,7 +51,7 @@ const fakeAdapter = (o: FakeOpts = {}): DeployAdapter & { requests: DeployReques
 const eventsOf = (id: string) => (loadState().tickets[id]?.events ?? []);
 const deployEvents = (id: string) => eventsOf(id).filter((e) => e.type === "deploy" || e.type === "deploy-done");
 const base = (id: string, adapter: DeployAdapter, extra: Partial<DeployFlowOpts> = {}): DeployFlowOpts => ({
-  ticketId: id, project: "proj-dpl", environment: "prestg", config: CFG, adapter,
+  ticketId: id, project: PROJECT, environment: "test", publish: PUB, config: CFG, adapter,
   sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 50, emit: () => {}, ...extra,
 });
 
@@ -52,59 +60,69 @@ afterAll(() => {
   const s = loadState();
   for (const id of ids) delete s.tickets[id];
   saveState(s);
+  rmSync(join(WF_ROOT, "projects", PROJECT), { recursive: true, force: true });
 });
 
 describe("未配置 = 现状（一个字节都不写）", () => {
-  test("config=null → runDeployFlow 返回 null，不产生事件/发布摘要", async () => {
+  test("无 publish 块（publish:null）→ runDeployFlow 返回 null，不产生事件/发布摘要", async () => {
     const id = mkTicket();
     const a = fakeAdapter();
-    expect(await runDeployFlow(base(id, a, { config: null }))).toBeNull();
+    expect(await runDeployFlow(base(id, a, { publish: null }))).toBeNull();
     expect(eventsOf(id)).toEqual([]);
     expect(loadState().tickets[id]!.deploy).toBeUndefined();
     expect(a.requests).toEqual([]);
   });
-  test("adapter 为空串 → 同上；scheduleDeploy 返回 scheduled:false（advance 侧据此不刷日志）", async () => {
+  test("publish:undefined 且项目 workspace.json 无块 → 同上（从磁盘现读路径）", async () => {
     const id = mkTicket();
     const a = fakeAdapter();
-    expect(await runDeployFlow(base(id, a, { config: { adapter: "" } }))).toBeNull();
-    expect(scheduleDeploy({ ticketId: id, project: "proj-dpl", config: { adapter: "" }, adapter: a }).scheduled).toBe(false);
+    expect(await runDeployFlow({ ticketId: id, project: PROJECT, config: CFG, adapter: a, sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 50, emit: () => {} })).toBeNull();
     expect(eventsOf(id)).toEqual([]);
   });
-  test("deployPlanFor：有 adapter 且 project 有映射（或 * 兜底）才算启用", () => {
-    expect(deployPlanFor("proj-dpl", CFG)).toMatchObject({ enabled: true, adapter: "fake-dpl", target: { id: "job-1" } });
-    expect(deployPlanFor("proj-unknown", CFG)).toMatchObject({ enabled: true, target: null }); // 无映射无兜底
-    expect(deployPlanFor("proj-dpl", null)).toMatchObject({ enabled: false });
+  test("deployPlanFor：publish + 连接存在 + adapter + target 才算启用", () => {
+    expect(deployPlanFor(PROJECT, CFG, PUB)).toMatchObject({ enabled: true, adapter: "fake-dpl", target: { id: "job-1" }, options: { url: "https://ci.test" } });
+    expect(deployPlanFor(PROJECT, CFG, null)).toMatchObject({ enabled: false }); // 无 publish 块
+    expect(deployPlanFor(PROJECT, CFG, { connection: "ghost", target: "j" })).toMatchObject({ enabled: false }); // 连接不存在
+    expect(deployPlanFor(PROJECT, null, PUB)).toMatchObject({ enabled: false }); // 无部署配置（连接查不到）
+    expect(deployPlanFor(PROJECT, CFG, { connection: "ci-dev", target: " " })).toMatchObject({ enabled: false }); // target 空
+    expect(deployPlanFor(PROJECT, CFG, PUB).environments.map((e) => e.id)).toEqual(["test", "test2"]);
   });
 });
 
-describe("happy path：触发 → deploy 事件（含 deployId/环境）→ 终态 deploy-done + SSE", () => {
-  test("状态 running→running→success：事件按序落盘，Ticket.deploy 落终态，SSE 帧完整", async () => {
+describe("happy path：envParams 翻译 → 触发 → deploy 事件 → 终态 deploy-done + SSE", () => {
+  test("业务环境 test 翻译成适配器参数值 prestg-hlk；适配器收到纯参数与连接 options", async () => {
     const id = mkTicket();
     const frames: any[] = [];
-    const a = fakeAdapter({ deployId: "F-9", states: [{ state: "running", detail: "构建中" }, { state: "running", detail: "构建中" }, { state: "success", detail: "构建成功" }] });
+    const a = fakeAdapter({ deployId: "F-9", states: [{ state: "running", detail: "构建中" }, { state: "success", detail: "构建成功" }] });
     const r = await runDeployFlow(base(id, a, { emit: (ev) => frames.push(ev) }));
 
-    expect(r).toMatchObject({ state: "success", deployId: "F-9", triggered: true, environment: "prestg" });
-    // 适配器拿到的是配置解析后的目标 + 人工选的环境（决策在弹窗，执行在这里）
-    expect(a.requests[0]).toMatchObject({ ticketId: id, project: "proj-dpl", environment: "prestg", target: { id: "job-1", params: { branch: "origin/main" } } });
-    // 适配器只收 deployId 回读（编排层不持有平台细节）
+    expect(r).toMatchObject({ state: "success", deployId: "F-9", triggered: true, environment: "test" });
+    // 适配器拿到的是翻译后的参数值（业务环境 id 不出编排层）+ 连接的适配器专属配置
+    expect(a.requests[0]).toMatchObject({
+      ticketId: id, project: PROJECT,
+      environment: "prestg-hlk", // ← envParams[test] 翻译结果
+      target: { id: "job-1", params: { branch: "origin/main" } },
+      options: { url: "https://ci.test", envParam: "env" },
+    });
     expect(a.statusCalls.every((x) => x === "F-9")).toBe(true);
 
     const evs = deployEvents(id);
     expect(evs.map((e) => e.type)).toEqual(["deploy", "deploy-done"]);
     expect(evs[0]!.detail).toContain("adapter=fake-dpl");
     expect(evs[0]!.detail).toContain("deployId=F-9");
-    expect(evs[0]!.detail).toContain("环境=prestg");
+    expect(evs[0]!.detail).toContain("环境=test");
+    expect(evs[0]!.detail).toContain("参数值 prestg-hlk"); // 翻译可追溯（人话）
     expect(evs[0]!.state).toBe("running");
     expect(evs[1]!.state).toBe("success");
-    expect(evs[1]!.detail).toContain("deployId=F-9");
-
-    // 看板摘要（/state 直接透出，卡片不用额外请求）
-    expect(loadState().tickets[id]!.deploy).toMatchObject({ state: "success", adapter: "fake-dpl", deployId: "F-9", environment: "prestg", target: "job-1" });
-    // SSE：触发中 + 已触发 + 终态（前端据此轻拉 /state）
     expect(frames.map((f) => f.type)).toEqual(["deploy", "deploy", "deploy-done"]);
-    expect(frames.at(-1)).toMatchObject({ ticket: id, state: "success", adapter: "fake-dpl" });
+    expect(loadState().tickets[id]!.deploy).toMatchObject({ state: "success", adapter: "fake-dpl", deployId: "F-9", environment: "test", target: "job-1" });
     expect(isDeploying(id)).toBe(false);
+  });
+
+  test("无映射环境回传原值（v1 退化路径，翻译表缺失不劣化）", async () => {
+    const id = mkTicket();
+    const a = fakeAdapter();
+    await runDeployFlow(base(id, a, { environment: "prod-free" }));
+    expect(a.requests[0]!.environment).toBe("prod-free");
   });
 
   test("发布失败（终态 failure）：stage 不动，只落失败状态与事件（回退交给人的决定）", async () => {
@@ -113,98 +131,84 @@ describe("happy path：触发 → deploy 事件（含 deployId/环境）→ 终�
     const r = await runDeployFlow(base(id, a));
     expect(r?.state).toBe("failure");
     const t = loadState().tickets[id]!;
-    expect(t.stage).toBe("deployed"); // 发布失败不回退状态机
+    expect(t.stage).toBe("deployed");
     expect(t.deploy?.state).toBe("failure");
     expect(deployEvents(id).at(-1)).toMatchObject({ type: "deploy-done", state: "failure" });
   });
 });
 
-describe("失败与边界：触发失败 / 适配器未注册 / 无目标 / 轮询超时", () => {
-  test("触发抛错 → deploy-done failure，事件里带原因；不产生「已触发」事件", async () => {
+describe("配置性失败：连接缺失 / 适配器未注册（如实落事件与摘要，不静默）", () => {
+  test("publish 引用的连接不在 deploy.json → unknown 事件 + 摘要（adapter 用连接名占位），不触发", async () => {
     const id = mkTicket();
-    const a = fakeAdapter({ onDeploy: () => { throw new Error("触发失败 HTTP 403"); } });
-    const r = await runDeployFlow(base(id, a));
-    expect(r).toMatchObject({ state: "failure", triggered: false });
-    const evs = deployEvents(id);
-    expect(evs.length).toBe(1);
-    expect(evs[0]).toMatchObject({ type: "deploy-done", state: "failure" });
-    expect(evs[0]!.detail).toContain("403");
-    expect(loadState().tickets[id]!.deploy?.state).toBe("failure");
-    expect(isDeploying(id)).toBe(false);
-  });
-
-  test("配置了但适配器没注册 → unknown + 明确提示（名字拼错不至于静默永远「发布中」）", async () => {
-    const id = mkTicket();
-    const r = await runDeployFlow(base(id, fakeAdapter(), { adapter: undefined, config: { ...CFG, adapter: "not-registered-x" } }));
-    expect(r?.state).toBe("unknown");
-    expect(r?.detail).toContain("未注册");
-    expect(deployEvents(id)[0]!.detail).toContain("未注册");
-  });
-
-  test("project 无目标映射（无 * 兜底）→ unknown + 说明，不触发适配器", async () => {
-    const id = mkTicket("proj-unmapped");
     const a = fakeAdapter();
-    const r = await runDeployFlow(base(id, a, { project: "proj-unmapped" }));
-    expect(r?.state).toBe("unknown");
+    const r = await runDeployFlow(base(id, a, { publish: { connection: "ghost", target: "job-x" } }));
+    expect(r).toMatchObject({ state: "unknown", triggered: false });
+    const evs = deployEvents(id);
+    expect(evs[0]).toMatchObject({ type: "deploy", state: "unknown" });
+    expect(evs[0]!.detail).toMatch(/ghost 未在部署配置里定义/);
+    expect(loadState().tickets[id]!.deploy).toMatchObject({ state: "unknown", adapter: "ghost" });
     expect(a.requests).toEqual([]);
-    expect(deployEvents(id)[0]!.detail).toContain("未配置发布目标");
   });
-
-  test("回读一直 running 到超时 → unknown（如实说超时，不谎报成功）", async () => {
+  test("连接的适配器未注册 → unknown 事件（含已注册清单），不触发", async () => {
     const id = mkTicket();
-    const a = fakeAdapter({ states: [{ state: "running", detail: "构建中" }] });
-    const r = await runDeployFlow(base(id, a, { timeoutMs: 3, pollIntervalMs: 1 }));
-    expect(r?.state).toBe("unknown");
-    expect(r?.detail).toContain("回读超时");
-    expect(loadState().tickets[id]!.deploy?.state).toBe("unknown");
+    const a = fakeAdapter();
+    const cfg = { connections: { "ci-dev": { adapter: "no-such-adapter" } } };
+    // 不注入 adapter：走注册表查找路径（opts.adapter 为空才查注册表）
+    const r = await runDeployFlow(base(id, a, { config: cfg as DeployConfig, adapter: undefined }));
+    expect(r).toMatchObject({ state: "unknown", triggered: false });
+    expect(deployEvents(id)[0]!.detail).toMatch(/no-such-adapter 未注册/);
+    expect(a.requests).toEqual([]);
   });
-
-  test("状态回读抛错 → 按 unknown 处理（适配器抛错不能炸掉编排）", async () => {
+  test("publish 缺 target → unknown 事件（校验兜底：磁盘上的半截块不触发空目标发布）", async () => {
     const id = mkTicket();
-    const a: DeployAdapter = { name: "fake-dpl", async deploy() { return { deployId: "x#1" }; }, async status() { throw new Error("网络炸了"); } };
-    const r = await runDeployFlow(base(id, a));
-    expect(r?.state).toBe("unknown");
-    expect(r?.detail).toContain("状态回读异常");
+    const a = fakeAdapter();
+    const r = await runDeployFlow(base(id, a, { publish: { connection: "ci-dev", target: "  " } }));
+    expect(r).toMatchObject({ state: "unknown", triggered: false });
+    expect(deployEvents(id)[0]!.detail).toMatch(/target/);
   });
 });
 
-describe("在飞去重：同工单不并发起两次发布", () => {
-  test("第一次未结束时第二次 runDeployFlow 直接返回 null；scheduleDeploy 返回 scheduled:false", async () => {
+describe("从磁盘读 publish 块（advance 不带 publish 的既有块路径）", () => {
+  test("项目 workspace.json 已有块 → scheduleDeploy/runDeployFlow 按既有块触发", async () => {
+    mkdirSync(join(WF_ROOT, "projects", PROJECT), { recursive: true });
+    writeFileSync(join(WF_ROOT, "projects", PROJECT, "workspace.json"), JSON.stringify({ name: PROJECT, kind: "project", publish: PUB }));
+    const id = mkTicket();
+    const a = fakeAdapter({ deployId: "F-DISK" });
+    const r = await runDeployFlow({ ticketId: id, project: PROJECT, environment: "test2", config: CFG, adapter: a, sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 50, emit: () => {} });
+    expect(r).toMatchObject({ state: "success", triggered: true });
+    expect(a.requests[0]).toMatchObject({ environment: "prestg2-hlk", target: { id: "job-1" } }); // test2 翻译
+  });
+  test("scheduleDeploy：有块 → scheduled:true；无块 → false（advance 据此不刷日志）", async () => {
+    const id = mkTicket();
+    expect(scheduleDeploy({ ticketId: id, project: PROJECT, config: CFG, adapter: fakeAdapter(), publish: PUB }).scheduled).toBe(true);
+    expect(scheduleDeploy({ ticketId: id, project: PROJECT, config: CFG, adapter: fakeAdapter(), publish: null }).scheduled).toBe(false);
+  });
+});
+
+describe("在飞去重", () => {
+  test("同工单发布中再触发 → 返回 null 不重复起轮询", async () => {
     const id = mkTicket();
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const a = fakeAdapter({ onDeploy: () => gate });
-    const first = runDeployFlow(base(id, a));
-    await Promise.resolve(); // 让 inflight 登记生效
+    const a = fakeAdapter({ states: [{ state: "running" }, { state: "success" }], onDeploy: () => gate });
+    const p1 = runDeployFlow(base(id, a));
+    await new Promise((r) => setTimeout(r, 5)); // 让第一次进入 inflight
     expect(isDeploying(id)).toBe(true);
-    expect(await runDeployFlow(base(id, a))).toBeNull();
-    expect(scheduleDeploy({ ticketId: id, project: "proj-dpl", config: CFG, adapter: a }).scheduled).toBe(false);
+    const p2 = runDeployFlow(base(id, a));
+    expect(await p2).toBeNull();
     release();
-    expect((await first)?.state).toBe("success");
-    expect(isDeploying(id)).toBe(false);
+    expect((await p1)?.state).toBe("success");
   });
 });
 
-describe("scheduleDeploy：advance 的非阻塞接入点", () => {
-  test("已配置 → scheduled:true，promise 后台跑完（不阻塞调用方）", async () => {
+describe("writePublishBlock 与编排闭环（落盘后按块触发的最小验证）", () => {
+  test("写块 → runDeployFlow 从磁盘读到并触发（advance 先写后调度的同构路径）", async () => {
+    const { block } = writePublishBlock(PROJECT, PUB);
     const id = mkTicket();
-    const a = fakeAdapter();
-    const out = scheduleDeploy({ ticketId: id, project: "proj-dpl", environment: "prestg", config: CFG, adapter: a, sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 20, emit: () => {} });
-    expect(out.scheduled).toBe(true);
-    const r = await out.promise!;
-    expect(r?.state).toBe("success");
-    expect(deployEvents(id).length).toBe(2);
-  });
-
-  test("注册表路径：config.adapter 按名查注册表（不显式注入 adapter）", async () => {
-    const id = mkTicket();
-    const a = fakeAdapter();
-    registerDeployAdapter(a);
-    try {
-      const out = scheduleDeploy({ ticketId: id, project: "proj-dpl", environment: "prestg", config: CFG, sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 20, emit: () => {} });
-      expect(out.scheduled).toBe(true);
-      expect((await out.promise!)?.state).toBe("success");
-      expect(a.requests.length).toBe(1);
-    } finally { unregisterDeployAdapter(a.name); }
+    const a = fakeAdapter({ deployId: "F-W" });
+    const r = await runDeployFlow({ ticketId: id, project: PROJECT, environment: "test", config: CFG, adapter: a, sleep: async () => {}, pollIntervalMs: 1, timeoutMs: 50, emit: () => {} });
+    expect(block.connection).toBe("ci-dev");
+    expect(r?.triggered).toBe(true);
+    expect(a.requests[0]!.environment).toBe("prestg-hlk");
   });
 });

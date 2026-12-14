@@ -14,7 +14,10 @@
 // 凭据：**不硬编码、不落配置**。解析顺序：环境变量（JENKINS_URL/USER/TOKEN，可经 options 改名）
 //   ← 凭据文件（KEY=VALUE，缺省 ~/.config/jenkins-dev.conf，与 skill 同一份，可经 options.credFile 指定）。
 //   配置里只写「引用」（url / envParam / credFile / *Env），绝不写令牌。
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { maskUserTail } from "./mask";
 import { registerDeployAdapter, type DeployAdapter, type DeployRequest, type DeployHandle, type DeployStatus } from "./adapter";
 
 const DEFAULT_CONF_FILE = "~/.config/jenkins-dev.conf"; // 与 jenkins-publish skill 共用同一份凭据（git 外，chmod 600）
@@ -26,6 +29,8 @@ export interface JenkinsAdapterOpts {
   fetchImpl?: FetchLike;          // 单测注入（默认全局 fetch，不发真实 HTTP 的测试必须注入）
   creds?: Partial<JenkinsCreds>;  // 单测注入（缺省走 env/凭据文件）
   confFile?: string;              // 凭据文件路径（覆盖 options.credFile）
+  readFile?: (p: string) => string; // 凭据文件读（单测注入，不碰真实 ~/.config）
+  home?: string;                  // HOME 展开（单测注入）
   sleep?: (ms: number) => Promise<void>;
   queueWaitMs?: number;           // 触发后等「构建号」分配的总窗口（默认 30s）
   queuePollMs?: number;           // 等待轮询间隔（默认 2s）
@@ -47,6 +52,17 @@ export function parseCredConf(text: string): Record<string, string> {
     out[m[1]] = v;
   }
   return out;
+}
+
+/** KEY=VALUE 序列化（parseCredConf 的逆操作，与 skill 共用的文件格式）：按记录键序输出 */
+export function serializeCredConf(rec: Record<string, string>): string {
+  return Object.entries(rec).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+}
+
+/** 凭据文件路径解析：~ 展开到 HOME（与 resolveCreds 同规则；raw 空 = 缺省凭据文件） */
+export function expandConfPath(raw?: string, home: string = process.env.HOME ?? ""): string {
+  const p = String(raw ?? "").trim() || DEFAULT_CONF_FILE;
+  return p.startsWith("~") ? `${home}${p.slice(1)}` : p;
 }
 
 /** 目标标识 → 路径片段（支持 folder 层级 a/b → a/job/b；每段 encodeURIComponent，防注入/空格） */
@@ -157,6 +173,102 @@ export function resolveCreds(opts: {
   return { creds, missing, source };
 }
 
+// ---------- 凭据文件合并写（PUT /deploy/config 的 credentials 分支；600 权限，保留无关键） ----------
+
+export interface CredFilePatch { url?: string; user?: string; token?: string }
+
+/**
+ * 凭据文件合并写：只更新 JENKINS_URL/JENKINS_USER/JENKINS_TOKEN 三键（patch 里非空的才写），
+ * 其余键原样保留（skill 与别的工具可能共用同一份文件）。不存在则创建。
+ * 权限硬要求：600（chmodSync 每次都执行——已存在的旧文件可能是 644，也要收紧）。
+ * 值里若含换行/井号会被截断处理——凭据值出现这类字符时由调用方在人话报错里提示改用环境变量。
+ */
+export function mergeCredFile(opts: {
+  path?: string; patch: CredFilePatch;
+  readFile?: (p: string) => string; writeFile?: (p: string, s: string, mode?: number) => void; chmod?: (p: string, mode: number) => void; home?: string;
+  urlEnv?: string; userEnv?: string; tokenEnv?: string;
+}): { path: string; created: boolean; updatedKeys: string[] } {
+  const path = expandConfPath(opts.path, opts.home);
+  const urlEnv = opts.urlEnv ?? "JENKINS_URL";
+  const userEnv = opts.userEnv ?? "JENKINS_USER";
+  const tokenEnv = opts.tokenEnv ?? "JENKINS_TOKEN";
+  for (const [k, v] of [[urlEnv, opts.patch.url], [userEnv, opts.patch.user], [tokenEnv, opts.patch.token]] as const) {
+    if (typeof v === "string" && /[\n#]/.test(v)) throw new Error(`凭据 ${k} 含换行或井号，无法安全写入 KEY=VALUE 凭据文件——请改用不含这些字符的值或用环境变量注入`);
+  }
+  const read = opts.readFile ?? ((p: string) => readFileSync(p, "utf8"));
+  const existed = (() => { try { read(path); return true; } catch { return false; } })();
+  const prev = existed ? parseCredConf(read(path)) : {};
+  const next: Record<string, string> = { ...prev }; // 合并语义：先整体继承，再按键覆盖
+  const updatedKeys: string[] = [];
+  const put = (key: string, value?: string) => {
+    if (typeof value !== "string" || !value.trim()) return; // 空/缺省 = 不动这一键（保留盘上原值）
+    next[key] = value.trim();
+    updatedKeys.push(key);
+  };
+  put(urlEnv, opts.patch.url);
+  put(userEnv, opts.patch.user);
+  put(tokenEnv, opts.patch.token);
+  const write = opts.writeFile ?? ((p: string, s: string) => writeFileSync(p, s, { mode: 0o600 }));
+  const chmod = opts.chmod ?? ((p: string, mode: number) => chmodSync(p, mode));
+  if (!existed) mkdirSync(dirname(path), { recursive: true });
+  write(path, serializeCredConf(next), 0o600);
+  chmod(path, 0o600); // 已存在文件也要收紧（writeFileSync 的 mode 只在建新文件时生效）
+  return { path, created: !existed, updatedKeys };
+}
+
+/** 连接凭据的脱敏摘要（GET/PUT 响应回显用）：只给 hasToken 布尔 + user 尾 4 位 + url/credFile 引用，
+ *  绝不返回 user/token 明文（零 token 断言的源头就在这里——不解析出真值给上层）。 */
+export function credSummary(options?: Record<string, unknown>, confFile?: string, io: {
+  readFile?: (p: string) => string; home?: string;
+} = {}): { url: string; credFile: string; hasToken: boolean; userMasked: string } {
+  const { creds } = resolveCreds({ options, confFile, readFile: io.readFile, home: io.home });
+  const credFile = String(options?.credFile ?? confFile ?? DEFAULT_CONF_FILE);
+  return {
+    url: String(options?.url ?? creds.url ?? ""),
+    credFile,
+    hasToken: Boolean(creds.token),
+    userMasked: maskUserTail(creds.user),
+  };
+}
+
+/** 测试连接（POST /deploy/test-connection 的实现；可带临时 url/user/token 保存前测试）：
+ *  真实调 Jenkins crumbIssuer（认证+连通性一步验），再尽力拉一次 job 数量。绝不把凭据值放进错误/结果。 */
+export async function testConnection(input: {
+  url?: string; user?: string; token?: string;
+  options?: Record<string, unknown>; confFile?: string;
+  readFile?: (p: string) => string; home?: string;
+  fetchImpl?: FetchLike; timeoutMs?: number;
+}): Promise<{ ok: boolean; httpStatus?: number; latencyMs: number; jobCount?: number; error?: string }> {
+  const t0 = Date.now();
+  const fin = (r: { ok: boolean; httpStatus?: number; jobCount?: number; error?: string }) => ({ latencyMs: Date.now() - t0, ...r });
+  const { creds, missing } = resolveCreds({
+    options: input.options, confFile: input.confFile, readFile: input.readFile, home: input.home,
+    override: { ...(input.url ? { url: input.url } : {}), ...(input.user ? { user: input.user } : {}), ...(input.token ? { token: input.token } : {}) },
+  });
+  if (missing.length) return fin({ ok: false, error: `凭据缺失：${missing.join("/")}（临时测试需带 url/user/token；测已保存连接则先在凭据文件或环境变量里配齐）` });
+  const base = trimSlash(creds.url);
+  const fetchImpl = input.fetchImpl ?? (fetch as unknown as FetchLike);
+  const headers = { accept: "application/json", authorization: `Basic ${btoa(`${creds.user}:${creds.token}`)}` };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${base}/crumbIssuer/api/json`, { method: "GET", headers, signal: AbortSignal.timeout(input.timeoutMs ?? 10_000) });
+  } catch (e: any) {
+    const msg = String(e?.message ?? e);
+    return fin({ ok: false, error: /timeout|abort/i.test(msg) ? `连接超时（${input.timeoutMs ?? 10_000}ms）——检查地址是否可达` : `连接失败：${msg}` });
+  }
+  if (!res.ok) {
+    const hint = res.status === 401 || res.status === 403 ? "——凭据无效或权限不足，查 user/token" : "";
+    return fin({ ok: false, httpStatus: res.status, error: `Jenkins 返回 HTTP ${res.status}${hint}` });
+  }
+  // crumb 拿到了 = 连通 + 认证 OK；job 数量尽力而为（失败不影响结论）
+  let jobCount: number | undefined;
+  try {
+    const jobsRes = await fetchImpl(`${base}/api/json?tree=jobs[name]`, { method: "GET", headers, signal: AbortSignal.timeout(input.timeoutMs ?? 10_000) });
+    if (jobsRes.ok) { const d: any = await jobsRes.json(); if (Array.isArray(d?.jobs)) jobCount = d.jobs.length; }
+  } catch { /* 尽力而为 */ }
+  return fin({ ok: true, httpStatus: res.status, ...(jobCount !== undefined ? { jobCount } : {}) });
+}
+
 // ---------- 适配器本体 ----------
 
 export class JenkinsAdapter implements DeployAdapter {
@@ -169,7 +281,7 @@ export class JenkinsAdapter implements DeployAdapter {
   private timeout() { return this.opts.requestTimeoutMs ?? 15_000; }
 
   private creds(options?: Record<string, unknown>) {
-    return resolveCreds({ options, confFile: this.opts.confFile, override: this.opts.creds });
+    return resolveCreds({ options, confFile: this.opts.confFile, override: this.opts.creds, readFile: this.opts.readFile, home: this.opts.home });
   }
 
   private async getJson(url: string, creds: JenkinsCreds): Promise<any> {
@@ -220,6 +332,25 @@ export class JenkinsAdapter implements DeployAdapter {
     }
     const qid = loc.split("/").filter(Boolean).pop() ?? "";
     return { deployId: buildDeployId(req.target.id, `queue:${qid}`), url: loc };
+  }
+
+  /** job 清单（GET /deploy/jobs?connection= 的实现）：tree=jobs[name]，10s 超时；错误三分类人话 */
+  async jobs(ctx?: { options?: Record<string, unknown> }): Promise<string[]> {
+    const { creds, missing } = this.creds(ctx?.options);
+    if (missing.length) throw new Error(`凭据缺失：${missing.join("/")}——先在发布配置里保存 user/token，或检查凭据文件`);
+    const base = trimSlash(creds.url);
+    let res: Response;
+    try {
+      res = await this.getJson(`${base}/api/json?tree=jobs[name]`, creds) as any;
+    } catch (e: any) {
+      const msg = String(e?.message ?? e);
+      if (/HTTP 40[13]/.test(msg)) throw new Error(`凭据无效或权限不足（HTTP ${msg.match(/HTTP (40[13])/)?.[1]}）——查 user/token 是否过期`);
+      if (/HTTP \d+/.test(msg)) throw new Error(`Jenkins 返回 ${msg}——检查地址与权限`);
+      throw new Error(`连接失败或超时：${msg}`);
+    }
+    const jobs = (res as any)?.jobs;
+    if (!Array.isArray(jobs)) return [];
+    return jobs.map((j: any) => String(j?.name ?? "")).filter(Boolean);
   }
 
   async status(deployId: string, ctx?: { options?: Record<string, unknown> }): Promise<DeployStatus> {

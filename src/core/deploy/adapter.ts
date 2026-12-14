@@ -20,7 +20,7 @@ export type DeployState = "running" | "success" | "failure" | "unknown";
 /** 发布目标：`id` 的语义由适配器解释（首个实现里 = 流水线/job 名），编排层只当不透明标识传递 */
 export interface DeployTarget {
   id: string;
-  /** 目标固定参数（分支/应用名/集群……）：环境参数由编排层合并进来，见 config.ts resolveDeployTarget */
+  /** 目标固定参数（分支/应用名/集群……）：来自项目 publish.params；环境翻译由编排层经 publish.envParams 单独交给 environment，见 config.ts translateEnvForAdapter */
   params?: Record<string, string>;
 }
 
@@ -28,7 +28,8 @@ export interface DeployTarget {
 export interface DeployRequest {
   ticketId: string;
   project?: string;
-  /** 人在弹窗里选的部署环境 id（deploy.json environments 定义）；未配置环境时为空 */
+  /** 适配器参数值（v2：编排层已按项目 publish.envParams 把业务环境 id 翻译成参数值再交过来；
+   *  适配器只认参数值，不知道「业务环境」概念——翻译表见 config.ts translateEnvForAdapter） */
   environment?: string;
   target: DeployTarget;
   /** 适配器专属配置（deploy.json 的 options 原样透传）：编排层不解读、不校验，只看适配器自己 */
@@ -41,6 +42,10 @@ export interface DeployHandle {
   url?: string;
 }
 
+/** job 清单拉取的可选能力（设置面「选 job」下拉用）：适配器自行决定是否实现。
+ *  抛错即失败——错误信息要给人看（凭据缺失/认证失败/超时的人话分类，由实现方负责）。 */
+export interface DeployAdapterJobsCtx { options?: Record<string, unknown> }
+
 /** 回读结果：detail 给人看（如 "BUILDING"、"result=FAILURE"、"排队中"） */
 export interface DeployStatus {
   state: DeployState;
@@ -48,12 +53,14 @@ export interface DeployStatus {
   url?: string;
 }
 
-/** 适配器接口（实现方只需实现这两个方法 + name） */
+/** 适配器接口（实现方只需实现 deploy/status + name；jobs 可选） */
 export interface DeployAdapter {
-  /** 适配器名（deploy.json 的 adapter 字段按此查找；同一 name 后注册者覆盖先注册者） */
+  /** 适配器名（v2 = deploy.json connections.<名>.adapter 按此查找；同一 name 后注册者覆盖先注册者） */
   readonly name: string;
   deploy(req: DeployRequest): Promise<DeployHandle>;
   status(deployId: string, ctx?: { options?: Record<string, unknown> }): Promise<DeployStatus>;
+  /** 拉目标清单（job 名数组）；未实现 = 该适配器不支持清单，设置面只允许手输 */
+  jobs?(ctx?: DeployAdapterJobsCtx): Promise<string[]>;
 }
 
 // ---------- 注册表 ----------
