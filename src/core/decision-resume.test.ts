@@ -23,7 +23,12 @@ test("pauseAsksOf 清表并 resolve 暂停提示；pauseForDecision 置 paused",
   let got = "";
   const timer = setTimeout(() => {}, 60_000);
   pendingAsks.set("ask-1", { key: "s1", question: "q", resolve: (v: string) => { got = v; }, timer });
-  pauseForDecision("s1", r.id);
+  // 钉住验证重点⑤「暂停后无遗留 timer」：spy 全局 clearTimeout，断言正是该句柄被清
+  const origClear = globalThis.clearTimeout;
+  const cleared: unknown[] = [];
+  globalThis.clearTimeout = ((t?: unknown) => { cleared.push(t); (origClear as (t?: unknown) => void)(t); }) as typeof clearTimeout;
+  try { pauseForDecision("s1", r.id); } finally { globalThis.clearTimeout = origClear; }
+  expect(cleared).toEqual([timer]); // 60s 假 timer 被 clearTimeout，进程可自然退出
   expect(pendingAsks.has("ask-1")).toBe(false);
   expect(got).toContain("暂停");
   expect(loadDecisionRecord(r.id)?.resumeFlag).toBe("paused");
@@ -41,7 +46,10 @@ test("返回体仅 answers 与 items 进度，不含授权/执行指令", () => 
   submitAnswers(r.id, "da-1", { q1: "A" });
   const got = claimResume(r.id, { task: "T1", session: "s1", step: "create" }, "da-1");
   expect(got.ok).toBe(true);
-  if (got.ok) expect(Object.keys(got).sort()).toEqual(["answers", "items", "ok"]);
+  if (got.ok) {
+    expect(Object.keys(got).sort()).toEqual(["answers", "items", "ok"]);
+    expect(got.items[0]).not.toHaveProperty("payload"); // 钉住验证重点④：逐项进度剥离 payload（执行指令），非仅顶层
+  }
 });
 test("删除重建账号（新编号）领取旧记录 → account，绝不续用旧批准", () => {
   const old = assignAccountId("alex");
@@ -57,4 +65,5 @@ test("重启扫描：只读+标记，零执行调用；版本不符 → manual",
   const out = scanUnfinished(3);
   expect(out.manual).toContain(r.id);
   expect(loadDecisionRecord(r.id)!.items.map((i) => i.status)).toEqual(before);  // 未发生任何写操作
+  expect(loadDecisionRecord(r.id)!.resumeFlag).toBe("none"); // 钉住验证重点①：版本不符零写——连 setResumeFlag 都未调（初始值未被改）
 });
