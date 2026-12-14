@@ -107,7 +107,8 @@ export function acquireDecisionLock(workspace: string): DecisionLockResult {
     at: Date.now(),
   });
   // 落盘后回读校验：并发下最后写入者胜出，败者在此识破而非自以为持锁
-  // （即便窗口内误判，assertWriter 以磁盘文件为准兜底，越权写入必被拦下）
+  // （即便窗口内误判，assertWriter 以磁盘文件为准兜底：除 assertWriter 通过 → 决策文件落盘
+  // 之间的毫秒级双启动竞态微窗（tmp+rename 约束排除 CAS，属计划强制残余风险）外必拦）
   const now = validLock(readRawLock(workspace));
   if (!now || now.token !== token) {
     return { ok: false, reason: "held", holder: now?.holder ?? "unknown" };
@@ -124,6 +125,9 @@ export function releaseDecisionLock(workspace: string, token: string): void {
   } catch {
     // 锁文件已被并发移走（他人领取后重写）→ 目标已不存在，释放语义达成
   }
+  // token 检查 → unlink 微窗自愈说明：极端双启动下 unlink 可能误删后到者的锁文件，
+  // 但 assertWriter 每次即读盘——误认持锁者被拦在写入闸外、重新领取即可继续，系统自愈，
+  // 与 acquire 微窗同属计划强制残余风险，不扩大。
 }
 
 /** 写入前统一检查：锁存在、token 匹配、pid 存活、host 一致，任一不满足即 throw。

@@ -44,6 +44,26 @@ describe("decision-lock", () => {
     expect(l).toMatchObject({ ok: false, reason: "multi-host" });
   });
 
+  // 兑底主分支：acquire 后 token 不匹配即拦、持锁者本人 token 放行（【重要#1】）
+  test("assertWriter：token 不匹配即拦，持锁者本人 token 放行", () => {
+    const l = acquireDecisionLock("projE");
+    if (!l.ok) throw new Error("前置失败：应取得锁");
+    expect(() => assertWriter("projE", "wrong-token")).toThrow(/token 不匹配/);
+    expect(() => assertWriter("projE", l.token)).not.toThrow();
+  });
+  test("assertWriter：外来 host 的锁即拦（host 分支）", () => {
+    mkdirSync(join(DECISION_DIR(), "locks"), { recursive: true });
+    writeFileSync(join(DECISION_DIR(), "locks", "projF.lock"),
+      JSON.stringify({ host: "other-host", pid: process.pid, token: "t", holder: "other", at: 0 }));
+    expect(() => assertWriter("projF", "t")).toThrow(/其他主机/);
+  });
+  test("assertWriter：pid 已死的锁即拦（pid 分支）", () => {
+    mkdirSync(join(DECISION_DIR(), "locks"), { recursive: true });
+    writeFileSync(join(DECISION_DIR(), "locks", "projG.lock"),
+      JSON.stringify({ host: hostname(), pid: 99999999, token: "t", holder: "old", at: 0 }));
+    expect(() => assertWriter("projG", "t")).toThrow(/已死/);
+  });
+
   // 控制者裁决（任务 1 审查）：workspace 名经 encodeURIComponent 后拼路径，
   // 含 ../ 或 / 的名字不得产生 DECISION_DIR 之外的文件。
   test("含 ../ 或 / 的 workspace 名不产生 DECISION_DIR 之外的文件", () => {
