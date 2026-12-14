@@ -10,7 +10,7 @@
 | `DESIGN.md` | 当前架构规范（工单流水线，工单一等公民） |
 | `BATCH-EXEC-2026-12-10.md` | **现行执行清单**：六计划逐条落地核对 + 剩余项分批（批次 0 回归修复与防呆 → 批次 4 插件能力 → 批次 5 部署上线） |
 | `PLAN-PLUGIN-CAPABILITY.md` | **现行计划**：插件能力补全（无界面会话的扩展承载 / 失败可见与兼容校验 / 治理类钩子进工作流 / 精选目录；PC-1~PC-4，排入 BATCH-EXEC 批次 4） |
-| `workflow/PLAN-AGENTS-WS.md` | **待拍板计划**：agent 工作区产品化管理（agents/<ws> 运行时目录的 API/UI/备份；来源：工作流优化分析三层调查） |
+| `workflow/PLAN-AGENTS-WS.md` | **✅ 三阶段已实施**（2026-12-14，见 docs/workflow/PLAN-AGENTS-WS.md 状态行；kernel 重启生效）：|
 | `PLAN-FE-BE-WORKFLOW.md` | **P1-P3 已落地**（12-09）：前后端结合工作流（星型契约锚）；遗留收硬项见 BATCH-EXEC |
 | `PLAN-UI-ALIGN.md` | **U1-U3 已落地**（12-09）：WebUI 设计对齐 WaPi 设计语言；遗留字体/胶囊数据源见 BATCH-EXEC |
 | `PLAN-AGENT-GOVERNANCE.md` | **G0-G7 已落地**（12-09）：智能体治理；遗留观察项见 BATCH-EXEC |
