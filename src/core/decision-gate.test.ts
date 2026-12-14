@@ -53,12 +53,31 @@ describe("decision-gate", () => {
     const lockPath = join(DECISION_DIR(), "locks", "projD.lock");
     expect(existsSync(lockPath)).toBe(true);
     unlinkSync(lockPath);
-    // 首次写入触发 assertWriter 失败 → 重取（无锁文件 = 全新领取）→ fn 再执行一次并成功
+    // 前置 assertWriter 失败（无锁文件）→ fn 未执行 → 重取（全新领取）→ once 重跑，fn 恰执行一次
     expect(guardedWrite(() => "recovered")).toBe("recovered");
     expect(gateReady()).toBe(true);
     expect(existsSync(lockPath)).toBe(true);
-    // 重取后闸门继续工作
     expect(guardedWrite(() => "again")).toBe("again");
+  });
+
+  test("④b 写后锁丢失（回读自检失败）→ 重取重跑 fn，结果仍正确", () => {
+    initDecisionGate("projD2");
+    const lockPath = join(DECISION_DIR(), "locks", "projD2.lock");
+    let runs = 0;
+    const out = guardedWrite(() => {
+      runs += 1;
+      if (runs === 1) unlinkSync(lockPath); // 首次 fn 成功后模拟锁被夺（写后回读将失败）
+      return `run-${runs}`;
+    });
+    expect(out).toBe("run-2"); // 回读失败 → 重取 → fn 重跑一次
+    expect(runs).toBe(2);
+  });
+
+  test("④c fn 自身异常（锁完好）不重试：抛原错误且 fn 只执行一次", () => {
+    initDecisionGate("projD3");
+    let runs = 0;
+    expect(() => guardedWrite(() => { runs += 1; throw new Error("boom"); })).toThrow("boom");
+    expect(runs).toBe(1);
   });
 
   test("⑤multi-host 场景 initDecisionGate 拒绝且 gateReady false", () => {

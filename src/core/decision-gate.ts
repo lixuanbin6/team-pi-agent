@@ -12,8 +12,10 @@
 //
 // 全局约束豁免声明：本模块持有 { workspace, token }（运行时身份，非决策数据），
 // 是"决策模块无内存状态"约束的唯一例外；除此之外无任何决策数据内存态。
-// 部署语义：kernel 自身就是"每工作区一个决策写入服务"的那个服务——启动即领取并
+// 部署语义：kernel 自身就是“每工作区一个决策写入服务”的那个服务——启动即领取并
 // 全程持有；重启后旧锁因 pid 已死被视为遗留锁可领取（decision-lock 判定）。
+// 运行时切工作区（admin 路径 setCurrentWorkspace）不更新锁名：跨服务互斥仍由旧工作区锁
+// + store 写后回读校验兑底；“切换即重 initDecisionGate”归阶段四跨端任务（阶段二账本必带）。
 import { acquireDecisionLock, assertWriter } from "./decision-lock";
 
 let held: { workspace: string; token: string } | null = null;
@@ -43,13 +45,14 @@ export function guardedWrite<T>(fn: () => T): T {
   const ws = held.workspace;
   const once = (): T => {
     assertWriter(ws, held!.token);
-    return fn();
+    const out = fn();
+    assertWriter(ws, held!.token); // 写后回读 token 自检（阶段一必带项④：收窄写后锁丢失被静默覆盖的窗口）
+    return out;
   };
   try {
     return once();
   } catch (err) {
-    // 写后回读 token 自检：仅当锁丢失（assertWriter 失败）时重取一次再试；
-    // fn 自身异常不重试（防重复副作用），原样抛出。
+    // 回读/前置断言失败（锁丢失）→ 重取一次再试；fn 自身异常（锁完好）不重试（防重复副作用），原样抛出。
     let lockLost = false;
     try {
       assertWriter(ws, held!.token);
