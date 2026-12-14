@@ -25,3 +25,5 @@ operators.json
 auth-*.json
 audit.log
 usage-*.json
+.worktrees/
+.superpowers/
