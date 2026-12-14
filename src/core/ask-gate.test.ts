@@ -1,7 +1,7 @@
 // ask-gate.test.ts — ask_user 工具与 pending 应答表（自 core/agent.ts 拆出的 ask-gate.ts 针对性单测）
 // SSE 帧捕获经 core/bus listeners；应答走 pendingAsks 表（/ask 路由同款通路）。90 秒超时分支不测（真实定时器太长）。
 import { describe, expect, test, afterAll } from "bun:test";
-import { pendingAsks, makeAskId, createAskUserTool } from "./ask-gate";
+import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf } from "./ask-gate";
 import { listeners } from "./bus";
 
 const frames: any[] = [];
@@ -21,6 +21,17 @@ describe("makeAskId", () => {
     expect(Number(g2.split("-").pop())).toBe(Number(g1.split("-").pop()) + 1);
   });
 });
+
+describe("pauseAsksOf", () => {
+  test("返回清理条数（计划接口钉死 number）：不存在 key → 0；存在 1 条 → 1", () => {
+    expect(pauseAsksOf("no-such-session", "暂停")).toBe(0);
+    const timer = setTimeout(() => {}, 60_000);
+    pendingAsks.set("ask-pause-1", { key: "s-pause", question: "q", resolve: () => {}, timer });
+    expect(pauseAsksOf("s-pause", "暂停")).toBe(1);
+    expect(pendingAsks.has("ask-pause-1")).toBe(false);
+  });
+});
+
 
 describe("createAskUserTool", () => {
   test("工具形状：name/label/parameters（question 必填，options 可选）", () => {

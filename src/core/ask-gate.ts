@@ -38,11 +38,15 @@ export const createAskUserTool = (sessionKey: string) => ({
 // 匹配 key 即 clearTimeout（释放运行资源，进程可自然退出，无遗留 timer）+ resolve(暂停提示)
 // + delete。被暂停的等待 Promise 以暂停提示落定，agent 停止等待而非继续假设；
 // 恢复不在本层——由 decision-resume 的唯一领取者路径接管。遍历中 delete 对 Map 迭代安全。
-export const pauseAsksOf = (sessionKey: string, pauseText: string): void => {
+// 返回清理条数（计划接口钉死 number，终审修复恢复 return count）。
+export const pauseAsksOf = (sessionKey: string, pauseText: string): number => {
+  let cleared = 0;
   for (const [askId, req] of pendingAsks) {
     if (req.key !== sessionKey) continue;
     clearTimeout(req.timer);
     pendingAsks.delete(askId);
     req.resolve(pauseText);
+    cleared++;
   }
+  return cleared;
 };

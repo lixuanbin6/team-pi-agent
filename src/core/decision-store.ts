@@ -13,6 +13,13 @@
 // 才能无条件成立（消息重投去重语义）；期限逐次按 serviceNow() 核对，不缓存时钟。
 // 编号不复用：seq 先持久再写记录（两步间崩溃只烧号、绝不重用）；id-seq.json 意外
 // 损坏时按 records/ 现存最大号恢复起点，同样守住"唯一且不复用"。
+//
+// 部署约束与撞车兜底（终审修复，控制者裁决方案②）：单机每工作区一个决策写入服务；锁按
+// 工作区分，而 id-seq.json 与 records/ 全局共享——规格允许同机多服务并存（每工作区一个），
+// 两服务并发 nextRecordId() 可同产 dc-N.json，rename 后写覆盖前写，前一记录静默消失（规格
+// 把记录丢失列为停写触发器）。故 createDecisionRecord 写入前预检（目标号已有任何记录即跳号，
+// 绝不覆盖他人文件）、落盘后回读校验（id 存在且 workspace/origin 与本次一致），不一致即
+// 重取下一号有界重试，超限抛错——宁失败不静默。
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -107,13 +114,30 @@ function nextRecordId(): string {
 }
 
 // ---------- 记录创建 ----------
+// 跨工作区同号撞车兜底见头注释"部署约束与撞车兜底"；上限 5 次，超限抛错（宁失败不静默）。
+const ID_COLLISION_MAX_ATTEMPTS = 5;
+const sameOrigin = (a: DecisionRecord["origin"], b: DecisionRecord["origin"]): boolean =>
+  a.task === b.task && a.session === b.session && a.step === b.step;
+
 export function createDecisionRecord(
   input: Omit<DecisionRecord, "id" | "answers" | "approval" | "resumeFlag">,
 ): DecisionRecord {
   const { id: _ignored, ...rest } = input as typeof input & { id?: unknown }; // 传入的 id 字段被忽略
-  const record: DecisionRecord = { ...rest, id: nextRecordId(), answers: null, approval: null, resumeFlag: "none" };
-  atomicWriteJson(recordFile(record.id), record);
-  return record;
+  for (let attempt = 1; attempt <= ID_COLLISION_MAX_ATTEMPTS; attempt++) {
+    const record: DecisionRecord = { ...rest, id: nextRecordId(), answers: null, approval: null, resumeFlag: "none" };
+    // 写入前预检：目标号新建时必然应为空，已有任何记录即跳号重取，绝不覆盖他人文件
+    if (loadDecisionRecord(record.id)) continue;
+    atomicWriteJson(recordFile(record.id), record);
+    // 落盘后回读校验：并发下后写者可能覆盖前写，回读不一致即同号撞车 → 重取下一号重试
+    const back = loadDecisionRecord(record.id);
+    if (back && back.id === record.id && back.workspace === record.workspace && sameOrigin(back.origin, record.origin)) {
+      return record;
+    }
+  }
+  throw new Error(
+    `decision-store: 连续 ${ID_COLLISION_MAX_ATTEMPTS} 次 id 撞车（跨工作区共享 DECISION_DIR 的并发写入），` +
+      `拒绝创建以防静默覆盖——请核查是否多服务并存或残留撞车文件`,
+  );
 }
 
 // ---------- 原子提交：首个合法提交胜出 ----------

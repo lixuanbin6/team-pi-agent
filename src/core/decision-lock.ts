@@ -14,9 +14,11 @@
 //
 // 全局约束：本模块无任何模块级内存状态——锁的全部真相在 DECISION_DIR()/locks/ 落盘，
 // 每次操作即读盘判定；测试经 beforeEach 重指临时目录即完全隔离。所有写入 tmp+rename
-// 原子替换。锁的正确性优先于一切：decision-store 序号自增不做 CAS，正确性依赖本锁串行化，
-// 因此 assertWriter 每次即读盘校验（锁存在、token 匹配、pid 存活、host 一致），任何写入
-// 路径在落盘前都过这道闸——文件内容（而非进程内存里的自以为持锁）才是唯一真相。
+// 原子替换。现状陈述（终审修正，不虚构安全保证）：assertWriter 每次即读盘校验（锁存在、
+// token 匹配、pid 存活、host 一致），但阶段一仅机制——本闸当前无任何生产调用方，
+// decision-store/authz/resume 各写路径均直写落盘、尚未过闸，串行化目前仅由部署约束
+// （单机每工作区一个决策写入服务）兜底。阶段二接线必带项：所有决策写路径落盘前必须过
+// assertWriter——文件内容（而非进程内存里的自以为持锁）才是唯一真相。
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -130,8 +132,9 @@ export function releaseDecisionLock(workspace: string, token: string): void {
   // 与 acquire 微窗同属计划强制残余风险，不扩大。
 }
 
-/** 写入前统一检查：锁存在、token 匹配、pid 存活、host 一致，任一不满足即 throw。
- *  即读即判（不缓存任何状态），decision-store 全部写入路径经此闸串行化。 */
+/** 写入前统一检查：锁存在、token 匹配、pid 存活、host 一致，任一不满足即 throw；
+ *  即读即判（不缓存任何状态）。现状陈述（终审修正）：阶段一仅机制，本闸当前无生产调用方，
+ *  decision-store 各写路径尚未接线；阶段二接线必带项：所有决策写路径落盘前必须过 assertWriter。 */
 export function assertWriter(workspace: string, token: string): void {
   const lock = validLock(readRawLock(workspace));
   if (!lock) throw new Error(`decision-lock: 工作区 ${workspace} 无有效写入锁，拒绝写入`);
