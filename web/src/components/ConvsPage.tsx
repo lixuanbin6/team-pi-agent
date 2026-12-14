@@ -131,7 +131,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     refreshConvs();
   };
   const renameConv = async (c: ConvRow) => {
-    const title = prompt("会话标题", c.title ?? "");
+    const title = await uiPrompt("会话标题", c.title ?? "");
     if (!title?.trim()) return;
     try { await fetch(base + "/convs", { method: "PATCH", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id, title }) }); } catch (e: any) { return onError(e.message); }
     refreshConvs();
