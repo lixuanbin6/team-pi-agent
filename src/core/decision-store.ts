@@ -210,9 +210,13 @@ export function setApproval(id: string, approval: DecisionRecord["approval"]): b
 }
 
 // ---------- 待恢复标记落盘 ----------
+// 已取消记录拒绝（修复循环第 1 轮裁决）：取消为终态，不得重回暂停/领取状态——
+// cancelDecision 落的 resumeFlag "none" 是终局标记，任何后续标记写回都被拒；
+// 返回 false 不写入（与记录缺失同型幂等，不抛错）。
 export function setResumeFlag(id: string, flag: DecisionRecord["resumeFlag"]): boolean {
   const record = loadDecisionRecord(id);
   if (!record) return false;
+  if (record.cancelled) return false;
   record.resumeFlag = flag;
   atomicWriteJson(recordFile(id), record);
   return true;

@@ -10,6 +10,7 @@ import {
   setItemStatus,
   setApproval,
   cancelDecision,
+  setResumeFlag,
   serviceNow,
 } from "./decision-store";
 import { approveItems, checkActionAllowed } from "./decision-authz";
@@ -163,5 +164,26 @@ describe("阶段二任务 1：取消语义与签发校验", () => {
     expect(loadDecisionRecord(r.id)?.approval).not.toBeNull();
     expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
       .toEqual({ allowed: false, reason: "cancelled" });
+  });
+});
+
+// ---------- 修复循环第 1 轮（控制者裁决）：cancelled 后 setItemStatus/setResumeFlag 分治 ----------
+describe("修复循环第 1 轮：恢复标记拒绝与状态回写放行", () => {
+  test("取消后 setResumeFlag → false 且磁盘 resumeFlag 仍 \"none\"（已取消不得重回暂停/领取状态）", () => {
+    const r = createDecisionRecord(minInput());
+    expect(cancelDecision(r.id, "user", "card-dismissed")).toBe(true);
+    expect(setResumeFlag(r.id, "paused")).toBe(false);
+    expect(loadDecisionRecord(r.id)?.resumeFlag).toBe("none"); // 未被改写
+    expect(setResumeFlag(r.id, "claimed")).toBe(false); // 领取标记同样拒绝
+    expect(loadDecisionRecord(r.id)?.resumeFlag).toBe("none");
+  });
+  test("取消后 setItemStatus 仍放行并落盘（外部已执行的状态回写是审计事实，取消不抹掉已发生的事）", () => {
+    // 理由：执行拦截由 approveItems（不再接受新签发）与 checkActionAllowed（cancelled
+    // 拒绝放行新动作）承担；外部系统在取消前已真实执行、取消后才回写的终态是事实记录，
+    // 拒收会造成盘面与外部世界不一致，审计链断裂。
+    const r = createDecisionRecord(minInput());
+    expect(cancelDecision(r.id, "user", "card-dismissed")).toBe(true);
+    expect(setItemStatus(r.id, "i1", "done", "ext-ref")).toBe(true);
+    expect(loadDecisionRecord(r.id)?.items[0]).toMatchObject({ status: "done", externalRef: "ext-ref" });
   });
 });
