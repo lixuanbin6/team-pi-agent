@@ -1,7 +1,9 @@
 {
-  "generatedAt": "2026-12-12T22:53",
-  "routeCount": 118,
+  "generatedAt": "2026-12-14T01:25",
+  "routeCount": 125,
   "routes": [
+    "DELETE /agents/files",
+    "DELETE /agents/workspaces",
     "DELETE /conversations",
     "DELETE /convs",
     "DELETE /mcp/servers",
@@ -13,6 +15,9 @@
     "DELETE /tickets",
     "GET /activity",
     "GET /agents",
+    "GET /agents/files",
+    "GET /agents/files/read",
+    "GET /agents/workspaces",
     "GET /apitest",
     "GET /artifacts",
     "GET /audit",
@@ -60,6 +65,7 @@
     "GET /yunxiao/state",
     "PATCH /convs",
     "POST /advance",
+    "POST /agents/workspaces/create",
     "POST /apitest",
     "POST /apitest/test",
     "POST /ask",
@@ -117,6 +123,7 @@
     "POST /worktree/cleanup",
     "POST /yunxiao/confirm",
     "POST /yunxiao/discard",
+    "PUT /agents/files",
     "PUT /knowledge/index",
     "PUT /memory/global",
     "PUT /memory/project"

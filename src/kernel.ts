@@ -22,6 +22,7 @@ import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
 import { deployRoutes } from "./routes/deploy";
+import { agentsWsRoutes } from "./routes/agents-ws";
 import { capabilitiesRoutes } from "./routes/capabilities";
 import { adminRoutes } from "./routes/admin";
 import { yunxiaoRoutes } from "./routes/yunxiao";
@@ -148,6 +149,13 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     }),
     // G-1 部署编排：只读查询（启用状态/环境选项 + 单票最近发布）；触发仍走 POST /advance confirm 流
     ...deployRoutes(),
+    // PLAN-AGENTS-WS 阶段 1：agent 工作区产品化 CRUD + scripts/prompts 文件管理（kernel 可变状态经 deps 注入防环；流式判定现场读会话表）
+    ...agentsWsRoutes({
+      currentWorkspace: () => getCurrentWorkspace(),
+      setCurrentWorkspace,
+      reloadSessions: agent.reloadSessions,
+      streamingSessions: () => [...agent.sessions.entries()].filter(([, s]) => s.agent.state.isStreaming).map(([k]) => k),
+    }),
     // G-T1 能力矩阵：三方能力元数据（边界/接缝/护栏）× roles.json 授权反查，只读展示与审计视角
     ...capabilitiesRoutes(),
     ...adminRoutes({
