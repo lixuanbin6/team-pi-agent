@@ -1,91 +1,88 @@
-# PLAN: 发布配置 UI 化（Deploy-Config-UI）
+# PLAN: 发布配置 UI 化（Deploy-Config-UI）— v2 通用化设计
 
-> 状态：**规划完成，待 owner 批准后实施** ｜ 日期：2026-12-14 ｜ 来源：owner 需求「发布编排启用后，Jenkins 地址/token/项目→job 对应关系要在 UI 里自助配置，不依赖改文件」
-> 背景：G-1 部署编排已上线（deploy.json 规范包配置 + DeployAdapter），但配置只能手改文件；owner 希望 UI 自助配置并支持「测试连接」「拉取 job 清单」。
-> 关联：[ARCHITECTURE-2026-12-13.md](../product/ARCHITECTURE-2026-12-13.md) §3 接缝清单 #1（部署接缝）· G-R1 弹窗体系 · G-T1 审计视角
-
----
-
-## 0. 现状与已核实依据
-
-| 事实 | 出处 | 影响 |
-|---|---|---|
-| deploy.json schema（adapter/environments/targets/options/poll）+ mtime 缓存已就绪 | src/core/deploy/config.ts | 写能力在此文件上扩展，schema 不变 |
-| 凭据解析顺序：环境变量（JENKINS_URL/USER/TOKEN，可经 options 改名）← 凭据文件（缺省 `~/.config/jenkins-dev.conf`，与 jenkins-publish skill 共用，KEY=VALUE）| src/core/deploy/jenkins.ts L14-20 | UI 配置 token 的落点 = 凭据文件（600 权限），deploy.json 仍零凭据值 |
-| GET /deploy/config 现返回 enabled/adapter/registered/environments | src/routes/deploy.ts | 改造为脱敏全量配置 |
-| hash 冲突检测先例（PUT /knowledge/index）| src/routes/admin.ts | 配置保存可带版本防覆盖（v1 简化：单人先不做，见 §7 风险） |
-| 脱敏先例 maskChannelForClient（无明文/尾4位）| src/wecom-secret.ts | **属企微域不可 import**（底稿教训，见 §7）——deploy 域内置通用 mask 函数 |
-| 原子写先例 atomicWrite（tmp+rename）| src/mcp-config.ts | deploy.json 与凭据文件写盘均复用 |
-| 连接器面板先例（连接测试/脱敏回显/表单校验）| web/src/features/mcp.tsx | UI 面板照此模式 |
-| 弹窗三原语 + 原生弹窗禁用闸门 | web/src/ui.tsx + scripts/check-native-dialogs.sh | UI 全走 uiConfirm/uiPrompt/uiPick |
-| 已知 Jenkins 事实：实例 jenkins-dev.meiguanjia.net；env 参数 `prestg-hlk`=测试环境、`prestg2-hlk`=测试环境2；git-parameter 的 branch 需 `origin/` 前缀 | ~/.pi/agent/skills/jenkins-publish/SKILL.md | environments 初值与校验规则的依据 |
-
-**已有实现底稿**：`git stash`（`PLAN-DEPLOY-CONFIG-UI 底稿`）——后端半成品 +542 行（PUT/测试连接/jobs 代理方向正确），但 **typecheck 不过** 且 deploy 域误 import 企微脱敏模块（接缝违规）。实施时 `git stash pop` 参考，**以本文档为准重审**，尤其脱敏须内置通用函数。
+> 状态：**v2 设计完成（owner 已确认方向：项目级自治 + 首次发布引导），待批准实施** ｜ 日期：2026-12-14
+> v1 → v2：owner 指出「需要做成所有项目都通用的逻辑」——修正两处不彻底：①环境 id 混入 Jenkins 参数值（业务环境与适配器参数值分层）②项目→job 映射堆全局大表（改为项目级自治 + 首次发布引导）
+> 来源需求：owner「Jenkins 地址/token/项目对应关系在 UI 配置」+「测试连接」+「拉取 job 清单」
+> 关联：[ARCHITECTURE-2026-12-13.md](../product/ARCHITECTURE-2026-12-13.md) §3 接缝 #1 · G-R1 弹窗体系 · G-T1 审计视角
 
 ---
 
-## 1. 目标与用户交互（owner 需求原文对齐）
+## 0. 已核实依据（不变，摘要）
 
-> 「我告诉你 Jenkins 地址（或者其他地址）和 token 和项目对应关系，通过 UI 配置发布」
-
-- 设置中心新增**「发布配置」**分区：Jenkins 地址、user、token（脱敏回显）、环境列表、项目→job 映射，全部在 UI 编辑保存
-- **测试连接**按钮：填完立刻知道地址/凭据对不对（含可达性与认证结果、耗时）
-- **拉取 job 列表**按钮：从 Jenkins 拉真实 job 清单供 targets 下拉选择（job 名不用手猜；也允许手输覆盖）
-- 保存即生效（mtime 缓存自动重读，无需重启 kernel）
-
----
-
-## 2. API 设计（routes/deploy.ts 扩展）
-
-| 方法+路径 | 入参 | 出参 | 错误码 |
-|---|---|---|---|
-| **PUT /deploy/config** | 完整配置 `{adapter, environments:[{id,label,params?}], targets:{project→{target,params?}}, options:{url, credFile?, envParam?}, poll?}` + 可选 `token?: string`、`user?: string` | 脱敏后配置（同 GET 形状） | 400 校验失败（adapter 未注册/environments id 空/target 空/both missing）；500 写盘失败 |
-| **POST /deploy/test-connection** | —（用当前已保存配置；body 可带临时覆盖 url/token 供「保存前测试」） | `{ok, httpStatus?, latencyMs, jobCount?, error?}` | 超时/网络错误 → ok:false 带人话 error |
-| **GET /deploy/jobs** | —（用当前配置凭据） | `{ok, jobs:[string], error?}` | 401/超时/配置缺失 → ok:false 人话 |
-| **GET /deploy/config**（改造） | — | 脱敏全量：`{enabled, adapter, registered, environments, targets, options:{url, credFile}, credentials:{hasToken, userMasked}, poll}` —— **token 值零返回** | — |
-
-### 保存语义（PUT）
-1. 校验：adapter ∈ 注册表；environments 每条 id 非空且唯一；targets 每项 target 非空
-2. 写 deploy.json（tmp+rename 原子写；**不含 token**）
-3. 若 body 带 token/user：合并写入凭据文件（缺省 `~/.config/jenkins-dev.conf`，可被 options.credFile 覆盖）——只更新 JENKINS_URL/JENKINS_USER/JENKINS_TOKEN 三键，**保留文件里其他键**；文件不存在则创建 + chmod 600
-4. 审计 `deploy-config.save`（**记录动作与脱敏摘要，绝不记录 token**）
-5. mtime 变化 → 下次 loadDeployConfig 自动重读（既有机制），无需重启
-
-### 脱敏规则（deploy 域内置，不 import 企微模块）
-- token：永不返回；只回 `credentials.hasToken`
-- user：返回尾 4 位（`***abcd`）
-- 测试连接与 jobs 代理的错误信息：只透传「可达性/认证失败/超时」分类与 Jenkins 状态码，**不透传任何含凭据的原始响应**
+- deploy.json schema + mtime 缓存已就绪（src/core/deploy/config.ts）；凭据解析：环境变量 ← 凭据文件（缺省 `~/.config/jenkins-dev.conf`，与 jenkins-publish skill 共用，KEY=VALUE，chmod 600）
+- 脱敏先例 maskChannelForClient（企微域，**不可 import**——deploy 域内置通用 mask）；原子写先例 atomicWrite
+- Jenkins 已知事实：env 参数 `prestg-hlk`=测试环境、`prestg2-hlk`=测试环境2；git-parameter 的 branch 需 `origin/` 前缀
+- `projects/<ws>/workspace.json` 机制已存在（projects/create 写它；项目级 workflow 覆盖批次 6 已做深合并）——publish 块挂这里，向后兼容（新键）
+- 弹窗三原语 + 原生弹窗禁用闸门已就位
 
 ---
 
-## 3. WebUI 设计（设置中心新分区「发布配置」，nav 放 agents 之后）
+## 1. 通用模型 v2（三层，各自配一次/每项目三行）
 
-| 控件 | 行为 |
+```
+deploy.json（全局，UI 配一次）              projects/<ws>/workspace.json（每项目，自动生成或手填）
+{                                           {
+  "connections": {                            "name": "hlk-be-parent", "kind": "project",
+    "jenkins-dev": {                          "publish": {
+      "adapter": "jenkins",                     "connection": "jenkins-dev",
+      "options": { "url": "https://...",        "target": "hlk-prestg_hlk-service-monitor",
+                   "credFile": "~/.config/jenkins-dev.conf" }      "envParams": { "test": "prestg-hlk", "test2": "prestg2-hlk" },
+    }                                           "params": { "branch": "origin/main" }
+  },                                          }
+  "environments": [                         }
+    { "id": "test",  "label": "测试环境" },
+    { "id": "test2", "label": "测试环境2" },
+    { "id": "preprod", "label": "预生产" }
+  ]
+}
+```
+
+**通用性语义**：
+- **连接（connections）**：发布后端接入点，可多条（第二团队另一个 Jenkins = 加一条连接，引擎零改动）；凭据只落引用（credFile/env 名），值在凭据文件
+- **环境（environments）**：业务语义（test/test2/preprod），全项目共享，UI 配一次
+- **发布目标（publish 块）**：属于项目——引用一条连接 + 一个目标（job，语义由适配器解释）+ 业务环境→适配器参数值的翻译表
+- **编排层零专名**：advance 触发时编排层按 publish.envParams 把业务环境 id 翻译成适配器参数值再交给适配器；适配器拿到的是纯参数，不知道「业务环境」概念
+- **新项目零预配置**：无 publish 块的工单推进到 deployed 时，弹窗进入「首次发布引导」（见 §3），确认后 publish 块自动写进 workspace.json
+
+---
+
+## 2. API 设计
+
+| 方法+路径 | 说明 |
 |---|---|
-| Jenkins 地址 | input，保存进 options.url |
-| user | input，已配置时占位符「已配置（***abcd）」，留空 = 不更新 |
-| token | password input，同样脱敏占位；留空 = 不更新 |
-| 「测试连接」 | POST test-connection，展示 ok/状态码/耗时/错误人话（含「地址不可达」「认证失败」「超时」三分类） |
-| 「拉取 job 列表」 | GET /deploy/jobs → 结果存本地状态供 targets 的 job 下拉；失败展示 error |
-| environments 动态行 | id + label，增删行；id 重复前端拦截 |
-| targets 动态行 | project 名 + job（下拉 = 拉取的清单，可手输）+ branch 参数（默认 `origin/main`，title 注明 git-parameter 需前缀） |
-| 「保存」 | PUT 全量；成功 Toast + 重拉脱敏配置；失败展示 400 原因 |
-| 说明条 | 凭据文件位置（脱敏显示）+ 「token 只写不读」+ 生效无需重启 |
+| **GET /deploy/config**（改造） | 返回 `{connections(脱敏: url/credFile/hasToken/userMasked), environments}`——token 零返回 |
+| **PUT /deploy/config**（新） | 保存连接与环境：body `{connections, environments, credentials?{connection,user,token}}`；校验（adapter 已注册、environments id 唯一非空、connection 的 options.url 非空）→ 原子写 deploy.json → 若带 credentials：合并写凭据文件（600，只更新对应连接的三键，保留其他键）→ 审计（零 token） |
+| **GET /deploy/jobs?connection=jenkins-dev** | 代理拉该连接的 job 清单（tree=jobs[name]，10s 超时），错误三分类人话 |
+| **POST /deploy/test-connection** | body 可带 `{connection}` 或临时 `{url,user,token}`（保存前测试）；真实调 Jenkins api/crumbIssuer，返回 `{ok,httpStatus,latencyMs,jobCount?,error?}`；审计零 token |
+| **POST /advance**（扩展，向后兼容） | confirm 请求新增可选 `publish` 块（connection/target/envParams/params）——deployed 确认时：无 publish 块且带 publish → 校验（connection 存在、target 非空）→ 原子写 workspace.json 的 publish 块（审计）→ 按 publish 触发发布；已有 publish 块 → 按既有 publish 触发；项目无 publish 且 confirm 不带 publish → 走现状（闸门通过不触发发布） |
+| **GET /projects/:ws/publish**（新，可选） | 读项目 publish 块（供看板/设置面展示） |
 
-零原生弹窗（闸门已就位）；样式沿用 agents.css/mcp.css 私有模式。
+兼容性：deploy.json 的旧 `targets` 键 v2 **移除**（现有仅 monitor 两 job 的映射随迁移进对应项目 publish 块，见 §6）；`GET /deploy/:ticketId`、`POST /agents/*` 等不受影响。
+
+---
+
+## 3. WebUI 设计
+
+| 位置 | 内容 |
+|---|---|
+| **设置中心「发布配置」分区**（nav 加 "deploy"，放 agents 之后） | ①连接编辑：adapter 固定 jenkins（v1）+ url + user/token（脱敏回显：占位「已配置（尾4位）」留空不更新）+ credFile 路径 + 「测试连接」按钮 + 连接可多条（v1 单条即可，结构上支持多条）②环境编辑：environments 动态行（id/label，id 重复前端拦截）③「保存」= PUT /deploy/config |
+| **deployed 首次发布引导**（Board 确认弹窗扩展） | 工单项目无 publish 块时：弹窗在环境选择处显示「该项目首次发布——选择 job 并记住」：连接（默认唯一一条）+ job 下拉（GET /deploy/jobs 拉取，可手输）+ 环境参数值预填（从 environments 与 Jenkins 已知约定推导，可改）+ 勾选「记住此项目的发布目标」；确认后 advance 带 publish 块一次完成（落盘+触发） |
+| **已配置项目的弹窗** | 环境下拉（environments 业务语义），确认即触发；看板徽章照旧 |
 
 ---
 
 ## 4. 测试清单
 
 ### 阶段 1（bun test）
-- PUT 校验矩阵：合法保存 / adapter 未注册 400 / environments 空 400 / targets 空 target 400
-- token 写入：凭据文件创建且 600 / 合并保留其他键 / 二次保存不重复写 / **审计与响应零 token**
-- GET 脱敏：hasToken 正确 / user 尾4位 / 全响应无 token 值
-- test-connection：mock fetch 成功（jobCount）/ 401（ok:false 人话）/ 超时 / 网络错误
-- jobs 代理：成功清单 / 401 / 配置缺失
-### 阶段 2（vitest + happy-dom，照 mcp.test.tsx 模式）
-- 面板渲染（脱敏占位）/ 测试连接按钮状态流 / job 下拉（拉取成功与失败）/ environments/targets 增删行与校验 / 保存成功与 400 展示
+- PUT 校验矩阵（合法 / adapter 未注册 / url 空 / environments id 重复）；token 写凭据文件（创建 600 / 合并保留其他键 / **审计与响应零 token**）
+- GET 脱敏（hasToken / userMasked 尾4位 / 零 token 值）
+- jobs 代理与 test-connection（mock：成功 / 401 / 超时 / 配置缺失人话）
+- advance+publish：无块+带 publish → workspace.json 落盘 + 发布触发（fake adapter）；已有块 → 按既有触发；无块无 publish → 现状不触发；校验失败 400 不落盘
+- 兼容：旧 deploy.json（含 targets 键）加载不炸（targets 被忽略并告警一次）
+
+### 阶段 2（vitest）
+- 设置面：连接表单（脱敏回显/测试连接状态流/保存）/ 环境增删行
+- deployed 弹窗：首次引导流（选 job+记住 → advance 带 publish）/ 已配置流（环境下拉直选）
 
 ---
 
@@ -93,27 +90,26 @@
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| 1. 后端 API | PUT 脱敏改造/测试连接/jobs 代理 + 凭据文件合并写（600）+ 测试 | `bun x tsc --noEmit` + `bun test` 全绿（**含「全响应零 token」断言**） |
-| 2. WebUI | nav + features/deploy.tsx/.css + SettingsCenter 接线 + vitest | `verify.sh --web` 全绿 + 浏览器全链路：填地址 token → 测试连接 → 拉 job → 配 targets → 保存 → 看板 deployed 弹窗出现环境选择 |
+| 1. 后端 | config v2 schema（connections/environments 校验+保存+脱敏）+ publish 落盘 + advance 扩展 + jobs/test-connection + 测试 | tsc + bun test 全绿（含零 token 断言）+ 兼容旧文件 |
+| 2. WebUI | 设置分区 + 弹窗引导 + 测试 | verify.sh --web 全绿 + 浏览器全链路：配连接 → 测试连接 → 拉 job → 首次发布引导 → 二次发布直选环境 |
 
-依赖：阶段 2 依赖 1。两阶段各自独立提交。
-
----
-
-## 6. 与既有底稿的关系
-
-`git stash`（`PLAN-DEPLOY-CONFIG-UI 底稿`）保存了中断代理的后端半成品（+542 行）。方向正确（PUT/测试连接/jobs 代理），实施时 pop 参考；**两处必须重审**：①typecheck 错误（相对路径）②deploy 域 import wecom-secret 的接缝违规——脱敏改为 deploy 域内置通用函数。
+数据迁移：现 deploy.json（12-13 写的 targets 版）改写为 v2（connections/environments），monitor 两 job 的映射移入对应项目 workspace.json 的 publish 块（或删除待首次引导生成）。
 
 ---
 
-## 7. 风险清单
+## 6. 风险清单
 
 | # | 风险 | 防护 |
 |---|---|---|
-| 1 | token 泄露面（日志/审计/响应/快照） | 写路径零 token；GET 零 token；审计脱敏；测试含「全响应零 token」断言 |
-| 2 | 凭据文件权限 | 创建即 chmod 600；git 外路径；不进 bootstrap |
-| 3 | 并发写 deploy.json | 单人场景 + tmp+rename 原子写；v1 不做版本锁（风险 #4 观察） |
-| 4 | 多端同时编辑互相覆盖 | v1 接受（单人）；出现真实冲突时升级 hash 版本锁（先例：PUT /knowledge/index） |
-| 5 | Jenkins 不可达时的报错质量 | 错误三分类人话（不可达/认证失败/超时）+ 状态码透传 |
-| 6 | 接缝纪律 | 脱敏函数 deploy 域内置；禁止 import 企微/云效模块（底稿教训写入实现注意） |
-| 7 | 测试连接被滥用为探针 | 仅读 API 无副作用；审计留痕；无速率限制（单人） |
+| 1 | token 泄露面（日志/审计/响应） | 凭据文件 600；PUT/GET/审计零 token；测试含零 token 断言 |
+| 2 | workspace.json 并发写（advance 写 publish vs 手工编辑） | 原子写 + 重新 loadState 同款「落盘前重读」纪律；单人场景接受 |
+| 3 | 首次引导选错 job | 弹窗展示连接名+环境+job 全信息；写后可在项目 workspace.json 或再次引导中修改 |
+| 4 | 旧 targets 键残留混淆 | 加载时告警一次并忽略；文档迁移说明 |
+| 5 | publish 校验绕过 | 校验在 kernel（connection 存在/target 非空），前端校验只是体验 |
+| 6 | 接缝纪律 | 环境翻译是纯数据（envParams），编排层零专名；禁止 import 企微/云效模块 |
+
+---
+
+## 7. 实施注意（前次底稿教训）
+
+中断代理的底稿在 `git stash`（`PLAN-DEPLOY-CONFIG-UI 底稿`）——PUT/测试连接/jobs 代理的**方向**可参考；**必须重审**：①typecheck 错误（相对路径）②deploy 域误 import wecom-secret（接缝违规——脱敏用 deploy 域内置通用 mask）③本 v2 的 schema 已变（connections/publish），底稿的 targets 版实现不可直接复用。
