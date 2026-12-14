@@ -1,0 +1,170 @@
+// decision-store.ts — 决策记录落盘、原子提交、编号序列、服务时钟（统一决策阶段一·任务 2）
+//
+// 规格锚点："先保存再展示……通过原子替换一并保存答案与恢复标记"；"首个合法提交胜出，
+// 重复提交同一答案返回原结果，冲突显示已处理"；"编号在绑定身份下唯一且不复用"。
+//
+// 存储布局：记录 DECISION_DIR()/records/<id>.json；编号序列 DECISION_DIR()/id-seq.json。
+// 全局约束：本模块除测试时钟注入（接口明确要求的 setClock）外无任何内存状态——
+// 决策数据每次操作即读即写 DECISION_DIR()，测试经 beforeEach 重指临时目录即完全隔离；
+// 所有写入 tmp+rename 原子替换（整记录读改写，answers 与 resumeFlag 同文件一并落盘）。
+//
+// 提交判定顺序（submitAnswers）：not-found → 已有 answers（同值返回原结果 ok / 异值
+// answered）→ expired → 写入。同值去重先于期限核对，"重复提交同一答案返回原结果"
+// 才能无条件成立（消息重投去重语义）；期限逐次按 serviceNow() 核对，不缓存时钟。
+// 编号不复用：seq 先持久再写记录（两步间崩溃只烧号、绝不重用）；id-seq.json 意外
+// 损坏时按 records/ 现存最大号恢复起点，同样守住"唯一且不复用"。
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { DECISION_DIR } from "./paths";
+
+// ---------- 类型（接口节已定，不得改名）----------
+export type DecisionItemStatus = "pending" | "claimed" | "done" | "failed" | "verify" | "skipped";
+export interface DecisionItem {
+  itemId: string;
+  kind: string;
+  title: string;
+  payload: Record<string, unknown>;
+  status: DecisionItemStatus;
+  externalRef?: string;
+}
+export interface DecisionRecord {
+  id: string;
+  planVersion: number;
+  workspace: string;
+  accountId: string;
+  origin: { task: string; session: string; step: string };
+  source: "web" | "desktop" | "wecom" | "scheduler";
+  deadlineAt: number;
+  answers: { by: string; at: number; values: Record<string, string> } | null;
+  approval: { by: string; at: number; itemIds: string[]; expiresAt: number } | null;
+  items: DecisionItem[]; // 创建后冻结，仅 status/externalRef 可经 setItemStatus 变更
+  resumeFlag: "none" | "paused" | "claimed" | "manual";
+}
+
+// ---------- 服务时钟（逐次取值，不信任本地时钟单调；setClock 仅测试注入）----------
+let clock: () => number = () => Date.now();
+export const serviceNow = (): number => clock();
+export function setClock(fn: () => number): void {
+  clock = fn;
+}
+
+// ---------- 原子写与路径 ----------
+const recordFile = (id: string) => join(DECISION_DIR(), "records", `${id}.json`);
+const seqFile = () => join(DECISION_DIR(), "id-seq.json");
+
+/** tmp+rename 原子替换：先写同目录临时文件，再 rename 覆盖（全局约束）。写失败即抛，不回成功 */
+function atomicWriteJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${randomBytes(6).toString("hex")}`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2));
+  renameSync(tmp, file);
+}
+
+/** 读记录：文件缺失或半截 JSON → null，不抛错（宁空勿崩，按无记录处理转人工/待核实） */
+export function loadDecisionRecord(id: string): DecisionRecord | null {
+  try {
+    const parsed = JSON.parse(readFileSync(recordFile(id), "utf8"));
+    return parsed && typeof parsed === "object" && typeof (parsed as DecisionRecord).id === "string"
+      ? (parsed as DecisionRecord)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- 编号序列："dc-" 前缀，持久唯一且不复用；序号自增不做 CAS（同工作区由独占锁串行）----------
+const DC_SEQ_PATTERN = /^dc-(\d+)\.json$/;
+
+/** id-seq.json 缺失或损坏时的恢复起点：现存记录的最大号（保证损坏也不重用旧号） */
+function recoveredSeq(): number {
+  try {
+    let max = 0;
+    for (const name of readdirSync(join(DECISION_DIR(), "records"))) {
+      const m = DC_SEQ_PATTERN.exec(name);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return max;
+  } catch {
+    return 0;
+  }
+}
+
+function nextRecordId(): string {
+  let seq = recoveredSeq();
+  try {
+    const parsed = JSON.parse(readFileSync(seqFile(), "utf8"));
+    if (parsed && typeof parsed.seq === "number" && Number.isSafeInteger(parsed.seq) && parsed.seq >= 0) {
+      seq = Math.max(seq, parsed.seq);
+    }
+  } catch {
+    // 缺失/半截 → 用恢复起点
+  }
+  seq += 1;
+  // 先持久序号再写记录：两步之间崩溃只烧掉一个号，绝不重用（tmp+rename 保证原子）
+  atomicWriteJson(seqFile(), { seq });
+  return `dc-${seq}`;
+}
+
+// ---------- 记录创建 ----------
+export function createDecisionRecord(
+  input: Omit<DecisionRecord, "id" | "answers" | "approval" | "resumeFlag">,
+): DecisionRecord {
+  const { id: _ignored, ...rest } = input as typeof input & { id?: unknown }; // 传入的 id 字段被忽略
+  const record: DecisionRecord = { ...rest, id: nextRecordId(), answers: null, approval: null, resumeFlag: "none" };
+  atomicWriteJson(recordFile(record.id), record);
+  return record;
+}
+
+// ---------- 原子提交：首个合法提交胜出 ----------
+const sameValues = (a: Record<string, string>, b: Record<string, string>): boolean =>
+  Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+
+export function submitAnswers(
+  id: string,
+  by: string,
+  values: Record<string, string>,
+): { ok: true } | { ok: false; reason: "answered" | "expired" | "not-found" } {
+  const record = loadDecisionRecord(id);
+  if (!record) return { ok: false, reason: "not-found" };
+  if (record.answers) {
+    // 已有提交：同值 → 返回原结果（消息重投去重，不再写）；异值 → 冲突显示已处理
+    return sameValues(record.answers.values, values) ? { ok: true } : { ok: false, reason: "answered" };
+  }
+  // 期限逐次按服务时间核对（晚于 deadlineAt 才过期，恰好到期仍可提交）
+  if (serviceNow() > record.deadlineAt) return { ok: false, reason: "expired" };
+  record.answers = { by, at: serviceNow(), values };
+  // 整记录单次原子替换：answers 与 resumeFlag 一并保存；写失败即抛，不回成功、不执行
+  atomicWriteJson(recordFile(id), record);
+  return { ok: true };
+}
+
+// ---------- 逐项状态：只改 status/externalRef，明细其余字段冻结 ----------
+export function setItemStatus(id: string, itemId: string, status: DecisionItemStatus, externalRef?: string): boolean {
+  const record = loadDecisionRecord(id);
+  if (!record) return false;
+  const item = record.items.find((x) => x.itemId === itemId);
+  if (!item) return false;
+  item.status = status;
+  if (externalRef !== undefined) item.externalRef = externalRef;
+  atomicWriteJson(recordFile(id), record);
+  return true;
+}
+
+// ---------- 授权范围落盘（内容校验属 decision-authz，本层只持久化）----------
+export function setApproval(id: string, approval: DecisionRecord["approval"]): boolean {
+  const record = loadDecisionRecord(id);
+  if (!record) return false;
+  record.approval = approval;
+  atomicWriteJson(recordFile(id), record);
+  return true;
+}
+
+// ---------- 待恢复标记落盘 ----------
+export function setResumeFlag(id: string, flag: DecisionRecord["resumeFlag"]): boolean {
+  const record = loadDecisionRecord(id);
+  if (!record) return false;
+  record.resumeFlag = flag;
+  atomicWriteJson(recordFile(id), record);
+  return true;
+}
