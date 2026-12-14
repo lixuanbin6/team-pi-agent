@@ -8,6 +8,7 @@ import { contentType, uiFile } from "./static-ui";
 import { memCfgOf, type MemCfg } from "./memory";
 import { PORT, UI_ROOT, MEMORY_GLOBAL_FILE } from "./core/paths";
 import { getCurrentWorkspace, setCurrentWorkspace, workspaceFile, initialWorkspace } from "./core/workspace";
+import { initDecisionGate } from "./core/decision-gate";
 import { WF_ROOT } from "./core/paths";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
@@ -270,6 +271,9 @@ if (import.meta.main) {
   process.on("unhandledRejection", (e: any) => { console.error("[unhandledRejection]", e?.message ?? e); emit({ type: "error", message: `kernel 未处理拒绝：${e?.message ?? e}` }); });
   console.log(`team-pi-agent kernel → http://${bind === "::" || bind === "0.0.0.0" ? "localhost" : bind}:${PORT}（监听 ${bind}）`);
   setCurrentWorkspace(initialWorkspace());
+  // 统一决策阶段二·任务 3：kernel 以服务身份领取决策写闸（重启凭死 pid 领取遗留锁）
+  const gateRes = initDecisionGate(getCurrentWorkspace());
+  if (!gateRes.ok) console.warn(`[decision] 决策写闸未就绪（${gateRes.reason}）：决策写 API 将 503，只读不受限`);
   agent.restorePendingFromWal(); // v11：排队消息 WAL 回灌（kernel 重启不丢插话）
   // v11 M2：空闲会话回收（默认 10min，AGENT_IDLE_REAP_MS 可调；每分钟扫一次）
   setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);
