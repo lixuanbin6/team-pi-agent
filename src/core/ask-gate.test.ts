@@ -1,13 +1,34 @@
 // ask-gate.test.ts — ask_user 工具与 pending 应答表（自 core/agent.ts 拆出的 ask-gate.ts 针对性单测）
 // SSE 帧捕获经 core/bus listeners；应答走 pendingAsks 表（/ask 路由同款通路）。90 秒超时分支不测（真实定时器太长）。
-import { describe, expect, test, afterAll } from "bun:test";
+// 阶段二·任务 5 增补：ask-gate ↔ decision 桥五条断言（创建落盘/帧 recordId//ask 桥接落盘/降级/card-dismissed）
+// + summary 截断断言。隔离与固定时钟对齐 decisions.test.ts 惯例（beforeEach 重指临时 DECISION_DIR + 复位写闸 + setClock）。
+import { describe, expect, test, afterAll, beforeEach } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf } from "./ask-gate";
-import { listeners } from "./bus";
+import { listeners, subscribe } from "./bus";
+import { DECISION_DIR } from "./paths";
+import { loadDecisionRecord, submitAnswers, setClock } from "./decision-store";
+import { initDecisionGate, gateReady, __resetDecisionGateForTest } from "./decision-gate";
+import { agentRoutes } from "../routes/agent";
 
 const frames: any[] = [];
 const listener = (data: string) => { frames.push(JSON.parse(data.slice("data: ".length))); };
 listeners.add(listener);
-afterAll(() => { listeners.delete(listener); });
+afterAll(() => {
+  listeners.delete(listener);
+  __resetDecisionGateForTest(); // 不把已领取的决策写闸泄漏给后续测试文件
+  setClock(() => Date.now()); // 不把冻结时钟泄漏给后续测试文件
+});
+
+// ---------- 决策桥隔离与确定性（与 decisions.test.ts 同款） ----------
+const NOW = 1_752_000_000_000;
+beforeEach(() => {
+  process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "ask-gate-dec-"));
+  __resetDecisionGateForTest();
+  setClock(() => NOW);
+});
 
 describe("makeAskId", () => {
   test("前缀-时间戳-自增序号：同前缀序号递增，不同前缀共享同一计数器", () => {
@@ -61,5 +82,124 @@ describe("createAskUserTool", () => {
     expect(result.isError).toBe(false);
     clearTimeout(entry!.timer); // 不等 90s 真定时器
     pendingAsks.delete(askId);
+  });
+});
+
+// ---------- 阶段二·任务 5：ask-gate ↔ decision 桥 ----------
+describe("决策落盘桥（阶段二·任务 5）", () => {
+  // POST /ask 只访问 ag.pendingAsks —— 路由替身带真实 pendingAsks 即可（prompt-dispatch.test.ts 同款替身口径）
+  const askRoutes = () => agentRoutes({ ag: { pendingAsks } as any });
+  const postAsk = (rt: ReturnType<typeof askRoutes>, id: string, answer: unknown) =>
+    rt["POST /ask"](new Request("http://kernel.test/ask", { method: "POST", body: JSON.stringify({ id, answer }) }));
+  /** 触发一次 ask_user 并返回（帧, pending Promise）；调用方负责清理 pendingAsks 残留 */
+  const fireAsk = async (session: string, question: string) => {
+    const tool = createAskUserTool(session);
+    frames.length = 0;
+    const pending = tool.execute(`call-${session}`, { question }) as Promise<any>;
+    await Promise.resolve(); // 让 execute 内同步段先跑完（建记录 + pendingAsks.set + emit）
+    const newFrame = frames.find((f) => f.type === "ask" && f.event === "new");
+    expect(newFrame).toBeDefined();
+    return { newFrame, pending };
+  };
+  const cleanup = (askId: string) => {
+    const entry = pendingAsks.get(askId);
+    if (entry) { clearTimeout(entry.timer); pendingAsks.delete(askId); entry.resolve("cleanup"); }
+  };
+
+  test("①+② ask_user 触发创建 kind:\"question\" 记录（items 空、origin/期限/账号按全局约束）且 ask 帧含 recordId", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "方案 A 还是 B？");
+    expect(newFrame.recordId).toMatch(/^dc-\d+$/); // ② ask 帧 payload 含 recordId
+    const rec = loadDecisionRecord(newFrame.recordId);
+    expect(rec).not.toBeNull(); // ① DECISION_DIR 出现记录
+    expect(rec!.items).toEqual([]); // kind:"question" 记录形态（decision-board.test.ts 同款判读：items 空 = question）
+    expect(rec!.origin).toEqual({ task: "ask", session: "TKT-5:developer", step: "ask_user" });
+    expect(rec!.planVersion).toBe(0);
+    expect(rec!.accountId).toBe("da-kernel");
+    expect(rec!.source).toBe("web");
+    expect(rec!.workspace).toBe("proj-ask");
+    expect(rec!.deadlineAt).toBe(NOW + 48 * 3600_000); // deadlineAt = now+48h（固定时钟下精确相等）
+    expect(rec!.answers).toBeNull();
+    // 控制者必带项：summary = 问题文本（短文本原样，超长截断见下一条）
+    expect(rec!.summary).toBe("方案 A 还是 B？");
+    // pendingAsks 条目携带 recordId（POST /ask 桥接依此落盘）
+    expect(pendingAsks.get(newFrame.id)!.recordId).toBe(newFrame.recordId);
+    cleanup(newFrame.id);
+    await pending;
+  });
+
+  test("summary 截断：超长问题只留前 120 字符（规格：日志/列表不记完整自由文本）", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "问".repeat(300));
+    expect(loadDecisionRecord(newFrame.recordId)!.summary).toBe("问".repeat(120));
+    cleanup(newFrame.id);
+    await pending;
+  });
+
+  test("③ POST /ask 带 recordId：答案先落盘（answers by/at/values）再 resolve，agent 契约「用户回答：X」不变", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "用哪个方案？");
+    const recordId = newFrame.recordId;
+    const piFrames: any[] = [];
+    const unsub = subscribe((data: string) => piFrames.push(JSON.parse(data.replace(/^data: /, "").trim())));
+    const res = await postAsk(askRoutes(), newFrame.id, "B");
+    unsub();
+    expect(res.status).toBe(200);
+    const rec = loadDecisionRecord(recordId)!;
+    expect(rec.answers).toEqual({ by: "user", at: NOW, values: { answer: "B" } });
+    const result = await pending;
+    expect(result.content[0].text).toContain("用户回答：B"); // resolve 值不变：agent 侧契约保持
+    expect(result.isError).toBe(false);
+    expect(pendingAsks.has(newFrame.id)).toBe(false); // 应答成功后清理 pending 表
+    // 每次成功变更 emit pi:decision（与 decisions 路由同口径，供决策列表实时刷新）
+    expect(piFrames.find((f) => f.type === "pi:decision")).toEqual({ type: "pi:decision", id: recordId, state: "answered" });
+  });
+
+  test("③b 落盘失败：500 不 resolve（pending 条目与 timer 保留，agent 走 90 秒超时），记录保持首答", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "用哪个方案？");
+    // 预置异值首答（首个合法提交胜出）→ 本次 /ask 提交冲突 = 落盘失败
+    expect(submitAnswers(newFrame.recordId, "web-list", { answer: "别的答案" })).toEqual({ ok: true });
+    const res = await postAsk(askRoutes(), newFrame.id, "B");
+    expect(res.status).toBe(500);
+    expect(((await res.json()) as any).ok).toBe(false);
+    // 不 resolve：Promise 不落定（agent 等 90 秒超时，不假装成功）；pendingAsks 条目未拆（timer 仍活着）
+    const raced = await Promise.race([
+      pending.then(() => "resolved"),
+      new Promise((r) => setTimeout(() => r("unresolved"), 40)),
+    ]);
+    expect(raced).toBe("unresolved");
+    expect(pendingAsks.has(newFrame.id)).toBe(true);
+    // 记录保持首答（不覆盖、不装成功）
+    expect(loadDecisionRecord(newFrame.recordId)!.answers!.values).toEqual({ answer: "别的答案" });
+    cleanup(newFrame.id);
+    await pending;
+  });
+
+  test("④ gateReady false：降级纯内存——帧无 recordId、不写任何决策记录、应答照常落定", async () => {
+    expect(gateReady()).toBe(false); // beforeEach 已复位写闸，未领取
+    const { newFrame, pending } = await fireAsk("TKT-6:developer", "降级了吗？");
+    expect(newFrame).toBeDefined(); // 提问照常发出（提问永不因决策层故障而失败）
+    expect(newFrame.recordId).toBeUndefined(); // 帧无 recordId
+    expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false); // 未写任何决策记录
+    const res = await postAsk(askRoutes(), newFrame.id, "C");
+    expect(res.status).toBe(200);
+    const result = await pending;
+    expect(result.content[0].text).toContain("用户回答：C");
+    expect(pendingAsks.has(newFrame.id)).toBe(false);
+  });
+
+  test("⑤ answer=__cancel__：cancelDecision(user, card-dismissed) 落盘，agent 得未填写兜底文案", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "确认执行？");
+    const res = await postAsk(askRoutes(), newFrame.id, "__cancel__");
+    expect(res.status).toBe(200);
+    const rec = loadDecisionRecord(newFrame.recordId)!;
+    expect(rec.cancelled).toEqual({ by: "user", at: NOW, reason: "card-dismissed" });
+    expect(rec.answers).toBeNull(); // 关卡=未作答，不写 answers
+    const result = await pending;
+    // 卡片关闭=未填写：agent 拿到与空答复同款兜底文案（不假设用户同意或拒绝）
+    expect(result.content[0].text).toContain("（用户未填写，按你建议的默认方案继续）");
+    expect(pendingAsks.has(newFrame.id)).toBe(false);
   });
 });

@@ -13,6 +13,9 @@ import { contractInjectForTicket } from "../contract";
 import { memCfgOf, memSearch, renderMemoryBlock, type MemCfg } from "../memory";
 import { getCurrentWorkspace } from "../core/workspace";
 import { emit, listeners, type Listener } from "../core/bus";
+import { deriveDecisionState } from "../core/decision-board";
+import { cancelDecision, loadDecisionRecord, serviceNow, submitAnswers } from "../core/decision-store";
+import { guardedWrite } from "../core/decision-gate";
 import { listExtensionCommands, parseSlash, runExtensionCommand } from "../core/extension-ui"; // PC-1 4.3：斜杠命令（SDK 升级需回归，同 extension-ui）
 import { routeParam } from "./types";
 import type * as Agent from "../core/agent";
@@ -20,6 +23,15 @@ import type { RouteTable } from "./types";
 
 // G-R1：独立对话路由判定器（kernel 按灰度开关 DISPATCH_ENABLED 注入；缺省 = 不启用，路由行为完全不变）
 export interface AgentDeps { ag: typeof Agent; dispatch?: { classify: (message: string) => Promise<DispatchDecision> } }
+
+// 决策变更 SSE（阶段二·任务 5 ask 桥）：每次成功变更 emit(bus,"pi:decision",{id,state})——
+// 与 routes/decisions.ts 同一全局约束落点（经 ask 卡答题/关卡后决策列表实时刷新，任务 6 前端消费）。
+// 不从 decisions.ts 导入同款助手：保持路由域互不依赖，不为此扩 decisions.ts 导出面。
+function emitDecisionChanged(id: string): void {
+  const record = loadDecisionRecord(id);
+  if (!record) return; // 写成功后立回读理论不可达；防御：宁缺不假
+  emit({ type: "pi:decision", id, state: deriveDecisionState(record, serviceNow()) });
+}
 
 export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
     "GET /events": () => {
@@ -40,6 +52,36 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
       const { id, answer } = await req.json().catch(() => ({ id: "", answer: "" }));
       const ask = ag.pendingAsks.get(String(id));
       if (!ask) return Response.json({ ok: false, error: "问题不存在或已超时" }, { status: 404 });
+      const answerText = String(answer ?? "").trim();
+      // —— 决策落盘桥（阶段二·任务 5）：先落盘，再拆 pending/timer、resolve ——
+      // 落盘失败（写异常或 ok:false 冲突/过期/已取消）→ 500 且不 resolve、不清 pendingAsks：
+      // timer 仍活着，agent 走 90 秒超时（不假装成功）；记录保持原状，答案可后续经决策列表补交。
+      const rid = ask.recordId;
+      const NO_ANSWER = "（用户未填写，按你建议的默认方案继续）";
+      if (answerText === "__cancel__") {
+        // 卡片关闭=未作答：取消决策记录（card-dismissed），agent 拿空答复同款兜底文案，不假设同意或拒绝
+        if (rid) {
+          let cancelled: boolean;
+          try {
+            cancelled = guardedWrite(() => cancelDecision(rid, "user", "card-dismissed"));
+          } catch (err) {
+            return Response.json({ ok: false, error: `决策落盘失败，关卡未生效：${err instanceof Error ? err.message : String(err)}` }, { status: 500 });
+          }
+          if (cancelled) emitDecisionChanged(rid); // 记录不存在（false）= 无变更，不发事件
+        }
+      } else if (rid) {
+        const finalAnswer = answerText || NO_ANSWER;
+        let submitted: { ok: true } | { ok: false; reason: string };
+        try {
+          submitted = guardedWrite(() => submitAnswers(rid, "user", { answer: finalAnswer }));
+        } catch (err) {
+          return Response.json({ ok: false, error: `决策落盘失败，答案未提交：${err instanceof Error ? err.message : String(err)}` }, { status: 500 });
+        }
+        if (!submitted.ok) {
+          return Response.json({ ok: false, error: `决策落盘失败（${submitted.reason}），答案未提交，请稍后经决策列表重试` }, { status: 500 });
+        }
+        emitDecisionChanged(rid);
+      }
       ag.pendingAsks.delete(String(id));
       clearTimeout(ask.timer);
       emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
@@ -51,7 +93,7 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         ask.resolve("用户已确认创建（写窗口已放行 10 分钟），请继续执行云效创建，完成后回报工单号。");
         return Response.json({ ok: true });
       }
-      ask.resolve(String(answer ?? "").trim() || "（用户未填写，按你建议的默认方案继续）");
+      ask.resolve(answerText && answerText !== "__cancel__" ? answerText : NO_ANSWER);
       return Response.json({ ok: true });
     },
     "POST /prompt": async (req): Promise<Response> => {
