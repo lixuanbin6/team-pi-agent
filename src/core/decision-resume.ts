@@ -14,7 +14,8 @@
 //
 // 领取顺序（claimResume）："先持久领取"——setResumeFlag "claimed" 成功后才返回
 // 成功体，两阶段之间崩溃/并发的第二次领取会在下次读到 claimed 被拒，保证唯一领取者。
-// 核验顺序：not-found → manual（已转人工不可自动领取）→ claim（已有唯一领取者）
+// 核验顺序：not-found → cancelled（补充裁决：已取消记录终态优先，不得领取继续）
+// → manual（已转人工不可自动领取）→ claim（已有唯一领取者）
 // → mismatch（origin 三元组逐项比对）→ account（record.accountId ≠ accountId；
 // 删号重建必得新编号，旧编号与新号不等即拦截，绝不续用旧批准）→ expired
 // （期限逐次按 serviceNow() 核对）→ 持久领取。
@@ -54,7 +55,7 @@ export interface ResumeItemProgress {
 }
 export type ClaimResumeResult =
   | { ok: true; answers: DecisionRecord["answers"]; items: ResumeItemProgress[] }
-  | { ok: false; reason: "claim" | "mismatch" | "manual" | "account" | "expired" | "not-found" };
+  | { ok: false; reason: "claim" | "mismatch" | "manual" | "account" | "expired" | "not-found" | "cancelled" };
 
 export function claimResume(
   recordId: string,
@@ -63,6 +64,10 @@ export function claimResume(
 ): ClaimResumeResult {
   const record = loadDecisionRecord(recordId);
   if (!record) return { ok: false, reason: "not-found" };
+  // 已取消（补充裁决，接口扩展）："取消不继续"覆盖恢复路径——终态优先于 manual/claim，
+  // 已取消记录不得被领取继续（cancelDecision 后 resumeFlag 已置 none，若无此拦截
+  // 领取核验会照常通过）
+  if (record.cancelled) return { ok: false, reason: "cancelled" };
   if (record.resumeFlag === "manual") return { ok: false, reason: "manual" };
   if (record.resumeFlag === "claimed") return { ok: false, reason: "claim" };
   const o = record.origin;

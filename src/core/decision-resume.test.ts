@@ -106,3 +106,12 @@ test("⑥ removeAccount 联动清理各工作区 allowlist 中的旧编号，其
   expect(canApprove("projB", old)).toBe(false);
   expect(canApprove("projB", "da-other")).toBe(true); // 他人编号原样保留
 });
+
+// ---------- 补充裁决（控制者）：claimResume 拦截已取消记录 ----------
+// "取消不继续"覆盖恢复路径：已取消记录为终态，先于 manual/claim 核验拒绝领取。
+test("裁决①：cancelDecision 后 claimResume → cancelled（终态优先于 manual/claim）", () => {
+  const r = rec();
+  expect(cancelDecision(r.id, "user", "card-dismissed")).toBe(true);
+  expect(claimResume(r.id, { task: "T1", session: "s1", step: "create" }, "da-1"))
+    .toEqual({ ok: false, reason: "cancelled" });
+});
