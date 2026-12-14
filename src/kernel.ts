@@ -31,6 +31,7 @@ import { yunxiaoRoutes } from "./routes/yunxiao";
 import { agentRoutes } from "./routes/agent";
 import { fanoutRoutes } from "./routes/fanout";
 import { convsRoutes } from "./routes/convs";
+import { decisionsRoutes } from "./routes/decisions"; // 统一决策阶段二·任务 4：决策 REST API
 import { authRoutes } from "./routes/auth";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
 import { withRouteParam } from "./routes/types";
@@ -184,6 +185,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...fanoutRoutes(),
     ...convsRoutes(),
     ...channelsRoutes(),
+    ...decisionsRoutes(),
     ...authRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
     // G7 动态参数路由：GET /mcp/servers/:name/tools（路由表是精确键，参数在 fetch 里解析后经 WeakMap 传递）
@@ -254,6 +256,22 @@ if (import.meta.main) {
         if (pp && req.method === "GET") {
           const named = routes["GET /projects/:ws/publish"];
           if (named) { h = named; pathReq = withRouteParam(req, "ws", decodeURIComponent(pp[1])); }
+        }
+        // 统一决策阶段二·任务 4 动态参数路由：GET /decisions/:id、POST /decisions/:id/answers、POST /decisions/:id/cancel
+        const dd = /^\/decisions\/([^/]+)$/.exec(url.pathname);
+        if (dd && req.method === "GET") {
+          const named = routes["GET /decisions/:id"];
+          if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(dd[1])); }
+        }
+        const da = /^\/decisions\/([^/]+)\/answers$/.exec(url.pathname);
+        if (da && req.method === "POST") {
+          const named = routes["POST /decisions/:id/answers"];
+          if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(da[1])); }
+        }
+        const dc = /^\/decisions\/([^/]+)\/cancel$/.exec(url.pathname);
+        if (dc && req.method === "POST") {
+          const named = routes["POST /decisions/:id/cancel"];
+          if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(dc[1])); }
         }
       }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
