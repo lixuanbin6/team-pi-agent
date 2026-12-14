@@ -73,7 +73,9 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         const finalAnswer = answerText || NO_ANSWER;
         let submitted: { ok: true } | { ok: false; reason: string };
         try {
-          submitted = guardedWrite(() => submitAnswers(rid, "user", { answer: finalAnswer }));
+          // 记录层存真实答案（answerText 原值，空提交即空串，不落兑底模板——审计不失真）；
+          // 唤醒层 resolve 用 finalAnswer（模板兑底，agent 契约不变）——落盘与唤醒解耦（修复循环第 1 轮·重要#1）
+          submitted = guardedWrite(() => submitAnswers(rid, "user", { answer: answerText }));
         } catch (err) {
           return Response.json({ ok: false, error: `决策落盘失败，答案未提交：${err instanceof Error ? err.message : String(err)}` }, { status: 500 });
         }

@@ -155,6 +155,18 @@ describe("决策落盘桥（阶段二·任务 5）", () => {
     expect(piFrames.find((f) => f.type === "pi:decision")).toEqual({ type: "pi:decision", id: recordId, state: "answered" });
   });
 
+  test("③c 空答案：记录存真实答案（空串）而非兑底模板，resolve 仍是 NO_ANSWER 模板（落盘与唤醒解耦）", async () => {
+    initDecisionGate("proj-ask");
+    const { newFrame, pending } = await fireAsk("TKT-5:developer", "用哪个方案？");
+    const res = await postAsk(askRoutes(), newFrame.id, ""); // 用户提交空表单（未作答）
+    expect(res.status).toBe(200);
+    // 记录层存真实答案：没答就是空串——模板文案入库即审计失真（修复循环第 1 轮·重要#1）
+    expect(loadDecisionRecord(newFrame.recordId)!.answers!.values).toEqual({ answer: "" });
+    // 唤醒层契约不变：agent 仍拿兑底模板继续
+    const result = await pending;
+    expect(result.content[0].text).toContain("（用户未填写，按你建议的默认方案继续）");
+  });
+
   test("③b 落盘失败：500 不 resolve（pending 条目与 timer 保留，agent 走 90 秒超时），记录保持首答", async () => {
     initDecisionGate("proj-ask");
     const { newFrame, pending } = await fireAsk("TKT-5:developer", "用哪个方案？");
