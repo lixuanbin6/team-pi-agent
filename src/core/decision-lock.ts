@@ -49,21 +49,27 @@ function atomicWriteJson(file: string, value: unknown): void {
   renameSync(tmp, file);
 }
 
-/** 读锁文件：缺文件/半截 JSON/结构不合法 → null（按无锁处理，宁空勿崩） */
-function loadLock(workspace: string): LockContents | null {
+/** 读锁文件原始 JSON：缺文件/半截 JSON/非对象 → null；字段结构不在这里校验（见 validLock） */
+function readRawLock(workspace: string): Record<string, unknown> | null {
   if (!existsSync(lockFile(workspace))) return null;
   try {
     const parsed: unknown = JSON.parse(readFileSync(lockFile(workspace), "utf8"));
-    const c = parsed as Partial<LockContents>;
-    if (
-      parsed && typeof parsed === "object" &&
-      typeof c.host === "string" && typeof c.pid === "number" &&
-      typeof c.token === "string" && typeof c.holder === "string" && typeof c.at === "number"
-    ) return c as LockContents;
-    return null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
+}
+
+/** 结构完整合法的锁内容；残缺 → null（视为遗留锁，不可作拒他依据） */
+function validLock(raw: Record<string, unknown> | null): LockContents | null {
+  if (!raw) return null;
+  const c = raw as Partial<LockContents>;
+  const ok =
+    typeof c.host === "string" && typeof c.pid === "number" &&
+    typeof c.token === "string" && typeof c.holder === "string" && typeof c.at === "number";
+  return ok ? (c as LockContents) : null;
 }
 
 /** 进程存活检测：signal 0 只探活不杀；ESRCH=已死；EPERM=存活但无权（视为存活） */
@@ -81,12 +87,16 @@ const selfHolder = () => `${hostname()}/${process.pid}`;
 
 /** 取得工作区独占写入锁；未取得（含多机保险丝拒放）返回原因与持有者，绝不放行 */
 export function acquireDecisionLock(workspace: string): DecisionLockResult {
-  const existing = loadLock(workspace);
-  if (existing) {
-    // 判定顺序宁拒勿放：先 host 保险丝，后 pid 存活，遗留锁才可领取
-    if (existing.host !== hostname()) return { ok: false, reason: "multi-host", holder: existing.holder };
-    if (pidAlive(existing.pid)) return { ok: false, reason: "held", holder: existing.holder };
-    // host 一致 + pid 已死 → 遗留锁（持有服务已崩溃），可领取（重启恢复）
+  const raw = readRawLock(workspace);
+  if (raw) {
+    // 宁拒勿放：host 保险丝先于一切、先于结构校验——共享盘上字段残缺的锁文件，
+    // 只要 host 可读且非本机，一律拒（不得因残缺而误判无锁放行领取）
+    if (typeof raw.host === "string" && raw.host !== hostname()) {
+      return { ok: false, reason: "multi-host", holder: typeof raw.holder === "string" ? raw.holder : "unknown" };
+    }
+    // host 一致（或不可读）：结构合法才看 pid 存活；残缺/已死 → 遗留锁可领取（重启恢复）
+    const existing = validLock(raw);
+    if (existing && pidAlive(existing.pid)) return { ok: false, reason: "held", holder: existing.holder };
   }
   const token = randomBytes(16).toString("hex");
   atomicWriteJson(lockFile(workspace), {
@@ -98,7 +108,7 @@ export function acquireDecisionLock(workspace: string): DecisionLockResult {
   });
   // 落盘后回读校验：并发下最后写入者胜出，败者在此识破而非自以为持锁
   // （即便窗口内误判，assertWriter 以磁盘文件为准兜底，越权写入必被拦下）
-  const now = loadLock(workspace);
+  const now = validLock(readRawLock(workspace));
   if (!now || now.token !== token) {
     return { ok: false, reason: "held", holder: now?.holder ?? "unknown" };
   }
@@ -107,7 +117,7 @@ export function acquireDecisionLock(workspace: string): DecisionLockResult {
 
 /** 释放锁：token 与锁文件不匹配 → 原样不动（不得踢掉他人的锁）；匹配 → 删除锁文件 */
 export function releaseDecisionLock(workspace: string, token: string): void {
-  const existing = loadLock(workspace);
+  const existing = validLock(readRawLock(workspace));
   if (!existing || existing.token !== token) return;
   try {
     unlinkSync(lockFile(workspace));
@@ -119,7 +129,7 @@ export function releaseDecisionLock(workspace: string, token: string): void {
 /** 写入前统一检查：锁存在、token 匹配、pid 存活、host 一致，任一不满足即 throw。
  *  即读即判（不缓存任何状态），decision-store 全部写入路径经此闸串行化。 */
 export function assertWriter(workspace: string, token: string): void {
-  const lock = loadLock(workspace);
+  const lock = validLock(readRawLock(workspace));
   if (!lock) throw new Error(`decision-lock: 工作区 ${workspace} 无有效写入锁，拒绝写入`);
   if (lock.host !== hostname()) throw new Error(`decision-lock: 锁属于其他主机 ${lock.host}，拒绝写入`);
   if (!pidAlive(lock.pid)) throw new Error(`decision-lock: 持锁进程 ${lock.pid} 已死，锁已失效，请重新取得锁`);

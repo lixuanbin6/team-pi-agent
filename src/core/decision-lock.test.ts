@@ -36,6 +36,13 @@ describe("decision-lock", () => {
   test("assertWriter：非当前持锁者即抛错", () => {
     expect(() => assertWriter("projC", "bad-token")).toThrow();
   });
+  test("锁文件结构残缺但 host 可读且非本机 → 仍拒 multi-host（宁拒勿放）", () => {
+    mkdirSync(join(DECISION_DIR(), "locks"), { recursive: true });
+    writeFileSync(join(DECISION_DIR(), "locks", "projD.lock"),
+      JSON.stringify({ host: "other-host", pid: "not-a-number" }));
+    const l = acquireDecisionLock("projD");
+    expect(l).toMatchObject({ ok: false, reason: "multi-host" });
+  });
 
   // 控制者裁决（任务 1 审查）：workspace 名经 encodeURIComponent 后拼路径，
   // 含 ../ 或 / 的名字不得产生 DECISION_DIR 之外的文件。
