@@ -84,16 +84,22 @@ export function claimResume(
 // ---------- 重启扫描：遍历 records/ 只做读取与 setResumeFlag ----------
 // "重启不重发"：扫描只标记，零执行调用——恢复后的执行由领取者走正常链路。
 // 版本不符 → 列入 manual 且不发生任何写操作调用（schema 不兼容的记录不可安全
-// 读改写，只报告提示人工接手）；已有唯一领取者（claimed）不动；已转人工（manual）
-// 重复提示但不重复写；已有回答（answers）不属于"待决策"，不重标也不重发。
+// 读改写，只报告提示人工接手）；已有唯一领取者（claimed）不动，计入 claimedCount
+// 观测（阶段二任务 1）；已转人工（manual）重复提示但不重复写；已有回答（answers）
+// 不属于"待决策"，不重标也不重发，其中"已答未签发"（无 approval）收入 answered
+// 可观测（阶段二任务 1）；已取消（cancelled，阶段二任务 1）为终止态：先于版本核对
+// 跳过——不复活为 paused、不计数、不报告（cancel 已置 resumeFlag none，扫描若不跳过
+// 会把已取消记录重新拉回恢复管线，违背"取消不继续"）。
 // 半截 JSON → loadDecisionRecord 返回 null，跳过（宁空勿崩，人工可见于文件）。
 export interface ScanResult {
   paused: string[]; // 本轮置为 paused 的未完成记录（可被 claimResume 领取）
   manual: string[]; // 需人工接手：planVersion 不符，或此前已标记 manual
+  answered: string[]; // 已答未签发（有 answers 无 approval）：等待执行侧处理，可观测
+  claimedCount: number; // 已被唯一领取者领取（claimed）的记录数：恢复在途，可观测
 }
 
 export function scanUnfinished(planVersion?: number): ScanResult {
-  const out: ScanResult = { paused: [], manual: [] };
+  const out: ScanResult = { paused: [], manual: [], answered: [], claimedCount: 0 };
   let names: string[];
   try {
     names = readdirSync(join(DECISION_DIR(), "records"));
@@ -104,16 +110,25 @@ export function scanUnfinished(planVersion?: number): ScanResult {
     if (!name.endsWith(".json")) continue; // 跳过 tmp 中间文件（.tmp-* 不以 .json 结尾）
     const record = loadDecisionRecord(name.replace(/\.json$/, ""));
     if (!record) continue;
+    if (record.cancelled) continue; // 已取消（阶段二）：终止态，退出恢复管线，不复活不计数不报告
     if (planVersion !== undefined && record.planVersion !== planVersion) {
       out.manual.push(record.id); // 版本不符 → 只报告，不发生任何写操作调用
       continue;
     }
-    if (record.resumeFlag === "claimed") continue; // 已有唯一领取者，不动
+    if (record.resumeFlag === "claimed") {
+      out.claimedCount += 1; // 已有唯一领取者，不动；计入恢复在途观测
+      continue;
+    }
     if (record.resumeFlag === "manual") {
       out.manual.push(record.id); // 已转人工：重启后继续提示人工接手，不重复写
       continue;
     }
-    if (record.answers) continue; // 已有回答：等待执行侧处理，非"待决策"，不重发
+    if (record.answers) {
+      // 已有回答：等待执行侧处理，非"待决策"，不重标也不重发；
+      // 其中未签发（无 approval）的计入 answered 可观测（阶段二任务 1）
+      if (!record.approval) out.answered.push(record.id);
+      continue;
+    }
     if (setResumeFlag(record.id, "paused")) out.paused.push(record.id);
   }
   return out;

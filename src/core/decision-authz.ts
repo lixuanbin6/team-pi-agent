@@ -23,6 +23,12 @@ const GRANT_TTL_MS = 30 * 60_000; // 已批准后最多 30 分钟
 export function approveItems(id: string, by: string, itemIds: string[], now: number): boolean {
   const record = loadDecisionRecord(id);
   if (!record) return false;
+  // 阶段二任务 1·签发前置校验（必带项③，接口节已定）：itemIds 非空且每一项 ∈ record.items，
+  // 否则 false 不落盘——防幽灵清单：批准记录中不存在的 item 毫无意义，还会让 grant-consumed
+  // 判定失真；校验前置于存活/名单核验（不读盘即可拒，廉价输入先拒）
+  if (itemIds.length === 0) return false;
+  const known = new Set(record.items.map((x) => x.itemId));
+  if (!itemIds.every((x) => known.has(x))) return false;
   // 裁决①：by 必须是当前存活账号（反查现存 operator，再经 accountIdOf 复核映射恰为 by）
   const operator = liveOperatorOfId(by);
   if (!operator || accountIdOf(operator) !== by) return false;
@@ -36,7 +42,10 @@ export function checkActionAllowed(
   record: DecisionRecord,
   itemId: string,
   action: { kind: string },
-): { allowed: true } | { allowed: false; reason: "no-approval" | "not-in-list" | "grant-expired" | "grant-consumed" | "clock-invalid" } {
+): { allowed: true } | { allowed: false; reason: "cancelled" | "no-approval" | "not-in-list" | "grant-expired" | "grant-consumed" | "clock-invalid" } {
+  // 0. 已取消 → cancelled（阶段二任务 1·取消即终止）：批准残留也不放行，与十态"撤销"
+  //    最高优先一致——已成功项不回退（盘上批准保留）但不再可用于放行任何动作
+  if (record.cancelled) return { allowed: false, reason: "cancelled" };
   // 1. 无 approval → no-approval（回答文本永不能产生 approval，天然被此处拦截）
   if (!record.approval) return { allowed: false, reason: "no-approval" };
   // 2. item 不在 approval.itemIds 或 kind 不符 → not-in-list（批准 A 不能借去做 B）

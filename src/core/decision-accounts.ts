@@ -12,7 +12,7 @@
 // 注：简报写 serviceNow()，该函数属任务 2 的 decision-store（本任务尚不存在），
 // 为不引入跨任务/反向依赖，此处直接用 Date.now()，语义等价（编号不可变性与
 // 不复用由随机段保证，与时钟语义无关）。
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { DECISION_DIR } from "./paths";
@@ -79,12 +79,42 @@ export function rebindOperator(oldName: string, newName: string): boolean {
   return true;
 }
 
-/** 删除账号映射；编号随映射一并失效，重建同名账号必得新号（不得继承） */
+/** 删除账号映射；编号随映射一并失效，重建同名账号必得新号（不得继承）。
+ * 阶段二任务 1（必带项⑤）联动清理：从所有工作区 allowlist 中移除该旧编号——
+ * 残留旧编号虽过不了 approveItems 的存活核验（任务 4 裁决①兜底），但名单是
+ * 批准语义的持久事实，必须一并清理；清理后 canApprove 对旧编号为 false。 */
 export function removeAccount(operator: string): void {
   const accounts = loadAccounts();
-  if (!(operator in accounts)) return;
+  const entry = accounts[operator];
+  if (!entry) return;
   delete accounts[operator];
   atomicWriteJson(accountsFile(), accounts);
+  purgeAllowlistsOf(entry.id);
+}
+
+/** 遍历 allowlist/ 全部工作区名单滤除 accountId，其余编号原样保留（仅在有变化时写回）。
+ * 文件名经 decodeURIComponent 还原 workspace 名，与 allowlistFile 的同一
+ * encodeURIComponent 路径构造往返命中（阶段一已钉穿越防护）；解码失败的异名文件
+ * 跳过不抛错（宁空勿崩）；目录缺失 → 无名单可清。 */
+function purgeAllowlistsOf(accountId: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(join(DECISION_DIR(), "allowlist"));
+  } catch {
+    return; // allowlist/ 尚不存在 → 无名单可清
+  }
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue; // 跳过 tmp 中间文件
+    let workspace: string;
+    try {
+      workspace = decodeURIComponent(name.replace(/\.json$/, ""));
+    } catch {
+      continue; // 非本模块写出的异名文件，跳过
+    }
+    const list = loadAllowlist(workspace);
+    const rest = list.filter((x) => x !== accountId);
+    if (rest.length !== list.length) setApproveAllowlist(workspace, rest);
+  }
 }
 
 export function accountIdOf(operator: string): string | null {

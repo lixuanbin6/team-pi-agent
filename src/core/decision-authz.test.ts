@@ -12,7 +12,7 @@ import { describe, test, expect, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, setClock, serviceNow } from "./decision-store";
+import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, setApproval, setClock, serviceNow } from "./decision-store";
 import { removeAccount, setApproveAllowlist } from "./decision-accounts";
 import { DECISION_DIR } from "./paths";
 import { approveItems, checkActionAllowed } from "./decision-authz";
@@ -89,7 +89,10 @@ test("时钟回拨（now < 批准时刻）→ clock-invalid，不复活授权", 
 
 test("被删账号即使编号残留在名单里也不能签发（删除重建不得继承）", () => {
   const r = rec();
-  removeAccount("alice"); // 编号 "da-1" 的映射已删，名单里仍残留 "da-1"
+  removeAccount("alice"); // 编号 "da-1" 的映射已删
+  // 阶段二任务 1（必带项⑤）起 removeAccount 联动清理名单；此处重种残留名单，
+  // 钉住裁决①的存活核验是独立防线：即便名单残留旧编号（遗留文件/清理失效），签发仍被拒
+  setApproveAllowlist("projA", ["da-1"]);
   expect(approveItems(r.id, "da-1", ["i1"], serviceNow())).toBe(false);
   expect(loadDecisionRecord(r.id)!.approval).toBeNull(); // 不落盘
 });
@@ -123,7 +126,12 @@ test("批准清单未全终态 → 非 grant-consumed（对照：i1 done、i2 pe
 });
 test("清单引用记录不存在的 item → 按未终态处理，不触发 grant-consumed（fail-closed 不抛错）", () => {
   const r = rec(); // 记录仅 i1
-  approveItems(r.id, "da-1", ["i1", "ghost"], serviceNow()); // ghost 不在 record.items
+  // 阶段二任务 1 起 approveItems 校验 itemIds ⊆ record.items（ghost 被拒、不落盘，
+  // 见 decision-store.test.ts ④）；本用例钉的是 checkActionAllowed 对"清单引用
+  // 不存在 item"的容错，故改经 store 层 setApproval 直接种子化含 ghost 的批准
+  // （与 approveItems 原写入形态逐字段一致），末尾断言不变
+  const now = serviceNow();
+  setApproval(r.id, { by: "da-1", at: now, itemIds: ["i1", "ghost"], expiresAt: now + 30 * 60_000 });
   setItemStatus(r.id, "i1", "done");
   expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
     .toEqual({ allowed: true });

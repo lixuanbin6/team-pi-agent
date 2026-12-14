@@ -9,8 +9,10 @@
 // 所有写入 tmp+rename 原子替换（整记录读改写，answers 与 resumeFlag 同文件一并落盘）。
 //
 // 提交判定顺序（submitAnswers）：not-found → 已有 answers（同值返回原结果 ok / 异值
-// answered）→ expired → 写入。同值去重先于期限核对，"重复提交同一答案返回原结果"
-// 才能无条件成立（消息重投去重语义）；期限逐次按 serviceNow() 核对，不缓存时钟。
+// answered）→ cancelled → expired → 写入。同值去重先于期限核对，"重复提交同一答案
+// 返回原结果"才能无条件成立（消息重投去重语义；已答后取消的记录同值重投仍返回原
+// 结果——已成功项不回退）；取消判定（阶段二任务 1）先于 expired：cancelled 记录返回
+// cancelled 而非 expired，不被期限掩盖。期限逐次按 serviceNow() 核对，不缓存时钟。
 // 编号不复用：seq 先持久再写记录（两步间崩溃只烧号、绝不重用）；id-seq.json 意外
 // 损坏时按 records/ 现存最大号恢复起点，同样守住"唯一且不复用"。
 //
@@ -47,6 +49,8 @@ export interface DecisionRecord {
   approval: { by: string; at: number; itemIds: string[]; expiresAt: number } | null;
   items: DecisionItem[]; // 创建后冻结，仅 status/externalRef 可经 setItemStatus 变更
   resumeFlag: "none" | "paused" | "claimed" | "manual";
+  // 取消元数据（阶段二任务 1，可选向后兼容：旧记录无此字段即未取消，依然合法）
+  cancelled?: { by: string; at: number; reason: string };
 }
 
 // ---------- 服务时钟（逐次取值，不信任本地时钟单调；setClock 仅测试注入）----------
@@ -148,13 +152,15 @@ export function submitAnswers(
   id: string,
   by: string,
   values: Record<string, string>,
-): { ok: true } | { ok: false; reason: "answered" | "expired" | "not-found" } {
+): { ok: true } | { ok: false; reason: "answered" | "expired" | "not-found" | "cancelled" } {
   const record = loadDecisionRecord(id);
   if (!record) return { ok: false, reason: "not-found" };
   if (record.answers) {
     // 已有提交：同值 → 返回原结果（消息重投去重，不再写）；异值 → 冲突显示已处理
     return sameValues(record.answers.values, values) ? { ok: true } : { ok: false, reason: "answered" };
   }
+  // 取消不继续（阶段二任务 1）：cancelled 记录拒绝新答案，且先于 expired（不被期限掩盖）
+  if (record.cancelled) return { ok: false, reason: "cancelled" };
   // 期限逐次按服务时间核对（晚于 deadlineAt 才过期，恰好到期仍可提交）
   if (serviceNow() > record.deadlineAt) return { ok: false, reason: "expired" };
   record.answers = { by, at: serviceNow(), values };
@@ -175,10 +181,29 @@ export function setItemStatus(id: string, itemId: string, status: DecisionItemSt
   return true;
 }
 
+// ---------- 取消：终止决策（阶段二任务 1，接口节已定签名不得改名）----------
+// 取消不继续：cancelDecision 后不再接受新答案（submitAnswers→cancelled）与新签发
+// （setApproval→false；残留批准也被 checkActionAllowed 以 cancelled 拒绝）；
+// 已成功项不回退（answers/approval/item status 原样保留，仅供审计与状态推导）。
+// resumeFlag 同文件一并落盘为 "none"——记录退出恢复管线；重启扫描跳过 cancelled
+// 记录，绝不把已取消记录复活为 paused（见 decision-resume.scanUnfinished）。
+export function cancelDecision(id: string, by: string, reason: string): boolean {
+  const record = loadDecisionRecord(id);
+  if (!record) return false;
+  if (record.cancelled) return true; // 幂等：保留首次取消的 {by,at,reason}，不覆写
+  record.cancelled = { by, at: serviceNow(), reason };
+  record.resumeFlag = "none";
+  // 整记录单次原子替换（tmp+rename）：cancelled 与 resumeFlag 一并落盘；写失败即抛
+  atomicWriteJson(recordFile(id), record);
+  return true;
+}
+
 // ---------- 授权范围落盘（内容校验属 decision-authz，本层只持久化）----------
 export function setApproval(id: string, approval: DecisionRecord["approval"]): boolean {
   const record = loadDecisionRecord(id);
   if (!record) return false;
+  // 取消不继续（阶段二任务 1）：cancelled 记录不再接受新签发，false 且不落盘
+  if (record.cancelled) return false;
   record.approval = approval;
   atomicWriteJson(recordFile(id), record);
   return true;

@@ -3,7 +3,17 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import * as FS from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, serviceNow } from "./decision-store";
+import {
+  createDecisionRecord,
+  loadDecisionRecord,
+  submitAnswers,
+  setItemStatus,
+  setApproval,
+  cancelDecision,
+  serviceNow,
+} from "./decision-store";
+import { approveItems, checkActionAllowed } from "./decision-authz";
+import { assignAccountId, setApproveAllowlist } from "./decision-accounts";
 import { DECISION_DIR } from "./paths";
 
 beforeEach(() => { process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "dec-")); });
@@ -104,5 +114,54 @@ describe("跨工作区 id 撞车兜底", () => {
     } finally {
       restoreFs();
     }
+  });
+});
+
+// ---------- 阶段二任务 1：取消语义、签发清单校验（六条断言之 ①②③④ + 审查重点③增强）----------
+// 断言逐字来自计划任务 1 步骤 1；用例置于撞车兜底 describe 之后，避开 mock.module
+// 对 node:fs 的劫持窗口（hijack 在用例内注入、finally 复原）。
+describe("阶段二任务 1：取消语义与签发校验", () => {
+  test("① cancelDecision 后 submitAnswers → {ok:false,reason:\"cancelled\"}，且取消判定优先于 expired", () => {
+    // deadline 已过的记录：若取消判定不优先于 expired，将误返回 expired（计划全局约束逐字）
+    const r = createDecisionRecord({ ...minInput(), deadlineAt: serviceNow() - 1 });
+    expect(cancelDecision(r.id, "user", "card-dismissed")).toBe(true);
+    expect(submitAnswers(r.id, "da-1", { q1: "A" })).toEqual({ ok: false, reason: "cancelled" });
+  });
+  test("② cancel 后 setApproval → false 且落盘记录 approval===null（不再接受新签发）", () => {
+    const r = createDecisionRecord(minInput());
+    expect(cancelDecision(r.id, "user", "no")).toBe(true);
+    expect(
+      setApproval(r.id, { by: "da-1", at: serviceNow(), itemIds: ["i1"], expiresAt: serviceNow() + 60_000 }),
+    ).toBe(false);
+    const got = loadDecisionRecord(r.id)!;
+    expect(got.approval).toBeNull();
+    expect(got.cancelled).toMatchObject({ by: "user", reason: "no" }); // cancelled:{by,at,reason} 落盘
+  });
+  test("③ cancelDecision：不存在 → false；取消 → true；已 cancelled 再取消 → true（幂等且不覆写首次元数据）", () => {
+    expect(cancelDecision("dc-404", "user", "nope")).toBe(false);
+    const r = createDecisionRecord(minInput());
+    expect(cancelDecision(r.id, "user", "first")).toBe(true);
+    expect(cancelDecision(r.id, "user", "second")).toBe(true);
+    expect(loadDecisionRecord(r.id)?.cancelled?.reason).toBe("first"); // 幂等 = 保留首次 {by,at,reason}
+  });
+  test("④ approveItems 签发前置：itemIds 非空且 ⊆ record.items，否则 false 不落盘", () => {
+    const op = assignAccountId("opal");
+    setApproveAllowlist("projA", [op]); // 让存活/名单核验通过，使失败只能来自清单校验本身
+    const r = createDecisionRecord(minInput()); // items 仅含 i1
+    expect(approveItems(r.id, op, [], serviceNow())).toBe(false); // 空清单
+    expect(approveItems(r.id, op, ["ghost"], serviceNow())).toBe(false); // ghost 不在 record.items
+    expect(loadDecisionRecord(r.id)?.approval).toBeNull();
+    expect(approveItems(r.id, op, ["i1"], serviceNow())).toBe(true); // 正控：清单校验之外链路完好
+  });
+  test("增强（审查重点③）：取消即终止——已有有效批准的记录 cancel 后 checkActionAllowed → cancelled", () => {
+    const op = assignAccountId("rex");
+    setApproveAllowlist("projA", [op]);
+    const r = createDecisionRecord(minInput());
+    expect(approveItems(r.id, op, ["i1"], serviceNow())).toBe(true); // 批准先于取消真实落盘
+    expect(cancelDecision(r.id, "user", "card-dismissed")).toBe(true);
+    // 已成功项不回退：盘上批准保留；但取消后执行侧一律拒绝（十态"撤销"最高优先）
+    expect(loadDecisionRecord(r.id)?.approval).not.toBeNull();
+    expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
+      .toEqual({ allowed: false, reason: "cancelled" });
   });
 });
