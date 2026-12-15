@@ -108,13 +108,16 @@ export function buildUpdatePayload(item: DecisionItem, cfg: SpaceConfig): Record
   return { organizationId: cfg.orgId, workItemId: str(p.workItemId), updateWorkItemFields: fieldUpdates };
 }
 
-/** 云效返回里提取任务标识（JSON 形态取 id/serialNumber；文本形态截断兜底——移植自扩展 extractWorkitemId） */
+/** 云效返回里提取任务标识：JSON 可解析且含 id/serialNumber 才返回，否则 ""（移植自扩展 extractWorkitemId）。
+ *  修复循环#1 裁决：与扩展的差异——扩展的文本截断兜底只进审计（宁可有值不空）；kernel 侧
+ *  externalRef 是重跑跳过的依据，必须是能唯一对应工单的编号，解析失败/无字段一律 "" →
+ *  执行器转 verify 停批，截断原文只进 finishItem 的审计 note，绝不进 externalRef。 */
 export function extractWorkitemId(text: string): string {
   try {
     const j = JSON.parse(text) as Record<string, unknown>;
     return String(j?.id ?? (j?.workitem as Record<string, unknown> | undefined)?.id ?? j?.serialNumber ?? (j?.workitem as Record<string, unknown> | undefined)?.serialNumber ?? "");
   } catch {
-    return text.replace(/\s+/g, " ").slice(0, 64);
+    return ""; // 非 JSON 散文：解析不出唯一编号，不造垃圾编号
   }
 }
 

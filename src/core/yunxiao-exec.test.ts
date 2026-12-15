@@ -220,6 +220,28 @@ describe("executeApprovedBatch：状态机", () => {
     expect(loadDecisionRecord(r.id)!.items[0].status).toBe("verify");
   });
 
+  test("成功返回纯散文 → verify 停批（截断原文只进审计 note，不造垃圾 externalRef）", async () => {
+    const myMark = "EX-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+    const r = rec([item("i1", "yunxiao.create", `散文-${myMark}`), item("i2")]);
+    approve(r.id, ["i1", "i2"]);
+    const c = fakeClient([ok("Created successfully"), ok()]);
+    inject(c);
+    const res = await executeApprovedBatch(r.id);
+    expect(res).toEqual({ done: [], failed: [], verify: ["i1"], skipped: [], remaining: [] });
+    expect(c.calls.length).toBe(1); // 停批：后续项不发起
+    const back = loadDecisionRecord(r.id)!;
+    expect(back.items[0].status).toBe("verify");
+    expect(back.items[0].externalRef).toBeUndefined(); // 绝不以散文落编号
+    expect(back.items[1].status).toBe("pending");
+    // 审计 note 含截断原文（审计宁可有值不空的是 note，不是编号）
+    const lines = readFileSync(join(process.env.PI_WORKFLOWS_ROOT!, "audit.log"), "utf8").trim().split("\n");
+    const mine = lines
+      .map((l) => JSON.parse(l) as { action: string; detail?: string })
+      .filter((e) => e.action === "yunxiao.batch.item" && (e.detail ?? "").includes(myMark));
+    expect(mine.length).toBe(1);
+    expect(mine[0].detail).toContain("Created successfully");
+  });
+
   test("yunxiao.update item → update_work_item 工具 + buildUpdatePayload 组装", async () => {
     process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(CFG);
     const r = rec([item("u1", "yunxiao.update", `流转-${MARK}`, { workItemId: "w-9", status: "100010", assignedTo: "u5" })]);
