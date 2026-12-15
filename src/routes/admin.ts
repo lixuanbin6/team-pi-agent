@@ -15,6 +15,7 @@ import { toStoredModels, normalizeContext } from "../provider-models";
 import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, sanitizeMemError, type MemCfg } from "../memory";
 import { currentOperator, authPathFor } from "../core/auth";
 import { auditHere } from "../core/audit";
+import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accounts";
 import { emit } from "../core/bus";
 import { knowledgeIndexFile, contentHash, diffSummary, safeInsideBase } from "./meta";
 import type { RouteTable } from "./types";
@@ -524,5 +525,24 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       writeFileSync(WS_CURRENT_FILE, name + "\n");
       d.reloadSessions();
       return Response.json({ current: d.currentWorkspace() });
+    },
+    // 统一决策阶段三·任务 2：批准名单受控配置（默认空=禁止批准，approveItems fail-closed）。
+    // 名单按工作区隔离（allowlist/<workspace>.json，账号稳定编号 da-*，非姓名——换名不换号），
+    // 此处读写当前工作区；POST 变更审计一条（谁在何时改了哪家的名单）。鉴权沿用 kernel 统一 authGate。
+    "GET /admin/decision-allowlist": () => {
+      const workspace = d.currentWorkspace();
+      return Response.json({ workspace, accountIds: getApproveAllowlist(workspace) });
+    },
+    "POST /admin/decision-allowlist": async (req) => {
+      try {
+        const { accountIds } = await req.json();
+        if (!Array.isArray(accountIds) || !accountIds.every((x: unknown) => typeof x === "string")) {
+          return Response.json({ error: "accountIds 必填且需为 string 数组（账号稳定编号，非姓名）" }, { status: 400 });
+        }
+        const workspace = d.currentWorkspace();
+        setApproveAllowlist(workspace, accountIds);
+        auditHere("decision.allowlist", workspace, `accountIds:[${(accountIds as string[]).join(",")}] 共 ${accountIds.length} 条`);
+        return Response.json({ ok: true, workspace, accountIds });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
 });

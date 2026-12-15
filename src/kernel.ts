@@ -273,6 +273,17 @@ if (import.meta.main) {
           const named = routes["POST /decisions/:id/cancel"];
           if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(dc[1])); }
         }
+        // 统一决策阶段三·任务 2 动态参数路由：POST /decisions/:id/approve、POST /decisions/:id/run
+        const dap = /^\/decisions\/([^/]+)\/approve$/.exec(url.pathname);
+        if (dap && req.method === "POST") {
+          const named = routes["POST /decisions/:id/approve"];
+          if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(dap[1])); }
+        }
+        const dr = /^\/decisions\/([^/]+)\/run$/.exec(url.pathname);
+        if (dr && req.method === "POST") {
+          const named = routes["POST /decisions/:id/run"];
+          if (named) { h = named; pathReq = withRouteParam(req, "id", decodeURIComponent(dr[1])); }
+        }
       }
       // 请求 id：客户端带了形态合规的就沿用，否则生成一个。本次请求期间发出的所有 SSE 帧/台账行都带 rid，
       // 响应头原样回传——从浏览器网络面板或日志任意一头都能把整条链路对上。

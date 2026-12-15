@@ -136,6 +136,12 @@ export function canApprove(workspace: string, accountId: string): boolean {
   return loadAllowlist(workspace).includes(accountId);
 }
 
+/** 读名单（阶段三·任务 2：GET /admin/decision-allowlist 透出）。缺文件/空文件/半截 JSON → 空名单
+ * （宁空勿崩，与 canApprove 同一读取口径）；工作区名经同一 encodeURIComponent 路径构造往返命中。 */
+export function getApproveAllowlist(workspace: string): string[] {
+  return loadAllowlist(workspace);
+}
+
 export function setApproveAllowlist(workspace: string, accountIds: string[]): void {
   atomicWriteJson(allowlistFile(workspace), accountIds);
 }

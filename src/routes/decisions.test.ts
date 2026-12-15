@@ -10,7 +10,7 @@
 // gateReady false）+ 固定服务时钟（过期用例确定性；决策系列测试既有先例，消费方均相对取时）。
 // 模式：既有路由测试同款——直接调 handler（参数路由经 withRouteParam 注入 id）；
 // bus 断言经 core/bus subscribe 收帧。
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,12 +20,21 @@ import {
   cancelDecision,
   loadDecisionRecord,
   setClock,
+  setItemStatus,
+  serviceNow,
+  type DecisionItem,
   type DecisionRecord,
 } from "../core/decision-store";
 import { STATE_LABEL, type DecisionState } from "../core/decision-board";
 import { initDecisionGate, gateReady, __resetDecisionGateForTest } from "../core/decision-gate";
 import { subscribe } from "../core/bus";
+import { approveItems } from "../core/decision-authz";
+import { setApproveAllowlist, canApprove, getApproveAllowlist } from "../core/decision-accounts";
+import { __setBatchClientFactoryForTest } from "../core/yunxiao-exec";
+import type { McpCallResult } from "../core/yunxiao-mcp-client";
+import { readAudit } from "../core/audit";
 import { decisionsRoutes } from "./decisions";
+import { adminRoutes, type AdminDeps } from "./admin";
 import { withRouteParam, type RouteTable } from "./types";
 
 const NOW = Date.now(); // 模块求值时冻结：测试期间时钟恒定，过期/未过期判定确定
@@ -244,5 +253,234 @@ describe("决策 REST API（routes/decisions）", () => {
     } finally {
       unsub();
     }
+  });
+});
+
+// ========== 阶段三·任务 2：approve/run 路由与批准即执行（增补） ==========
+//
+// 断言覆盖计划任务 2 步骤 1：approve 成功（种子存活账号+名单）→ 200 {approved:true,run:"started"}
+// 且 approval 落盘、执行器已异步触发（pending→done+externalRef，waitFor 不阻塞 HTTP）；
+// 名单默认空/名单外/幽灵 itemIds → 403 不落盘；cancelled → 423；itemIds 缺省=全部 pending 项、
+// 显式子集只批子集、全终态重批不二次发起（run:"skipped"）；run：无 approval 423、cancelled 423、
+// 批准过期 423、在跑 409、无剩余 409、可跑 200 {run:"started"}；gate 未就绪 approve/run 一律 503；
+// admin allowlist GET/POST 往返 + 审计一条 + 非法 body 400。
+// 假桩：__setBatchClientFactoryForTest 注入进程内假客户端（yunxiao-exec.test.ts 同款惯例），
+// 不连外网；afterEach 复位工厂防注入泄漏到其他用例。
+const postApprove = (id: string, body: unknown) =>
+  rt["POST /decisions/:id/approve"](
+    withRouteParam(
+      new Request(`http://x/decisions/${id}/approve`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      "id",
+      id,
+    ),
+  );
+const postRun = (id: string) =>
+  rt["POST /decisions/:id/run"](
+    withRouteParam(new Request(`http://x/decisions/${id}/run`, { method: "POST" }), "id", id),
+  );
+
+/** 种子存活账号+名单（decision-authz.test.ts 同款惯例）：operator "alice" ↔ 编号 "da-1"，projA 名单 */
+const seedApprover = () => {
+  mkdirSync(DECISION_DIR(), { recursive: true });
+  writeFileSync(join(DECISION_DIR(), "accounts.json"), JSON.stringify({ alice: { id: "da-1", createdAt: 0 } }));
+  setApproveAllowlist("projA", ["da-1"]);
+};
+
+const batchItem = (id: string): DecisionItem =>
+  ({ itemId: id, kind: "yunxiao.create", title: `云效任务-${id}`, payload: {}, status: "pending" });
+
+const mkBatch = (items: DecisionItem[]): DecisionRecord =>
+  createDecisionRecord({
+    planVersion: 3,
+    workspace: "projA",
+    accountId: "da-1",
+    origin: { task: "plan", session: "conv-batch", step: "confirm" },
+    source: "web",
+    deadlineAt: NOW + 60_000,
+    items,
+  });
+
+/** 进程内假 MCP 客户端：记录调用、恒返成功（可解析出工单编号） */
+const fakeClient = () => {
+  const calls: { tool: string; args: Record<string, unknown> }[] = [];
+  const c = {
+    calls,
+    closed: false,
+    call: async (tool: string, args: Record<string, unknown>): Promise<McpCallResult> => {
+      calls.push({ tool, args });
+      return { ok: true, text: JSON.stringify({ id: "wf-ok-1" }) };
+    },
+    close: () => { c.closed = true; },
+  };
+  return c;
+};
+
+/** 轮询等待异步执行器推进（批准即执行不阻塞 HTTP，状态落盘在响应之后） */
+const waitFor = async (cond: () => boolean, ms = 3000): Promise<void> => {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error("waitFor 超时：执行器未在预期时间内推进 item 状态");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+afterEach(() => {
+  __setBatchClientFactoryForTest(null); // 复位默认工厂，防上一用例注入泄漏
+});
+
+describe("批准即执行与手动重跑（阶段三·任务 2）", () => {
+  test("⑨approve 成功→200 {approved:true,run:'started'}、approval 落盘、执行器异步推进 pending→done+externalRef", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    const rec = mkBatch([batchItem("it-1"), batchItem("it-2")]);
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    const res = await postApprove(rec.id, { by: "alice" });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Record<string, unknown>).toEqual({ approved: true, run: "started" });
+    // approval 落盘：by=账号稳定编号（非姓名），itemIds 缺省=全部 pending 项
+    const saved = loadDecisionRecord(rec.id);
+    expect(saved?.approval?.by).toBe("da-1");
+    expect(saved?.approval?.itemIds).toEqual(["it-1", "it-2"]);
+    // 执行器已触发：异步逐项串行推进至终态（能拿到 200 响应即未被阻塞）
+    await waitFor(() => (loadDecisionRecord(rec.id)?.items ?? []).every((x) => x.status === "done"));
+    const done = loadDecisionRecord(rec.id)!;
+    expect(done.items.every((x) => x.externalRef === "wf-ok-1")).toBe(true);
+    expect(fake.calls.map((c) => c.tool)).toEqual(["create_work_item", "create_work_item"]);
+    expect(fake.closed).toBe(true); // 客户端按批次创建、finally close
+  });
+
+  test("⑩approve 名单默认空→403；名单外 403；幽灵 itemIds 403；缺失 404；id 格式 400；失败不落盘", async () => {
+    initDecisionGate("projA");
+    const rec = mkBatch([batchItem("it-1")]);
+    // 验收：名单默认空（allowlist 文件不存在）→ 映射成功但名单外 → 403
+    expect((await postApprove(rec.id, { by: "alice" })).status).toBe(403);
+    expect(loadDecisionRecord(rec.id)?.approval).toBeNull(); // 不装成功：未签发
+    // 名单外：bob 无映射 → assignAccountId 新号不在名单 → 403
+    seedApprover();
+    expect((await postApprove(rec.id, { by: "bob" })).status).toBe(403);
+    // 幽灵 itemIds（清单校验：批准记录中不存在的 item 毫无意义）→ 403
+    expect((await postApprove(rec.id, { by: "alice", itemIds: ["it-x"] })).status).toBe(403);
+    expect(loadDecisionRecord(rec.id)?.approval).toBeNull();
+    // 缺失记录 → 404；id 格式闸（穿越形态）→ 400
+    expect((await postApprove("dc-999", { by: "alice" })).status).toBe(404);
+    expect((await postApprove("../secret", { by: "alice" })).status).toBe(400);
+  });
+
+  test("⑪gate 未就绪→approve/run 一律 503（先于 body/记录判定）；cancelled→approve 423 不签发", async () => {
+    const rec = mkBatch([batchItem("it-1")]);
+    // gate 复位未 init：写 API 一律 503（读不受限是④的领地）
+    expect(gateReady()).toBe(false);
+    expect((await postApprove(rec.id, { by: "alice" })).status).toBe(503);
+    expect((await postRun(rec.id)).status).toBe(503);
+    initDecisionGate("projA");
+    seedApprover();
+    cancelDecision(rec.id, "alice", "不要了");
+    expect((await postApprove(rec.id, { by: "alice" })).status).toBe(423);
+    expect(loadDecisionRecord(rec.id)?.approval).toBeNull(); // 取消不继续：不签发
+  });
+
+  test("⑫itemIds 缺省=全部 pending 项；显式子集只批子集；全终态重批 run:'skipped' 不二次发起", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    const rec = mkBatch([batchItem("it-1"), batchItem("it-2"), batchItem("it-3")]);
+    setItemStatus(rec.id, "it-2", "done"); // 预置一个已终态（缺省不应纳入批准清单）
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    expect((await postApprove(rec.id, { by: "alice" })).status).toBe(200);
+    expect(loadDecisionRecord(rec.id)?.approval?.itemIds).toEqual(["it-1", "it-3"]); // 全部 pending，不含 it-2
+    await waitFor(() =>
+      (loadDecisionRecord(rec.id)?.items ?? []).filter((x) => x.itemId !== "it-2").every((x) => x.status === "done"),
+    );
+    // 显式子集重批已 done 的 it-1：批准成功（成员核验只认清单）但无可发起项 → run:"skipped"
+    const res2 = await postApprove(rec.id, { by: "alice", itemIds: ["it-1"] });
+    expect(res2.status).toBe(200);
+    expect((await res2.json()) as Record<string, unknown>).toEqual({ approved: true, run: "skipped" });
+    expect(loadDecisionRecord(rec.id)?.approval?.itemIds).toEqual(["it-1"]);
+    expect(fake.calls.length).toBe(2); // 终态 item 绝不二次发起（审查重点②）
+  });
+
+  test("⑬run：无 approval 423；cancelled 423；在跑 409；无剩余 409；批准过期 423；可跑→200 异步推进", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    expect((await postRun("dc-999")).status).toBe(404);
+    expect((await postRun("../secret")).status).toBe(400);
+    // 无 approval → 423（回答文本永不签发授权）
+    const rec = mkBatch([batchItem("it-1"), batchItem("it-2")]);
+    expect((await postRun(rec.id)).status).toBe(423);
+    expect(approveItems(rec.id, "da-1", ["it-1", "it-2"], serviceNow())).toBe(true);
+    // 在跑（任一批准项 claimed）→ 409 不重复触发
+    setItemStatus(rec.id, "it-1", "claimed");
+    expect((await postRun(rec.id)).status).toBe(409);
+    // 无剩余（批准项全终态，failed/verify 也终）→ 409
+    setItemStatus(rec.id, "it-1", "failed");
+    setItemStatus(rec.id, "it-2", "verify");
+    expect((await postRun(rec.id)).status).toBe(409);
+    // 批准过期（30 分钟窗）且有 pending → 423 需重新批准
+    const rec2 = mkBatch([batchItem("it-1")]);
+    expect(approveItems(rec2.id, "da-1", ["it-1"], serviceNow())).toBe(true);
+    setClock(() => NOW + 31 * 60_000);
+    expect((await postRun(rec2.id)).status).toBe(423);
+    setClock(() => NOW); // 恢复服务时钟（beforeEach 会重钉，防御性复位）
+    // cancelled → 423（撤销压过一切）
+    const rec3 = mkBatch([batchItem("it-1")]);
+    expect(approveItems(rec3.id, "da-1", ["it-1"], serviceNow())).toBe(true);
+    cancelDecision(rec3.id, "alice", "r");
+    expect((await postRun(rec3.id)).status).toBe(423);
+    // 可跑：批准 fresh + 有 pending → 200 {run:"started"} → 执行器异步推进至 done；全终态后再 run → 409
+    const rec4 = mkBatch([batchItem("it-1")]);
+    expect(approveItems(rec4.id, "da-1", ["it-1"], serviceNow())).toBe(true);
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    const res = await postRun(rec4.id);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Record<string, unknown>).toEqual({ run: "started" });
+    await waitFor(() => loadDecisionRecord(rec4.id)?.items[0]?.status === "done");
+    expect((await postRun(rec4.id)).status).toBe(409); // 无剩余
+  });
+
+  test("⑭admin allowlist：GET 默认空→POST 写入+审计一条→GET 往返生效；非法 body 400", async () => {
+    const adminDeps: AdminDeps = {
+      currentWorkspace: () => "projA",
+      setCurrentWorkspace: () => {},
+      workspaceFile: () => join(DECISION_DIR(), "workspace.json"),
+      reloadSessions: () => 0,
+      testMcp: async () => ({ ok: true, message: "" }),
+      refreshProviderModelsAndReload: async () => ({ endpoint: "", models: [] }),
+      runTask: async () => ({}),
+      memCfgCurrent: () => null,
+      disposeSessionsOfRole: () => 0,
+      disposeSessionsOfRoles: () => 0,
+    };
+    const admin = adminRoutes(adminDeps);
+    const get = () =>
+      admin["GET /admin/decision-allowlist"](new Request("http://x/admin/decision-allowlist")) as Promise<Response>;
+    const post = (body: unknown) =>
+      admin["POST /admin/decision-allowlist"](
+        new Request("http://x/admin/decision-allowlist", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      ) as Promise<Response>;
+    // GET 默认空（临时目录无 allowlist 文件）
+    expect((await get()).status).toBe(200);
+    expect((await (await get()).json()) as Record<string, unknown>).toEqual({ workspace: "projA", accountIds: [] });
+    // POST 写入：落盘 + 审计一条
+    const res = await post({ accountIds: ["da-1", "da-2"] });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Record<string, unknown>).ok).toBe(true);
+    expect(canApprove("projA", "da-1")).toBe(true); // 往返生效：approveItems 名单核验即放行
+    expect(getApproveAllowlist("projA")).toEqual(["da-1", "da-2"]);
+    expect((await (await get()).json()) as Record<string, unknown>).toEqual({ workspace: "projA", accountIds: ["da-1", "da-2"] });
+    expect(readAudit().some((e) => e.action === "decision.allowlist" && e.object === "projA" && (e.detail ?? "").includes("da-1"))).toBe(true);
+    // 非法 body → 400
+    expect((await post({ accountIds: "da-1" })).status).toBe(400);
+    expect((await post({})).status).toBe(400);
+    expect(getApproveAllowlist("projA")).toEqual(["da-1", "da-2"]); // 非法写入不落盘
   });
 });
