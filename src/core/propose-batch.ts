@@ -50,7 +50,7 @@ export const createProposeYunxiaoBatchTool = (sessionKey: string) => ({
   async execute(_id: string, params: { summary: string; items: Array<{ kind: string; title: string; payload: Record<string, unknown> }> }) {
     const items = Array.isArray(params.items) ? params.items : [];
     if (!items.length || items.length > MAX_ITEMS) return err(`items 需为 1-${MAX_ITEMS} 项`);
-    const bad = items.find((i) => !i || !KINDS.has(i.kind) || typeof i.title !== "string" || !i.title.trim() || typeof i.payload !== "object" || i.payload === null);
+    const bad = items.find((i) => !i || !KINDS.has(i.kind) || typeof i.title !== "string" || !i.title.trim() || typeof i.payload !== "object" || i.payload === null || Array.isArray(i.payload));
     if (bad) return err("每项需 kind=yunxiao.create|yunxiao.update、title 非空、payload 为对象");
     try {
       const record = guardedWrite(() => createDecisionRecord({

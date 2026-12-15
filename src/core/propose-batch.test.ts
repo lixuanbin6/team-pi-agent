@@ -54,6 +54,13 @@ describe("propose_yunxiao_batch", () => {
     expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false);
   });
 
+  test("②b payload 为数组：isError（与 POST /decisions 入口对等）", async () => {
+    const tool = createProposeYunxiaoBatchTool("s1");
+    const res = await tool.execute("t1", { summary: "s", items: [{ kind: "yunxiao.create", title: "x", payload: ["数组"] }] } as any);
+    expect((res as any).isError).toBe(true);
+    expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false);
+  });
+
   test("③空 items：isError", async () => {
     const tool = createProposeYunxiaoBatchTool("s1");
     const res = await tool.execute("t1", { summary: "s", items: [] } as any);
