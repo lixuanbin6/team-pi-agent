@@ -8,7 +8,7 @@ import { audit } from "./audit";
 import { makeAskId } from "./ask-gate";
 import { guardedWrite, currentWorkspaceName } from "./decision-gate";
 import { createDecisionRecord, serviceNow } from "./decision-store";
-import { resolveProjectPath } from "./gitlab";
+import { resolveProjectPath, repoBasenameFromRemote } from "./gitlab";
 
 const err = (text: string) => ({ content: [{ type: "text" as const, text }], details: {}, isError: true });
 
@@ -67,8 +67,10 @@ export function createProposeGitlabMergeTool(sessionKey: string, cwd: string, io
       // ⑤ 仓库归属：origin 必须指向公司 GitLab（越界防线：GitHub/共享 repo 会话不得提案）
       const remote = g(["remote", "get-url", "origin"]);
       if (!remote.ok) return reject(`读取 origin remote 失败：${remote.stdout.trim()}`);
-      const projectPath = resolveProjectPath(remote.stdout.trim());
-      if (!projectPath) return reject(`origin（${remote.stdout.trim()}）不指向公司 GitLab（${GITLAB_HOST}）——本工具只服务公司 GitLab 业务仓库`);
+      if (!resolveProjectPath(remote.stdout.trim())) return reject(`origin（${remote.stdout.trim()}）不指向公司 GitLab（${GITLAB_HOST}）——本工具只服务公司 GitLab 业务仓库`);
+      // 路径解析不可靠（本实例 remote URL 带 /gitlab/ 前缀而真实项目路径没有）——冻结 basename，执行器按搜索解析数字 id
+      const repoBasename = repoBasenameFromRemote(remote.stdout.trim());
+      if (!repoBasename) return reject(`从 origin 无法解析仓库名：${remote.stdout.trim()}`);
 
       // ① 当前分支 == source_branch
       const cur = g(["branch", "--show-current"]);
@@ -94,7 +96,7 @@ export function createProposeGitlabMergeTool(sessionKey: string, cwd: string, io
       // 冻结进决策记录（payload 即批准后执行器的全部输入）
       // 终审 I2：冻结完整文件清单（截断会导致批准后漂移复检必然误报）——展示层自行截断
       const payload = {
-        projectPath,
+        repoBasename,
         source,
         target,
         worktreeCwd: cwd,

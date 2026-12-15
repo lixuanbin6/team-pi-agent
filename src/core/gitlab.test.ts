@@ -1,6 +1,6 @@
 // gitlab.test.ts — GitLab API 轻封装（合并收尾）：项目路径解析 / 建 MR / 合并 / 失败分类
 import { describe, expect, test } from "bun:test";
-import { gitlabCfgFromEnv, resolveProjectPath, createMergeRequest, mergeMergeRequest, type GitlabCfg } from "./gitlab";
+import { gitlabCfgFromEnv, resolveProjectPath, searchProjectId, createMergeRequest, mergeMergeRequest, type GitlabCfg } from "./gitlab";
 
 const base = "https://git.meiguanjia.net";
 const okCfg: GitlabCfg = { base, token: "t" };
@@ -41,14 +41,14 @@ describe("createMergeRequest", () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const r = await createMergeRequest(cfg(async (url: any, init: any) => {
       calls.push({ url, init });
-      return new Response(JSON.stringify({ iid: 7, web_url: `${base}/gitlab/hlk/hlk-be-parent/-/merge_requests/7` }), { status: 201 });
-    }), { projectPath: "gitlab/hlk/hlk-be-parent", source: "feat", target: "prestg", title: "t", description: "d" });
+      return new Response(JSON.stringify({ iid: 7, web_url: `${base}/hlk/hlk-be-parent/-/merge_requests/7` }), { status: 201 });
+    }), { projectId: 471, source: "feat", target: "prestg", title: "t", description: "d" });
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.iid).toBe(7);
       expect(r.mrUrl).toContain("merge_requests/7");
     }
-    expect(calls[0].url).toContain("/projects/gitlab%2Fhlk%2Fhlk-be-parent/merge_requests");
+    expect(calls[0].url).toContain("/projects/471/merge_requests"); // 数字 id（本实例代理解码 %2F，编码路径不可用——真机验证）
     expect((calls[0].init.headers as any)["PRIVATE-TOKEN"]).toBe("t");
     const body = JSON.parse(calls[0].init.body as string);
     expect(body.source_branch).toBe("feat");
@@ -57,19 +57,19 @@ describe("createMergeRequest", () => {
   });
   test("4xx → business + message 原文（token 失效场景）", async () => {
     const r = await createMergeRequest(cfg(async () => new Response(JSON.stringify({ message: "401 Unauthorized" }), { status: 401 })),
-      { projectPath: "p", source: "a", target: "b", title: "t" });
+      { projectId: 1, source: "a", target: "b", title: "t" });
     expect(r.ok).toBe(false);
     if (!r.ok) { expect(r.kind).toBe("business"); expect(r.text).toContain("HTTP 401"); }
   });
   test("5xx → transport（结果未知，绝不 failed）", async () => {
     const r = await createMergeRequest(cfg(async () => new Response("bad gateway", { status: 502 })),
-      { projectPath: "p", source: "a", target: "b", title: "t" });
+      { projectId: 1, source: "a", target: "b", title: "t" });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.kind).toBe("transport");
   });
   test("fetch 抛异常 → transport", async () => {
     const r = await createMergeRequest(cfg(async () => { throw new Error("connection reset"); }),
-      { projectPath: "p", source: "a", target: "b", title: "t" });
+      { projectId: 1, source: "a", target: "b", title: "t" });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.kind).toBe("transport");
   });
@@ -78,14 +78,34 @@ describe("createMergeRequest", () => {
 describe("mergeMergeRequest", () => {
   test("2xx → ok", async () => {
     const r = await mergeMergeRequest(cfg(async () => new Response(JSON.stringify({ state: "merged" }), { status: 200 })),
-      { projectPath: "p", iid: 7 });
+      { projectId: 1, iid: 7 });
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.mrUrl).toContain("merge_requests/7");
   });
   test("405 不可合并 → business", async () => {
     const r = await mergeMergeRequest(cfg(async () => new Response(JSON.stringify({ message: "Method Not Allowed" }), { status: 405 })),
-      { projectPath: "p", iid: 7 });
+      { projectId: 1, iid: 7 });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.kind).toBe("business");
+  });
+});
+
+describe("searchProjectId", () => {
+  const list = (rows: any[]) => async () => new Response(JSON.stringify(rows), { status: 200 });
+  test("精确匹配尾段 → ok + id + path", async () => {
+    const r = await searchProjectId(cfg(list([{ id: 471, path_with_namespace: "hlk/hlk-be-parent" }, { id: 9, path_with_namespace: "hlk/hlk-mcp-service" }])), "hlk-be-parent");
+    expect(r.ok).toBe(true);
+    if (r.ok) { expect(r.id).toBe(471); expect(r.path).toBe("hlk/hlk-be-parent"); }
+  });
+  test("零候选 → business「未找到」；多候选 → business「多候选」；transport → verify 语义", async () => {
+    const none = await searchProjectId(cfg(list([])), "nope");
+    expect(none.ok).toBe(false);
+    if (!none.ok) { expect(none.kind).toBe("business"); expect(none.text).toContain("未找到"); }
+    const multi = await searchProjectId(cfg(list([{ id: 1, path_with_namespace: "a/repo" }, { id: 2, path_with_namespace: "b/repo" }])), "repo");
+    expect(multi.ok).toBe(false);
+    if (!multi.ok) expect(multi.text).toContain("多个候选");
+    const tr = await searchProjectId(cfg(async () => { throw new Error("down"); }), "repo");
+    expect(tr.ok).toBe(false);
+    if (!tr.ok) expect(tr.kind).toBe("transport");
   });
 });

@@ -41,12 +41,24 @@ function makeRepo(): Fixture {
 const FILES = ["f1.txt", "f2.txt"];
 const okFetch = async () => new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 });
 
-function buildDeps(fx: Fixture, opts: { files?: string[]; fetchFn?: any; gitlab?: any } = {}): GitlabExecDeps & { finishes: Array<{ status: string; note: string; externalRef?: string }> } {
+interface StubOps { search?: { status: number; body: any }; create?: { status: number; body: any }; merge?: { status: number; body: any }; throwOnSearch?: boolean }
+function routingFetch(ops: StubOps, calls: string[] = []) {
+  return async (url: any, init: any) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    if (u.includes("/projects?search=")) { calls.push("search"); if (ops.throwOnSearch) throw new Error("connection reset"); return new Response(JSON.stringify(ops.search?.body ?? [{ id: 471, path_with_namespace: "gitlab/smoke/repo" }]), { status: ops.search?.status ?? 200 }); }
+    if (u.includes("/merge_requests") && method === "PUT") { calls.push("merge"); return new Response(JSON.stringify(ops.merge?.body ?? { state: "merged" }), { status: ops.merge?.status ?? 200 }); }
+    calls.push("create");
+    return new Response(JSON.stringify(ops.create?.body ?? { iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: ops.create?.status ?? 201 });
+  };
+}
+
+function buildDeps(fx: Fixture, opts: { files?: string[]; stub?: StubOps; calls?: string[]; gitlab?: any } = {}): GitlabExecDeps & { finishes: Array<{ status: string; note: string; externalRef?: string }> } {
   const files = opts.files ?? FILES;
   const finishes: Array<{ status: string; note: string; externalRef?: string }> = [];
   const it: DecisionItem = {
     itemId: "it-1", kind: "gitlab.merge_request", title: "feat → main", status: "pending",
-    payload: { projectPath: "gitlab/smoke/repo", source: "feat", target: "main", files, filesTotal: files.length, worktreeCwd: fx.work, purity: "pass" },
+    payload: { repoBasename: "repo", source: "feat", target: "main", files, filesTotal: files.length, worktreeCwd: fx.work, purity: "pass" },
   };
   const base: GitlabExecDeps = {
     recordId: "rec-x",
@@ -54,7 +66,7 @@ function buildDeps(fx: Fixture, opts: { files?: string[]; fetchFn?: any; gitlab?
     operator: "tester",
     finish: (_recordId, _item, status, note, operator, externalRef) => { finishes.push({ status, note, externalRef }); },
     runGit: (cwd, args) => { const r = Bun.spawnSync(["git", ...args], { cwd }); return { ok: r.exitCode === 0, stdout: r.stdout.toString() }; },
-    gitlab: opts.gitlab !== undefined ? opts.gitlab : { base: "https://git.meiguanjia.net", token: "t", fetchFn: opts.fetchFn ?? okFetch },
+    gitlab: opts.gitlab !== undefined ? opts.gitlab : { base: "https://git.meiguanjia.net", token: "t", fetchFn: routingFetch(opts.stub ?? {}, opts.calls) },
     worktreeCwd: fx.work,
   };
   return Object.assign(base, { finishes });
@@ -98,7 +110,7 @@ describe("gitlab 执行器", () => {
 
   test("建 MR business（406）→ failed 且 externalRef 为空", async () => {
     const fx = makeRepo();
-    const d = buildDeps(fx, { fetchFn: async () => new Response(JSON.stringify({ message: "406 Not Acceptable" }), { status: 406 }) });
+    const d = buildDeps(fx, { stub: { create: { status: 406, body: { message: "406 Not Acceptable" } } } });
     const st = await execGitlabMergeItem(d);
     expect(st).toBe("failed");
     expect(d.finishes.at(-1)!.externalRef).toBeUndefined();
@@ -106,7 +118,7 @@ describe("gitlab 执行器", () => {
 
   test("建 MR transport（fetch 抛异常）→ verify（绝不 failed）", async () => {
     const fx = makeRepo();
-    const d = buildDeps(fx, { fetchFn: async () => { throw new Error("connection reset"); } });
+    const d = buildDeps(fx, { stub: { create: { status: 201, body: { iid: 7, web_url: "x/7" } }, throwOnSearch: true } });
     const st = await execGitlabMergeItem(d);
     expect(st).toBe("verify");
     expect(d.finishes.at(-1)!.status).toBe("verify");
@@ -114,20 +126,21 @@ describe("gitlab 执行器", () => {
 
   test("合并 business（405 不可合并）→ failed 且 mrUrl 保留在 externalRef（MR 已建要可见）", async () => {
     const fx = makeRepo();
-    let n = 0;
-    const d = buildDeps(fx, { fetchFn: async () => { n++; return n === 1 ? new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }) : new Response(JSON.stringify({ message: "405 Method Not Allowed" }), { status: 405 }); } });
+    const d = buildDeps(fx, { stub: { create: { status: 201, body: { iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" } }, merge: { status: 405, body: { message: "405 Method Not Allowed" } } } });
     const st = await execGitlabMergeItem(d);
     expect(st).toBe("failed");
     expect(d.finishes.at(-1)!.externalRef).toContain("merge_requests/7");
     expect(d.finishes.at(-1)!.note).toContain("405");
   });
 
-  test("全过 → done + note 含「已合并」", async () => {
+  test("全过 → done + note 含「已合并」+ 三步调用齐", async () => {
     const fx = makeRepo();
-    const d = buildDeps(fx);
+    const calls: string[] = [];
+    const d = buildDeps(fx, { calls });
     const st = await execGitlabMergeItem(d);
     expect(st).toBe("done");
     expect(d.finishes.at(-1)!.note).toContain("已合并");
+    expect(calls).toEqual(["search", "create", "merge"]);
   });
 
   test("gitlab 配置缺失 → failed（不抛异常）", async () => {
@@ -152,20 +165,26 @@ describe("终审修复轮", () => {
 
   test("I5 merge 405 短重试（≤3 次）后成功 → done", async () => {
     const fx = makeRepo();
-    let n = 0;
-    const d = buildDeps(fx, { fetchFn: async () => { n++; if (n === 1) return new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }); if (n === 2 || n === 3) return new Response(JSON.stringify({ message: "405" }), { status: 405 }); return new Response(JSON.stringify({ state: "merged" }), { status: 200 }); } });
+    const calls: string[] = [];
+    let m = 0;
+    const stub = {
+      search: { status: 200, body: [{ id: 471, path_with_namespace: "gitlab/smoke/repo" }] },
+      create: { status: 201, body: { iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" } },
+    };
+    const d = buildDeps(fx, { calls, gitlab: { base: "https://git.meiguanjia.net", token: "t", fetchFn: async (url: any, init: any) => { const u = String(url); const method = init?.method ?? "GET"; if (u.includes("/projects?search=")) { calls.push("search"); return new Response(JSON.stringify(stub.search.body), { status: stub.search.status }); } if (u.includes("/merge_requests") && method === "PUT") { calls.push("merge"); m++; if (m <= 2) return new Response(JSON.stringify({ message: "405" }), { status: 405 }); return new Response(JSON.stringify({ state: "merged" }), { status: 200 }); } calls.push("create"); return new Response(JSON.stringify(stub.create.body), { status: stub.create.status }); } } });
     const st = await execGitlabMergeItem(d);
     expect(st).toBe("done");
-    expect(n).toBe(4); // 1 建 MR + 3 次合并尝试（2 次 405 + 1 次成功）
+    expect(calls.filter((c) => c === "merge").length).toBe(3); // 2 次 405 + 1 次成功
   });
 
   test("I4 MR title/summary 来自提案参数（payload 冻结）", async () => {
     const fx = makeRepo();
     const bodies: any[] = [];
-    const d = buildDeps(fx, { fetchFn: async (_url: any, init: any) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }); } });
+    const d = buildDeps(fx, { gitlab: { base: "https://git.meiguanjia.net", token: "t", fetchFn: async (url: any, init: any) => { const u = String(url); if (u.includes("/projects?search=")) return new Response(JSON.stringify([{ id: 471, path_with_namespace: "gitlab/smoke/repo" }]), { status: 200 }); if (u.includes("/merge_requests") && (init?.method ?? "GET") === "POST") bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }); } } });
     d.it.payload.mrTitle = "我的合并标题";
     d.it.payload.summary = "功能完成的摘要";
-    await execGitlabMergeItem(d);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("done");
     expect(bodies[0].title).toBe("我的合并标题");
     expect(bodies[0].description).toContain("功能完成的摘要");
   });
