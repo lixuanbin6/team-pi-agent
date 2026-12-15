@@ -114,6 +114,11 @@ describe("云效旧入口退出（阶段三·任务 4）", () => {
   });
 
   test("⑥YUNXIAO_TOKEN_UNTIL/YUNXIAO_WRITE_DRAFT 全仓源码零读写点", () => {
+    // 维护约定（任务 4 遗留关闭，修复循环第 1 轮）：
+    // ① scanDirs 是手动清单：新增顶层源码目录（如新包/新子项目）必须手动加入——
+    //    下方 existsSync 对不存在的目录静默跳过，漏加 = 该目录永不参与防复活扫描；
+    // ② 勿把 docs/、.superpowers/ 加进扫描面：文档/账本/简报会引用 env 名作记录，
+    //    入扫 = 断言文本自炸假阳性（同 self 排除逻辑无法覆盖全部文档文件）。
     const scanDirs = ["src", "pi-workflows-bootstrap", "web/src", "scripts", "electron"]
       .map((d) => join(REPO_ROOT, d))
       .filter((d) => existsSync(d));
