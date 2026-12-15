@@ -156,3 +156,44 @@ describe("AskCard", () => {
     expect(screen.queryByText(/自动拒绝/)).toBeNull();
   });
 });
+
+describe("AskCard GitLab 合并明细", () => {
+  const gitlabItem = {
+    itemId: "it-1", kind: "gitlab.merge_request", title: "feat → main", status: "pending",
+    payloadHint: { source: "feat", target: "main", files: ["src/a.ts", "src/b.ts"], filesTotal: 2, commits: ["abc123 commit a", "def456 commit b"] },
+  };
+  function withDetail(items: any[]): AskCardProps {
+    const p = baseProps({ ask: { ...baseProps().ask, question: "合并提案待批准", options: [] } });
+    return { ...p, detail: { id: "dc-7", state: "pending", approved: false, items } };
+  }
+
+  test("⑫结构化明细：source→target/提交数/文件折叠区", () => {
+    render(<AskCard {...withDetail([gitlabItem])} />);
+    expect(screen.getByText("[source] feat → [target] main")).toBeTruthy();
+    expect(screen.getByText("提交 2")).toBeTruthy();
+    expect(screen.getByText(/变更文件 2/)).toBeTruthy();
+  });
+
+  test("⑬done 态：MR 链接 + 已合并 note", () => {
+    const item = { ...gitlabItem, status: "done", externalRef: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7", note: "已合并" };
+    render(<AskCard {...withDetail([item])} />);
+    const link = screen.getByRole("link");
+    expect(link.getAttribute("href")).toContain("merge_requests/7");
+    expect(screen.getByText("已合并")).toBeTruthy();
+  });
+
+  test("⑭failed：note 原因上卡", () => {
+    const item = { ...gitlabItem, status: "failed", note: "GitLab HTTP 403: forbidden" };
+    render(<AskCard {...withDetail([item])} />);
+    expect(screen.getByText("GitLab HTTP 403: forbidden")).toBeTruthy();
+  });
+
+  test("⑮非 gitlab kind 不渲染明细区块；旧记录无 payloadHint 不崩", () => {
+    render(<AskCard {...withDetail([{ itemId: "it-2", kind: "yunxiao.create", title: "创建工单", status: "pending" }])} />);
+    expect(screen.queryByText(/变更文件/)).toBeNull();
+    expect(screen.getByText("创建工单")).toBeTruthy();
+    const old = { itemId: "it-3", kind: "gitlab.merge_request", title: "旧记录", status: "pending" };
+    render(<AskCard {...withDetail([old])} />);
+    expect(screen.getByText("旧记录")).toBeTruthy();
+  });
+});

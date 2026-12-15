@@ -17,7 +17,14 @@ function project(r: any): AskCardDetail {
     state: typeof r.state === "string" ? r.state : undefined,
     approved: Boolean(r.approval),
     items: Array.isArray(r.items)
-      ? r.items.map((x: any) => ({ itemId: x.itemId, kind: x.kind, title: x.title, status: x.status, externalRef: x.externalRef }))
+      ? r.items.map((x: any) => {
+          const base = { itemId: x.itemId, kind: x.kind, title: x.title, status: x.status, externalRef: x.externalRef, note: x.note };
+          if (x.kind === "gitlab.merge_request" && x.payload && typeof x.payload === "object") {
+            const p = x.payload;
+            return { ...base, payloadHint: { source: p.source, target: p.target, files: Array.isArray(p.files) ? p.files : [], filesTotal: p.filesTotal, commits: Array.isArray(p.commits) ? p.commits : [] } };
+          }
+          return base;
+        })
       : [],
   };
 }

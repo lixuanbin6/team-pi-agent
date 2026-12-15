@@ -24,6 +24,8 @@ export interface AskCardDetailItem {
   title: string;
   status: string;
   externalRef?: string;
+  note?: string; // 失败/结果原因（gitlab.merge_request 上卡展示）
+  payloadHint?: { source?: string; target?: string; files?: string[]; filesTotal?: number; commits?: string[] }; // gitlab.merge_request 结构化明细
 }
 export interface AskCardDetail {
   id: string;
@@ -94,7 +96,33 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
       {showApprove && (
         <div className="ask-approve">
           <ul className="ask-approve-list">
-            {detailItems.map((x) => <li key={x.itemId}>{x.title}</li>)}
+            {detailItems.map((x) => {
+              const hint = x.payloadHint;
+              const commits = hint?.commits ?? [];
+              const files = hint?.files ?? [];
+              return (
+              <li key={x.itemId}>
+                {x.title}
+                {x.kind === "gitlab.merge_request" && hint && (
+                  <div className="ask-gitlab-detail">
+                    <div className="ask-gitlab-route">[source] {hint.source} → [target] {hint.target}</div>
+                    {commits.length > 0 && (
+                      <details className="ask-gitlab-fold"><summary>提交 {commits.length}</summary>
+                        <ul className="ask-gitlab-list">{commits.map((c, i2) => <li key={i2}>{c}</li>)}</ul>
+                      </details>
+                    )}
+                    {files.length > 0 && (
+                      <details className="ask-gitlab-fold"><summary>变更文件 {hint.filesTotal ?? files.length}</summary>
+                        <ul className="ask-gitlab-list">{files.map((f, i2) => <li key={i2}>{f}</li>)}</ul>
+                      </details>
+                    )}
+                  </div>
+                )}
+                {x.status === "done" && x.externalRef && <div className="ask-gitlab-mr"><a href={x.externalRef} target="_blank" rel="noreferrer">{x.externalRef}</a></div>}
+                {x.note && <div className="ask-gitlab-note">{x.note}</div>}
+              </li>
+              );
+            })}
           </ul>
           {detail?.approved
             ? <em className="ask-approved-note">已批准，执行中</em>

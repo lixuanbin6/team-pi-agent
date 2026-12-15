@@ -1281,6 +1281,14 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-approve { margin-top: 8px; border-top: 1px solid var(--border-light); padding-top: 8px; display: grid; gap: 6px; justify-items: start; }
 .ask-approve-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; color: var(--text-2); max-height: 96px; overflow: auto; }
 .ask-approve-list li { display: flex; align-items: baseline; gap: 6px; }
+/* GitLab 合并明细（ask 卡结构化区块） */
+.ask-gitlab-detail { width: 100%; font-size: 11px; color: var(--text-3); display: grid; gap: 2px; }
+.ask-gitlab-route { color: var(--text-2); font-weight: 500; }
+.ask-gitlab-fold summary { cursor: pointer; color: var(--text-3); }
+.ask-gitlab-list { list-style: none; margin: 2px 0 0; padding: 0 0 0 10px; max-height: 72px; overflow: auto; }
+.ask-gitlab-mr { width: 100%; overflow-wrap: anywhere; }
+.ask-gitlab-mr a { color: var(--accent); }
+.ask-gitlab-note { width: 100%; color: var(--danger); overflow-wrap: anywhere; }
 .ask-approve-list li::before { content: "·"; color: var(--faint); flex: none; }
 .ask-approve-btn { padding: 3px 12px; font-size: 12px; color: var(--amber); background: transparent; border: 1px solid var(--amber); border-radius: 6px; cursor: pointer; }
 .ask-approve-btn:hover:not(:disabled) { background: var(--warn-soft); }
