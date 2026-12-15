@@ -44,6 +44,7 @@ import { createTicketQueue, lastActiveAt } from "./ticket-queue";
 import { syncYunxiaoStatus } from "./yunxiao-sync";
 import { lastUsageOf, sampleUsage } from "./usage";
 import { createAskUserTool } from "./ask-gate";
+import { createPlanTools } from "./plan-tools";
 import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole } from "./inline-extensions";
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
@@ -436,7 +437,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       customTools: [...(constrainedBash ? [createSafeBash(cwd, role)] : []),
         // ponytail: write 出现在工具表且角色带 docs 守卫语义（cwd=$worktree 的 readOnly 角色）→ 换 safe_write 限 docs/ 与知识索引
         ...(toolNames.includes("write") && role.readOnly ? [createSafeWrite(cwd, { docsOnlyRoot: cwd })] : []),
-        createAskUserTool(key)],
+        createAskUserTool(key),
+        ...createPlanTools(key, emit)],
       thinkingLevel: desiredThinking as any,
       resourceLoader,
       modelRuntime,
