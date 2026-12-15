@@ -1,6 +1,7 @@
-// AskCard.test.tsx — 公共提问卡组件测试（统一决策阶段二·任务 6）
+// AskCard.test.tsx — 公共提问卡组件测试（统一决策阶段二·任务 6；阶段三·任务 3 增补批准清单）
 // 覆盖：①问题/选项渲染 ②点选项回调 ③自定义输入提交 ④取消按钮回调
 // ⑤已取消记录只读（徽标+选项禁用） ⑥多问 props 渲染多题
+// 阶段三：⑦批准清单渲染+回调 ⑧已批准态 ⑨cancelled 隐藏 ⑩403 文案透传 ⑪终态隐藏
 // 纯受控组件：不发请求，全部断言回调被调
 import { describe, test, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -58,5 +59,59 @@ describe("AskCard", () => {
     render(<AskCard {...baseProps({ questions: [{ question: "Q1 拆分粒度" }, { question: "Q2 标题" }] })} />);
     expect(screen.getByText("Q1 拆分粒度")).toBeTruthy();
     expect(screen.getByText("Q2 标题")).toBeTruthy();
+  });
+
+  // ---- 阶段三·任务 3：批准清单入口（detail 由页面拉详情传入，组件不发请求）----
+  const batchDetail = {
+    id: "dc-7",
+    state: "pending",
+    approved: false,
+    items: [
+      { itemId: "it-1", kind: "yunxiao.create", title: "父任务：阶段三验收", status: "pending" },
+      { itemId: "it-2", kind: "yunxiao.create", title: "子任务 A", status: "pending" },
+    ],
+  };
+
+  test("⑦recordId+items 非空：渲染批准清单（逐项 title）+按钮，回调带 pending itemIds", () => {
+    const onApprove = vi.fn();
+    render(<AskCard {...baseProps({ detail: batchDetail, onApprove })} />);
+    expect(screen.getByText("批准清单")).toBeTruthy();
+    expect(screen.getByText("父任务：阶段三验收")).toBeTruthy();
+    expect(screen.getByText("子任务 A")).toBeTruthy();
+    fireEvent.click(screen.getByText("批准清单"));
+    expect(onApprove).toHaveBeenCalledWith(["it-1", "it-2"]);
+  });
+
+  test("⑧已批准（approval 存在）：显示「已批准，执行中」态，不重复显示批准按钮", () => {
+    render(<AskCard {...baseProps({ detail: { ...batchDetail, approved: true } })} />);
+    expect(screen.getByText("已批准，执行中")).toBeTruthy();
+    expect(screen.queryByText("批准清单")).toBeNull();
+  });
+
+  test("⑨cancelled 记录：不渲染批准区块（连清单一起隐藏）", () => {
+    render(<AskCard {...baseProps({ ask: { ...baseProps().ask, cancelled: true }, detail: batchDetail })} />);
+    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText("父任务：阶段三验收")).toBeNull();
+  });
+
+  test("⑩approveError 透传显示后端原因文案", () => {
+    render(<AskCard {...baseProps({ detail: batchDetail, approveError: "批准被拒：操作者不在该工作区批准名单、账号已删除，或清单非法（名单默认空=禁止批准）" })} />);
+    expect(screen.getByText(/批准被拒：操作者不在该工作区批准名单/)).toBeTruthy();
+  });
+
+  test("⑪终态记录（state=done/failed）：不渲染批准区块", () => {
+    render(<AskCard {...baseProps({ detail: { ...batchDetail, state: "done" } })} />);
+    expect(screen.queryByText("批准清单")).toBeNull();
+    const onApprove = vi.fn();
+    render(<AskCard {...baseProps({ detail: { ...batchDetail, state: "failed" }, onApprove })} />);
+    expect(screen.queryByText("批准清单")).toBeNull();
+  });
+
+  test("⑫items 为空/缺 detail：不渲染批准区块（普通提问不受影响）", () => {
+    const { unmount } = render(<AskCard {...baseProps({ detail: { ...batchDetail, items: [] } })} />);
+    expect(screen.queryByText("批准清单")).toBeNull();
+    unmount();
+    render(<AskCard {...baseProps()} />);
+    expect(screen.getByText("确认创建")).toBeTruthy();
   });
 });

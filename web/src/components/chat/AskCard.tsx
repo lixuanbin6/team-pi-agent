@@ -1,6 +1,9 @@
 // AskCard.tsx — 公共提问卡（统一决策阶段二·任务 6）：Chat/ConvsPage 重复块抽取
 // 纯受控组件：props 进、回调出，不发任何请求（api 调用留在页面层）。
 // 决策接入：ask.recordId 存在且记录已取消（cancelled）时整卡只读——取消不继续。
+// 阶段三·任务 3：批准清单态——recordId 存在且详情 items 非空时渲染逐项清单 +「批准清单」按钮
+// （onApprove(pending itemIds) 回调给页面发 approve）；已批准（approved）渲染「已批准，执行中」
+// 不重复出按钮；cancelled/终态（state ∈ done/failed/verify/expired）不显示；approveError 透传后端文案。
 import { useState } from "react";
 
 export interface AskCardAsk {
@@ -14,20 +17,48 @@ export interface AskCardAsk {
   cancelled?: boolean; // 决策记录已取消 → 整卡只读（选项禁用、无输入行、徽标）
 }
 
+/** GET /decisions/:id 详情投影（页面拉取后传入；组件不发请求） */
+export interface AskCardDetailItem {
+  itemId: string;
+  kind: string;
+  title: string;
+  status: string;
+  externalRef?: string;
+}
+export interface AskCardDetail {
+  id: string;
+  state?: string; // 十态（后端 deriveDecisionState）；终态不显示批准区块
+  approved?: boolean; // record.approval 存在 →「已批准，执行中」态
+  items?: AskCardDetailItem[];
+}
+
+/** 终态/失效集合：与后端十态语义一致——取消即终止、failed/verify/done/expired 均不再接受批准 */
+const TERMINAL_STATES = new Set(["cancelled", "failed", "verify", "done", "expired"]);
+
 export interface AskCardProps {
   ask: AskCardAsk;
   /** 多问预留：优先于 ask.question 渲染（单问流程不传） */
   questions?: Array<{ question: string; options?: string[] }>;
+  /** 决策详情（页面拉取传入）：recordId+items 非空 → 批准清单区块 */
+  detail?: AskCardDetail | null;
+  /** 批准清单回调：参数=待批（pending）条目的 itemIds；缺省不渲染按钮（区块仍可只读展示） */
+  onApprove?: (itemIds: string[]) => void;
+  /** 批准失败文案（403 等后端 error 原文由页面透传） */
+  approveError?: string;
   onAnswer: (answer: string) => void;
   onDismiss: () => void;
   /** 显式取消：recordId 存在时由页面发 __cancel__（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
   onCancel?: () => void;
 }
 
-export function AskCard({ ask, questions, onAnswer, onDismiss, onCancel }: AskCardProps) {
+export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCancel }: AskCardProps) {
   const [text, setText] = useState("");
   const qs = questions ?? [{ question: ask.question, options: ask.options }];
   const readOnly = Boolean(ask.expired || ask.cancelled);
+  const detailItems = detail?.items ?? [];
+  const terminal = detail?.state ? TERMINAL_STATES.has(detail.state) : false;
+  const showApprove = Boolean(ask.recordId) && detailItems.length > 0 && !readOnly && !terminal;
+  const pendingIds = detailItems.filter((x) => x.status === "pending").map((x) => x.itemId);
   const submit = () => {
     const v = text.trim();
     if (!v) return;
@@ -54,6 +85,19 @@ export function AskCard({ ask, questions, onAnswer, onDismiss, onCancel }: AskCa
         ))}
       </div>
       {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
+      {showApprove && (
+        <div className="ask-approve">
+          <ul className="ask-approve-list">
+            {detailItems.map((x) => <li key={x.itemId}>{x.title}</li>)}
+          </ul>
+          {detail?.approved
+            ? <em className="ask-approved-note">已批准，执行中</em>
+            : onApprove && (
+              <button className="ask-approve-btn" disabled={pendingIds.length === 0} onClick={() => onApprove(pendingIds)}>批准清单</button>
+            )}
+          {!detail?.approved && approveError && <div className="ask-approve-error">{approveError}</div>}
+        </div>
+      )}
       {!readOnly && ask.expiresAt !== undefined && (() => {
         const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000));
         const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100)));
