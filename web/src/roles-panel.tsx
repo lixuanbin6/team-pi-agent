@@ -9,7 +9,9 @@ type RoleCfg = { displayName: string; description?: string; general?: boolean; t
 
 const TOOL_PRESETS = ["bash", "read", "write", "edit", "grep", "find", "ls",
 	"api_call", "api_login",
-	"yunxiao_call", "yunxiao_list_tools", "yunxiao_create_task", "yunxiao_update_task",
+	// 阶段三退出裁决：yunxiao_create_task/yunxiao_update_task 写工具已物理删除（写唯一入口 =
+	// 批准清单 POST /decisions/:id/approve），preset 不再提供，防运维勾选不存在的工具无声失效
+	"yunxiao_call", "yunxiao_list_tools",
 	"prd_fetch", "tencent_docs_read", "tencent_docs_create",
 	"codegraph_search", "codegraph_context", "codegraph_callers", "codegraph_impact",
 	"zai_vision_call", "zai_vision_list", "zread_call", "zread_list_tools", "mem0_search",

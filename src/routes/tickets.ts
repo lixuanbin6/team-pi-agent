@@ -224,7 +224,9 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
         const st = loadState().tickets[id];
         if (!st || st.stage === "picked") { try { d.setTicketMeta(id, { kind }); } catch {} }
       }
-      if (/^HLKCRM-\d+$/.test(id)) d.autoPairRelated(id).then((paired) => { if (paired.length) d.emit({ type: "yunxiao-draft", pending: false }); }).catch(() => {});
+      // SSE 帧名 yunxiao-paired（阶段三任务 5 裁决：旧名 yunxiao-draft 沿自已退出的写草稿链，易误导；
+      // 唯一消费方 web/src/App.tsx 已同步改名）——只读自动关联工单后轻拉，非决策写域
+      if (/^HLKCRM-\d+$/.test(id)) d.autoPairRelated(id).then((paired) => { if (paired.length) d.emit({ type: "yunxiao-paired", pending: false }); }).catch(() => {});
       // F1：建单即自动触发 picked 分析（异步跑，不阻塞建单响应；已有产物或 busy 则跳过）
       if (!d.busyTickets.has(id) && !loadState().tickets[id]?.artifacts?.picked) {
         // picked 配置在 workflow.json 有 role=analyst，但 /pin 阶段 stage 尚是 picked，直接以 analyst 召唤

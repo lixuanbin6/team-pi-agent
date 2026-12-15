@@ -118,7 +118,7 @@ export default function App() {
   useEffect(() => {
     startSSE();
     const off = onSSE((d) => {
-      if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState(); // yunxiao-draft：tickets 自动关联工单后轻拉（非旧写窗口域）；yunxiao-sync：镜像回写后轻拉
+      if (d.type === "done" || d.type === "yunxiao-paired" || d.type === "yunxiao-sync") pullState(); // yunxiao-paired：tickets 自动关联工单后轻拉（阶段三改名，原 yunxiao-draft；非旧写窗口域）；yunxiao-sync：镜像回写后轻拉
       if (d.type === "contract-stale") { pullState(); notify(String(d.message ?? "契约已更新"), "warn"); } // 契约变更打标：即时刷看板徽标 + 提醒
       // G-1 部署编排：发布触发 / 终态事件即时刷看板发布徽标（stage 不动，只刷 Ticket.deploy）
       if (d.type === "deploy") pullState();

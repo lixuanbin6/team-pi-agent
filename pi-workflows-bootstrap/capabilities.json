@@ -147,16 +147,6 @@
     "seam": "req-source",
     "guard": "工具清单"
   },
-  "yunxiao_create_task": {
-    "boundary": "write",
-    "seam": "req-source",
-    "guard": "云效写操作，留审计"
-  },
-  "yunxiao_update_task": {
-    "boundary": "write",
-    "seam": "req-source",
-    "guard": "云效写操作，留审计"
-  },
   "tencent_docs_read": {
     "boundary": "read",
     "seam": "docs",
