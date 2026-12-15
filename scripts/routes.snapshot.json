@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-15T02:29",
-  "routeCount": 136,
+  "generatedAt": "2026-12-15T03:20",
+  "routeCount": 137,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -85,6 +85,7 @@
     "POST /conversations/rename",
     "POST /conversations/select",
     "POST /convs",
+    "POST /decisions",
     "POST /decisions/:id/answers",
     "POST /decisions/:id/approve",
     "POST /decisions/:id/cancel",

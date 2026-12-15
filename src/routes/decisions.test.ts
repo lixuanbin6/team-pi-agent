@@ -484,3 +484,115 @@ describe("批准即执行与手动重跑（阶段三·任务 2）", () => {
     expect(getApproveAllowlist("projA")).toEqual(["da-1", "da-2"]); // 非法写入不落盘
   });
 });
+
+// ========== 阶段三终审修复 1：POST /decisions 批次创建路由（批准→执行管线生产入口） ==========
+//
+// 入口裁决（plan:95）：批次记录创建入口 = 决策 API POST /decisions（与 GET /decisions 同路径不同
+// 方法）——此前全仓生产代码唯一创建点是 ask-gate（items 恒空），带 items 的批次记录无任何生产
+// 途径，批准→执行管线不可达。body {by, summary?, origin?, deadlineAt?, items:[{kind,title,payload}]}：
+// 校验 by 非空（assignAccountId 幂等映射）、items 非空数组、kind ∈ {yunxiao.create,yunxiao.update}
+// （越界 400）、每项 title 非空字符串；origin 缺省 {task:"batch",session:"api",step:"create"}、
+// deadlineAt 缺省 now+48h、guardedWrite 包 createDecisionRecord（source:"web"、planVersion:1、
+// accountId=映射编号、summary 截 120）；审计一条（action "decision.batch.create"）；返回 201 {id}。
+const postCreate = (body: unknown) =>
+  rt["POST /decisions"](
+    new Request("http://x/decisions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+
+describe("批次创建入口（阶段三终审修复 1：POST /decisions）", () => {
+  test("⑮gate 未就绪→503（写 API 一律 503，先于 body 校验）", async () => {
+    expect(gateReady()).toBe(false);
+    const res = await postCreate({ by: "alice", items: [{ kind: "yunxiao.create", title: "x" }] });
+    expect(res.status).toBe(503);
+  });
+
+  test("⑯校验：缺 by/items 400；items 空数组 400；kind 越界 400；title 空串 400；非法 body 均不落盘", async () => {
+    initDecisionGate("projA");
+    const before = (await (await get()).json()) as { decisions: unknown[] };
+    expect((await postCreate({ items: [{ kind: "yunxiao.create", title: "x" }] })).status).toBe(400); // 缺 by
+    expect((await postCreate({ by: "alice" })).status).toBe(400); // 缺 items
+    expect((await postCreate({ by: "alice", items: [] })).status).toBe(400); // 空数组
+    expect((await postCreate({ by: "alice", items: [{ kind: "yunxiao.delete", title: "越界 kind" }] })).status).toBe(400); // kind 白名单外
+    expect((await postCreate({ by: "alice", items: [{ kind: "yunxiao.create", title: "  " }] })).status).toBe(400); // title 空串
+    expect((await postCreate({ by: "alice", items: [{ kind: "yunxiao.create", title: "x", payload: "不是对象" }] })).status).toBe(400); // payload 需对象（透传形态）
+    const after = (await (await get()).json()) as { decisions: unknown[] };
+    expect(after.decisions.length).toBe(before.decisions.length); // 校验失败不落盘
+  });
+
+  test("⑰合法创建→201 {id}；GET /decisions/:id 往返一致（冻结清单+缺省 origin/deadlineAt+映射编号）", async () => {
+    initDecisionGate("projA");
+    seedApprover(); // alice ↔ da-1（assignAccountId 幂等映射命中既有编号）
+    const res = await postCreate({
+      by: "alice",
+      items: [
+        { kind: "yunxiao.create", title: "父任务", payload: { subject: "父任务", assignedTo: "u1" } },
+        { kind: "yunxiao.update", title: "子任务流转", payload: { workItemId: "wf-9", status: "100014" } },
+      ],
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect(id).toMatch(/^dc-\d+$/);
+    // 往返一致：GET /decisions/:id 返回冻结的记录本体
+    const rec = (await (await byId(id)).json()) as Record<string, any>;
+    expect(rec.planVersion).toBe(1);
+    expect(rec.source).toBe("web");
+    expect(rec.workspace).toBe("projA"); // 写闸当前持有工作区
+    expect(rec.accountId).toBe("da-1"); // by 幂等映射为账号稳定编号（非姓名）
+    expect(rec.origin).toEqual({ task: "batch", session: "api", step: "create" }); // 缺省 origin
+    expect(rec.deadlineAt).toBe(NOW + 48 * 3600_000); // 缺省期限 = now+48h（冻结时钟下精确）
+    expect(rec.answers).toBeNull();
+    expect(rec.approval).toBeNull();
+    expect(rec.resumeFlag).toBe("none");
+    expect(rec.items).toEqual([
+      { itemId: "it-1", kind: "yunxiao.create", title: "父任务", payload: { subject: "父任务", assignedTo: "u1" }, status: "pending" },
+      { itemId: "it-2", kind: "yunxiao.update", title: "子任务流转", payload: { workItemId: "wf-9", status: "100014" }, status: "pending" },
+    ]); // payload 透传冻结、itemId 服务端生成、status 恒 pending
+    expect(rec.summary).toBeUndefined(); // 缺省摘要由 items title 派生（仅列表投影 summarize，记录本体不带）
+    const list = (await (await get()).json()) as { decisions: Array<{ id: string; summary: string }> };
+    expect(list.decisions.find((d) => d.id === id)?.summary).toContain("父任务"); // 列表投影派生摘要
+  });
+
+  test("⑱显式 origin/deadlineAt/summary 透传（summary 截 120）；审计一条 decision.batch.create", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    const res = await postCreate({
+      by: "alice",
+      summary: "长摘要".repeat(60), // >120 字符 → 截断
+      origin: { task: "T-9", session: "conv-9", step: "confirm" },
+      deadlineAt: NOW + 3600_000,
+      items: [{ kind: "yunxiao.create", title: "单条", payload: {} }],
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const rec = loadDecisionRecord(id)!;
+    expect(rec.origin).toEqual({ task: "T-9", session: "conv-9", step: "confirm" });
+    expect(rec.deadlineAt).toBe(NOW + 3600_000);
+    expect(rec.summary).toBe("长摘要".repeat(40)); // 恰 120 字符（3 字符 ×40）
+    expect(readAudit().some((e) => e.action === "decision.batch.create" && e.object === id)).toBe(true);
+  });
+
+  test("⑲执行链路闭合：创建→approve→执行器异步跑通 done+externalRef（生产入口端到端）", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    const res = await postCreate({
+      by: "alice",
+      summary: "冒烟批次",
+      items: [{ kind: "yunxiao.create", title: "端到端父任务", payload: {} }],
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const approve = await postApprove(id, { by: "alice" });
+    expect(approve.status).toBe(200);
+    expect((await approve.json()) as Record<string, unknown>).toEqual({ approved: true, run: "started" });
+    await waitFor(() => loadDecisionRecord(id)?.items[0]?.status === "done");
+    const done = loadDecisionRecord(id)!;
+    expect(done.items[0].externalRef).toBe("wf-ok-1");
+    expect(fake.calls.map((c) => c.tool)).toEqual(["create_work_item"]);
+  });
+});

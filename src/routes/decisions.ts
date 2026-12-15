@@ -1,7 +1,20 @@
-// decisions.ts — 决策 REST API + SSE 事件（统一决策阶段二·任务 4）
+// decisions.ts — 决策 REST API + SSE 事件（统一决策阶段二·任务 4；阶段三终审修复 1 增批次创建）
 //
 // 接口节（已定，不得改名）：
 //   GET  /decisions?session=<key> → { decisions: Array<{id,state,label,deadlineAt,planVersion,workspace,origin,summary}> }
+//   POST /decisions               → 批次创建（阶段三终审修复 1，入口裁决 plan:95：批次创建入口=
+//                                    决策 API；此前唯一创建点 ask-gate items 恒空，批准→执行管线
+//                                    生产不可达）。body {by, summary?, origin?, deadlineAt?,
+//                                    items:[{kind,title,payload}]}；校验：by 非空（assignAccountId
+//                                    幂等映射为账号编号）、items 非空数组、kind ∈
+//                                    {yunxiao.create,yunxiao.update}（越界 400）、每项 title 非空
+//                                    字符串（payload 透传冻结，缺省 {}，需对象形态）；origin 缺省
+//                                    {task:"batch",session:"api",step:"create"}；deadlineAt 缺省
+//                                    now+48h；guardedWrite 包 createDecisionRecord（source:"web"、
+//                                    planVersion:1、workspace=写闸当前持有工作区、accountId=映射
+//                                    编号、summary 截 120）；审计一条（action
+//                                    "decision.batch.create"）；成功 emit pi:decision；返回 201 {id}。
+//                                    仅 admin/本地自动化/受控前端调用（agent 不新增会话侧写通道）。
 //   GET  /decisions/:id           → 完整记录 + state（半截/缺失 404）
 //   POST /decisions/:id/answers   → body {by, values}；submitAnswers 结果 1:1 映射 200/409/410/404/423
 //                                    （ok/answered/expired/not-found/cancelled）
@@ -35,9 +48,10 @@
 // 无 items → 空串。
 import { emit } from "../core/bus";
 import { listDecisions, listSessionDecisions, deriveDecisionState, STATE_LABEL, type DecisionState } from "../core/decision-board";
-import { submitAnswers, cancelDecision, loadDecisionRecord, serviceNow, type DecisionRecord } from "../core/decision-store";
-import { gateReady, guardedWrite } from "../core/decision-gate";
+import { createDecisionRecord, submitAnswers, cancelDecision, loadDecisionRecord, serviceNow, type DecisionItem, type DecisionRecord } from "../core/decision-store";
+import { gateReady, guardedWrite, currentWorkspaceName } from "../core/decision-gate";
 import { assignAccountId } from "../core/decision-accounts";
+import { audit } from "../core/audit";
 import { approveItems } from "../core/decision-authz";
 import { executeApprovedBatch } from "../core/yunxiao-exec";
 import { routeParam, type RouteTable } from "./types";
@@ -126,6 +140,79 @@ export const decisionsRoutes = (): RouteTable => ({
     const record = loadDecisionRecord(id);
     if (!record) return Response.json({ ok: false, error: `决策记录不存在或已损坏：${id}` }, { status: 404 });
     return Response.json({ ...record, state: deriveDecisionState(record, serviceNow()) });
+  },
+
+  // POST /decisions → 批次创建（阶段三终审修复 1；接口节见文件头）。校验失败一律 400 不落盘；
+  // workspace 取写闸当前持有者（与 ask 桥同源，请求体不收 workspace——工作区是服务端事实）；
+  // 创建经 guardedWrite（写闸临界区），失败 500 不装成功；成功 emit + 审计一条 + 201 {id}。
+  "POST /decisions": async (req) => {
+    if (!gateReady()) return gateUnavailable(); // 一律 503，先于 body 校验
+    const body = (await req.json().catch(() => null)) as {
+      by?: unknown; summary?: unknown; origin?: unknown; deadlineAt?: unknown; items?: unknown;
+    } | null;
+    const bad = (error: string) => Response.json({ ok: false, error }, { status: 400 });
+    const by = typeof body?.by === "string" ? body.by : "";
+    if (!by) return bad("body 需含 by（string，操作者名；路由内幂等映射为账号编号）");
+    if (!Array.isArray(body?.items) || body.items.length === 0) {
+      return bad("body 需含 items（非空数组 [{kind,title,payload?}]；kind 限 yunxiao.create|yunxiao.update）");
+    }
+    const KINDS = new Set(["yunxiao.create", "yunxiao.update"]);
+    const parsed: Array<{ kind: string; title: string; payload: Record<string, unknown> }> = [];
+    for (let i = 0; i < body.items.length; i++) {
+      const raw = body.items[i] as Record<string, unknown> | null;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad(`items[${i}] 需为对象`);
+      if (typeof raw.kind !== "string" || !KINDS.has(raw.kind)) {
+        return bad(`items[${i}].kind 越界（限 yunxiao.create|yunxiao.update）：${String(raw.kind)}`);
+      }
+      if (typeof raw.title !== "string" || !raw.title.trim()) return bad(`items[${i}].title 需为非空字符串`);
+      if (raw.payload !== undefined && (typeof raw.payload !== "object" || raw.payload === null || Array.isArray(raw.payload))) {
+        return bad(`items[${i}].payload 需为对象（透传冻结，缺省 {}）`);
+      }
+      parsed.push({ kind: raw.kind, title: raw.title, payload: (raw.payload ?? {}) as Record<string, unknown> });
+    }
+    let origin = { task: "batch", session: "api", step: "create" };
+    if (body?.origin !== undefined && body?.origin !== null) {
+      const o = body.origin as Record<string, unknown> | null;
+      const str = (v: unknown): v is string => typeof v === "string" && v !== "";
+      if (!o || typeof o !== "object" || Array.isArray(o) || !str(o.task) || !str(o.session) || !str(o.step)) {
+        return bad("origin 需为 {task,session,step}（均非空 string）或缺省");
+      }
+      origin = { task: o.task, session: o.session, step: o.step };
+    }
+    let deadlineAt = serviceNow() + 48 * 3600_000;
+    if (body?.deadlineAt !== undefined && body?.deadlineAt !== null) {
+      if (typeof body.deadlineAt !== "number" || !Number.isFinite(body.deadlineAt)) {
+        return bad("deadlineAt 需为有限数值时间戳（毫秒）或缺省（now+48h）");
+      }
+      deadlineAt = body.deadlineAt;
+    }
+    let summary: string | undefined;
+    if (body?.summary !== undefined && body?.summary !== null) {
+      if (typeof body.summary !== "string") return bad("summary 需为 string（截断至 120 字符落盘）");
+      if (body.summary.trim()) summary = body.summary.slice(0, 120);
+    }
+    const accountId = assignAccountId(by); // 幂等映射：换名不换号
+    const items: DecisionItem[] = parsed.map((x, i) => ({
+      itemId: `it-${i + 1}`, kind: x.kind, title: x.title, payload: x.payload, status: "pending",
+    }));
+    try {
+      const record = guardedWrite(() => createDecisionRecord({
+        planVersion: 1,
+        workspace: currentWorkspaceName(),
+        accountId,
+        origin,
+        source: "web",
+        deadlineAt,
+        items,
+        ...(summary ? { summary } : {}),
+      }));
+      // 冻结即事实：items/payload 落盘后不可变（setStatus 仅 status/externalRef），批准清单从这里取
+      audit(accountId, "decision.batch.create", record.id, `批次创建：${items.length} 项`);
+      emitDecisionChanged(record.id);
+      return Response.json({ id: record.id }, { status: 201 });
+    } catch (e) {
+      return Response.json({ ok: false, error: `决策落盘失败：${(e as Error).message}` }, { status: 500 });
+    }
   },
 
   // POST /decisions/:id/answers body {by, values} → 200/409/410/404/423
