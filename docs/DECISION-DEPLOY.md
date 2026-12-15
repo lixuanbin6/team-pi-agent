@@ -39,12 +39,33 @@ launchctl kickstart -k gui/$UID/team-pi-kernel   # 重启 kernel（按本机服�
 
 ## 5. 执行语义
 
+- **批次创建入口**：`POST /decisions`（body `{by, summary?, origin?, deadlineAt?, items:[{kind,title,payload}]}`；kind 限 `yunxiao.create|yunxiao.update`，payload 透传冻结；origin 缺省 `{task:"batch",session:"api",step:"create"}`、deadlineAt 缺省 now+48h；仅 admin/本地自动化/受控前端调用，agent 不新增会话侧写通道）。
 - **批准即执行**：`POST /decisions/:id/approve` 成功后异步触发执行器（不阻塞 HTTP 响应）；批准窗 30 分钟（`expiresAt = now + 30*60_000`），完成即失效（批准清单全终态 → grant-consumed）。
+- **待确认期限**：记录 deadlineAt（缺省创建后 48h）过期后批准 → **410「待确认已过期，需新请求」**（与答案提交 410 同一边界语义：恰好到期仍有效，晚于才过期；深层闸在 approveItems 内 fail-closed）。
 - **四原则**：先持久领取（claimed）再发起；逐项串行；已成功跳过（终态即使授权未消费也跳过）；失败停在该项。
 - **歧义不猜**：MCP 超时/进程崩溃 = 结果未知 → 该项标 **verify** 并停止批次（转人工核实，绝不自动重发、绝不按同名猜测）；云效明确拒绝（isError）= failed 停批；成功 → done + `externalRef`（工单 id/serialNumber）。
 - **单飞**：同批次第二个 run 遇 claimed 项即停（余项进 remaining）；路由侧在跑/无剩余 → 409。
 - **改方案** = 关闭旧请求（`POST /decisions/:id/cancel`）+ 以新 `planVersion` 经 `POST /decisions` 重建差异清单。旧批准盘上保留（审计可见）但不再放行任何动作；新记录不继承批准，须重新显式批准（借权矩阵⑧）。
-- **重启恢复**：未完成记录经 resume 扫描标记，绝不自动重发已发出请求；`planVersion` 不符 → manual（人工接手），不自动恢复执行。
+- **重启恢复**（终审修复后语义）：重启后运行 `scanUnfinished` 扫描未完成记录，只标记、绝不自动重发；`planVersion` 不符 → manual（人工接手），不自动恢复执行。
+
+### 5.1 崩溃残留（claimed 残留）人工接手
+
+进程在领取落盘后、结果落盘前崩溃 → item 停在 claimed：run 恒 409、执行器恒 busy。扫描遇「有 approval 且存在 claimed item」的记录 → `resumeFlag` 置 **manual**（转人工），重启后连机恢复不再缺席。人工接手步骤：
+
+1. 读盘 `<DECISION_DIR>/records/dc-<n>.json`，确认 claimed item 与其发起内容（payload 冻结在盘上）；
+2. **先查远端**（云效按标题/字段核对是否已写入，绝不按同名猜测）：
+
+| 远端核实结果 | 盘上处置 |
+|---|---|
+| 已写入 | item 改 `done` + 补真实 `externalRef`（工单 id/serialNumber） |
+| 未写入 | item 改 `verify`（保持待核实语义），随后按需显式重批（见 5.2）→ 重置 pending 重跑 |
+| 无法唯一对应 | 保持 `claimed`/`manual` 不动，人工线下闭环；绝不猜、绝不自动重发 |
+
+3. 处置后该批次随批准窗/扫描语义恢复正常流转；每步人工操作记录证据（谁、何时、核实结论）。
+
+### 5.2 verify/failed 恢复闭环（显式重批重置）
+
+verify/failed 是终态：执行器终态 skip、`/run` 409「不可原地重试」——**恢复唯一路径 = 显式重批**：`POST /decisions/:id/approve` 带 `itemIds` 指明该 verify/failed 项 → 批准同时将该项重置 `pending`（人工显式动作，规格「确认未写入后重新批准」的落地；30 分钟批准窗重新起算）→ 批准即执行器重跑（或再经 `/run`）。隐式重批（itemIds 缺省=全部 pending）天然不含终态项，绝不触碰 verify/failed——绝不自动重发。done/skipped 即使显式点名也不重置（同一条目绝不二次发起）。
 
 ## 6. 审计位置
 
@@ -65,10 +86,10 @@ launchctl kickstart -k gui/$UID/team-pi-kernel   # 重启 kernel（按本机服�
 ## 8. 冒烟清单（测试项目先行）
 
 1. allowlist 配置 → `GET /admin/decision-allowlist` 往返确认；
-2. agent 起草清单 → `POST /decisions` 建批次（origin/summary/items，kind 限 `yunxiao.create|yunxiao.update`，payload 透传冻结）；
+2. agent 起草清单 → `POST /decisions` 建批次（body `{by, summary?, origin?, deadlineAt?, items:[{kind,title,payload}]}`；kind 限 `yunxiao.create|yunxiao.update`，payload 透传冻结；by 经 assignAccountId 幂等映射为账号编号）→ 201 `{id}`；
 3. AskCard「批准清单」→ `POST /decisions/:id/approve` → 观察逐项执行与工单号（externalRef）回填；
-4. 取消路径：`POST /decisions/:id/cancel` → 批准 423、执行停；
-5. verify 路径演练：断网/超时注入 → verify 停批 → 人工核实后经 `/run` 重跑仅剩 pending 项；
+4. 取消路径：`POST /decisions/:id/cancel` → 批准 423、执行停；过期路径：deadlineAt 已过的记录批准 → 410「待确认已过期，需新请求」；
+5. verify 路径演练：断网/超时注入 → verify 停批 → 人工核实：未写入 → 显式重批（approve 带 itemIds 指明 verify 项）→ 重置 pending 自动重跑；已写入 → 改 done+externalRef；崩溃残留演练：杀进程后重启 → 扫描标 manual → 按 §5.1 三态处置；
 6. 借权矩阵复验锚点：`bun test src/core/yunxiao-exit.integration.test.ts`（另一任务/改方案/否定句/旧入口四格 + 旧入口死透六条）。
 
 ## 9. 回归三关（交付门槛）
