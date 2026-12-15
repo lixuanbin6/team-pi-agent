@@ -27,10 +27,12 @@ export function newPlan(title: string, steps: string[], now: number): Plan {
   };
 }
 
-// 单步状态更新：越界 n 返回 null；全 done → completed；任一 failed → failed；其余 active
+// 单步状态更新：越界 n 返回 null；done 为吸收态（done→pending/doing 拒绝，规格修订 5——防模型重复/乱序上报引发进度回退抖动）；
+// failed 允许显式更正为 doing/done（真实重试语义）；全 done → completed；任一 failed → failed；其余 active
 export function applyStep(plan: Plan, n: number, status: StepStatus, now: number): Plan | null {
   const idx = plan.steps.findIndex((s) => s.n === n);
   if (idx < 0) return null;
+  if (plan.steps[idx].status === "done" && status !== "done") return null;
   const steps = plan.steps.map((s) => (s.n === n ? { ...s, status } : s));
   const planStatus: PlanStatus = steps.some((s) => s.status === "failed")
     ? "failed"
@@ -75,7 +77,8 @@ export function applyParsedText(
     if (sameShape) {
       const merged: Plan = {
         ...current,
-        steps: current.steps.map((s, i) => ({ ...s, status: statuses[i] })),
+        // 已 done 步骤不回退（降级重复/乱序上报防抖动，规格修订 5）
+        steps: current.steps.map((s, i) => ({ ...s, status: s.status === "done" && statuses[i] !== "done" ? "done" as StepStatus : statuses[i] })),
         status: planStatus,
         updatedAt: now,
       };
@@ -101,7 +104,9 @@ import { readCurrentHist, writeCurrentHist } from "./history";
 
 export function getPlanState(key: string): { active: Plan | null; history: Plan[] } {
   // active = 槽位计划（plans 最后一条，含终态——规格 §5.3：终态条保留钉顶展示，直到被新 setPlan 归档）
-  const plans = readCurrentHist(key)?.file.plans ?? [];
+  // 读路径容错：文件损坏时读侧返回空（/history 不 500），写路径仍会拒写并抛错（见 setPlan/updateStep）
+  let plans: Plan[] = [];
+  try { plans = readCurrentHist(key)?.file.plans ?? []; } catch { plans = []; }
   return { active: plans.length ? plans[plans.length - 1] : null, history: plans };
 }
 

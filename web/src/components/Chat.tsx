@@ -5,7 +5,7 @@ import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { setChatCmdRef } from "../lib/chat-cmds";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
-import { switchTo as planStoreSwitch, restoreFromHistory, usePlan } from "../lib/planStore";
+import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
@@ -357,7 +357,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     if (q.trim() === "/clear" || q.trim() === "/clear --history") {
       try {
         const r = await api<{ cleared: boolean; seq: number }>("/prompt", { id: ticket.id, role, message: q, seq: curSeq || undefined });
-        if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); localStorage.setItem("pi:lastConvClear", `${ticket.id}:${role}`); }
+        if (r.cleared) { setHistory([]); setCurSeq(r.seq); setThinkBuf(""); planStoreClear(); localStorage.setItem("pi:lastConvClear", `${ticket.id}:${role}`); }
       } catch (e: any) { restoreDraft(); onError(`发送失败：${e.message}。原文已恢复到输入框`, "error", { label: "重发", run: () => sendRef.current?.() }); }
       setBusy(false); refreshConvs();
       return;

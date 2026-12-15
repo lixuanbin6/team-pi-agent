@@ -498,8 +498,10 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
           // → 状态机合并落盘 → 结构化 plan 帧。不再猜测推进度（advancePlanK 已删）、不再回合末强制全勾（规格反目标）
           const parsed = parsePlanText(text);
           if (parsed) {
-            const r = applyParsedPlan(key, parsed);
-            if (r?.changed) emit({ key: ekeyLine, type: "plan", plan: r.plan });
+            try {
+              const r = applyParsedPlan(key, parsed);
+              if (r?.changed) emit({ key: ekeyLine, type: "plan", plan: r.plan });
+            } catch (e: any) { console.error(`[plan] 降级解析写入跳过（历史文件异常）: ${e?.message ?? e}`); }
           }
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
           // G4 写入分级：纠偏（correction）/约定（convention）标签随 metadata 落库（检索透传后注入可见）

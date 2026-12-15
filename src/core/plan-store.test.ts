@@ -64,6 +64,8 @@ describe("applyParsedText", () => {
 
 // ---------- IO：HistFile.plans 持久化（任务 2） ----------
 import { setPlan, updateStep, markAbortedPlan, getPlanState, applyParsedPlan } from "./plan-store";
+import { histFile, readCurrentHist } from "./history";
+import { readFileSync, writeFileSync } from "node:fs";
 import { appendHist, loadHist } from "./history";
 
 describe("IO", () => {
@@ -147,5 +149,38 @@ describe("IO applyParsedPlan（任务 4：降级合并落盘）", () => {
     const r4 = applyParsedPlan(key, { title: "收尾", steps: [{ text: "收尾", done: true }] })!;
     expect(r4!.changed).toBe(false);
     expect(getPlanState(key).active!.title).toBe("新卡");
+  });
+});
+
+describe("审查修复轮（Important #1/#4）", () => {
+  test("历史文件损坏时写路径拒绝（不静默覆盖丢消息）", () => {
+    const key = `t__fix__1`;
+    setPlan(key, "正常", ["a"]);
+    const cur = readCurrentHist(key)!;
+    // 直接把文件写坏（模拟强退半写）
+    writeFileSync(histFile(key, cur.seq), "{ broken json!!");
+    let threw = "";
+    try { setPlan(key, "覆盖尝试", ["b"]); } catch (e: any) { threw = e.message; }
+    expect(threw).toContain("损坏");
+    // 文件保持损坏原样（未被覆盖）
+    expect(readFileSync(histFile(key, cur.seq), "utf8")).toContain("broken json!!");
+  });
+  test("applyStep：done 为吸收态（done→pending/doing 拒绝），failed 可显式更正为 done", () => {
+    const p0 = newPlan("t", ["a", "b"], 1000);
+    const p1 = applyStep(p0, 1, "done", 2000)!;
+    expect(applyStep(p1, 1, "pending", 3000)).toBeNull(); // done 吸收：回退拒绝
+    expect(applyStep(p1, 1, "doing", 3000)).toBeNull();
+    const p2 = applyStep(p1, 2, "failed", 3000)!;
+    expect(p2.status).toBe("failed");
+    const p3 = applyStep(p2, 2, "done", 4000)!; // failed 显式更正允许
+    expect(p3.status).toBe("completed");
+  });
+  test("applyParsedText 同形状合并：不回退已 done 步骤（降级重复/乱序上报不抖动）", () => {
+    const cur = newPlan("t", ["a", "b"], 1000);
+    const withDone = applyStep(cur, 1, "done", 2000)!;
+    const r = applyParsedText(withDone, { title: "t", steps: [{ text: "a" }, { text: "b", done: true }] }, 3000)!;
+    expect(r.changed).toBe(true);
+    expect(r.plan.steps[0].status).toBe("done"); // 降级未标 done，但已 done 不回退
+    expect(r.plan.steps[1].status).toBe("done");
   });
 });

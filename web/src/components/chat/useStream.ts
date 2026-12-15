@@ -93,7 +93,7 @@ export function useStream(d: StreamDeps) {
               if (cur.activeKey.current !== wantKey) return; // 换线后旧 done 的 history 不覆盖
               cur.setHistory(() => r.msgs ?? []);
               // 刷新/重进恢复：优先多步主计划；末尾泛化 1 步完成卡只用来标全 done
-              restoreFromHistory(wantKey, r); // plans 字段优先（kernel 持久化），旧文本计划兜底；内部带换线守卫
+              restoreFromHistory(wantKey.split("#")[0], r); // plans 优先，旧文本兜底；key 去掉 #seq 对齐 store 口径（审查 Important #2）
             })
             .catch((e: any) => { if (cur.activeKey.current === wantKey) cur.onError(e.message); });
         }

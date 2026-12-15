@@ -36,9 +36,11 @@ export function createPlanTools(key: string, emit: (frame: object) => void, io: 
           ? params.steps.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim())
           : [];
         if (!title || !steps.length) return err("set_plan 需要非空 title 与至少 1 项 steps。");
-        const plan: Plan = io.setPlan(key, title, steps);
-        emit({ key: ekey(key), type: "plan", plan });
-        return ok(`计划已创建：${plan.title}（${plan.steps.length} 步）。每步开始/完成/失败时用 update_step 上报真实状态。`);
+        try {
+          const plan: Plan = io.setPlan(key, title, steps);
+          emit({ key: ekey(key), type: "plan", plan });
+          return ok(`计划已创建：${plan.title}（${plan.steps.length} 步）。每步开始/完成/失败时用 update_step 上报真实状态。`);
+        } catch (e: any) { return err(`set_plan 失败：${e?.message ?? e}（历史文件可能损坏，需人工恢复）`); }
       },
     },
     {
@@ -60,11 +62,13 @@ export function createPlanTools(key: string, emit: (frame: object) => void, io: 
         if (!n || !status || !STEP_STATUSES.includes(status)) {
           return err("update_step 需要整数 n（≥1）与 status（pending/doing/done/failed）。");
         }
-        const plan = io.updateStep(key, n, status);
-        if (!plan) return err(`更新失败：当前没有进行中的计划，或步骤 ${n} 不存在。`);
-        emit({ key: ekey(key), type: "plan", plan });
-        const done = plan.steps.filter((s) => s.status === "done").length;
-        return ok(`步骤 ${n} → ${status}（${done}/${plan.steps.length}）。`);
+        try {
+          const plan = io.updateStep(key, n, status);
+          if (!plan) return err(`更新失败：当前没有进行中的计划，或步骤 ${n} 不存在/已完成不可回退。`);
+          emit({ key: ekey(key), type: "plan", plan });
+          const done = plan.steps.filter((s) => s.status === "done").length;
+          return ok(`步骤 ${n} → ${status}（${done}/${plan.steps.length}）。`);
+        } catch (e: any) { return err(`update_step 失败：${e?.message ?? e}（历史文件可能损坏，需人工恢复）`); }
       },
     },
   ];

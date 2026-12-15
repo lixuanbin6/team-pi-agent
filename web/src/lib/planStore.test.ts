@@ -1,6 +1,6 @@
 // planStore.test.ts — 计划卡唯一数据源（bun:test 纯模块；kernel 结构化 Plan 的前端镜像）
 import { describe, expect, test } from "bun:test";
-import { switchTo, applyFrame, restoreFromHistory, getSnapshot, subscribe } from "./planStore";
+import { switchTo, applyFrame, restoreFromHistory, getSnapshot, subscribe, clearView } from "./planStore";
 
 const mkPlan = (id: string, updatedAt: number, status = "active", steps: [number, string, string][] = [[1, "a", "pending"]]) =>
   ({ id, title: `t-${id}`, status, createdAt: 1, updatedAt, steps: steps.map(([n, text, status]) => ({ n, text, status })) });
@@ -64,4 +64,14 @@ describe("planStore", () => {
     applyFrame(mkPlan("p9", 200) as any);
     expect(n).toBe(1); // 退订后不再通知
   });
+});
+
+test("clearView：会话清空语义——强制清空视图（switchTo 同 key 会幂等跳过，这里不行）", () => {
+  switchTo("k10");
+  applyFrame(mkPlan("p10", 100) as any);
+  expect(getSnapshot().active).not.toBeNull();
+  clearView();
+  expect(getSnapshot().active).toBeNull();
+  expect(getSnapshot().history).toEqual([]);
+  expect(getSnapshot().key).toBe("k10"); // key 保持，不清线标识
 });

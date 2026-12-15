@@ -1,6 +1,6 @@
 // history.ts — 瘦历史（kernel 侧 JSON；pi 原生 jsonl 由 SessionManager 管）
 // 文件结构 {title?, sessionFile?, decisions?, msgs}；旧文件是纯数组，读取时兼容
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { HIST_DIR, PI_SESSION_DIR } from "./paths";
 import type { Plan } from "./plan-store"; // 仅类型：避免运行时循环依赖
@@ -60,12 +60,22 @@ export const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {
 };
 export function writeHist(key: string, seq: number, hf: HistFile) {
   mkdirSync(HIST_DIR, { recursive: true });
-  writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
+  // 原子写：temp + rename——强退半写只留 .tmp 残片，目标文件要么旧要么新，绝不半份（审查 Important #1 根源消除）
+  const target = histFile(key, seq);
+  const tmp = `${target}.tmp`;
+  writeFileSync(tmp, JSON.stringify(hf, null, 2));
+  renameSync(tmp, target);
 }
 // 当前活跃 seq 的整文件读写（plan-store 持久化挂载点）：无文件返回 null，异常视同无文件
 export function readCurrentHist(key: string): { seq: number; file: HistFile } | null {
   const seq = curSeq(key);
-  try { return { seq, file: readHistFile(histFile(key, seq)) }; } catch { return null; }
+  const file = histFile(key, seq);
+  if (!existsSync(file)) return null;
+  try { return { seq, file: readHistFile(file) }; }
+  catch (e) {
+    // 损坏 ≠ 不存在：静默吞掉会让后续写路径用空文件覆盖整份历史（审查 Important #1）
+    throw new Error(`历史文件损坏，拒绝在其上读写（需人工恢复）: ${file}`);
+  }
 }
 export function writeCurrentHist(key: string, file: HistFile): void {
   writeHist(key, curSeq(key), file);

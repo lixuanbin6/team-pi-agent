@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
-import { switchTo as planStoreSwitch, restoreFromHistory, usePlan } from "../lib/planStore";
+import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { useDecisionDetail } from "./chat/useDecisionDetail";
@@ -283,7 +283,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       sendingRef.current = true;
       turnStartRef.current = Date.now();
       const r = await api<{ reply?: string; cleared?: boolean; seq?: number; queued?: boolean; queue?: { id: string; text: string }[]; dispatch?: DispatchInfo }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
-      if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); planStoreSwitch(`${cur.id}:${cur.role}`); }
+      if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); planStoreClear(); }
       if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
       if (r.dispatch) await applyDispatch(r.dispatch, q, img);
     } catch (e: any) { onError(e.message); setBusy(false); }

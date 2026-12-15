@@ -30,6 +30,12 @@ export function switchTo(key: string): void {
 }
 
 // SSE plan 帧：updatedAt 单调合并，旧帧丢弃
+// 显式清空视图（会话清空/cleared 语义：switchTo 幂等会跳过同 key，这里强制清）
+export function clearView(): void {
+  snap = { ...snap, active: null, history: [] };
+  notify();
+}
+
 export function applyFrame(plan: PlanView): void {
   const cur = snap.active;
   if (cur && plan.updatedAt <= cur.updatedAt) return;

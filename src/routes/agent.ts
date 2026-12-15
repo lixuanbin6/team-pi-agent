@@ -246,9 +246,9 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         // ponytail: 终态帧必发——prompt 异常路径只 lastErrorOf 不发 SSE，UI busy 永挂（借鉴 Wa-PiAgent 委派终态帧必发）
         // ponytail: watchdog 在排队期间计时会误杀未启动的会话（并发>2 时第 3 个工单等槽 >2min 即被 abort）——获槽后重置计时
         // 有进行中计划卡的会话：每轮提醒工具上报纪律（首次创建靠工具表自明，不无条件注入省 token）
-        // 文案规格钉死（PLAN-CARD-REDESIGN §5.2）；正文 PLAN 块仍作兑底解析
+        // 文案规格钉死（PLAN-CARD-REDESIGN §5.2）；正文 PLAN 块仍作兜底解析
         const planHint = getPlanState(key).active?.status === "active"
-          ? "[计划卡] 创建或更新任务计划时调用 set_plan 工具（标题 + 步骤文本数组）；某步开始、完成或失败时调用 update_step 上报该步真实状态（pending/doing/done/failed）。不要靠在正文重发 PLAN:/STEP 文本块来同步进度；正文中的计划文本仅作兑底解析。\n"
+          ? "[计划卡] 创建或更新任务计划时调用 set_plan 工具（标题 + 步骤文本数组）；某步开始、完成或失败时调用 update_step 上报该步真实状态（pending/doing/done/failed）。不要靠在正文重发 PLAN:/STEP 文本块来同步进度；正文中的计划文本仅作兜底解析。\n"
           : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
           ag.watchArm(key); // 获得槽位：看门狗每轮重武装（watchTouch 只拨表不武装——复用会话第 2+ 轮裸奔，静默断流永无终态）
