@@ -117,7 +117,8 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
           ))}
         </div>
       )}
-      {!readOnly && (
+      {/* 批准清单态：入口是「批准清单」按钮，自由输入行不渲染（答案≠授权） */}
+      {!readOnly && !showApprove && (
         <div className="ask-input-row">
           <input
             value={text}

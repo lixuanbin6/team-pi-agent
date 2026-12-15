@@ -55,6 +55,24 @@ describe("AskCard", () => {
     expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
   });
 
+  test("⑤b 批准清单态（recordId+detail.items）：输入行不渲染（答案≠授权）", () => {
+    render(<AskCard {...baseProps({
+      ask: { ...baseProps().ask },
+      onApprove: vi.fn(),
+      detail: { id: "dc-7", state: "pending", approved: false, items: [{ itemId: "it-1", kind: "yunxiao.create", title: "父任务", status: "pending" }] },
+    })} />);
+    expect(screen.getByText("批准清单")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
+  });
+
+  test("⑤c 反向钉：approved 缺省 + expired 仍隐藏批准区块与输入行", () => {
+    render(<AskCard {...baseProps({
+      ask: { ...baseProps().ask, expired: true },
+      detail: { id: "dc-8", state: "expired", approved: false, items: [{ itemId: "it-1", kind: "yunxiao.create", title: "父任务", status: "pending" }] },
+    })} />);
+    expect(screen.queryByText("批准清单")).toBeNull();
+  });
+
   test("⑥多问 props 渲染多题", () => {
     render(<AskCard {...baseProps({ questions: [{ question: "Q1 拆分粒度" }, { question: "Q2 标题" }] })} />);
     expect(screen.getByText("Q1 拆分粒度")).toBeTruthy();
