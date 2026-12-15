@@ -57,7 +57,13 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
   const readOnly = Boolean(ask.expired || ask.cancelled);
   const detailItems = detail?.items ?? [];
   const terminal = detail?.state ? TERMINAL_STATES.has(detail.state) : false;
-  const showApprove = Boolean(ask.recordId) && detailItems.length > 0 && !readOnly && !terminal;
+  const approved = Boolean(detail?.approved);
+  const stateExpired = detail?.state === "expired";
+  // 修复循环第 1 轮·裁决①：ask 期限（桥窗/deadline）与批准执行窗（30min）是两个时钟——
+  // 批准后批次耗时超过 ask 期限时（ask.expired / state=expired），批准态不得随 expired 消失：
+  // approved 仅豁免 expired 的隐藏闸（readOnly/终态两处）；cancelled 与其余终态（done/failed/verify）仍隐藏。
+  const showApprove = Boolean(ask.recordId) && detailItems.length > 0 && !ask.cancelled
+    && (approved ? (!terminal || stateExpired) : (!readOnly && !terminal));
   const pendingIds = detailItems.filter((x) => x.status === "pending").map((x) => x.itemId);
   const submit = () => {
     const v = text.trim();
@@ -98,7 +104,8 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
           {!detail?.approved && approveError && <div className="ask-approve-error">{approveError}</div>}
         </div>
       )}
-      {!readOnly && ask.expiresAt !== undefined && (() => {
+      {/* 倒计时同批豁免（裁决①）：已批准后「剩 Xs 自动拒绝」与「已批准，执行中」同卡矛盾——不渲染；readOnly 闸照旧 */}
+      {!approved && !readOnly && ask.expiresAt !== undefined && (() => {
         const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000));
         const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100)));
         return <div className="ask-countdown" title="90 秒内不答复将自动按拒绝处理"><i style={{ width: pct + "%" }}/>剩 {remain}s 自动拒绝</div>;

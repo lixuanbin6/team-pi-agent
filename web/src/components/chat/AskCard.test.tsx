@@ -114,4 +114,27 @@ describe("AskCard", () => {
     render(<AskCard {...baseProps()} />);
     expect(screen.getByText("确认创建")).toBeTruthy();
   });
+
+  // ---- 修复循环第 1 轮·裁决①：ask 期限（桥窗）与批准执行窗（30min）是两个时钟——
+  // 批准后批次耗时超过 ask 期限时，批准态不得随 expired 消失，倒计时同批豁免；
+  // readOnly 闸（cancelled/expired）仍生效于选项/输入 ----
+  test("⑬已批准+state=expired：批准区块仍在、无倒计时、选项/输入仍不可用", () => {
+    render(<AskCard {...baseProps({
+      ask: { ...baseProps().ask, expired: true, expiresAt: Date.now() - 1000 },
+      detail: { ...batchDetail, approved: true, state: "expired" },
+    })} />);
+    expect(screen.getByText("已批准，执行中")).toBeTruthy();
+    expect(screen.queryByText(/自动拒绝/)).toBeNull();
+    expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull(); // 只读闸仍生效于输入
+    expect(screen.queryByText("确认创建")).toBeNull(); // 只读闸仍生效于选项
+  });
+
+  test("⑭已批准+未过期：不渲染「剩 Xs 自动拒绝」倒计时（与已批准，执行中同卡矛盾）", () => {
+    render(<AskCard {...baseProps({
+      ask: { ...baseProps().ask, expiresAt: Date.now() + 60_000 },
+      detail: { ...batchDetail, approved: true, state: "executing" },
+    })} />);
+    expect(screen.getByText("已批准，执行中")).toBeTruthy();
+    expect(screen.queryByText(/自动拒绝/)).toBeNull();
+  });
 });
