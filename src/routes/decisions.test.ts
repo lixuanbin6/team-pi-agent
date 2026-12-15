@@ -631,4 +631,36 @@ describe("批次创建入口（阶段三终审修复 1：POST /decisions）", ()
     });
     expect((await postApprove(edge.id, { by: "alice" })).status).toBe(200);
   });
+
+  test("㉑终审修复 3(b)：verify/failed 项显式重批→重置 pending→执行器重跑；隐式重批不得重置终态项", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    // 歧义转待核实（模拟超时停批）→ 隐式重批（itemIds 缺省=全部 pending=空）→ 403，verify 不被重置
+    const v = mkBatch([batchItem("it-1")]);
+    expect(approveItems(v.id, "da-1", ["it-1"], serviceNow())).toBe(true);
+    setItemStatus(v.id, "it-1", "verify");
+    expect((await postApprove(v.id, { by: "alice" })).status).toBe(403); // 空清单拒绝（fail-closed）
+    expect(loadDecisionRecord(v.id)?.items[0]?.status).toBe("verify"); // 终态不被隐式重置
+    // 人工核实确认未写入 → 显式重批该项（恢复路径：绝不自动重发，这是人汇显式动作）
+    // → 状态重置 pending → 批准即执行 → fake 这次成功 → done
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    const res = await postApprove(v.id, { by: "alice", itemIds: ["it-1"] });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Record<string, unknown>).toEqual({ approved: true, run: "started" });
+    await waitFor(() => loadDecisionRecord(v.id)?.items[0]?.status === "done");
+    expect(loadDecisionRecord(v.id)?.items[0]?.externalRef).toBe("wf-ok-1");
+    expect(fake.calls.length).toBe(1); // verify 项重跑一次成功（不再终态 skip）
+    // 隐式重批在有 pending 时：批准清单只含 pending，failed 项不被重置（绝不自动重发）
+    const f = mkBatch([batchItem("it-1"), batchItem("it-2")]);
+    expect(approveItems(f.id, "da-1", ["it-1", "it-2"], serviceNow())).toBe(true);
+    setItemStatus(f.id, "it-1", "failed"); // business 失败停批（it-2 仍 pending）
+    const fake2 = fakeClient();
+    __setBatchClientFactoryForTest(() => fake2);
+    expect((await postApprove(f.id, { by: "alice" })).status).toBe(200); // 缺省=全部 pending=[it-2]
+    expect(loadDecisionRecord(f.id)?.approval?.itemIds).toEqual(["it-2"]); // 清单不含终态项
+    expect(loadDecisionRecord(f.id)?.items.find((x) => x.itemId === "it-1")?.status).toBe("failed"); // 不重置
+    await waitFor(() => loadDecisionRecord(f.id)?.items.find((x) => x.itemId === "it-2")?.status === "done");
+    expect(fake2.calls.length).toBe(1); // 只跑 it-2，failed 绝不自动重发
+  });
 });

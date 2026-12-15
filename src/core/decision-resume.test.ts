@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pendingAsks } from "./ask-gate";
-import { createDecisionRecord, loadDecisionRecord, submitAnswers, serviceNow } from "./decision-store";
+import { createDecisionRecord, loadDecisionRecord, submitAnswers, serviceNow, setItemStatus } from "./decision-store";
 import { assignAccountId, removeAccount } from "./decision-accounts";
 import { pauseForDecision, claimResume, scanUnfinished } from "./decision-resume";
 
@@ -87,6 +87,37 @@ test("⑤ 扫描可观测：answered=已答未签发；claimedCount 计数；Sca
   expect(out.answered).not.toContain(answeredApproved.id);
   expect(out.paused).not.toContain(answeredOnly.id); // 已答不重标（既有语义不变）
   expect(out.claimedCount).toBe(1);
+});
+
+// ---------- 阶段三终审修复 3(a)：崩溃残留 claimed → 扫描转人工 ----------
+// 进程在领取落盘后、结果落盘前崩溃 → item 停 claimed：run 恒 409、执行器恒 busy，
+// 唯一出路手工改 JSON；规格「超时、重启或写入结果保存失败时先查远端，不能唯一对应就
+// 转待核实」在重启路径上此前连机会都没有。扫描遇「有 approval 且存在 claimed item」
+// → setResumeFlag "manual"（转人工），处置三态见 docs/DECISION-DEPLOY.md §5。
+test("终审修复(a)：批准后执行中崩溃（claimed 残留）→ 扫描标 manual 且落盘，不再永久卡死", () => {
+  const r = rec();
+  submitAnswers(r.id, "da-1", { q1: "A" });
+  setApproval(r.id, { by: "da-1", at: serviceNow(), itemIds: ["i1"], expiresAt: serviceNow() + 60_000 });
+  setItemStatus(r.id, "i1", "claimed"); // 领取已落盘、结果未落盘 = 崩溃残留形态
+  const out = scanUnfinished();
+  expect(out.manual).toContain(r.id);
+  expect(out.paused).not.toContain(r.id);
+  expect(out.answered).not.toContain(r.id); // 不落「已答未签发」桶（有 approval）
+  expect(out.claimedCount).toBe(0); // claimedCount 是 ask 流 resumeFlag=claimed 的语义，非 item 状态
+  expect(loadDecisionRecord(r.id)?.resumeFlag).toBe("manual"); // 转人工已落盘
+});
+test("终审修复(a)对照：批准全终态/仅待答（无 claimed item）不进 manual，不扩大打击面", () => {
+  const doneAll = rec();
+  submitAnswers(doneAll.id, "da-1", { q1: "A" });
+  setApproval(doneAll.id, { by: "da-1", at: serviceNow(), itemIds: ["i1"], expiresAt: serviceNow() + 60_000 });
+  setItemStatus(doneAll.id, "i1", "done"); // 全终态：正常完成残留，不转人工
+  const answeredOnly = rec();
+  submitAnswers(answeredOnly.id, "da-1", { q1: "A" }); // 已答未签发：answered 语义不变
+  const out = scanUnfinished();
+  expect(out.manual).not.toContain(doneAll.id);
+  expect(out.manual).not.toContain(answeredOnly.id);
+  expect(out.answered).toContain(answeredOnly.id);
+  expect(loadDecisionRecord(doneAll.id)?.resumeFlag).toBe("none"); // 零写
 });
 test("⑤增强：取消不复活——cancelled 记录扫描跳过，不进 paused/manual，resumeFlag 不被改写", () => {
   const r = rec();

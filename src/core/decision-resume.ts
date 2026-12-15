@@ -92,13 +92,14 @@ export function claimResume(
 // 读改写，只报告提示人工接手）；已有唯一领取者（claimed）不动，计入 claimedCount
 // 观测（阶段二任务 1）；已转人工（manual）重复提示但不重复写；已有回答（answers）
 // 不属于"待决策"，不重标也不重发，其中"已答未签发"（无 approval）收入 answered
-// 可观测（阶段二任务 1）；已取消（cancelled，阶段二任务 1）为终止态：先于版本核对
+// 可观测（阶段二任务 1）；有 approval 且存在 claimed item（阶段三终审修复(a)：执行中
+// 崩溃残留）置 manual 转人工，绝不自动重发；已取消（cancelled，阶段二任务 1）为终止态：先于版本核对
 // 跳过——不复活为 paused、不计数、不报告（cancel 已置 resumeFlag none，扫描若不跳过
 // 会把已取消记录重新拉回恢复管线，违背"取消不继续"）。
 // 半截 JSON → loadDecisionRecord 返回 null，跳过（宁空勿崩，人工可见于文件）。
 export interface ScanResult {
   paused: string[]; // 本轮置为 paused 的未完成记录（可被 claimResume 领取）
-  manual: string[]; // 需人工接手：planVersion 不符，或此前已标记 manual
+  manual: string[]; // 需人工接手：planVersion 不符，执行中崩溃残留（claimed item，终审修复(a)），或此前已标记 manual
   answered: string[]; // 已答未签发（有 answers 无 approval）：等待执行侧处理，可观测
   claimedCount: number; // 已被唯一领取者领取（claimed）的记录数：恢复在途，可观测
 }
@@ -118,6 +119,16 @@ export function scanUnfinished(planVersion?: number): ScanResult {
     if (record.cancelled) continue; // 已取消（阶段二）：终止态，退出恢复管线，不复活不计数不报告
     if (planVersion !== undefined && record.planVersion !== planVersion) {
       out.manual.push(record.id); // 版本不符 → 只报告，不发生任何写操作调用
+      continue;
+    }
+    // 阶段三终审修复(a)：批准后执行中的崩溃残留（claimed item = 领取落盘后、结果落盘前崩溃）
+    // → 转人工。此前这类记录落进 answers 分支静默 continue，item 停 claimed：run 恒 409、
+    // 执行器恒 busy，唯一出路手工改 JSON——规格「超时、重启或写入结果保存失败时先查远端，
+    // 不能唯一对应就转待核实」在重启路径上连机会都没有。置 manual 后由人工核实远端三态
+    // 处置（done+ref / verify / 显式重批重置 pending），见 docs/DECISION-DEPLOY.md §5。
+    if (record.approval && record.items.some((x) => x.status === "claimed")) {
+      if (record.resumeFlag !== "manual") setResumeFlag(record.id, "manual"); // 已转人工不重复写
+      out.manual.push(record.id);
       continue;
     }
     if (record.resumeFlag === "claimed") {

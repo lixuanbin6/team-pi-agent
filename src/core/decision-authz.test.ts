@@ -12,7 +12,7 @@ import { describe, test, expect, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, setApproval, setClock, serviceNow } from "./decision-store";
+import { createDecisionRecord, loadDecisionRecord, submitAnswers, setItemStatus, setApproval, setClock, serviceNow, type DecisionItem } from "./decision-store";
 import { removeAccount, setApproveAllowlist } from "./decision-accounts";
 import { DECISION_DIR } from "./paths";
 import { approveItems, checkActionAllowed } from "./decision-authz";
@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 const rec = (
-  items = [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+  items: DecisionItem[] = [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
 ) =>
   createDecisionRecord({
     // 同任务 2 的 minInput（items 可注入，缺省同任务 2 单条 i1）
@@ -140,6 +140,8 @@ test("清单引用记录不存在的 item → 按未终态处理，不触发 gra
 // ---- 阶段三终审修复 2：批准侧同样受期限约束（fail-closed，规格「过期需新请求」） ----
 // submitAnswers 对过期记录是 410，approveItems 修复前却放行——同一时间边界两套语义。
 test("记录已过 deadlineAt → approveItems false 且不落盘；恰好到期仍可签发（晚于才过期）", () => {
+  // 冻结时钟：恰好到期断言要求两次 serviceNow() 恒等值（真实时钟跨毫秒会抖动假红）
+  setClock(() => 1_752_000_000_000);
   const stale = createDecisionRecord({
     planVersion: 3, workspace: "projA", accountId: "da-1",
     origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
@@ -156,4 +158,27 @@ test("记录已过 deadlineAt → approveItems false 且不落盘；恰好到期
     items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
   });
   expect(approveItems(edge.id, "da-1", ["i1"], serviceNow())).toBe(true);
+  setClock(() => Date.now()); // 复原（beforeEach 每用例重钉，防御不泄漏给后续用例）
+});
+
+// ---- 阶段三终审修复 3(b)：显式 itemIds 含 verify/failed 项 → 批准同时重置 pending（恢复路径） ----
+// 重批对终态项曾是 no-op（执行器终态 skip、run 409），规格「确认未写入后重新批准」成空文。
+// 这是人工显式动作，不违背「绝不自动重发」；隐式缺省清单=全部 pending，天然不含终态项。
+test("显式重批 verify/failed 项 → 状态重置 pending；隐式（只批 pending 子集）不触碰终态项", () => {
+  const r = rec([
+    { itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "verify" },
+    { itemId: "i2", kind: "yunxiao.create", title: "子任务", payload: {}, status: "failed" },
+  ] as DecisionItem[]);
+  expect(approveItems(r.id, "da-1", ["i1", "i2"], serviceNow())).toBe(true);
+  const saved = loadDecisionRecord(r.id)!;
+  expect(saved.approval?.itemIds).toEqual(["i1", "i2"]); // 签发照常落盘
+  expect(saved.items.find((x) => x.itemId === "i1")!.status).toBe("pending"); // verify 重置
+  expect(saved.items.find((x) => x.itemId === "i2")!.status).toBe("pending"); // failed 重置
+  // 对照：只批 pending 子集（=路由隐式缺省的显式等价）时终态项原样保留
+  const r2 = rec([
+    { itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "failed" },
+    { itemId: "i2", kind: "yunxiao.create", title: "子任务", payload: {}, status: "pending" },
+  ] as DecisionItem[]);
+  expect(approveItems(r2.id, "da-1", ["i2"], serviceNow())).toBe(true);
+  expect(loadDecisionRecord(r2.id)!.items.find((x) => x.itemId === "i1")!.status).toBe("failed");
 });

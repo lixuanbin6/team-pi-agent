@@ -15,7 +15,7 @@
 // 全局约束：本模块无任何模块级内存状态（GRANT_TTL_MS 为常量，不承载决策数据），
 // 判定即读盘、签发经 decision-store 的 setApproval 原子落盘（tmp+rename）；判定
 // 顺序按接口注释短路，逐次调 serviceNow() 取服务时间，不信任本地时钟单调。
-import { loadDecisionRecord, setApproval, serviceNow, type DecisionRecord } from "./decision-store";
+import { loadDecisionRecord, setApproval, setItemStatus, serviceNow, type DecisionRecord } from "./decision-store";
 import { accountIdOf, canApprove, liveOperatorOfId } from "./decision-accounts";
 
 const GRANT_TTL_MS = 30 * 60_000; // 已批准后最多 30 分钟
@@ -40,7 +40,20 @@ export function approveItems(id: string, by: string, itemIds: string[], now: num
   // 裁决②：by 必须列入该记录工作区的批准名单
   if (!canApprove(record.workspace, by)) return false;
   // 仅此显式动作签发授权；expiresAt = now + 30 * 60_000；经 setApproval 原子落盘后返回 true
-  return setApproval(id, { by, at: now, itemIds: [...itemIds], expiresAt: now + GRANT_TTL_MS });
+  if (!setApproval(id, { by, at: now, itemIds: [...itemIds], expiresAt: now + GRANT_TTL_MS })) return false;
+  // 阶段三终审修复 3(b)：显式 itemIds 含 verify/failed 项 → 批准同时重置为 pending。这是规格
+  // 定义的恢复路径（「人工核实需记录证据，确认未写入后重新批准」）——重批对终态项曾是
+  // no-op（执行器终态 skip、run 409「不可原地重试」），「确认未写入后重新批准」成空文。
+  // 人工显式动作，不违背「绝不自动重发」：隐式缺省清单=全部 pending，天然不含终态项，
+  // done/skipped 即使显式点名也不重置（同一条目绝不二次发起，审查重点②）。
+  // 落盘惯例：路由层经 guardedWrite 包整个 approveItems（本函数内 setItemStatus 在临界区内
+  // 直写，与 setApproval 同块串行）；先签发后重置——签发失败即 return false 保持「false 且
+  // 不落盘」契约；重置失败（记录消失）不回滚签发，宁可多一次显式重批，不造假成功。
+  for (const itemId of itemIds) {
+    const it = record.items.find((x) => x.itemId === itemId);
+    if (it && (it.status === "verify" || it.status === "failed")) setItemStatus(id, itemId, "pending");
+  }
+  return true;
 }
 
 export function checkActionAllowed(
