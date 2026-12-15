@@ -5,8 +5,7 @@ import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { setChatCmdRef } from "../lib/chat-cmds";
 import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
-import type { PlanStep } from "./PlanCard";
-import { planFromHistoryStream } from "./PlanCard";
+import { switchTo as planStoreSwitch, restoreFromHistory, usePlan } from "../lib/planStore";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
@@ -88,7 +87,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
     pendingUserRef.current = null;
     setHistory([]); setCurSeq(0); setBusy(false);
     setThinkBuf(""); setLiveText(""); setLiveTool(""); deltaBuf.current = "";
-    setPlan(null); // 换线清上一条计划；openConv 拉 history 后再恢复
+    planStoreSwitch(`${ticket?.id ?? ""}:${role}`); // 换线清视图；openConv 拉 history 后 restoreFromHistory 恢复
     if (!ticket?.id) { viewKey.current = ""; activeKey.current = ""; }
   }, [ticket?.id, role]); // eslint-disable-line react-hooks/exhaustive-deps
   // ponytail: 打开会话线——seqStamp 保证最后一次点击赢；onSelectTicket/setRole 也吃守卫（否则旧 select 迟到会把工单拽回去）
@@ -119,8 +118,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         if (viewKey.current !== `${c.id}:${c.role}:${c.seq}`) return;
         setHistory(h.msgs ?? []);
         setCurSeq(c.seq);
-        const restored = planFromHistoryStream(h.msgs ?? [], h.streaming?.text); // 刷新/切线恢复：历史没有再抽 streaming（SSE planBuf 已空）
-        if (restored) setPlan(restored);
+        restoreFromHistory(`${c.id}:${c.role}`, h); // plans 字段优先（kernel 持久化），旧文本计划兜底
         if (h.streaming) { setBusy(true); setThinkBuf(stripPlanLiveShared(stripMemoryBlock(h.streaming.text))); }
         else setBusy(false);
       } catch (e: any) { if (my === seqStamp && viewKey.current === `${c.id}:${c.role}:${c.seq}`) onError(e.message); }
@@ -266,7 +264,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
   const [liveText, setLiveText] = useState("");
   const deltaBuf = useRef("");
-  const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
+  const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan；跨回合存活——send 不再清空）
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [imgPreview, setImgPreview] = useState<string>("");
@@ -318,7 +316,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setPlan, setAsk, setProcessLog, setHistory, setSseDown, setPluginSpeed, onError,
+    setAsk, setProcessLog, setHistory, setSseDown, setPluginSpeed, onError,
   });
   useEffect(() => {
     const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
@@ -365,7 +363,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       return;
     }
     setHistory((h) => [...h, { who: "你", text: q, image: qImg || undefined }]);
-    setPlan(null); // 新回合不复用上一张计划卡：旧计划留在原地，新 PLAN 由本回合 SSE 重新上卡
+    // 跨回合存活（Phase 1）：新回合不清空活跃计划——钉顶条持续反映真实任务状态
     try {
       sendingRef.current = true;
       const r = await api<{ reply: string; queued?: boolean; queue?: { id: string; text: string }[] }>("/prompt", { id: ticket.id, role, message: q, thinking, model: modelRef || undefined, image: qImg || undefined, seq: curSeq || undefined });

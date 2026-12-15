@@ -41,9 +41,12 @@ test("计划卡不 sticky 不钉屏：本体随流滚动，无顶部 dock", () =
 });
 
 
-test("刷新恢复：Chat/ConvsPage 从 streaming 正文补抽计划", () => {
+test("刷新恢复：Chat/ConvsPage 从 /history plans 字段恢复（kernel 持久化真源）", () => {
   const chat = read("./Chat.tsx");
   const convs = read("./ConvsPage.tsx");
-  expect(chat).toContain("planFromHistoryStream");
-  expect(convs).toContain("planFromHistoryStream");
+  expect(chat).toContain("restoreFromHistory");
+  expect(convs).toContain("restoreFromHistory");
+  // 跨回合存活：send 不再清空计划（planStore 无回合级清空调用）
+  expect(chat).not.toContain("setPlan(null)");
+  expect(convs).not.toContain("setPlan(null)");
 });

@@ -2,19 +2,19 @@
 // U2：工具调用/本轮过程/产物卡统一套 ProcessCard 基座（tone 图标块+chevron+折叠弱化）
 import { useEffect, useState, type RefObject } from "react";
 import type { Ticket, Stage } from "../../model";
-import type { PlanStep } from "../PlanCard";
+import type { PlanView } from "../PlanCard";
 import { PlanCard } from "../PlanCard";
 import { ProcessCard } from "../ProcessCard";
 import { STAGE_NAME } from "../../lib";
 import { Bubble } from "./Bubble";
 
 export interface MessageListProps {
-  history: { who: string; text: string; image?: string }[];
+  history: { who: string; text: string; image?: string; role?: string }[];
   stageArts: { stage: string; verdict?: string; reply?: string; at: string }[];
   artExpanded: Record<string, boolean>;
   setArtExpanded: (fn: (m: Record<string, boolean>) => Record<string, boolean>) => void;
   ticket?: Ticket;
-  plan: { title: string; steps: PlanStep[] } | null;
+  plan: PlanView | null;
   busy: boolean;
   liveText: string;
   thinkBuf: string;
@@ -71,7 +71,8 @@ export function MessageList(p: MessageListProps) {
       const anchor = p.plan ? lastU + 1 : -1;
       const out: any[] = [];
       p.history.forEach((m, i) => {
-        if (p.plan && i === anchor) out.push(<PlanCard key={`plan-${i}`} title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
+        if ((m as any).role === "plan") return; // kernel 归档 marker：Phase 2 渲染 chip，Phase 1 不渲染
+        if (p.plan && i === anchor) out.push(<PlanCard key={`plan-${i}`} plan={p.plan}/>);
         if (extras.includes(i)) return;
         if (i === tailIdx[tailIdx.length - 1] && extras.length) {
           out.push(<details className="proc-box turn-extra" key={`extra-${i}`}>
@@ -81,7 +82,7 @@ export function MessageList(p: MessageListProps) {
         }
         out.push(<Bubble key={i} m={m} hidePlan={hide(m, i)}/>);
       });
-      if (p.plan && anchor >= p.history.length) out.push(<PlanCard key="plan-end" title={p.plan.title || "执行计划"} steps={p.plan.steps}/>);
+      if (p.plan && anchor >= p.history.length) out.push(<PlanCard key="plan-end" plan={p.plan}/>);
       return out;
     })()}
     {p.busy && <div className="live-block">

@@ -5,6 +5,12 @@ import { useEffect, useState } from "react";
 
 export type PlanStep = { n: number; text: string; done?: boolean; doing?: boolean };
 
+// kernel 结构化 Plan 的前端镜像（Phase 1 数据层；逻辑单一来源在 kernel plan-store.ts）
+export type StepStatus = "pending" | "doing" | "done" | "failed";
+export type PlanStatus = "active" | "completed" | "failed" | "aborted" | "superseded";
+export interface PlanStepView { n: number; text: string; status: StepStatus }
+export interface PlanView { id: string; title: string; steps: PlanStepView[]; status: PlanStatus; createdAt: number; updatedAt: number }
+
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -20,6 +26,27 @@ export function planPhase(steps: PlanStep[]) {
   const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
   const key = allDone ? "done" : doing || done > 0 ? "doing" : "pending";
   return { done, doing, allDone, pct, key } as const;
+}
+
+// 视图（结构化）状态：status 单字段
+export function viewState(s: PlanStepView): "done" | "doing" | "todo" | "failed" {
+  return s.status === "done" ? "done" : s.status === "doing" ? "doing" : s.status === "failed" ? "failed" : "todo";
+}
+
+export function planPhaseView(steps: PlanStepView[]) {
+  const done = steps.filter((s) => s.status === "done").length;
+  const doing = steps.some((s) => s.status === "doing");
+  const allDone = steps.length > 0 && done === steps.length;
+  const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
+  const key = allDone ? "done" : doing || done > 0 ? "doing" : "pending";
+  return { done, doing, allDone, pct, key } as const;
+}
+
+export function planCardClassView(steps: PlanStepView[], open: boolean, status: PlanStatus): string {
+  const done = status === "completed";
+  const failed = status === "failed";
+  const mod = done ? " is-done" : failed || status === "active" && (steps.some((s) => s.status === "doing") || steps.some((s) => s.status === "done")) ? " is-doing" : " is-pending";
+  return `plan-card in${mod}${open ? " open" : ""}`;
 }
 
 const ICON: Record<"done" | "doing" | "todo", string> = {
@@ -101,83 +128,6 @@ export function stripPlanFromText(text: string): string {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-// 进度合并：同一计划推进度；泛化完成卡（执行计划 1 步）不覆盖多步主计划，而是把主计划全勾。
-// 根因：模型收尾常另发 “PLAN: 执行计划 / STEP 1 done”，直接 setPlan 会把 4 步 0% 顶成 1/1 或留着两张卡。
-export function mergePlan(
-  prev: { title: string; steps: PlanStep[] } | null,
-  next: { title: string; steps: PlanStep[] },
-): { title: string; steps: PlanStep[] } {
-  if (!prev) return { ...next, steps: seqAdvance(next.steps) };
-  const samePlan = prev.title === next.title && prev.steps.length === next.steps.length;
-  if (samePlan) return { ...next, steps: seqAdvance(next.steps) }; // 同计划：新的带 done/doing，直接用
-  if (next.steps.length === 1 && prev.steps.length > 1) {
-    return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
-  }
-  if (prev.steps.length === 1 && next.steps.length > 1) return { ...next, steps: seqAdvance(next.steps) }; // 泛化 → 具体计划：换
-  return { ...next, steps: seqAdvance(next.steps) }; // 新一轮计划
-}
-
-// 序贯推进：最后一个 doing 是当前步，前面未标 done 的步骤视为已完成（模型常不回标，两步同时 doing 也能勾前一步）
-export function seqAdvance<T extends PlanStep[]>(steps: T): T {
-  let doingIdx = -1;
-  steps.forEach((s, i) => { if (s.doing && !s.done) doingIdx = i; });
-  if (doingIdx <= 0) return steps;
-  let changed = false;
-  const out = steps.map((s, i) => {
-    if (i < doingIdx && !s.done) { changed = true; return { ...s, done: true, doing: false }; }
-    return s;
-  });
-  return (changed ? out : steps) as T;
-}
-
-const cleanKey = (s: string) =>
-  s.replace(/（.*$/, "").replace(/\(.*$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
-
-// 已有卡时从正文推进度（模型不再重发 PLAN 头也能走）。
-// ① 裸 STEP n done/doing 行 ② 步骤关键词命中（取最后一个命中为 doing）③ 序贯勾完前面的步骤。
-// 含 PLAN:/STEP 块的声明正文不参与关键词（避免首卡把自己跳到最后一步）。
-export function advancePlan<T extends { title: string; steps: PlanStep[] }>(prev: T | null, text: string): T | null {
-  if (!prev?.steps?.length) return prev;
-  const raw = String(text ?? "");
-  if (!raw.trim()) return prev;
-  const steps = prev.steps.map((s) => ({ ...s }));
-  let changed = false;
-
-  for (const line of raw.split("\n")) {
-    const m = /^\s*(?:\*\*)?\s*STEP\s*(\d+)\s*(done|doing|完成|进行中)?/i.exec(line);
-    if (!m) continue;
-    const idx = steps.findIndex((s) => s.n === Number(m[1]));
-    if (idx < 0) continue;
-    const mark = (m[2] ?? "").toLowerCase();
-    if (mark === "done" || mark === "完成") {
-      if (!steps[idx].done) { steps[idx] = { ...steps[idx], done: true, doing: false }; changed = true; }
-    } else if (mark === "doing" || mark === "进行中") {
-      if (!steps[idx].doing) { steps[idx] = { ...steps[idx], doing: true, done: false }; changed = true; }
-    }
-  }
-
-  if (!/STEP\s*\d+/i.test(raw) && !/PLAN[:：]/i.test(raw)) {
-    let hit = -1;
-    for (let i = 0; i < steps.length; i++) {
-      const key = cleanKey(steps[i].text);
-      if (key.length >= 4 && raw.includes(key)) hit = i;
-    }
-    if (hit >= 0 && !steps[hit].doing) {
-      steps[hit] = { ...steps[hit], doing: true, done: false };
-      changed = true;
-    }
-  }
-
-  const doingIdx = steps.reduce((acc, s, i) => (s.doing && !s.done ? i : acc), -1);
-  if (doingIdx > 0) {
-    for (let i = 0; i < doingIdx; i++) {
-      if (!steps[i].done) { steps[i] = { ...steps[i], done: true, doing: false }; changed = true; }
-    }
-  }
-
-  return changed ? { ...prev, steps } : prev;
-}
-
 // 历史恢复：只看当前回合（最后一条 user 之后）；更早的计划不拖到新回合（新消息不复用旧卡）。
 // 末尾 1 步泛化完成卡只用来把主计划标全 done。
 export function planFromHistory(msgs: { who: string; text: string }[]): { title: string; steps: PlanStep[] } | null {
@@ -192,7 +142,7 @@ export function planFromHistory(msgs: { who: string; text: string }[]): { title:
     if (!m || m.who === "system") continue;
     const p = extractPlanFromText(m.text ?? "");
     if (!p) continue;
-    if (p.steps.length > 1) return generic ? mergePlan(p, generic) : p;
+    if (p.steps.length > 1) return p; // 多步主计划直接采用；泛化卡忽略（规格修订 2）
     if (!generic) generic = p;
   }
   return generic;
@@ -210,38 +160,45 @@ export function planFromHistoryStream(
   return extractPlanFromText(streamingText);
 }
 
-// Chat.tsx 用：SSE 实时卡。完成即收成摘要；点头部 / 折角展开。data-live 供 Chat 折叠委托跳过（自管 open）
-export function PlanCard({ title, steps }: { title: string; steps: PlanStep[] }) {
-  const ph = planPhase(steps);
-  const [open, setOpen] = useState(!ph.allDone);
-  useEffect(() => { if (ph.allDone) setOpen(false); }, [ph.allDone]);
+// Chat.tsx 用：SSE 实时卡（Phase 1：kernel 结构化 PlanView；状态即真实上报，无前端补勾）
+// 完成即收成摘要；点头部 / 折角展开。data-live 供 Chat 折叠委托跳过（自管 open）
+export function PlanCard({ plan }: { plan: PlanView }) {
+  const ph = planPhaseView(plan.steps);
+  const [open, setOpen] = useState(plan.status === "active");
+  useEffect(() => { if (plan.status === "completed" || plan.status === "aborted") setOpen(false); }, [plan.status]);
+  const pill = plan.status === "completed" ? '<span class="in-pill done">已完成</span>'
+    : plan.status === "failed" ? '<span class="in-pill block">失败</span>'
+    : plan.status === "aborted" ? '<span class="in-pill pending">已中断</span>'
+    : plan.status === "superseded" ? '<span class="in-pill pending">已取代</span>'
+    : ph.key === "doing" ? '<span class="in-pill doing">进行中</span>'
+    : '<span class="in-pill pending">计划</span>';
+  const stTxt = (st: "done" | "doing" | "todo" | "failed") => st === "doing" ? "进行中" : st === "failed" ? "失败" : "";
   return (
-    <div className={planCardClass(steps, open)} data-live="1">
+    <div className={planCardClassView(plan.steps, open, plan.status)} data-live="1">
       <button className="in-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="pcard-ic tone-accent plan-ic" aria-hidden="true" />
         <span className="in-head-txt">
           <span className="in-kicker">PLAN</span>
-          <span className="in-title">{title}</span>
+          <span className="in-title">{plan.title}</span>
         </span>
-        {ph.key === "done" ? <span className="in-pill done">已完成</span>
-          : ph.key === "doing" ? <span className="in-pill doing">进行中</span>
-          : <span className="in-pill pending">计划</span>}
+        <span dangerouslySetInnerHTML={{ __html: pill }} />
       </button>
       <div className="in-track" aria-live="polite">
         <span className="in-bar"><i style={{ width: `${ph.pct}%` }} /></span>
-        <span className="in-frac"><b>{ph.done}</b>/{steps.length}</span>
+        <span className="in-frac"><b>{ph.done}</b>/{plan.steps.length}</span>
         <span className="in-pct">{ph.pct}%</span>
       </div>
       <div className="in-steps"><div>
-        {steps.map((s, i) => {
-          const st = stepState(s);
+        {plan.steps.map((s, i2) => {
+          const st = viewState(s);
           return (
-            <div className={`in-row ${st}`} key={i}>
+            <div className={`in-row ${st}`} key={i2}>
               {st === "done" ? <span className="ic ok" aria-hidden="true">✓</span>
                 : st === "doing" ? <span className="ic" aria-hidden="true"><span className="pulse" /></span>
+                : st === "failed" ? <span className="ic fail" aria-hidden="true">✕</span>
                 : <span className="ic ring" aria-hidden="true" />}
               <span className="tx">{s.text}</span>
-              {st === "doing" && <span className="st">进行中</span>}
+              {stTxt(st) && <span className="st">{stTxt(st)}</span>}
             </div>
           );
         })}

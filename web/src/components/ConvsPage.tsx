@@ -3,8 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
-import type { PlanStep } from "./PlanCard";
-import { planFromHistoryStream } from "./PlanCard";
+import { switchTo as planStoreSwitch, restoreFromHistory, usePlan } from "../lib/planStore";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { useDecisionDetail } from "./chat/useDecisionDetail";
@@ -31,7 +30,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [liveText, setLiveText] = useState("");
   const [thinkBuf, setThinkBuf] = useState("");
   const [liveTool, setLiveTool] = useState("");
-  const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
+  const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan）
   const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
   const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
   const askDetail = useDecisionDetail(ask?.recordId); // 阶段三：批准清单详情（recordId 存在时拉取；批准动作+403 文案）
@@ -87,8 +86,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       const h = await api<{ msgs: { who: string; text: string }[]; streaming?: { busy: boolean; text: string } }>(`/history?id=${encodeURIComponent(id)}&role=${role}`);
       setHistory(h.msgs ?? []);
       if (h.streaming) { setBusy(true); setThinkBuf(h.streaming.text ?? ""); }
-      const restored = planFromHistoryStream(h.msgs ?? [], h.streaming?.text);
-      setPlan(restored);
+      restoreFromHistory(`${id}:${role}`, h); // plans 字段优先，旧文本计划兜底
     } catch (e: any) { onError(e.message); }
   };
 
@@ -143,7 +141,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const deleteConv = async (c: ConvRow) => {
     if (!(await uiConfirm(`删除会话「${c.title ?? c.id}」？（移入回收站，可恢复）`, { danger: true }))) return;
     try { await fetch(base + "/convs", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ id: c.id }) }); } catch (e: any) { return onError(e.message); }
-    if (cur?.id === c.id) { setCur(null); setHistory([]); setPlan(null); localStorage.removeItem(LAST_CONV); }
+    if (cur?.id === c.id) { setCur(null); setHistory([]); planStoreSwitch(""); localStorage.removeItem(LAST_CONV); }
     refreshConvs();
   };
 
@@ -227,7 +225,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setPlan, setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
+    setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
   });
 
   // G-R1 路由三态落地（对话页）：
@@ -280,12 +278,12 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const img = imgPreview; // 弹窗后重发（ask 选角色）要用原图：state 已清空，这里取闭包值
     setMessage(""); setImgPreview(""); setBusy(true);
     setHistory((h) => [...h, { who: "你", text: q, image: imgPreview || undefined }]);
-    setPlan(null); // 新回合不复用上一张计划卡
+    // 跨回合存活（Phase 1）：新回合不清空活跃计划
     try {
       sendingRef.current = true;
       turnStartRef.current = Date.now();
       const r = await api<{ reply?: string; cleared?: boolean; seq?: number; queued?: boolean; queue?: { id: string; text: string }[]; dispatch?: DispatchInfo }>("/prompt", { id: cur.id, role: cur.role, message: q, thinking, model: modelRef || undefined, image: imgPreview || undefined });
-      if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); setPlan(null); }
+      if (r.cleared) { setHistory([]); setCur({ ...cur, seq: r.seq ?? cur.seq + 1 }); planStoreSwitch(`${cur.id}:${cur.role}`); }
       if (r.queued && r.queue) setQueue(r.queue); // 入队即显队列卡，不等轮询
       if (r.dispatch) await applyDispatch(r.dispatch, q, img);
     } catch (e: any) { onError(e.message); setBusy(false); }

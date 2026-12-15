@@ -2,7 +2,7 @@
 // 依赖 setters 由 Chat 传入；本 hook 不持有 EventSource（连接归 lib/sse）
 import { useEffect, useRef } from "react";
 import { api } from "../../api";
-import { parsePlanLines, extractPlanFromText, mergePlan, planFromHistory, advancePlan } from "../PlanCard";
+import { applyFrame, restoreFromHistory } from "../../lib/planStore";
 import { onSSE, onSseDown } from "../../lib/sse";
 import { stripMemoryBlock } from "../../lib";
 import { parseTokSpeed } from "./TokenCapsules";
@@ -19,7 +19,6 @@ export interface StreamDeps {
   setLiveTool: (v: string) => void;
   setThinkBuf: (fn: (b: string) => string) => void;
   setLiveText: (v: string) => void;
-  setPlan: (v: any) => void;
   setAsk: (v: any) => void;
   setProcessLog: (rows: any[]) => void;
   setHistory: (fn: (h: any[]) => any[]) => void;
@@ -31,8 +30,6 @@ export interface StreamDeps {
 export function useStream(d: StreamDeps) {
   const ref = useRef(d);
   ref.current = d; // 每次渲染换最新 setter，订阅本身只挂一次
-  const planBuf = useRef(""); // 本回合 delta 累积（PLAN 可能被 liveText 的 slice(-2000) 戚掉）
-  const planSig = useRef(""); // 上次上卡签名（标题|步数|done 数），变了才 setPlan
   useEffect(() => {
     const LIVE_TYPES = ["model", "tool", "thinking", "delta", "retry"];
     const off = onSSE((ev) => {
@@ -50,7 +47,6 @@ export function useStream(d: StreamDeps) {
         if (LIVE_TYPES.includes(ev.type)) cur.setBusy(true);
         if (ev.type === "model") {
           cur.setActiveModel(`${ev.provider}/${ev.model}${ev.thinking ? ` · ${ev.thinking}` : ""}`);
-          if (ev.source === "response") { planBuf.current = ""; planSig.current = ""; } // 新回合重开计划缓冲
         }
         if (ev.type === "tool") cur.setLiveTool(`${ev.name} ${String(JSON.stringify(ev.args ?? {})).slice(0, 90)}`);
         // PC-1 插件状态：只认当前会话（状态行按会话隔离）；解析到 tokens/s 才亮速度胶囊，解析不到回 null 隐藏；未接速度的页面（ConvsPage）静默忽略
@@ -58,25 +54,10 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "thinking") { cur.setThinkBuf((b) => stripMemoryBlock(b + ev.text).slice(-600)); cur.setLiveText(""); }
         if (ev.type === "delta") {
           cur.deltaBuf.current += ev.text;
-          planBuf.current += ev.text;
           cur.setLiveText(stripPlanLiveShared(stripMemoryBlock(cur.deltaBuf.current.slice(-2000))));
-          // 流式解析 PLAN：不等 message_end，STEP n done/doing 一出现立即推进度
-          const p = extractPlanFromText(planBuf.current);
-          if (p) {
-            const sig = `${p.title}|${p.steps.length}|${p.steps.filter((s) => s.done).length}|${p.steps.some((s) => s.doing)}`;
-            if (sig !== planSig.current) {
-              planSig.current = sig;
-              cur.setPlan((prev: any) => mergePlan(prev, p));
-            }
-          }
-          // 模型常不重发 PLAN 块：裸 STEP 行 / 步骤关键词（如正文提到「实施改动」）也推进度
-          cur.setPlan((prev: any) => advancePlan(prev, ev.text) ?? prev);
         }
         if (ev.type === "retry") cur.setLiveTool(`重试 ${ev.attempt}/${ev.maxAttempts} · ${Math.round((ev.delayMs ?? 0) / 1000)}s · ${String(ev.message).slice(0, 60)}`);
-        if (ev.type === "plan") {
-          const p = parsePlanLines(ev.lines as string[]);
-          if (p.steps.length) cur.setPlan((prev: any) => mergePlan(prev, p)); // message_end 全量也走合并：泛化完成卡不覆盖多步主计划
-        }
+        if (ev.type === "plan") applyFrame(ev.plan); // 结构化 Plan：updatedAt 单调合并（旧帧丢弃）
         if (ev.type === "queue") { cur.setBusy(true); cur.setLiveTool(`⏳ 模型并发已满，排队中（第 ${ev.position} 位）——前序任务完成后自动开始`); }
         // 阶段三·任务 4：旧写窗口 pi:yunxiao 派发已删（唯一消费方门控条已退场，全仓无其他监听者）
         if (ev.type === "ask") {
@@ -86,12 +67,7 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "error") cur.onError(ev.message);
         if (ev.type === "done") {
           cur.setBusy(false); cur.setLiveTool(""); cur.setThinkBuf(() => ""); cur.setLiveText(""); cur.deltaBuf.current = "";
-          // 本轮结束：子任务完成要能体现——没被模型标 done 的步骤全部勾上（一张卡 4/4，不再停 0/4）
-          cur.setPlan((prev: any) => {
-            if (!prev?.steps?.length) return prev;
-            if (prev.steps.every((s: any) => s.done)) return prev;
-            return { ...prev, steps: prev.steps.map((s: any) => ({ ...s, done: true, doing: false })) };
-          });
+          // 进度真实（Phase 1）：done 帧不再前端补勾——卡面就是 kernel 上报的真实状态
           const wantKey = cur.activeKey.current;
           const [aid, arest] = wantKey.split(":");
           const [arole] = (arest ?? "").split("#"); // 原实现把 #seq 一起当 role 传给 /activity，seq>1 查不到过程
@@ -117,12 +93,7 @@ export function useStream(d: StreamDeps) {
               if (cur.activeKey.current !== wantKey) return; // 换线后旧 done 的 history 不覆盖
               cur.setHistory(() => r.msgs ?? []);
               // 刷新/重进恢复：优先多步主计划；末尾泛化 1 步完成卡只用来标全 done
-              const restored = planFromHistory(r.msgs ?? []);
-              if (restored) cur.setPlan((prev: any) => {
-                const merged = mergePlan(prev, restored);
-                // 本轮已 done：历史里没标 done 的步骤也全勾（与上面 done 勾全一致）
-                return merged.steps.every((s: any) => s.done) ? merged : { ...merged, steps: merged.steps.map((s: any) => ({ ...s, done: true, doing: false })) };
-              });
+              restoreFromHistory(wantKey, r); // plans 字段优先（kernel 持久化），旧文本计划兜底；内部带换线守卫
             })
             .catch((e: any) => { if (cur.activeKey.current === wantKey) cur.onError(e.message); });
         }
