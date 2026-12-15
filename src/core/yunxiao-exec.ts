@@ -18,6 +18,9 @@
 // 进度暴露：每次状态变更 emit 既有 pi:decision 事件（routes/decisions.ts 同款帧形态）；
 // 审计逐项写 kernel audit（action=yunxiao.batch.item，operator=批准账号编号，失败也记）。
 import { emit } from "./bus";
+import { spawnSync } from "node:child_process";
+import { execGitlabMergeItem } from "./gitlab-exec";
+import { gitlabCfgFromEnv } from "./gitlab";
 import { audit } from "./audit";
 import { deriveDecisionState } from "./decision-board";
 import { loadDecisionRecord, serviceNow, setItemStatus, type DecisionItem, type DecisionItemStatus } from "./decision-store";
@@ -138,11 +141,13 @@ export function __setBatchClientFactoryForTest(factory: ClientFactory | null): v
 
 /** 状态落盘（guardedWrite 包住）+ pi:decision 进度帧 + 逐项审计（失败也记，不把失败记成成功） */
 function finishItem(recordId: string, item: DecisionItem, status: DecisionItemStatus, note: string, operator: string, externalRef?: string): void {
-  guardedWrite(() => { setItemStatus(recordId, item.itemId, status, externalRef); });
+  guardedWrite(() => { setItemStatus(recordId, item.itemId, status, externalRef, note); });
   const fresh = loadDecisionStateOf(recordId);
   if (fresh) emit({ type: "pi:decision", id: recordId, state: deriveDecisionState(fresh, serviceNow()) });
   audit(operator, "yunxiao.batch.item", externalRef ?? item.itemId, `${item.title} → ${status}；${note}`);
 }
+// 注入句柄（gitlab-exec 同批次执行器复用逐项收尾：状态+note 持久化 + 决策帧 + 审计）
+export const __finishItemForInject = finishItem;
 
 function loadDecisionStateOf(recordId: string) {
   return loadDecisionRecord(recordId);
@@ -153,6 +158,12 @@ type ClaimOutcome =
   | { op: "busy" }
   | { op: "halt"; reason: string }
   | { op: "claim"; kind: string };
+
+function runGitLocal(cwd: string, args: string[]): { ok: boolean; stdout: string } {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const out = (r.stdout ?? "") + (r.status === 0 ? "" : "\n" + (r.stderr ?? ""));
+  return { ok: r.status === 0, stdout: out };
+}
 
 export async function executeApprovedBatch(recordId: string): Promise<BatchResult> {
   const record = loadDecisionRecord(recordId);
@@ -196,6 +207,14 @@ export async function executeApprovedBatch(recordId: string): Promise<BatchResul
       // ② 发起（领取已持久——四原则第一条；MCP 调用在锁外，不进重试）
       const it = loadDecisionRecord(recordId)?.items.find((x) => x.itemId === itemId);
       if (!it) { result.remaining.push(itemId); break; }
+      if (it.kind === "gitlab.merge_request") {
+        // GitLab 合并收尾（规格 §5.2）：漂移复检 → push → 建 MR → 自动合并 → 回写
+        const st = await execGitlabMergeItem({ recordId, it, operator, finish: __finishItemForInject, runGit: runGitLocal, gitlab: gitlabCfgFromEnv(), worktreeCwd: "" });
+        if (st === "done") result.done.push(itemId);
+        else if (st === "verify") result.verify.push(itemId);
+        else result.failed.push(itemId);
+        break;
+      }
       if (it.kind !== "yunxiao.create" && it.kind !== "yunxiao.update") {
         // 冻结清单里出现无法映射 MCP 工具的 kind：确定性失败（非歧义），failed 停批
         finishItem(recordId, it, "failed", `未知 kind：${it.kind}，无法映射 MCP 工具`, operator);

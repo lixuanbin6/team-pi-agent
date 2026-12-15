@@ -1,0 +1,139 @@
+// gitlab-exec.test.ts — 批准后执行器：漂移复检 → push → 建 MR → 自动合并 → 回写
+// fixture：临时 git 仓库对（bare origin + 工作副本，同 propose-gitlab-merge 测试模式）+ fetchFn stub 的 GitlabCfg
+import { describe, expect, test, afterAll } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { execGitlabMergeItem, type GitlabExecDeps } from "./gitlab-exec";
+import type { DecisionItem } from "./decision-store";
+
+const TMP = join(require("node:os").tmpdir(), `gex-test-${Math.random().toString(36).slice(2, 8)}`);
+const dirs: string[] = [];
+afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+
+interface Fixture { work: string; origin: string; originFeatSha: () => string | null }
+
+function makeRepo(): Fixture {
+  const id = Math.random().toString(36).slice(2, 8);
+  const origin = join(TMP, `o-${id}.git`);
+  const work = join(TMP, `w-${id}`);
+  dirs.push(origin, work);
+  mkdirSync(origin, { recursive: true });
+  const g = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: work });
+  mkdirSync(work, { recursive: true });
+  g(["init", "--bare", "-b", "main", origin]);
+  g(["clone", origin, "."]);
+  g(["config", "user.email", "t@t"]);
+  g(["config", "user.name", "t"]);
+  writeFileSync(join(work, "seed.txt"), "s");
+  g(["add", "seed.txt"]); g(["commit", "-m", "seed"]);
+  g(["push", "-u", "origin", "main"]);
+  g(["checkout", "-b", "feat"]);
+  for (const f of ["f1.txt", "f2.txt"]) {
+    writeFileSync(join(work, f), "x");
+    g(["add", f]); g(["commit", "-m", f]);
+  }
+  return {
+    work, origin,
+    originFeatSha: () => { const r = Bun.spawnSync(["git", "rev-parse", "feat"], { cwd: origin }); return r.exitCode === 0 ? r.stdout.toString().trim() : null; },
+  };
+}
+
+const FILES = ["f1.txt", "f2.txt"];
+const okFetch = async () => new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 });
+
+function buildDeps(fx: Fixture, opts: { files?: string[]; fetchFn?: any; gitlab?: any } = {}): GitlabExecDeps & { finishes: Array<{ status: string; note: string; externalRef?: string }> } {
+  const files = opts.files ?? FILES;
+  const finishes: Array<{ status: string; note: string; externalRef?: string }> = [];
+  const it: DecisionItem = {
+    itemId: "it-1", kind: "gitlab.merge_request", title: "feat → main", status: "pending",
+    payload: { projectPath: "gitlab/smoke/repo", source: "feat", target: "main", files, filesTotal: files.length, worktreeCwd: fx.work, purity: "pass" },
+  };
+  const base: GitlabExecDeps = {
+    recordId: "rec-x",
+    it,
+    operator: "tester",
+    finish: (_recordId, _item, status, note, operator, externalRef) => { finishes.push({ status, note, externalRef }); },
+    runGit: (cwd, args) => { const r = Bun.spawnSync(["git", ...args], { cwd }); return { ok: r.exitCode === 0, stdout: r.stdout.toString() }; },
+    gitlab: opts.gitlab !== undefined ? opts.gitlab : { base: "https://git.meiguanjia.net", token: "t", fetchFn: opts.fetchFn ?? okFetch },
+    worktreeCwd: fx.work,
+  };
+  return Object.assign(base, { finishes });
+}
+
+describe("gitlab 执行器", () => {
+  test("漂移拒绝：批准后混入冻结外文件 → failed 且不 push（origin feat 引用不出现）", async () => {
+    const fx = makeRepo();
+    writeFileSync(join(fx.work, "rogue.txt"), "rogue");
+    Bun.spawnSync(["git", "add", "rogue.txt"], { cwd: fx.work });
+    Bun.spawnSync(["git", "commit", "-m", "rogue"], { cwd: fx.work });
+    const before = fx.originFeatSha();
+    const d = buildDeps(fx);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+    expect(d.finishes[0].note).toContain("分支已漂移");
+    expect(fx.originFeatSha()).toBe(before); // push 未发生
+  });
+
+  test("子集放行：新提交只改已冻结文件 → done + externalRef=mrUrl + push 发生", async () => {
+    const fx = makeRepo();
+    writeFileSync(join(fx.work, "f1.txt"), "updated");
+    Bun.spawnSync(["git", "add", "f1.txt"], { cwd: fx.work });
+    Bun.spawnSync(["git", "commit", "-m", "fix f1"], { cwd: fx.work });
+    const d = buildDeps(fx);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("done");
+    expect(d.finishes.at(-1)!.status).toBe("done");
+    expect(d.finishes.at(-1)!.externalRef).toContain("merge_requests/7");
+    expect(fx.originFeatSha()).not.toBeNull(); // push 发生
+  });
+
+  test("push 失败 → failed（原因可见）", async () => {
+    const fx = makeRepo();
+    Bun.spawnSync(["git", "remote", "set-url", "origin", "/nonexistent/origin.git"], { cwd: fx.work });
+    const d = buildDeps(fx);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+    expect(d.finishes[0].note).toContain("push");
+  });
+
+  test("建 MR business（406）→ failed 且 externalRef 为空", async () => {
+    const fx = makeRepo();
+    const d = buildDeps(fx, { fetchFn: async () => new Response(JSON.stringify({ message: "406 Not Acceptable" }), { status: 406 }) });
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+    expect(d.finishes.at(-1)!.externalRef).toBeUndefined();
+  });
+
+  test("建 MR transport（fetch 抛异常）→ verify（绝不 failed）", async () => {
+    const fx = makeRepo();
+    const d = buildDeps(fx, { fetchFn: async () => { throw new Error("connection reset"); } });
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("verify");
+    expect(d.finishes.at(-1)!.status).toBe("verify");
+  });
+
+  test("合并 business（405 不可合并）→ failed 且 mrUrl 保留在 externalRef（MR 已建要可见）", async () => {
+    const fx = makeRepo();
+    let n = 0;
+    const d = buildDeps(fx, { fetchFn: async () => { n++; return n === 1 ? new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }) : new Response(JSON.stringify({ message: "405 Method Not Allowed" }), { status: 405 }); } });
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+    expect(d.finishes.at(-1)!.externalRef).toContain("merge_requests/7");
+    expect(d.finishes.at(-1)!.note).toContain("405");
+  });
+
+  test("全过 → done + note 含「已合并」", async () => {
+    const fx = makeRepo();
+    const d = buildDeps(fx);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("done");
+    expect(d.finishes.at(-1)!.note).toContain("已合并");
+  });
+
+  test("gitlab 配置缺失 → failed（不抛异常）", async () => {
+    const fx = makeRepo();
+    const d = buildDeps(fx, { gitlab: null });
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+  });
+});

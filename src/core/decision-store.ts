@@ -36,6 +36,7 @@ export interface DecisionItem {
   payload: Record<string, unknown>;
   status: DecisionItemStatus;
   externalRef?: string;
+  note?: string; // 失败/结果原因上卡通道（规格修订 1：冻结纪律扩展为 status/externalRef/note）
 }
 export interface DecisionRecord {
   id: string;
@@ -173,13 +174,14 @@ export function submitAnswers(
 }
 
 // ---------- 逐项状态：只改 status/externalRef，明细其余字段冻结 ----------
-export function setItemStatus(id: string, itemId: string, status: DecisionItemStatus, externalRef?: string): boolean {
+export function setItemStatus(id: string, itemId: string, status: DecisionItemStatus, externalRef?: string, note?: string): boolean {
   const record = loadDecisionRecord(id);
   if (!record) return false;
   const item = record.items.find((x) => x.itemId === itemId);
   if (!item) return false;
   item.status = status;
   if (externalRef !== undefined) item.externalRef = externalRef;
+  if (note !== undefined) item.note = note;
   atomicWriteJson(recordFile(id), record);
   return true;
 }
