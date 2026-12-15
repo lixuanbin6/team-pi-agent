@@ -119,3 +119,31 @@ describe("PlanCard 恢复", () => {
     expect(planCardClass(all, false)).toContain("is-done");
   });
 });
+
+describe("PlanCard 视图状态（kernel 结构化 status 模型）", () => {
+  test("viewState：pending/doing/done/failed 四态映射", () => {
+    const { viewState } = require("./PlanCard");
+    expect(viewState({ n: 1, text: "a", status: "pending" })).toBe("todo");
+    expect(viewState({ n: 1, text: "a", status: "doing" })).toBe("doing");
+    expect(viewState({ n: 1, text: "a", status: "done" })).toBe("done");
+    expect(viewState({ n: 1, text: "a", status: "failed" })).toBe("failed");
+  });
+  test("planPhaseView：failed 不计入 done；全 done 才 allDone", () => {
+    const { planPhaseView } = require("./PlanCard");
+    const steps = [
+      { n: 1, text: "a", status: "done" as const },
+      { n: 2, text: "b", status: "failed" as const },
+    ];
+    const ph = planPhaseView(steps);
+    expect(ph.done).toBe(1);
+    expect(ph.allDone).toBe(false);
+    expect(ph.pct).toBe(50);
+  });
+  test("planCardClassView：completed → is-done；failed → 非 doing 态", () => {
+    const { planCardClassView } = require("./PlanCard");
+    const steps = [{ n: 1, text: "a", status: "done" as const }, { n: 2, text: "b", status: "doing" as const }];
+    expect(planCardClassView(steps, true, "active")).toContain("is-doing");
+    expect(planCardClassView([{ n: 1, text: "a", status: "done" as const }], false, "completed")).toContain("is-done");
+    expect(planCardClassView([{ n: 1, text: "a", status: "failed" as const }], false, "failed")).not.toContain("is-doing");
+  });
+});

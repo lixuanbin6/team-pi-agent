@@ -43,9 +43,10 @@ export function planPhaseView(steps: PlanStepView[]) {
 }
 
 export function planCardClassView(steps: PlanStepView[], open: boolean, status: PlanStatus): string {
-  const done = status === "completed";
-  const failed = status === "failed";
-  const mod = done ? " is-done" : failed || status === "active" && (steps.some((s) => s.status === "doing") || steps.some((s) => s.status === "done")) ? " is-doing" : " is-pending";
+  if (status === "completed") return `plan-card in is-done${open ? " open" : ""}`;
+  // failed/aborted/superseded 均归灰态；仅 active 且有进展（doing/done）才亮琥珀 doing 态
+  const activeBusy = status === "active" && (steps.some((s) => s.status === "doing") || steps.some((s) => s.status === "done"));
+  const mod = activeBusy ? " is-doing" : " is-pending";
   return `plan-card in${mod}${open ? " open" : ""}`;
 }
 

@@ -37,6 +37,10 @@ launchctl kickstart -k gui/$UID/team-pi-kernel   # 重启 kernel（按本机服�
 - **旧草稿仅作可核对的参考，不继承任何权限**：旧窗口作废后遗留的草稿内容不会转为决策记录、不会获得批准、不会被执行；执行唯一入口 = `POST /decisions/:id/approve`（显式动作，三闸核验）。
 - 字句/回答永不签发授权：`/ask` 答「确认创建」「暂不确认创建」均只落盘答案（集成借权矩阵⑨钉死）。
 
+### 5.0 批次创建入口（主路径）：agent 提案工具
+
+agent 起草云效工单清单后，应调用 `propose_yunxiao_batch` 工具生成批准卡（自动创建冻结清单的决策记录并弹卡）——这是批次创建的主路径，替代手工 curl。工具失败（写闸未就绪等）会以错误返回，agent 将降级为文本说明并引导走 POST /decisions。角色纪律已写入 roles.json（developer/pi/common-develop/fe-developer）：云效批次一律走提案工具，禁止文本确认。
+
 ## 5. 执行语义
 
 - **批次创建入口**：`POST /decisions`（body `{by, summary?, origin?, deadlineAt?, items:[{kind,title,payload}]}`；kind 限 `yunxiao.create|yunxiao.update`，payload 透传冻结；origin 缺省 `{task:"batch",session:"api",step:"create"}`、deadlineAt 缺省 now+48h；仅 admin/本地自动化/受控前端调用，agent 不新增会话侧写通道）。
