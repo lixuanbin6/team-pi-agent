@@ -7,6 +7,7 @@ import type { PlanStep } from "./PlanCard";
 import { planFromHistoryStream } from "./PlanCard";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
+import { useDecisionDetail } from "./chat/useDecisionDetail";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
@@ -33,6 +34,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
   const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
   const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
+  const askDetail = useDecisionDetail(ask?.recordId); // 阶段三：批准清单详情（recordId 存在时拉取；批准动作+403 文案）
   const [, setAskTick] = useState(0);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
@@ -414,6 +416,9 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       />
       {ask && <AskCard
         ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
+        detail={askDetail.detail}
+        approveError={askDetail.approveError}
+        onApprove={askDetail.approve}
         onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
         onDismiss={() => setAsk(null)}
         onCancel={ask.recordId ? () => { api("/ask", { id: ask.id, answer: "__cancel__" }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); } : undefined}

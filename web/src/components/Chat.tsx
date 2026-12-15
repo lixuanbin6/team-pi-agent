@@ -10,6 +10,7 @@ import { planFromHistoryStream } from "./PlanCard";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { AskCard } from "./chat/AskCard";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
+import { useDecisionDetail } from "./chat/useDecisionDetail";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
 import { useChatStore } from "../stores/chat";
@@ -260,6 +261,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useEffect(() => { if (busy) setProcessLog([]); }, [busy]);
   const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
   const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
+  const askDetail = useDecisionDetail(ask?.recordId); // 阶段三：批准清单详情（recordId 存在时拉取；批准动作+403 文案）
   const [, setAskTick] = useState(0);
   useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
   const [liveText, setLiveText] = useState("");
@@ -455,6 +457,9 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       />
       {ask && <AskCard
         ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
+        detail={askDetail.detail}
+        approveError={askDetail.approveError}
+        onApprove={askDetail.approve}
         onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
         onDismiss={() => setAsk(null)}
         onCancel={ask.recordId ? () => { api("/ask", { id: ask.id, answer: "__cancel__" }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); } : undefined}
