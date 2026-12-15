@@ -20,9 +20,11 @@ export interface AskCardProps {
   questions?: Array<{ question: string; options?: string[] }>;
   onAnswer: (answer: string) => void;
   onDismiss: () => void;
+  /** 显式取消：recordId 存在时由页面发 __cancel__（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
+  onCancel?: () => void;
 }
 
-export function AskCard({ ask, questions, onAnswer, onDismiss }: AskCardProps) {
+export function AskCard({ ask, questions, onAnswer, onDismiss, onCancel }: AskCardProps) {
   const [text, setText] = useState("");
   const qs = questions ?? [{ question: ask.question, options: ask.options }];
   const readOnly = Boolean(ask.expired || ask.cancelled);
@@ -38,6 +40,9 @@ export function AskCard({ ask, questions, onAnswer, onDismiss }: AskCardProps) {
         <span className="gate-dot" aria-hidden="true" />Agent 请你确认
         {ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}
         {ask.cancelled && <em className="ask-cancelled-note">已取消</em>}
+        {!ask.cancelled && onCancel && ask.recordId && (
+          <button className="ask-cancel-btn" aria-label="取消本次提问" onClick={onCancel}>取消</button>
+        )}
         <button className="toast-x" aria-label="关闭" onClick={onDismiss}>×</button>
       </div>
       <div className="gate-float-body">

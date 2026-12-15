@@ -1285,3 +1285,5 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .decision-row.state-pending .decision-badge { color: var(--amber); border-color: var(--amber); }
 .decision-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .decision-empty { color: var(--muted); font-size: 12px; }
+.ask-cancel-btn { margin-left: auto; padding: 2px 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--border-light); border-radius: 6px; }
+.ask-cancel-btn:hover { color: var(--text-bright); border-color: var(--amber); }

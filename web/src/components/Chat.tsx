@@ -457,6 +457,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
         onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
         onDismiss={() => setAsk(null)}
+        onCancel={ask.recordId ? () => { api("/ask", { id: ask.id, answer: "__cancel__" }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); } : undefined}
       />}
     </div>
     <aside className="role-panel">
