@@ -1,7 +1,7 @@
-// plan-card.ts — 计划卡解析/合并/推进（自 core/agent.ts 拆出，PLAN-v12 E 组工程收尾）
-// 纯函数 + 会话级卡状态 Map。UI 只画一张卡：message_end 合并（泛化 1 步完成卡不覆盖多步主计划）；agent_end 全勾（收尾逻辑仍在 agent.ts）。
+// plan-card.ts — 计划卡正文解析（Phase 1 数据层后仅保留降级解析与行序列化）
+// 合并/推进/持久化已迁至 plan-store.ts（结构化实体）；本文件不再持有任何会话状态。
+// 降级口径：只认显式 done/doing 标记；泛化卡保护在 plan-store.applyParsedText（规格修订 2/3）。
 export interface PlanStepK { n: number; text: string; done?: boolean; doing?: boolean }
-export const lastPlanOf = new Map<string, { title: string; steps: PlanStepK[] }>();
 export function parsePlanText(text: string): { title: string; steps: PlanStepK[] } | null {
   const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => /^\s*(?:\*\*)?\s*(?:PLAN[:：]|STEP \d+\b)/i.test(l));
   if (!lines.some((l) => /PLAN[:：]/i.test(l))) return null;
@@ -12,52 +12,6 @@ export function parsePlanText(text: string): { title: string; steps: PlanStepK[]
     return { n: Number(m?.[1] ?? 0), text: m?.[3] ?? bare, done: /done/i.test(m?.[2] ?? ""), doing: /doing/i.test(m?.[2] ?? "") };
   });
   return steps.length ? { title, steps } : null;
-}
-export function mergePlanK(prev: { title: string; steps: PlanStepK[] } | null, next: { title: string; steps: PlanStepK[] }): { title: string; steps: PlanStepK[] } {
-  if (!prev) return { ...next };
-  if (prev.title === next.title && prev.steps.length === next.steps.length) return { ...next };
-  if (next.steps.length === 1 && prev.steps.length > 1) return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
-  return { ...next };
-}
-const cleanKeyK = (s: string) =>
-  s.replace(/（.*$/, "").replace(/\(.*$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
-// 已有卡时从 assistant 正文推进度（模型不再重发 PLAN 头也能走）：裸 STEP 行 + 步骤关键词 + 序贯
-export function advancePlanK(prev: { title: string; steps: PlanStepK[] } | null, text: string): { title: string; steps: PlanStepK[] } | null {
-  if (!prev?.steps?.length) return prev;
-  const raw = String(text ?? "");
-  if (!raw.trim()) return prev;
-  const steps = prev.steps.map((s) => ({ ...s }));
-  let changed = false;
-  for (const line of raw.split("\n")) {
-    const m = /^\s*(?:\*\*)?\s*STEP\s*(\d+)\s*(done|doing|完成|进行中)?/i.exec(line);
-    if (!m) continue;
-    const idx = steps.findIndex((s) => s.n === Number(m[1]));
-    if (idx < 0) continue;
-    const mark = (m[2] ?? "").toLowerCase();
-    if (mark === "done" || mark === "完成") {
-      if (!steps[idx].done) { steps[idx] = { ...steps[idx], done: true, doing: false }; changed = true; }
-    } else if (mark === "doing" || mark === "进行中") {
-      if (!steps[idx].doing) { steps[idx] = { ...steps[idx], doing: true, done: false }; changed = true; }
-    }
-  }
-  if (!/STEP\s*\d+/i.test(raw) && !/PLAN[:：]/i.test(raw)) {
-    let hit = -1;
-    for (let i = 0; i < steps.length; i++) {
-      const key = cleanKeyK(steps[i].text);
-      if (key.length >= 4 && raw.includes(key)) hit = i;
-    }
-    if (hit >= 0 && !steps[hit].doing) {
-      steps[hit] = { ...steps[hit], doing: true, done: false };
-      changed = true;
-    }
-  }
-  const doingIdx = steps.reduce((acc, s, i) => (s.doing && !s.done ? i : acc), -1);
-  if (doingIdx > 0) {
-    for (let i = 0; i < doingIdx; i++) {
-      if (!steps[i].done) { steps[i] = { ...steps[i], done: true, doing: false }; changed = true; }
-    }
-  }
-  return changed ? { ...prev, steps } : prev;
 }
 export const planToLines = (p: { title: string; steps: PlanStepK[] }) => [
   `PLAN: ${p.title}`,

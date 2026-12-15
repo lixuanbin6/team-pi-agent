@@ -1,6 +1,6 @@
-// plan-card.test.ts — 计划卡解析/合并/推进（自 core/agent.ts 拆出的 plan-card.ts 针对性单测）
+// plan-card.test.ts — 计划卡正文解析单测（合并/推进已迁 plan-store.ts，见 plan-store.test.ts）
 import { describe, expect, test } from "bun:test";
-import { parsePlanText, mergePlanK, planToLines, type PlanStepK } from "./plan-card";
+import { parsePlanText, planToLines } from "./plan-card";
 
 describe("parsePlanText", () => {
   test("无 PLAN 头 → null（裸 STEP 行不成卡）", () => {
@@ -26,31 +26,6 @@ describe("parsePlanText", () => {
   });
 });
 
-describe("mergePlanK", () => {
-  const mk = (n: number, done = false, doing = false): PlanStepK[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, text: `s${i + 1}`, done, doing }));
-  test("prev 为空 → 采纳 next（不补勾：只认显式标记）", () => {
-    const merged = mergePlanK(null, { title: "T", steps: [{ n: 1, text: "a" }, { n: 2, text: "b", doing: true }] });
-    expect(merged.steps[0].done).toBeFalsy(); // 序贯补勾已退役（规格修订 3）：未标记即 pending
-    expect(merged.steps[1].doing).toBe(true); // 显式 doing 保留
-  });
-  test("同标题同步数 → 采纳 next 进度", () => {
-    const prev = { title: "T", steps: mk(2) };
-    const next = { title: "T", steps: [{ n: 1, text: "a", done: true }, { n: 2, text: "b" }] };
-    expect(mergePlanK(prev, next).steps[0].done).toBe(true);
-  });
-  test("泛化 1 步完成卡不覆盖多步主计划 → 主计划全勾", () => {
-    const prev = { title: "主计划", steps: mk(3) };
-    const next = { title: "收尾", steps: [{ n: 1, text: "done", done: true }] };
-    const merged = mergePlanK(prev, next);
-    expect(merged.title).toBe("主计划");
-    expect(merged.steps.every((s) => s.done)).toBe(true);
-  });
-  test("多步主计划顶掉 1 步旧卡 → 采纳新计划", () => {
-    const prev = { title: "旧", steps: mk(1) };
-    const next = { title: "新", steps: mk(3) };
-    expect(mergePlanK(prev, next).title).toBe("新");
-  });
-});
 
 test("planToLines：卡状态回写模型可读的 PLAN/STEP 行", () => {
   const lines = planToLines({ title: "T", steps: [{ n: 1, text: "a", done: true }, { n: 2, text: "b", doing: true }, { n: 3, text: "c" }] });

@@ -63,7 +63,7 @@ describe("applyParsedText", () => {
 });
 
 // ---------- IO：HistFile.plans 持久化（任务 2） ----------
-import { setPlan, updateStep, markAbortedPlan, getPlanState } from "./plan-store";
+import { setPlan, updateStep, markAbortedPlan, getPlanState, applyParsedPlan } from "./plan-store";
 import { appendHist, loadHist } from "./history";
 
 describe("IO", () => {
@@ -119,5 +119,33 @@ describe("IO", () => {
     const s = getPlanState(key);
     expect(s.active).toBeNull();
     expect(s.history).toEqual([]);
+  });
+});
+
+describe("IO applyParsedPlan（任务 4：降级合并落盘）", () => {
+  test("无槽位新建 / 同形状原位更新 / 不同卡归档 / 泛化卡忽略", () => {
+    const key = `t__role__7`;
+    // 无槽位：新建，显式标记生效
+    const r1 = applyParsedPlan(key, { title: "t", steps: [{ text: "a", done: true }, { text: "b" }] })!;
+    expect(r1.changed).toBe(true);
+    expect(getPlanState(key).active!.steps[0].status).toBe("done");
+    const before = getPlanState(key).active!;
+    // 同形状：原位更新（槽位 id 不变），全 done → completed
+    const r2 = applyParsedPlan(key, { title: "t", steps: [{ text: "a", done: true }, { text: "b", done: true }] })!;
+    expect(r2.changed).toBe(true);
+    expect(r2.plan.id).toBe(before.id);
+    expect(getPlanState(key).active!.status).toBe("completed");
+    // 不同卡：归档旧槽位（completed 终态原样）+ 新建，marker 落盘（新卡须多步，否则撞泛化卡忽略规则）
+    const r3 = applyParsedPlan(key, { title: "新卡", steps: [{ text: "c" }, { text: "d" }] })!;
+    expect(r3.changed).toBe(true);
+    const s = getPlanState(key);
+    expect(s.active!.title).toBe("新卡");
+    expect(s.history[0].id).toBe(before.id);
+    expect(s.history[0].status).toBe("completed");
+    expect(loadHist(key).some((m) => m.role === "plan")).toBe(true);
+    // 泛化卡：多步主计划在 → 忽略不落盘
+    const r4 = applyParsedPlan(key, { title: "收尾", steps: [{ text: "收尾", done: true }] })!;
+    expect(r4!.changed).toBe(false);
+    expect(getPlanState(key).active!.title).toBe("新卡");
   });
 });

@@ -157,3 +157,24 @@ export function markAbortedPlan(key: string): Plan | null {
   writeCurrentHist(key, { ...cur!.file, plans: plans.map((p, i) => (i === idx ? updated : p)) });
   return updated;
 }
+
+// 降级路径落盘（message_end 正文 PLAN 块）：解析合并 + 持久化。
+// 同形状（同标题同步数）→ 槽位原位更新；不同卡/无槽位 → 走 setPlan 归档新建，再贴回显式状态；泛化卡忽略不写。
+export function applyParsedPlan(key: string, parsed: ParsedPlanText): { plan: Plan; changed: boolean } | null {
+  const cur = readCurrentHist(key);
+  const plans = cur?.file.plans ?? [];
+  const slot = plans.length ? plans[plans.length - 1] : null;
+  const r = applyParsedText(slot, parsed, Date.now());
+  if (!r) return null;
+  if (!r.changed) return { plan: slot ?? r.plan, changed: false };
+  if (slot && r.plan.id === slot.id) {
+    writeCurrentHist(key, { ...cur!.file, plans: [...plans.slice(0, -1), r.plan] });
+    return r;
+  }
+  setPlan(key, parsed.title, parsed.steps.map((s) => s.text));
+  const cur2 = readCurrentHist(key);
+  if (cur2?.file.plans?.length) {
+    writeCurrentHist(key, { ...cur2.file, plans: [...cur2.file.plans.slice(0, -1), r.plan] });
+  }
+  return { plan: r.plan, changed: true };
+}

@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { createTicketQueue, toImages, saveAttachment, saveImageAttachment, sniffImageMime, lastActiveAt } from "./ticket-queue";
-import { lastPlanOf } from "./plan-card";
 import { loadHist } from "./history";
 import { WF_ROOT } from "./paths";
 import { walList } from "../wal-log";
@@ -61,21 +60,19 @@ describe("入队与 WAL 兜底", () => {
 });
 
 describe("drainQueue 交付语义", () => {
-  test("按序交付：appendHist 进历史、lastPlanOf 删（新回合不复用旧计划）、WAL 撤、队列清空", async () => {
+  test("按序交付：appendHist 进历史、WAL 撤、队列清空（活跃计划跨回合存活，不再删卡）", async () => {
     const sessions = new Map();
     const q = createTicketQueue({ sessions });
     const key = uniq("tq-drain");
     const delivered: string[] = [];
     const session = mkSession(delivered);
     sessions.set(key, session);
-    lastPlanOf.set(key, { title: "旧计划", steps: [{ n: 1, text: "a" }] }); // 上一张卡
     const id1 = q.enqueueQueued(key, "插话一");
     const id2 = q.enqueueQueued(key, "插话二");
     q.drainQueue(key, session);
     await until(() => delivered.length === 2);
     expect(delivered).toEqual(["插话一", "插话二"]); // 先到先发
     expect(q.pendingQueue(key)).toEqual([]);         // 队列清空
-    expect(lastPlanOf.has(key)).toBe(false);         // 排队消息下队 = 新回合
     await until(() => walList(PENDING_DIR, key).length === 0); // 交付即 ack，WAL 撤（不自动重发防双回复）
     expect(loadHist(key).filter((m) => m.who === "user").map((m) => m.text)).toContain("插话一");
     expect(lastActiveAt.get(key)).toBeGreaterThan(0); // 交付刷新活性（reap 依据）

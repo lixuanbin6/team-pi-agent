@@ -223,7 +223,6 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         }
         appendHist(key, "user", message, image);
         if (isConvId(id)) touchConv(id); // 会话列表 updatedAt
-        ag.lastPlanOf.delete(key); // 新回合不复用旧计划：不注入 planHint，内核合并也从零开始（模型仍可自行发新 PLAN）
         const images = image ? [{ type: "image" as const, data: image.replace(/^data:\w+\/\w+;base64,/, ""), mimeType: image.startsWith("data:image/png") ? "image/png" : "image/jpeg" }] : undefined;
         // ponytail: 记忆每轮注入（对标 Hermes）——冷启动全量之外，每条 user 消息按消息内容检索 4 条，长会话新纠偏即时生效（写读对称）
         // mem0 不可达静默跳过（与冷启动一致）；命中不落盘 UI（渲染层 stripMemoryBlock 已剥除）

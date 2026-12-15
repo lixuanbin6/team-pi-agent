@@ -37,7 +37,8 @@ import { memCfgFor } from "./mem0-wiring";
 import { isConvId, getConv } from "./conv-store";
 // PLAN-v12 E 组工程收尾：能力块拆至子模块（计划卡/工具对齐/看门狗/消息队列/云效回写/usage/ask 卡/复盘）。
 // 本文件只留装配与编排：会话状态表在此，拆出模块经显式参数注入依赖，不反向 import 本文件（无环）。
-import { lastPlanOf, parsePlanText, mergePlanK, advancePlanK, planToLines } from "./plan-card";
+import { parsePlanText } from "./plan-card";
+import { applyParsedPlan, markAbortedPlan } from "./plan-store";
 import { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
 import { createWatchdog } from "./watchdog";
 import { createTicketQueue, lastActiveAt } from "./ticket-queue";
@@ -66,7 +67,7 @@ const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAb
 const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal } = createTicketQueue({ sessions });
 
 // —— 拆出模块原导出面保留：kernel/routes/fanout/channels 经 agent 命名空间取用，调用方零改动 ——
-export { lastPlanOf, parsePlanText, mergePlanK, advancePlanK, planToLines } from "./plan-card";
+export { parsePlanText, planToLines } from "./plan-card";
 export type { PlanStepK } from "./plan-card";
 export { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
 export { watchTouch, watchStop, watchArm, watchGet, markAborted }; // watchGet：路由测试断言看门狗已停（拉列表/无回合命令不误杀）
@@ -487,20 +488,12 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
             lastUsageOf.set(key, sampled);
             recordOperatorUsage(op, { model: sampled.model, inTok: sampled.inTok, outTok: sampled.outTok });
           }
-          // 计划卡：message_end 全量解析 → 与 lastPlanOf 合并 → emit 合并后的完整步骤（UI 只画一张卡）
-          // 兼容 markdown 加粗；泛化 1 步完成卡不覆盖多步主计划
+          // 计划卡（Phase 1 数据层）：工具制（set_plan/update_step）为主协议；正文 PLAN 块降级解析（仅显式 done/doing 标记）
+          // → 状态机合并落盘 → 结构化 plan 帧。不再猜测推进度（advancePlanK 已删）、不再回合末强制全勾（规格反目标）
           const parsed = parsePlanText(text);
           if (parsed) {
-            const merged = mergePlanK(lastPlanOf.get(key) ?? null, parsed);
-            lastPlanOf.set(key, merged);
-            emit({ key: ekeyLine, type: "plan", lines: planToLines(merged) });
-          } else {
-            // 模型常不重发 PLAN 块：正文提到某步（如「实施改动」）或裸 STEP n 也推进度
-            const adv = advancePlanK(lastPlanOf.get(key) ?? null, text);
-            if (adv) {
-              lastPlanOf.set(key, adv);
-              emit({ key: ekeyLine, type: "plan", lines: planToLines(adv) });
-            }
+            const r = applyParsedPlan(key, parsed);
+            if (r?.changed) emit({ key: ekeyLine, type: "plan", plan: r.plan });
           }
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
           // G4 写入分级：纠偏（correction）/约定（convention）标签随 metadata 落库（检索透传后注入可见）
@@ -537,13 +530,10 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       if (usage) lastUsageOf.set(key, { ...usage, ms: w?.accum ?? 0 });
       if (!aborted) {
         emit({ key: ekeyLine, type: "turn", elapsedMs: w?.accum ?? 0 });
-        // 本轮结束：计划卡全勾（子任务完成要能体现）——模型没逐步标 done 也兜底
-        const lp = lastPlanOf.get(key);
-        if (lp && !lp.steps.every((s) => s.done)) {
-          const doneAll = { title: lp.title, steps: lp.steps.map((s) => ({ ...s, done: true, doing: false })) };
-          lastPlanOf.set(key, doneAll);
-          emit({ key: ekeyLine, type: "plan", lines: planToLines(doneAll) });
-        }
+      } else {
+        // 中止收尾（规格 §5.2 中断诚实）：活跃计划置 aborted 并广播——不补勾，已完成步骤保留真实状态
+        const ap = markAbortedPlan(key);
+        if (ap) emit({ key: ekeyLine, type: "plan", plan: ap });
       }
       // settled 是运行收尾的最后一个事件，本地标记使命完成（下一轮正常收尾不受影响）
       if (e.type === "agent_settled") clearAborted(key);

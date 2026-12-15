@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { ATTACH_DIR, WF_ROOT } from "./paths";
 import { appendHist } from "./history";
-import { lastPlanOf } from "./plan-card";
 import { maybeCompactBeforeSend } from "./auto-compact";
 import { walAppend as walLogAppend, walRemove as walLogRemove, walClear as walLogClear, walList, walFileName } from "../wal-log";
 
@@ -126,7 +125,7 @@ export function createTicketQueue(deps: { sessions: Map<string, AgentSession> })
         const next = pendingQueue(key).shift();
         if (!next) break;
         appendHist(key, "user", next.text, next.image);
-        lastPlanOf.delete(key); // 排队消息下队 = 新回合，不复用上一张计划
+        // 排队消息下队 = 新回合：活跃计划跨回合存活（规格 §5.3，旧「不复用上一张计划」已废弃）
         walRemove(key, next.id); // ack：已进历史，WAL 撤（不自动重发防双回复）
         lastActiveAt.set(key, Date.now());
         // 发送前 kernel 轨压缩检查（双轨压缩；引擎轨阈值已对齐，这里达标多半引擎也会压，先压降另一轨空转）
