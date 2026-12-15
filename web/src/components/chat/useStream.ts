@@ -80,7 +80,7 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "queue") { cur.setBusy(true); cur.setLiveTool(`⏳ 模型并发已满，排队中（第 ${ev.position} 位）——前序任务完成后自动开始`); }
         if (ev.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
         if (ev.type === "ask") {
-          if (ev.event === "new") cur.setAsk({ id: ev.id, question: ev.question, options: ev.options ?? [], detail: ev.detail, expiresAt: ev.expiresAt, expired: false });
+          if (ev.event === "new") cur.setAsk({ id: ev.id, question: ev.question, options: ev.options ?? [], detail: ev.detail, expiresAt: ev.expiresAt, expired: false, recordId: ev.recordId });
           else cur.setAsk((a: any) => (a && a.id === ev.id ? { ...a, expired: true } : a));
         }
         if (ev.type === "error") cur.onError(ev.message);

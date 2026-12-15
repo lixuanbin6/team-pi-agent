@@ -5,6 +5,8 @@ import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import type { PlanStep } from "./PlanCard";
 import { planFromHistoryStream } from "./PlanCard";
+import { AskCard } from "./chat/AskCard";
+import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
@@ -29,8 +31,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [thinkBuf, setThinkBuf] = useState("");
   const [liveTool, setLiveTool] = useState("");
   const [plan, setPlan] = useState<{ title: string; steps: PlanStep[] } | null>(null);
-  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean } | null>(null);
-  const [askText, setAskText] = useState("");
+  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
+  const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
   const [, setAskTick] = useState(0);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
@@ -410,16 +412,14 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         thinking={thinking} setThinking={handleSetThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
         onError={onError} stop={stop}
       />
-      {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
-        <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>
-        <div className="gate-float-body" style={{ color: "var(--accent)", whiteSpace: "pre-wrap" }}>{ask.question}</div>
-        {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
-        {!ask.expired && ask.expiresAt && (() => { const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000)); const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100))); return <div className="ask-countdown"><i style={{ width: pct + "%", background: "var(--accent)" }}/>剩 {remain}s 自动拒绝</div>; })()}
-        {ask.options.length > 0 && <div className="ask-opts">{ask.options.map((o) => <button key={o} className="ask-opt" disabled={ask.expired} onClick={() => { api("/ask", { id: ask.id, answer: o }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}>{o}</button>)}</div>}
-        {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
-      </div>}
+      {ask && <AskCard
+        ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
+        onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
+        onDismiss={() => setAsk(null)}
+      />}
     </div>
     <aside className="role-panel">
+      <h3>待确认</h3><DecisionList items={decisionFeed.items} />
       <label>项目（新会话默认；空 = 跟随工作区）</label>
       <select value={cur ? (curRow?.project ?? "") : newProject} onChange={(e) => {
         const v = e.target.value;

@@ -8,6 +8,8 @@ import type { Ticket } from "../model";
 import type { PlanStep } from "./PlanCard";
 import { planFromHistoryStream } from "./PlanCard";
 import { stripPlanLiveShared } from "./chat/stream-shared";
+import { AskCard } from "./chat/AskCard";
+import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
 import { useChatStore } from "../stores/chat";
@@ -256,8 +258,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useEffect(() => { if (!busy) return; const iv = setInterval(() => setTurnElapsed((n) => n + 1), 1000); return () => clearInterval(iv); }, [busy]); // live 计时重绘
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
   useEffect(() => { if (busy) setProcessLog([]); }, [busy]);
-  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean } | null>(null);
-  const [askText, setAskText] = useState("");
+  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
+  const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
   const [, setAskTick] = useState(0);
   useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
   const [liveText, setLiveText] = useState("");
@@ -451,16 +453,14 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         thinking={thinking} setThinking={setThinking} groups={groups} role={role} curSeq={curSeq}
         onError={onError} stop={stop}
       />
-      {ask && <div className={`gate-float ask-card${ask.expired ? " expired" : ""}`} style={{ bottom: 64 }}>
-        <div className="gate-float-head"><span className="gate-dot" aria-hidden="true"/>Agent 请你确认{ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}<button className="toast-x" aria-label="关闭" onClick={() => setAsk(null)}>×</button></div>
-        <div className="gate-float-body" style={{ color: "var(--accent)", whiteSpace: "pre-wrap" }}>{ask.question}</div>
-        {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
-        {!ask.expired && ask.expiresAt && (() => { const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000)); const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100))); return <div className="ask-countdown" title="90 秒内不答复将自动按拒绝处理"><i style={{ width: pct + "%" }}/>剩 {remain}s 自动拒绝</div>; })()}
-        {ask.options.length > 0 && <div className="ask-opts">{ask.options.map((o) => <button key={o} className="ask-opt" disabled={ask.expired} onClick={() => { api("/ask", { id: ask.id, answer: o }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}>{o}</button>)}</div>}
-        {!ask.expired && <div className="ask-input-row"><input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="自定义答案…" onKeyDown={(e) => { if (e.key === "Enter" && askText.trim()) { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); } }}/><button className="primary" disabled={!askText.trim()} onClick={() => { api("/ask", { id: ask.id, answer: askText.trim() }).then(() => { setAsk(null); setAskText(""); }).catch((err: any) => onError(err.message)); }}>发送</button></div>}
-      </div>}
+      {ask && <AskCard
+        ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
+        onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
+        onDismiss={() => setAsk(null)}
+      />}
     </div>
     <aside className="role-panel">
+      <h3>待确认</h3><DecisionList items={decisionFeed.items} />
       <h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{(() => {
       // v10：全局对话只显示通用角色（general:true）；没配就回退全量，行为不变
       const entries = Object.entries(roles);
