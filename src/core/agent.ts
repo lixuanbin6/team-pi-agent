@@ -47,6 +47,7 @@ import { lastUsageOf, sampleUsage } from "./usage";
 import { createAskUserTool } from "./ask-gate";
 import { createPlanTools } from "./plan-tools";
 import { createProposeYunxiaoBatchTool } from "./propose-batch";
+import { createProposeGitlabMergeTool } from "./propose-gitlab-merge";
 import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole } from "./inline-extensions";
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
@@ -394,7 +395,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
     const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x === "write" ? "safe_write" : x);
     // 计划工具恒在工具表：SDK 语义下 customTools 必须名字进 tools 白名单才对模型可见（实测 tools:[find] → active=[find]，custom 被整体排除）
     // ask_user / propose_yunxiao_batch 同理——2026-12-15 核实：未追加导致生产模型一直看不到这两个工具（SDK 探针 + 真实模型双验证）
-    activeTools.push("set_plan", "update_step", "ask_user", "propose_yunxiao_batch");
+    activeTools.push("set_plan", "update_step", "ask_user", "propose_yunxiao_batch", "propose_gitlab_merge");
     const modelRuntime = await ModelRuntime.create({ authPath: authPathFor(op), modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
 
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
@@ -445,7 +446,9 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
         createAskUserTool(key),
         ...createPlanTools(key, emit),
         // 统一决策阶段三：云效批次提案工具（只创建冻结清单记录+弹批准卡，零执行能力）
-        createProposeYunxiaoBatchTool(key)],
+        createProposeYunxiaoBatchTool(key),
+        // GitLab 合并收尾提案（纯净自检+批准卡；push/建 MR/合并仅在批准后由内核执行器）
+        createProposeGitlabMergeTool(key, cwd)],
       thinkingLevel: desiredThinking as any,
       resourceLoader,
       modelRuntime,

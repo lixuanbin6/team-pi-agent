@@ -250,11 +250,15 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         const planHint = getPlanState(key).active?.status === "active"
           ? "[计划卡] 创建或更新任务计划时调用 set_plan 工具（标题 + 步骤文本数组）；某步开始、完成或失败时调用 update_step 上报该步真实状态（pending/doing/done/failed）。不要靠在正文重发 PLAN:/STEP 文本块来同步进度；正文中的计划文本仅作兜底解析。\n"
           : "";
+        // 合并收尾提示：工单钉了 worktree 且处于收尾阶段（testing/cased/done）时提醒可用合并提案
+        const mergeHint = t.worktree && ["testing", "cased", "done"].includes(t.stage)
+          ? "[合并收尾] 工单已到收尾阶段：如需合并 feature 分支，调用 propose_gitlab_merge 起草合并提案（系统会做纯净自检并弹批准卡）。不要直接 push 或在文本里征求合并确认。\n"
+          : "";
         ag.withAgentSlot(session.agent.state.model.provider, () => {
           ag.watchArm(key); // 获得槽位：看门狗每轮重武装（watchTouch 只拨表不武装——复用会话第 2+ 轮裸奔，静默断流永无终态）
           // 发送前 kernel 轨压缩检查（批次 4 双轨压缩；压缩失败自动继续发送）
           return ag.maybeCompactBeforeSend(key, session).then(() =>
-            session.prompt(`${injectPrefix}${memPrefix}${planHint}${messageWithPath}`, images ? { images } : undefined)
+            session.prompt(`${injectPrefix}${memPrefix}${planHint}${mergeHint}${messageWithPath}`, images ? { images } : undefined)
           ).catch((e: any) => {
             const msg = e.message ?? "prompt failed";
             ag.lastErrorOf.set(key, msg);
