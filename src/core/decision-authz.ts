@@ -29,6 +29,11 @@ export function approveItems(id: string, by: string, itemIds: string[], now: num
   if (itemIds.length === 0) return false;
   const known = new Set(record.items.map((x) => x.itemId));
   if (!itemIds.every((x) => known.has(x))) return false;
+  // 阶段三终审修复 2（fail-closed）：批准侧同样受期限约束——超期 pending 记录不得签发并触发
+  // 执行（规格明文「过期需新请求」；submitAnswers 对过期是 410，批准侧放行=同一时间边界
+  // 两套语义）。恰好到期仍有效（晚于才过期），与 submitAnswers 边界一致；deadlineAt 缺失
+  // （旧记录形态）不拦——过期关卡由 id 格式闸与 store 层约束兜底，此处与路由预判同表达式。
+  if (record.deadlineAt && now > record.deadlineAt) return false;
   // 裁决①：by 必须是当前存活账号（反查现存 operator，再经 accountIdOf 复核映射恰为 by）
   const operator = liveOperatorOfId(by);
   if (!operator || accountIdOf(operator) !== by) return false;

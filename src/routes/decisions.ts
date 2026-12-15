@@ -281,6 +281,11 @@ export const decisionsRoutes = (): RouteTable => ({
     const record = loadDecisionRecord(id);
     if (!record) return Response.json({ ok: false, error: `决策记录不存在：${id}` }, { status: 404 });
     if (record.cancelled) return Response.json({ ok: false, error: "决策已取消，不再接受批准" }, { status: 423 });
+    // 阶段三终审修复 2：过期预判→410（与 answers 410 同语义：「过期需新请求」；深层闸在
+    // approveItems 内同表达式 fail-closed，此处预判只为返回体可辨，不改变判定权）
+    if (record.deadlineAt && serviceNow() > record.deadlineAt) {
+      return Response.json({ ok: false, error: "待确认已过期，需新请求" }, { status: 410 });
+    }
     // 幂等映射：operator 名 → 稳定编号（换名不换号，已映射则原号返回）；核验/签发只认编号
     const accountId = assignAccountId(by);
     const target = itemIds ?? record.items.filter((x) => x.status === "pending").map((x) => x.itemId);

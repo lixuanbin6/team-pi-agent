@@ -595,4 +595,40 @@ describe("批次创建入口（阶段三终审修复 1：POST /decisions）", ()
     expect(done.items[0].externalRef).toBe("wf-ok-1");
     expect(fake.calls.map((c) => c.tool)).toEqual(["create_work_item"]);
   });
+
+  test("⑳终审修复 2：过期记录批准→410「待确认已过期，需新请求」，不签发不触发执行（时间边界 fail-closed）", async () => {
+    initDecisionGate("projA");
+    seedApprover();
+    // 超期数天的 pending 批次：修复前 approve 直接签发并触发执行（submitAnswers 对过期是 410，
+    // 批准侧却放行——同一时间边界两套语义；规格明文「过期需新请求」）
+    // 超期数天的 pending 批次：修复前 approve 直接签发并触发执行（submitAnswers 对过期是 410，
+    // 批准侧却放行——同一时间边界两套语义；规格明文「过期需新请求」）；未过期同模式可达见⑲
+    const stale = createDecisionRecord({
+      planVersion: 1,
+      workspace: "projA",
+      accountId: "da-1",
+      origin: { task: "batch", session: "api", step: "create" },
+      source: "web",
+      deadlineAt: NOW - 3 * 24 * 3600_000, // 超期 3 天
+      items: [batchItem("it-1")],
+    });
+    const fake = fakeClient();
+    __setBatchClientFactoryForTest(() => fake);
+    const res = await postApprove(stale.id, { by: "alice" });
+    expect(res.status).toBe(410);
+    expect(((await res.json()) as { error?: string }).error).toContain("待确认已过期");
+    expect(loadDecisionRecord(stale.id)?.approval).toBeNull(); // 不签发（盘上零授权）
+    expect(fake.calls).toEqual([]); // 不触发执行
+    // 恰好到期仍有效（与 submitAnswers 恰好到期边界一致：晚于才过期）
+    const edge = createDecisionRecord({
+      planVersion: 1,
+      workspace: "projA",
+      accountId: "da-1",
+      origin: { task: "batch", session: "api", step: "create" },
+      source: "web",
+      deadlineAt: NOW,
+      items: [batchItem("it-1")],
+    });
+    expect((await postApprove(edge.id, { by: "alice" })).status).toBe(200);
+  });
 });

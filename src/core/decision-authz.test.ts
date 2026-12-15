@@ -136,3 +136,24 @@ test("清单引用记录不存在的 item → 按未终态处理，不触发 gra
   expect(checkActionAllowed(loadDecisionRecord(r.id)!, "i1", { kind: "yunxiao.create" }))
     .toEqual({ allowed: true });
 });
+
+// ---- 阶段三终审修复 2：批准侧同样受期限约束（fail-closed，规格「过期需新请求」） ----
+// submitAnswers 对过期记录是 410，approveItems 修复前却放行——同一时间边界两套语义。
+test("记录已过 deadlineAt → approveItems false 且不落盘；恰好到期仍可签发（晚于才过期）", () => {
+  const stale = createDecisionRecord({
+    planVersion: 3, workspace: "projA", accountId: "da-1",
+    origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
+    deadlineAt: serviceNow() - 3 * 24 * 3600_000, // 超期 3 天
+    items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+  });
+  expect(approveItems(stale.id, "da-1", ["i1"], serviceNow())).toBe(false);
+  expect(loadDecisionRecord(stale.id)!.approval).toBeNull(); // 不落盘
+  // 恰好到期（now === deadlineAt）仍有效，与 submitAnswers 边界语义一致
+  const edge = createDecisionRecord({
+    planVersion: 3, workspace: "projA", accountId: "da-1",
+    origin: { task: "T1", session: "s1", step: "create" }, source: "web" as const,
+    deadlineAt: serviceNow(),
+    items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", payload: {}, status: "pending" as const }],
+  });
+  expect(approveItems(edge.id, "da-1", ["i1"], serviceNow())).toBe(true);
+});
