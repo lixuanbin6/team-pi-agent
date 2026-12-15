@@ -393,8 +393,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
     // ponytail: write → safe_write 同构 bash→safe_bash——readOnly 角色的 write 交给 docs 守卫版（否则 builtin write 无守卫可写任意路径）
     const activeTools = toolNames.map((x) => x === "bash" ? "safe_bash" : x === "write" ? "safe_write" : x);
     // 计划工具恒在工具表：SDK 语义下 customTools 必须名字进 tools 白名单才对模型可见（实测 tools:[find] → active=[find]，custom 被整体排除）
-    // 存量疑问（另行核实）：ask_user 同为 customTools 却从未追加，生产上模型可能一直看不到它
-    activeTools.push("set_plan", "update_step");
+    // ask_user / propose_yunxiao_batch 同理——2026-12-15 核实：未追加导致生产模型一直看不到这两个工具（SDK 探针 + 真实模型双验证）
+    activeTools.push("set_plan", "update_step", "ask_user", "propose_yunxiao_batch");
     const modelRuntime = await ModelRuntime.create({ authPath: authPathFor(op), modelsPath: MODELS_CONFIG_FILE, modelsStorePath: MODELS_FILE, refreshOnCreate: false });
 
     // pi 原生 SessionManager 是上下文真源；瘦 JSON 只保留列表预览/标题
