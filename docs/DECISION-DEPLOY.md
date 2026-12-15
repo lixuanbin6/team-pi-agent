@@ -54,8 +54,11 @@ launchctl kickstart -k gui/$UID/team-pi-kernel   # 重启 kernel（按本机服�
 
 ## 7. 云效连接配置与已知兜底（重要声明）
 
-- 空间配置链：env `YUNXIAO_SPACE_CONFIG`（JSON：orgId/spaceId/taskTypeId/defaultAssignee/defaultCustomFields）> `projects/<workspace>/workspace.json` 的 `yunxiao` 段 > 团队默认。
-- **shim 兜底仍在生效**：`assignedTo` 兜底链（payload > 空间 defaultAssignee > `YUNXIAO_DEFAULT_ASSIGNEE` > shim 值 `68ec74a419f260d93e7bbe2f`）与 `customFieldValues` shim（任务类型 `e9fba0c0…` / 优先级 `0153d2b9…`）自扩展移植，**尚未由 workspace.json 正式化**——部署时若空间配置不全，创建的工单会落到 shim 指定的负责人/字段值。**上线前务必配置 defaultAssignee 与 defaultCustomFields**，消除 shim 依赖（遗留债：任务 1 审查 deferred，workspace.json 正式化路径悬空）。
+- 空间配置生效路径（修复循环第 1 轮·重要#1 修正，勿按旧文「三字段全走 env > workspace.json」理解）：
+  - **orgId / spaceId**：env `YUNXIAO_SPACE_CONFIG` > `projects/<workspace>/workspace.json` 的 `yunxiao` 段（`resolveYunxiaoConfig` 每次直读该文件，活路径）> 团队默认。
+  - **taskTypeId / defaultAssignee / defaultCustomFields：当前唯一生效途径 = 进程 env `YUNXIAO_SPACE_CONFIG`**（JSON：`{"orgId":"…","spaceId":"…","taskTypeId":"…","defaultAssignee":"…","defaultCustomFields":{…}}`）——执行器 `loadSpaceConfig` 对这三个字段只读 env；写进 workspace.json **静默不生效**（历史 workspace.json→env 同步分支要求已物理退场的 yunxiao-write 连接器才触发，新部署不会再走）。
+  - **workspace.json 正式化悬空（债，与上并案登记）**：让三字段真正回落 workspace.json 需改 `loadSpaceConfig`/同步链，属后续正式化任务；在完成前，部署必须经 env 配齐三字段，否则创建工单落到 shim 兕底值（见下）。
+- **shim 兜底仍在生效**：`assignedTo` 兜底链（payload > 空间 defaultAssignee > `YUNXIAO_DEFAULT_ASSIGNEE` > shim 值 `68ec74a419f260d93e7bbe2f`）与 `customFieldValues` shim（任务类型 `e9fba0c0…` / 优先级 `0153d2b9…`）自扩展移植，**尚未由 workspace.json 正式化**——部署时若空间配置不全，创建的工单会落到 shim 指定的负责人/字段值。**上线前务必在 env 配齐 defaultAssignee 与 defaultCustomFields**，消除 shim 依赖（正式化债见上方并案条目）。
 - **`TEAM_PI_MCP_CALL_TIMEOUT_MS` 生产不得设置**：它只是测试收窄钩子（默认调用超时 120s、initialize 90s）；生产误设短值会把正常慢调用误判为超时 → verify 停批转人工，制造无谓的人工核实量。
 - 父子挂接键是 `parentId`（`parentWorkItemId` 会被 MCP schema 剥离导致挂接失败——扩展实测教训，payload 组装已按此实现）。
 
