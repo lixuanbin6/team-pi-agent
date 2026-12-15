@@ -122,12 +122,11 @@ export function stopPluginUpdateWatchForTest(): void { if (pluginUpdateTimer) { 
 
 // ---------- HTTP（装配：域路由合并；仅 agent 三条 + 渠道保存保留在 kernel）----------
 const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
-    // P0-a/P0-b：meta 17 + history 7 + tickets 14 + admin 25 + yunxiao 4；P0-c：agent 3（events/ask/prompt）
+    // P0-a/P0-b：meta 17 + history 7 + tickets 14 + admin 25 + yunxiao 2（children/yxsync）；P0-c：agent 3（events/ask/prompt）
     ...metaRoutes({
       currentWorkspace: () => getCurrentWorkspace(),
       workspaceFile,
       memCfgCurrent,
-      getYunxiaoDraftSrc: agent.getYunxiaoDraftSrc,
     }),
     ...historyRoutes({
       sessions: agent.sessions,
@@ -172,7 +171,6 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
       runTask, memCfgCurrent,
     }),
     ...yunxiaoRoutes({
-      emit,
       yxChildCache: agent.yxChildCache,
       syncYunxiaoStatus: agent.syncYunxiaoStatus,
       ticketOf: (id: string) => loadState().tickets[id],

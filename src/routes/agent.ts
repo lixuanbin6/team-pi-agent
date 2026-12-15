@@ -87,14 +87,8 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
       ag.pendingAsks.delete(String(id));
       clearTimeout(ask.timer);
       emit({ key: ask.key, type: "ask", id: String(id), event: "answered" });
-      // ponytail: 答复=确认创建 且有云效草稿 → 代签发写窗口，再回给 agent 确认结果（无需用户再点确认条）
-      if (String(answer ?? "").includes("确认创建") && process.env.YUNXIAO_WRITE_DRAFT) {
-        delete process.env.YUNXIAO_WRITE_DRAFT;
-        process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
-        emit({ type: "yunxiao-draft", pending: false });
-        ask.resolve("用户已确认创建（写窗口已放行 10 分钟），请继续执行云效创建，完成后回报工单号。");
-        return Response.json({ ok: true });
-      }
+      // 阶段三·任务 4：旧「确认创建」子串代签发段已删除——字句永远不签发授权，
+      // 云效写唯一入口 = 批准清单 POST /decisions/:id/approve（三闸并存，见 core/yunxiao-exec.ts）。
       ask.resolve(answerText && answerText !== "__cancel__" ? answerText : NO_ANSWER);
       return Response.json({ ok: true });
     },

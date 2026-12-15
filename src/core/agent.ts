@@ -84,8 +84,6 @@ export { maybeRetro } from "./retro";
 // ponytail: 事件 key 带 #seq（路由用）；error/done 兜底帧在 /prompt 处构造时也需要
 // 定义已迁到 history.ts（extension-ui 也要用，避免循环 import）；此处 re-export 保持已有 import 不变。
 export { ekey };
-// ponytail: 云效写草稿来源会话——写工具（yunxiao_create_task 等）发起时盖印，/yunxiao/confirm 回传 src 给 UI 路由续跑（此前回 UI selected，弹窗确认回错对话）
-let yunxiaoDraftSrc = "";
 // ponytail: 频道会话（wecom:*）按通用口径走，不做每轮记忆检索——频道消息是日志查询非项目纠偏
 export const isGlobalConv = (key: string) => key === "__global__" || key.startsWith("wecom:") || key.startsWith("sched:");
 
@@ -314,7 +312,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
     // PC-3（4.9 治理类钩子按角色启用）：按当前角色过滤连接器——roles 空/缺省全角色生效（向后兼容）；
     // 频道（wecom:*）与定时任务（sched:*）会话同走 runRole，按各自绑定角色天然继承同一过滤
     const enabledExtensions = connectorsForRole(wFile, roleName).map((x) => resolvePath(WF_ROOT, x.path));
-    // 云效写扩展：空间配置经环境注入（yunxiao-write.ts 读取；写令牌走闸门，见 /yunxiao/confirm）
+    // 云效空间配置经环境注入：执行器 yunxiao-exec.ts 读 YUNXIAO_SPACE_CONFIG 作钉死空间兜底
+    // （旧 yunxiao-write 扩展已退场；工作区连接器若仍保留同名项，env 注入继续生效，执行器消费）
     const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
     // G1-A1 mem0 接线：此前 12 处 mem0_search 声明全是死声明（配置变量零注入 → 工具永不注册）。
     // 项目记忆启用时注入 MEM0_SEARCH_CONFIG（mem0-search.ts 工厂入口读 env 决定注册），并把扩展加进本会话加载表。
@@ -327,9 +326,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       else console.error(`[mem0] 项目记忆已启用但扩展文件缺失：${mem0Ext}`);
     }
     if (wsCfg.mcp?.some((x: McpConnector) => x.name === "yunxiao-write" && x.enabled) && wsCfg.yunxiao) {
-      // 只给扩展用（yunxiao-write 在 jiti 的另一个模块实例里，只能经 env 拿配置）。
-      // 内核自己不再读这个变量——内核侧按工单工作区解析，见 yunxiao-team.resolveYunxiaoConfig。
-      // 已知限制：扩展侧仍是进程级，两个 yunxiao 配置不同的工作区【并发】时，扩展工具调用可能拿到对方空间。
+      // 执行器兜底读取（yunxiao-exec.ts:39）；内核侧路由按工单工作区解析，见 yunxiao-team.resolveYunxiaoConfig。
+      // 已知限制：进程级变量，两个 yunxiao 配置不同的工作区【并发】时可能拿到对方空间。
       // 当前生产 40 个工单里 31 个在同一工作区、活跃工单全在同一工作区，不会触发；多团队并发前需改扩展按会话取配置。
       process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(wsCfg.yunxiao);
     }
@@ -521,7 +519,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       // pi 引擎 auto-retry（429/5xx 指数退避，settings.retry 控制）透传给 UI，不再静默黑盒
       else if (e?.type === "auto_retry_start") emit({ key: ekeyLine, type: "retry", attempt: e.attempt, maxAttempts: e.maxAttempts, delayMs: e.delayMs, message: e.errorMessage });
       else if (e?.type === "auto_retry_end") emit({ key: ekeyLine, type: "retry_end" });
-      else if (e?.type === "tool_execution_start") { emit({ key: ekeyLine, type: "tool", name: e.toolName, args: e.args }); if (/^yunxiao_(create|update)/.test(e.toolName)) yunxiaoDraftSrc = key; } // ponytail: 云效写工具发起时记来源会话，确认后续跑回对对话
+      else if (e?.type === "tool_execution_start") { emit({ key: ekeyLine, type: "tool", name: e.toolName, args: e.args }); }
       else if (e?.type === "message_update") {
         const ev = e.assistantMessageEvent;
         if (ev?.type === "thinking_delta" && ev.delta) emit({ key: ekeyLine, type: "thinking", text: String(ev.delta).slice(0, 300) });
@@ -1043,6 +1041,5 @@ export async function refreshProviderModelsAndReload(name: string): Promise<{ en
   return r;
 }
 
-// ponytail: 云效写草稿来源会话——写工具（yunxiao_create_task 等）发起时盖印，/yunxiao/confirm 回传 src 给 UI 路由续跑
-export const getYunxiaoDraftSrc = () => yunxiaoDraftSrc;
-export const setYunxiaoDraftSrc = (v: string) => { yunxiaoDraftSrc = v; };
+// 阶段三·任务 4：云效写草稿来源盖印（yunxiaoDraftSrc/get/set）已随旧写窗口入口一并退出，
+// 唯一写路径 = 批准清单执行器（core/yunxiao-exec.ts），进度经 pi:decision 事件暴露。

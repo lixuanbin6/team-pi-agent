@@ -143,7 +143,7 @@ describe("PUT /knowledge/index（冲突检测 + 原子写）", () => {
 });
 
 describe("GET /knowledge/index 与 GET /knowledge/docs-scan（路由级）", () => {
-  const meta = metaRoutes({ currentWorkspace: () => ws, workspaceFile: () => join(wsDir, "workspace.json"), memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+  const meta = metaRoutes({ currentWorkspace: () => ws, workspaceFile: () => join(wsDir, "workspace.json"), memCfgCurrent: () => null });
 
   test("GET /knowledge/index 返回原文 + 内容指纹", async () => {
     const res = (meta["GET /knowledge/index"] as any)();
@@ -171,7 +171,7 @@ describe("GET /knowledge/index 与 GET /knowledge/docs-scan（路由级）", () 
   });
 
   test("越界工作区名 → GET /knowledge/index 400（读接口同样过防线）", async () => {
-    const bad = metaRoutes({ currentWorkspace: () => "../../etc", workspaceFile: () => "", memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+    const bad = metaRoutes({ currentWorkspace: () => "../../etc", workspaceFile: () => "", memCfgCurrent: () => null });
     expect((bad["GET /knowledge/index"] as any)().status).toBe(400);
   });
 });

@@ -1,12 +1,12 @@
-// yunxiao.ts — P0-b 写路由·云效域（children/yxsync/discard/confirm）
-// 纯移动自 kernel.ts routes 表；kernel 状态（SSE 总线/子项缓存/状态回写）经 deps 注入
+// yunxiao.ts — P0-b 云效域路由（children 只读 / yxsync 状态镜像）
+// 纯移动自 kernel.ts routes 表；kernel 状态（子项缓存/状态回写）经 deps 注入
+// 阶段三·任务 4：旧写窗口入口 discard/confirm 已物理删除（写路径唯一入口 = 批准清单执行器，见 core/yunxiao-exec.ts）
 import type { RouteTable } from "./types";
 import { WF_ROOT } from "../core/paths";
 import { getCurrentWorkspace } from "../core/workspace";
 import { isYunxiaoTicketId, resolveYunxiaoConfig, yunxiaoApiBase, yunxiaoSearchUrl, yunxiaoWorkitemUrl } from "../yunxiao-team";
 
 export interface YunxiaoDeps {
-  emit: (event: object) => void;
   yxChildCache: Map<string, { at: number; items: { serial: string; subject: string; status: string; assignee: string; url: string }[] }>;
   syncYunxiaoStatus: (id: string, statusName: string) => Promise<{ ok: boolean; message: string }>;
   /** 按 id 取本地工单（children 接口手里只有编号，要先找到它属于哪个工作区） */
@@ -63,13 +63,4 @@ export const yunxiaoRoutes = (d: YunxiaoDeps): RouteTable => ({
   const r = await d.syncYunxiaoStatus(id, String(yxStatus));
   return Response.json(r, { status: r.ok ? 200 : 400 });
 },
-    "POST /yunxiao/discard": () => { delete process.env.YUNXIAO_WRITE_DRAFT; d.emit({ type: "yunxiao-draft", pending: false }); return Response.json({ ok: true }); },
-    "POST /yunxiao/confirm": async (req) => {
-      const { ok } = await req.json().catch(() => ({ ok: false }));
-      if (!ok || !process.env.YUNXIAO_WRITE_DRAFT) return Response.json({ issued: false });
-      delete process.env.YUNXIAO_WRITE_DRAFT;
-      process.env.YUNXIAO_TOKEN_UNTIL = String(Date.now() + 10 * 60_000);
-      d.emit({ type: "yunxiao-draft", pending: false });
-      return Response.json({ issued: true, expiresInSec: 600 });
-    },
 });

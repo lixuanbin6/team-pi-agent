@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-15T01:50",
-  "routeCount": 140,
+  "generatedAt": "2026-12-15T02:29",
+  "routeCount": 136,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -67,8 +67,6 @@
     "GET /workspaces",
     "GET /worktree/diff",
     "GET /yunxiao/children",
-    "GET /yunxiao/draft",
-    "GET /yunxiao/state",
     "PATCH /convs",
     "POST /admin/decision-allowlist",
     "POST /advance",
@@ -135,8 +133,6 @@
     "POST /workspaces/select",
     "POST /worktree",
     "POST /worktree/cleanup",
-    "POST /yunxiao/confirm",
-    "POST /yunxiao/discard",
     "PUT /agents/files",
     "PUT /deploy/config",
     "PUT /knowledge/index",

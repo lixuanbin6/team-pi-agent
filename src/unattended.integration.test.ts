@@ -482,7 +482,7 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     process.env.WE_COM_IT_ENVCH_SECRET = "envsecret6789";
     try {
       const { metaRoutes } = await import("./routes/meta");
-      const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+      const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null });
       const getRes = await routes["GET /wecom-channels"]!({} as Request);
       const body = JSON.stringify(await getRes.json());
       expect(body).not.toContain("supersecret12345");      // REST 响应无明文
@@ -601,7 +601,7 @@ describe("CU-2：真机隔离验证（mock Adapter 双频道实例）", () => {
     expect((await toggle("幽灵频道", true)).status).toBe(404);
     // GET /channels（新）与 GET /wecom-channels（别名）都可用；mock 频道透传脱敏层无异常
     const { metaRoutes } = await import("./routes/meta");
-    const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null, getYunxiaoDraftSrc: () => "" });
+    const routes = metaRoutes({ currentWorkspace: () => "demo", workspaceFile: () => wsFile, memCfgCurrent: () => null });
     const getRes = await routes["GET /channels"]!({} as Request);
     const body = JSON.stringify(await getRes.json());
     expect(body).toContain("甲频道");

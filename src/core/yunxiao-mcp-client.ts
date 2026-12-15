@@ -6,7 +6,7 @@
 //     business=isError 真返回/协议层明确拒绝（结果确定）；timeout=调用超时（默认 120s）；
 //     transport=进程崩溃/spawn 失败/写入失败/通道不可用（结果未知）。三态是执行器
 //     歧义判定的输入：business→failed 停批，timeout/transport→verify 停批。
-//   ②删写窗口令牌逻辑（YUNXIAO_TOKEN_UNTIL/YUNXIAO_WRITE_DRAFT 属旧入口，任务 4 退出；
+//   ②删写窗口令牌逻辑（两个旧写窗口 env 属旧入口，已随阶段三·任务 4 全仓退出；
 //     写授权改由 approveItems→checkActionAllowed→guardedWrite 三闸承担，客户端不再自设闸）。
 //   ③command/args 构造注入（测试 spawn 仓内 fixture 假桩，不连真实服务）；
 //     默认仍为 npx -y alibabacloud-devops-mcp-server，initialize 90s / call 120s 同扩展。

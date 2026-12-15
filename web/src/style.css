@@ -714,14 +714,7 @@ header{padding-left:14px;padding-right:14px}
 .ticket-track{margin:10px 0 2px;opacity:.9}
 
 /* ---- P0 还债：闸门常驻条 / 列表网格对齐 / 操作列命中区 / 图标基线 ---- */
-.gate-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 28px 0;padding:9px 14px;background:var(--bg-card);border:1px solid var(--border-light);border-left:3px solid var(--amber);border-radius:8px;font-size:14px}
-.gate-bar.open{border-left-color:var(--success)}
-.gate-bar strong{color:var(--text-bright);font-weight:600}
-.gate-bar-tool{color:var(--muted);font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gate-bar-actions{display:flex;gap:8px;margin-left:auto}
-.gate-bar-actions button{padding:5px 12px;font-size:13px}
-.gate-bar-count{color:var(--success);font-size:13px;font-variant-numeric:tabular-nums}
-.gate-go{flex:none}
+/* 阶段三·任务 4：云效写闸门条样式已删（.gate-dot 保留——AskCard ask 卡仍在用） */
 nav button svg{flex:none;opacity:.92}
 nav button.active svg{opacity:1;color:var(--amber)}
 .sidebar-collapsed nav button kbd{display:none}
@@ -748,7 +741,6 @@ nav button.active svg{opacity:1;color:var(--amber)}
 .ticket small{font-size:12px}
 .ticket-top > span{font-size:12px}
 .empty{font-size:12px;border-radius:8px}
-@media(max-width:900px){.gate-bar{margin:10px 14px 0}}
 
 /* ---- 方向1 结构 · 索引即界面（深色令牌；只追加，不重写 :root） ---- */
 /* unslop D2：隐藏 notice 的 unicode 图标，正文可读 */
@@ -1125,7 +1117,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 
 /* U2 补丁：紧凑语境下的 pill CTA（列表操作列/卡片动作行）——缩水平 padding 防竖排换行 */
 .tl-ops .accent,.ticket-actions .accent,.tl-ops .primary,.ticket-actions .primary{padding:4px 12px;font-size:12px}
-.gate-bar-actions .primary,.ask-input-row .primary,.modal-foot .primary{white-space:nowrap}
+.ask-input-row .primary,.modal-foot .primary{white-space:nowrap}
 
 /* ============================================================
    TEAM-DEPLOY A1-A4（deploy-ui 批次）：登录页 / 顶栏身份 / 审计 / 供应商用量卡

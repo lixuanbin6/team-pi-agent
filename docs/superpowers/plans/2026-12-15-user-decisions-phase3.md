@@ -136,11 +136,11 @@ export function executeApprovedBatch(recordId: string): Promise<{
 
 **文件：** 删除 `pi-workflows-bootstrap/extensions/yunxiao-write.ts`（+其两个 test）；修改注册点、`src/routes/yunxiao.ts`、`src/routes/meta.ts`、`src/routes/agent.ts`、`web/src/App.tsx`；测试 `src/core/yunxiao-exit.integration.test.ts`
 
-- [ ] **步骤 1：失败测试**——①扩展注册后工具列表无 yunxiao_create_task/yunxiao_update_task/yunxiao_create_comment；②POST /yunxiao/confirm 404；③POST /ask 含「确认创建」不再触发任何 env 签发（YUNXIAO_TOKEN_UNTIL 不出现）；④GET /yunxiao/state、/yunxiao/draft 404；⑤/yunxiao/children 仍 200（只读保留）；⑥grep 断言（测试内 fs 读源码）：YUNXIAO_TOKEN_UNTIL/YUNXIAO_WRITE_DRAFT 全仓零读写点。
-- [ ] **步骤 2：运行确认失败**（此时旧代码还在）
-- [ ] **步骤 3：实现删除**——按文件职责表逐个删除/修改；`YUNXIAO_SPACE_CONFIG`/`YUNXIAO_DEFAULT_ASSIGNEE` 保留（执行器消费）；yunxiao-mcp.ts 只读不动。
-- [ ] **步骤 4：运行确认通过** + 快照更新（routes.snapshot.json 连带入库）+ 全量回归
-- [ ] **步骤 5：Commit** `feat(decision)!: 云效旧写窗口与全部旧确认入口退出`
+- [x] **步骤 1：失败测试**——①扩展注册后工具列表无 yunxiao_create_task/yunxiao_update_task/yunxiao_create_comment；②POST /yunxiao/confirm 404；③POST /ask 含「确认创建」不再触发任何 env 签发（YUNXIAO_TOKEN_UNTIL 不出现）；④GET /yunxiao/state、/yunxiao/draft 404；⑤/yunxiao/children 仍 200（只读保留）；⑥grep 断言（测试内 fs 读源码）：YUNXIAO_TOKEN_UNTIL/YUNXIAO_WRITE_DRAFT 全仓零读写点。
+- [x] **步骤 2：运行确认失败**（此时旧代码还在，5 红 1 绿——绿的是本来就存在的 children 只读路径）
+- [x] **步骤 3：实现删除**——按文件职责表逐个删除/修改；`YUNXIAO_SPACE_CONFIG`/`YUNXIAO_DEFAULT_ASSIGNEE` 保留（执行器消费）；yunxiao-mcp.ts 只读不动。
+- [x] **步骤 4：运行确认通过** + 快照更新（routes.snapshot.json 连带入库）+ 全量回归
+- [x] **步骤 5：Commit** `feat(decision)!: 云效旧写窗口与全部旧确认入口退出`（App.tsx:121 部分保留：yunxiao-draft SSE 类型仍被 tickets.ts autoPairRelated 只读刷新链消费，见 task-4-report.md）
 
 **验收：** 审查重点④全绿；只读查询与状态镜像不受影响。
 

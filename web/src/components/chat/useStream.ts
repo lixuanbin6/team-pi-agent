@@ -78,7 +78,7 @@ export function useStream(d: StreamDeps) {
           if (p.steps.length) cur.setPlan((prev: any) => mergePlan(prev, p)); // message_end 全量也走合并：泛化完成卡不覆盖多步主计划
         }
         if (ev.type === "queue") { cur.setBusy(true); cur.setLiveTool(`⏳ 模型并发已满，排队中（第 ${ev.position} 位）——前序任务完成后自动开始`); }
-        if (ev.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
+        // 阶段三·任务 4：旧写窗口 pi:yunxiao 派发已删（唯一消费方门控条已退场，全仓无其他监听者）
         if (ev.type === "ask") {
           if (ev.event === "new") cur.setAsk({ id: ev.id, question: ev.question, options: ev.options ?? [], detail: ev.detail, expiresAt: ev.expiresAt, expired: false, recordId: ev.recordId });
           else cur.setAsk((a: any) => (a && a.id === ev.id ? { ...a, expired: true } : a));

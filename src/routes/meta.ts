@@ -1,5 +1,6 @@
-// meta.ts — P0-a 只读路由·元数据域（roles/models/providers/settings/schedule/mcp/skills/workspaces/apitest/wecom-channels/yunxiao 读/memory-config/knowledge/projects-scan）
-// 纯移动自 kernel.ts routes 表；kernel 可变状态（currentWorkspace/云效草稿来源/memCfg）经 deps 注入，不 import kernel（防环）
+// meta.ts — P0-a 只读路由·元数据域（roles/models/providers/settings/schedule/mcp/skills/workspaces/apitest/wecom-channels/memory-config/knowledge/projects-scan）
+// 纯移动自 kernel.ts routes 表；kernel 可变状态（currentWorkspace/memCfg）经 deps 注入，不 import kernel（防环）
+// 阶段三·任务 4：旧读草稿接口 /yunxiao/state、/yunxiao/draft 已删（旧写窗口作废，唯一写路径 = 批准清单执行器）
 import { readFileSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve as pathResolve, sep } from "node:path";
 import { createHash } from "node:crypto";
@@ -24,7 +25,6 @@ export interface MetaDeps {
   currentWorkspace: () => string;        // kernel 持有的进程级单选（P0-c 收编 core/workspace 后换真源）
   workspaceFile: () => string;           // 当前工作区 workspace.json 路径
   memCfgCurrent: () => MemCfg | null;    // 记忆生效配置（项目开关 × 全局 mem0 地址）
-  getYunxiaoDraftSrc: () => string;      // 云效写草稿来源会话（/ask 代签发后确认回对对话）
 }
 
 // CU-2 #2：频道配置读取改 channels[]（旧 wecomChannels 双读兼容），逐条脱敏下发（H8-a 沿用）
@@ -87,12 +87,6 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
     },
     "GET /channels": () => listChannels(d),
     "GET /wecom-channels": () => listChannels(d), // 兼容别名：dist 里旧面板/桌面壳仍打旧地址（CU-2 改名后的平滑过渡）
-"GET /yunxiao/state": () => {
-      const draft = process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null;
-      const until = Number(process.env.YUNXIAO_TOKEN_UNTIL ?? 0);
-      return Response.json({ pending: !!draft, tool: draft?.tool ?? null, subject: draft?.args?.subject ?? null, until: until > Date.now() ? until : 0, src: draft ? d.getYunxiaoDraftSrc() : "" });
-    },
-"GET /yunxiao/draft": () => Response.json(process.env.YUNXIAO_WRITE_DRAFT ? JSON.parse(process.env.YUNXIAO_WRITE_DRAFT) : null),
     "GET /memory/config": async () => {
       const p = readMemoryProject(d.workspaceFile());
       const url = readMemoryGlobal(MEMORY_GLOBAL_FILE).url;

@@ -118,8 +118,7 @@ export default function App() {
   useEffect(() => {
     startSSE();
     const off = onSSE((d) => {
-      if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState();
-      if (d.type === "yunxiao-draft") window.dispatchEvent(new Event("pi:yunxiao"));
+      if (d.type === "done" || d.type === "yunxiao-draft" || d.type === "yunxiao-sync") pullState(); // yunxiao-draft：tickets 自动关联工单后轻拉（非旧写窗口域）；yunxiao-sync：镜像回写后轻拉
       if (d.type === "contract-stale") { pullState(); notify(String(d.message ?? "契约已更新"), "warn"); } // 契约变更打标：即时刷看板徽标 + 提醒
       // G-1 部署编排：发布触发 / 终态事件即时刷看板发布徽标（stage 不动，只刷 Ticket.deploy）
       if (d.type === "deploy") pullState();
@@ -169,26 +168,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }); // 每次渲染重挂——setTabAndHash 闭包吃最新 tab
 
-  // 云效写闸门：轮询状态 + SSE 触发即时拉取（pi:yunxiao 事件由 Chat 的 SSE onmessage 派发）
-  const [gate, setGate] = useState<{ pending: boolean; tool: string | null; subject: string | null; until: number; src?: string }>({ pending: false, tool: null, subject: null, until: 0 });
-  useEffect(() => {
-    const pull = () => apiSafe<{ pending: boolean; tool: string | null; subject: string | null; until: number; src?: string }>("/yunxiao/state", undefined, { silent: true }).then((g) => { if (g) setGate(g); });
-    pull();
-    const iv = setInterval(pull, 10000);
-    window.addEventListener("pi:yunxiao", pull);
-    return () => { clearInterval(iv); window.removeEventListener("pi:yunxiao", pull); };
-  }, []);
-  const gateDecide = async (ok: boolean) => {
-    try {
-      await api(`/yunxiao/${ok ? "confirm" : "discard"}`, { ok });
-      setGate((g) => ({ ...g, pending: false, until: ok ? Date.now() + 600_000 : 0 }));
-      notify(ok ? "云效写窗口已放行 10 分钟，已通知 agent 继续执行" : "云效草稿已丢弃", "info");
-      const [srcId, srcRole] = (ok ? gate.src || "" : "").split(":");
-      const target = srcId || selected;
-      const devBusy = (state.busy ?? []).includes(target);
-      if (ok && target && !devBusy) api("/prompt", { id: target, role: srcRole || "developer", message: "云效写窗口已放行（10 分钟内无需再等确认），继续创建刚才被拦截的父任务与子任务，完成后回报工单号。" }).catch((e: any) => onError(e.message));
-    } catch (e: any) { onError(e.message); }
-  };
+  // 阶段三·任务 4：云效写闸门（门控条/10s 轮询/gateDecide/自动续跑）已删——
+  // 写唯一入口 = 批准清单（AskCard 批准按钮 → POST /decisions/:id/approve），进度见决策列表。
   const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
   const deleteWs = async () => {
     const name = ws.current;
@@ -235,15 +216,6 @@ export default function App() {
         </div>
       </header>
       {sseDown && <div className="sse-banner" role="status">⚠ 连接中断，正在重连 kernel…（期间界面不更新，操作会报错）</div>}
-      {(gate.pending || gate.until > Date.now()) && <div className={`gate-bar${gate.pending ? "" : " open"}`} role="status">
-        <span className={`gate-dot${gate.pending ? "" : " ok"}`} aria-hidden="true"/>
-        <strong>{gate.pending ? "云效写入待确认" : "云效写窗口开放中"}</strong>
-        <span className="gate-bar-tool">{gate.tool === "create_work_item" ? "创建工单" : gate.tool === "update_work_item" ? "更新工单" : gate.tool ? "工单评论" : ""}{gate.subject ? ` · ${gate.subject}` : ""}</span>
-        {gate.pending
-          ? <span className="gate-bar-actions"><button onClick={() => gateDecide(false)}>丢弃</button><button className="primary" onClick={() => gateDecide(true)}>确认放行（10 分钟写窗口）</button></span>
-          : <span className="gate-bar-count">剩 {Math.max(1, Math.ceil((gate.until - Date.now()) / 60000))} 分钟</span>}
-        {gate.src && <button className="ws-add gate-go" title="跳到来源对话" onClick={() => { const id = gate.src!.split(":")[0]; if (id && state.tickets[id]) setSelected(id); setTabAndHash("chat"); }}>去处理</button>}
-      </div>}
       {needSetup && !(tab === "settings" && settingsSec === "providers") && <div className="setup-banner" role="button" onClick={() => goToSettings("providers")}>首次使用：还没有配置任何 AI 供应商密钥，点此前往「设置 · 供应商」页添加（模型 Key + Base URL）</div>}
       {tab === "board" && <Board onChat={(id, chatRole) => { setSelected(id); setRoleHack(chatRole ?? ""); setTabAndHash("chat"); }}/>}
       {tab === "chat" && <Chat ticket={ticket} aliasMap={aliasMap} initialRole={roleHack}/>}
