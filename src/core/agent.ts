@@ -65,7 +65,7 @@ const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAb
 const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal } = createTicketQueue({ sessions });
 
 // —— 拆出模块原导出面保留：kernel/routes/fanout/channels 经 agent 命名空间取用，调用方零改动 ——
-export { lastPlanOf, parsePlanText, mergePlanK, seqAdvanceK, advancePlanK, planToLines } from "./plan-card";
+export { lastPlanOf, parsePlanText, mergePlanK, advancePlanK, planToLines } from "./plan-card";
 export type { PlanStepK } from "./plan-card";
 export { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
 export { watchTouch, watchStop, watchArm, watchGet, markAborted }; // watchGet：路由测试断言看门狗已停（拉列表/无回合命令不误杀）

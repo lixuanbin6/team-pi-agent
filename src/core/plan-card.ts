@@ -14,23 +14,10 @@ export function parsePlanText(text: string): { title: string; steps: PlanStepK[]
   return steps.length ? { title, steps } : null;
 }
 export function mergePlanK(prev: { title: string; steps: PlanStepK[] } | null, next: { title: string; steps: PlanStepK[] }): { title: string; steps: PlanStepK[] } {
-  if (!prev) return { ...next, steps: seqAdvanceK(next.steps) };
-  if (prev.title === next.title && prev.steps.length === next.steps.length) return { ...next, steps: seqAdvanceK(next.steps) };
+  if (!prev) return { ...next };
+  if (prev.title === next.title && prev.steps.length === next.steps.length) return { ...next };
   if (next.steps.length === 1 && prev.steps.length > 1) return { title: prev.title, steps: prev.steps.map((s) => ({ ...s, done: true, doing: false })) };
-  if (prev.steps.length === 1 && next.steps.length > 1) return { ...next, steps: seqAdvanceK(next.steps) };
-  return { ...next, steps: seqAdvanceK(next.steps) };
-}
-// 序贯：进入第 i 步 doing，前面未 done 的视为完成
-export function seqAdvanceK<T extends PlanStepK[]>(steps: T): T {
-  let doingIdx = -1;
-  steps.forEach((s, i) => { if (s.doing && !s.done) doingIdx = i; });
-  if (doingIdx <= 0) return steps;
-  let changed = false;
-  const out = steps.map((s, i) => {
-    if (i < doingIdx && !s.done) { changed = true; return { ...s, done: true, doing: false }; }
-    return s;
-  });
-  return (changed ? out : steps) as T;
+  return { ...next };
 }
 const cleanKeyK = (s: string) =>
   s.replace(/（.*$/, "").replace(/\(.*$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
