@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { STATE_FILE, HIST_DIR, MODELS_FILE } from "../core/paths";
 import { loadHist, readHistFile } from "../core/history";
+import { getPlanState } from "../core/plan-store";
 import { loadState } from "../core/tickets";
 import { queryEvents } from "../core/events";
 import { readAudit, AUDIT_FILE } from "../core/audit";
@@ -61,7 +62,7 @@ export const historyRoutes = (d: HistoryDeps): RouteTable => ({
         const m = session.agent.state.model;
         streaming = { busy: true, text, model: m ? `${m.provider}/${m.id}` : undefined };
       }
-      return Response.json({ msgs: hist, ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
+      return Response.json({ msgs: hist, plans: getPlanState(key), ...(streaming ? { streaming } : { busy: session?.agent.state.isStreaming ?? false }) });
     },
     "GET /conversations": () => {
       if (!existsSync(HIST_DIR)) return Response.json([]);

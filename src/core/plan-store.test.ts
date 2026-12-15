@@ -61,3 +61,63 @@ describe("applyParsedText", () => {
     expect(r2.plan.steps.map((s) => s.status)).toEqual(["done", "pending"]);
   });
 });
+
+// ---------- IO：HistFile.plans 持久化（任务 2） ----------
+import { setPlan, updateStep, markAbortedPlan, getPlanState } from "./plan-store";
+import { appendHist, loadHist } from "./history";
+
+describe("IO", () => {
+  test("setPlan → getPlanState round-trip", () => {
+    const key = `t__role__1`;
+    setPlan(key, "重做计划卡", ["a", "b"]);
+    const s = getPlanState(key);
+    expect(s.active!.title).toBe("重做计划卡");
+    expect(s.history.length).toBe(1);
+  });
+
+  test("取代归档 + marker 行落盘", () => {
+    const key = `t__role__2`;
+    setPlan(key, "第一版", ["a", "b"]); // 2 步：只 done 1 步仍 active → 被 取代 时才归为 superseded
+    updateStep(key, 1, "done");
+    setPlan(key, "第二版", ["c"]);
+    const s = getPlanState(key);
+    expect(s.active!.title).toBe("第二版");
+    expect(s.history[0].status).toBe("superseded");
+    expect(s.history[0].steps[0].status).toBe("done"); // 真实进度保留
+    const markers = loadHist(key).filter((m) => m.role === "plan");
+    expect(markers.length).toBe(1); // 仅归档时落 marker
+    const parsed = JSON.parse(markers[0].text);
+    expect(parsed).toMatchObject({ title: "第一版", status: "superseded", done: 1, total: 2 });
+    expect(parsed.planId.length).toBeGreaterThan(0);
+  });
+
+  test("取代归档：终态旧计划保持原状态（completed 不改 superseded）", () => {
+    const key = `t__role__6`;
+    setPlan(key, "一", ["a"]);
+    updateStep(key, 1, "done"); // 1 步全 done → completed
+    setPlan(key, "二", ["c"]);
+    expect(getPlanState(key).history[0].status).toBe("completed");
+  });
+
+  test("markAborted 持久化", () => {
+    const key = `t__role__3`;
+    setPlan(key, "t", ["a"]);
+    markAbortedPlan(key);
+    expect(getPlanState(key).active!.status).toBe("aborted");
+  });
+
+  test("updateStep：无 active → null；越界 → null", () => {
+    expect(updateStep(`t__role__empty`, 1, "done")).toBeNull();
+    const key = `t__role__5`;
+    setPlan(key, "t", ["a", "b"]);
+    expect(updateStep(key, 9, "done")).toBeNull();
+  });
+
+  test("旧文件无 plans 字段 → { active: null, history: [] }", () => {
+    const key = `t__role__4`;
+    appendHist(key, "user", "普通消息");
+    const s = getPlanState(key);
+    expect(s.active).toBeNull();
+    expect(s.history).toEqual([]);
+  });
+});

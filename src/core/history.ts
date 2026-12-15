@@ -3,9 +3,10 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { HIST_DIR, PI_SESSION_DIR } from "./paths";
+import type { Plan } from "./plan-store"; // 仅类型：避免运行时循环依赖
 
 export interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
-export interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[] }
+export interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[]; plans?: Plan[] }
 
 export const readHistFile = (file: string): HistFile => {
   const raw = JSON.parse(readFileSync(file, "utf8"));
@@ -60,6 +61,14 @@ export const loadHist = (key: string, seq = curSeq(key)): HistMsg[] => {
 export function writeHist(key: string, seq: number, hf: HistFile) {
   mkdirSync(HIST_DIR, { recursive: true });
   writeFileSync(histFile(key, seq), JSON.stringify(hf, null, 2));
+}
+// 当前活跃 seq 的整文件读写（plan-store 持久化挂载点）：无文件返回 null，异常视同无文件
+export function readCurrentHist(key: string): { seq: number; file: HistFile } | null {
+  const seq = curSeq(key);
+  try { return { seq, file: readHistFile(histFile(key, seq)) }; } catch { return null; }
+}
+export function writeCurrentHist(key: string, file: HistFile): void {
+  writeHist(key, curSeq(key), file);
 }
 export function appendHist(key: string, who: string, text: string, image?: string) {
   if (!text.trim() && !image) return;

@@ -94,3 +94,66 @@ export function applyParsedText(
   return { plan, changed: true };
 }
 
+
+// ---------- IO：HistFile.plans 持久化（任务 2） ----------
+// marker 行不走 appendHist（其 role 由 key 派生，写不进 role:"plan"）——直接 push 进 file.msgs 后 writeCurrentHist。
+import { readCurrentHist, writeCurrentHist } from "./history";
+
+export function getPlanState(key: string): { active: Plan | null; history: Plan[] } {
+  // active = 槽位计划（plans 最后一条，含终态——规格 §5.3：终态条保留钉顶展示，直到被新 setPlan 归档）
+  const plans = readCurrentHist(key)?.file.plans ?? [];
+  return { active: plans.length ? plans[plans.length - 1] : null, history: plans };
+}
+
+// 归档 marker 行：role==="plan"，text 为可 JSON 解析的终态快照（Phase 2 chip 渲染消费）
+function markerMsg(p: Plan): { at: string; role: string; who: string; text: string } {
+  const done = p.steps.filter((s) => s.status === "done").length;
+  return {
+    at: new Date(p.updatedAt).toISOString(),
+    role: "plan",
+    who: "plan",
+    text: JSON.stringify({ planId: p.id, title: p.title, status: p.status, done, total: p.steps.length, at: p.updatedAt }),
+  };
+}
+
+export function setPlan(key: string, title: string, steps: string[]): Plan {
+  const cur = readCurrentHist(key);
+  const plans = cur?.file.plans ?? [];
+  const prevSlot = plans.length ? plans[plans.length - 1] : null;
+  const now = Date.now();
+  const next = newPlan(title, steps, now);
+  // 仅仍为 active 的槽位计划归档为 superseded；终态原样保留（真实状态）
+  const history = prevSlot
+    ? [...plans.map((p) => (p.id === prevSlot.id ? archiveForReplacement(p, now) : p)), next]
+    : [next];
+  const file = cur?.file ?? { msgs: [] };
+  const mutated = { ...file, plans: history };
+  if (prevSlot) {
+    mutated.msgs = [...mutated.msgs, markerMsg({ ...prevSlot, status: archiveForReplacement(prevSlot, now).status, updatedAt: now })];
+  }
+  writeCurrentHist(key, mutated);
+  return next;
+}
+
+export function updateStep(key: string, n: number, status: StepStatus): Plan | null {
+  const cur = readCurrentHist(key);
+  const plans = cur?.file.plans ?? [];
+  const idx = plans.length - 1;
+  const slot = idx >= 0 ? plans[idx] : null;
+  if (!slot || slot.status !== "active") return null;
+  const updated = applyStep(slot, n, status, Date.now());
+  if (!updated) return null;
+  writeCurrentHist(key, { ...cur!.file, plans: plans.map((p, i) => (i === idx ? updated : p)) });
+  return updated;
+}
+
+export function markAbortedPlan(key: string): Plan | null {
+  const cur = readCurrentHist(key);
+  const plans = cur?.file.plans ?? [];
+  const idx = plans.length - 1;
+  const slot = idx >= 0 ? plans[idx] : null;
+  if (!slot || slot.status !== "active") return null;
+  const updated = abortPlan(slot, Date.now());
+  writeCurrentHist(key, { ...cur!.file, plans: plans.map((p, i) => (i === idx ? updated : p)) });
+  return updated;
+}
