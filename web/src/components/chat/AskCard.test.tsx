@@ -162,9 +162,9 @@ describe("AskCard GitLab 合并明细", () => {
     itemId: "it-1", kind: "gitlab.merge_request", title: "feat → main", status: "pending",
     payloadHint: { source: "feat", target: "main", files: ["src/a.ts", "src/b.ts"], filesTotal: 2, commits: ["abc123 commit a", "def456 commit b"] },
   };
-  function withDetail(items: any[]): AskCardProps {
+  function withDetail(items: any[], detailState = "pending"): AskCardProps {
     const p = baseProps({ ask: { ...baseProps().ask, question: "合并提案待批准", options: [] } });
-    return { ...p, detail: { id: "dc-7", state: "pending", approved: false, items } };
+    return { ...p, detail: { id: "dc-7", state: detailState, approved: detailState === "done" || detailState === "failed", items } };
   }
 
   test("⑫结构化明细：source→target/提交数/文件折叠区", () => {
@@ -174,18 +174,21 @@ describe("AskCard GitLab 合并明细", () => {
     expect(screen.getByText(/变更文件 2/)).toBeTruthy();
   });
 
-  test("⑬done 态：MR 链接 + 已合并 note", () => {
+  test("⑬done 终态（真实时序）：MR 链接 + 已合并 note 在终态卡上可见、批准按钮消失", () => {
     const item = { ...gitlabItem, status: "done", externalRef: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7", note: "已合并" };
-    render(<AskCard {...withDetail([item])} />);
+    render(<AskCard {...withDetail([item], "done")} />);
     const link = screen.getByRole("link");
     expect(link.getAttribute("href")).toContain("merge_requests/7");
     expect(screen.getByText("已合并")).toBeTruthy();
+    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.getByText("已批准，执行中")).toBeTruthy();
   });
 
-  test("⑭failed：note 原因上卡", () => {
+  test("⑭failed 终态（真实时序）：note 原因上卡", () => {
     const item = { ...gitlabItem, status: "failed", note: "GitLab HTTP 403: forbidden" };
-    render(<AskCard {...withDetail([item])} />);
+    render(<AskCard {...withDetail([item], "failed")} />);
     expect(screen.getByText("GitLab HTTP 403: forbidden")).toBeTruthy();
+    expect(screen.queryByText("批准清单")).toBeNull();
   });
 
   test("⑮非 gitlab kind 不渲染明细区块；旧记录无 payloadHint 不崩", () => {

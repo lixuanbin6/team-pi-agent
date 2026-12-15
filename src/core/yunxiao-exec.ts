@@ -160,7 +160,7 @@ type ClaimOutcome =
   | { op: "claim"; kind: string };
 
 function runGitLocal(cwd: string, args: string[]): { ok: boolean; stdout: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 120000 }); // 终审 I3：阻塞式 push 加超时兜底
   const out = (r.stdout ?? "") + (r.status === 0 ? "" : "\n" + (r.stderr ?? ""));
   return { ok: r.status === 0, stdout: out };
 }

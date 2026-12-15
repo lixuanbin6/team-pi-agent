@@ -137,3 +137,36 @@ describe("gitlab 执行器", () => {
     expect(st).toBe("failed");
   });
 });
+
+describe("终审修复轮", () => {
+  test("I1 漂移复检失败（diff 不可执行）→ failed 拒绝 push（fail-closed）", async () => {
+    const fx = makeRepo();
+    Bun.spawnSync(["git", "update-ref", "-d", "refs/remotes/origin/main"], { cwd: fx.work }); // 本地 target 引用被删
+    const before = fx.originFeatSha();
+    const d = buildDeps(fx);
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("failed");
+    expect(d.finishes[0].note).toContain("漂移复检失败");
+    expect(fx.originFeatSha()).toBe(before);
+  });
+
+  test("I5 merge 405 短重试（≤3 次）后成功 → done", async () => {
+    const fx = makeRepo();
+    let n = 0;
+    const d = buildDeps(fx, { fetchFn: async () => { n++; if (n === 1) return new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }); if (n === 2 || n === 3) return new Response(JSON.stringify({ message: "405" }), { status: 405 }); return new Response(JSON.stringify({ state: "merged" }), { status: 200 }); } });
+    const st = await execGitlabMergeItem(d);
+    expect(st).toBe("done");
+    expect(n).toBe(4); // 1 建 MR + 3 次合并尝试（2 次 405 + 1 次成功）
+  });
+
+  test("I4 MR title/summary 来自提案参数（payload 冻结）", async () => {
+    const fx = makeRepo();
+    const bodies: any[] = [];
+    const d = buildDeps(fx, { fetchFn: async (_url: any, init: any) => { bodies.push(JSON.parse(init.body as string)); return new Response(JSON.stringify({ iid: 7, web_url: "https://git.meiguanjia.net/gitlab/smoke/repo/-/merge_requests/7" }), { status: 201 }); } });
+    d.it.payload.mrTitle = "我的合并标题";
+    d.it.payload.summary = "功能完成的摘要";
+    await execGitlabMergeItem(d);
+    expect(bodies[0].title).toBe("我的合并标题");
+    expect(bodies[0].description).toContain("功能完成的摘要");
+  });
+});

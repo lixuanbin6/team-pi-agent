@@ -1289,6 +1289,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-gitlab-mr { width: 100%; overflow-wrap: anywhere; }
 .ask-gitlab-mr a { color: var(--accent); }
 .ask-gitlab-note { width: 100%; color: var(--danger); overflow-wrap: anywhere; }
+.ask-gitlab-note.ok { color: var(--success); }
 .ask-approve-list li::before { content: "·"; color: var(--faint); flex: none; }
 .ask-approve-btn { padding: 3px 12px; font-size: 12px; color: var(--amber); background: transparent; border: 1px solid var(--amber); border-radius: 6px; cursor: pointer; }
 .ask-approve-btn:hover:not(:disabled) { background: var(--warn-soft); }

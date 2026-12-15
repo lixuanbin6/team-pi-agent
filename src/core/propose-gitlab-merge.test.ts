@@ -133,7 +133,7 @@ describe("自检矩阵", () => {
     expect(item.kind).toBe("gitlab.merge_request");
     expect(item.title).toBe("feat → main");
     expect(item.payload.projectPath).toBe("gitlab/smoke/repo");
-    expect(item.payload.files.length).toBe(100);
+    expect(item.payload.files.length).toBe(101); // 终审 I2：冻结完整清单（不截断，防漂移误报）
     expect(item.payload.filesTotal).toBe(101);
     expect(item.payload.commits.length).toBe(20);
     expect(item.payload.worktreeCwd).toBe(cwd);

@@ -36,6 +36,7 @@ async function rawCall(cfg: GitlabCfg, method: string, path: string, body?: unkn
   const fetchFn = cfg.fetchFn ?? fetch;
   const res = await fetchFn(`${cfg.base}/api/v4/${path}`, {
     method,
+    signal: AbortSignal.timeout(30000), // 终审 I3：挂起请求 30s 兜底（AbortError → transport → verify）
     headers: { "PRIVATE-TOKEN": cfg.token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });

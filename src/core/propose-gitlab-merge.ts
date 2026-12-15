@@ -21,7 +21,7 @@ export interface GitlabMergeIo {
 
 const defaultIo = (sessionKey: string): GitlabMergeIo => ({
   runGit: (cwd, args) => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 30000 });
     const out = (r.stdout ?? "") + (r.status === 0 ? "" : "\n" + (r.stderr ?? ""));
     return { ok: r.status === 0, stdout: out };
   },
@@ -89,16 +89,20 @@ export function createProposeGitlabMergeTool(sessionKey: string, cwd: string, io
       if (!diff.ok) return reject(`读取变更文件清单失败：${diff.stdout.trim()}`);
       const files = diff.stdout.trim().split("\n").filter(Boolean);
       if (!files.length) return reject("变更文件清单为空（只有空提交）——无内容可合并");
+      if (files.length > 1000) return reject(`变更文件 ${files.length} 个，超过上限 1000——请拆分提案`);
 
       // 冻结进决策记录（payload 即批准后执行器的全部输入）
+      // 终审 I2：冻结完整文件清单（截断会导致批准后漂移复检必然误报）——展示层自行截断
       const payload = {
         projectPath,
         source,
         target,
         worktreeCwd: cwd,
-        files: files.slice(0, MAX_FILES),
+        files,
         filesTotal: files.length,
         commits: commits.slice(0, MAX_COMMITS),
+        mrTitle: title,
+        summary,
         purity: "pass",
       };
       try {

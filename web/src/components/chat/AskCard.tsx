@@ -66,6 +66,8 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
   // approved 仅豁免 expired 的隐藏闸（readOnly/终态两处）；cancelled 与其余终态（done/failed/verify）仍隐藏。
   const showApprove = Boolean(ask.recordId) && detailItems.length > 0 && !ask.cancelled
     && (approved ? (!terminal || stateExpired) : (!readOnly && !terminal));
+  // 终审 C1：明细/结果区（note/MR 链接/失败原因）在终态也必须可见——批准按钮才受 showApprove 管控
+  const showList = Boolean(ask.recordId) && detailItems.length > 0 && !ask.cancelled;
   const pendingIds = detailItems.filter((x) => x.status === "pending").map((x) => x.itemId);
   const submit = () => {
     const v = text.trim();
@@ -93,7 +95,7 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
         ))}
       </div>
       {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
-      {showApprove && (
+      {showList && (
         <div className="ask-approve">
           <ul className="ask-approve-list">
             {detailItems.map((x) => {
@@ -119,17 +121,17 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
                   </div>
                 )}
                 {x.status === "done" && x.externalRef && <div className="ask-gitlab-mr"><a href={x.externalRef} target="_blank" rel="noreferrer">{x.externalRef}</a></div>}
-                {x.note && <div className="ask-gitlab-note">{x.note}</div>}
+                {x.note && <div className={`ask-gitlab-note${x.status === "done" ? " ok" : ""}`}>{x.note}</div>}
               </li>
               );
             })}
           </ul>
           {detail?.approved
             ? <em className="ask-approved-note">已批准，执行中</em>
-            : onApprove && (
+            : showApprove && onApprove && (
               <button className="ask-approve-btn" disabled={pendingIds.length === 0} onClick={() => onApprove(pendingIds)}>批准清单</button>
             )}
-          {!detail?.approved && approveError && <div className="ask-approve-error">{approveError}</div>}
+          {!detail?.approved && showApprove && approveError && <div className="ask-approve-error">{approveError}</div>}
         </div>
       )}
       {/* 倒计时同批豁免（裁决①）：已批准后「剩 Xs 自动拒绝」与「已批准，执行中」同卡矛盾——不渲染；readOnly 闸照旧 */}
