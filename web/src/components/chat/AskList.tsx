@@ -21,8 +21,6 @@ function QuestionCard({ ask, feed, onRegenerate }: Props & { ask: AskItem }) {
     try {
       if (!ask.recordId) await api("/ask", { id: ask.id, answer });
       else if (answer !== undefined) await api(`/decisions/${encodeURIComponent(ask.recordId)}/answers`, { by, values: { answer } });
-      // 实时取消需同时解除 agent 等待；历史卡没有内存句柄。
-      else if (ask.askId) await api("/ask", { id: ask.askId, answer: "__cancel__" });
       else await api(`/decisions/${encodeURIComponent(ask.recordId)}/cancel`, { by });
       dismiss();
     } catch (err) {

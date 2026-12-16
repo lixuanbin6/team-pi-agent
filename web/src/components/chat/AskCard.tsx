@@ -51,7 +51,7 @@ export interface AskCardProps {
   onAnswer: (answer: string) => void;
   onDismiss: () => void;
   onRegenerate?: (question: string) => void;
-  /** 显式取消：recordId 存在时由页面发 __cancel__（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
+  /** 显式取消：recordId 存在时由列表调用决策取消接口（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
   onCancel?: () => void;
 }
 

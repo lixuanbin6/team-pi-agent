@@ -14,6 +14,7 @@ export interface DecisionListItem {
   label: string;
   deadlineAt?: number;
   summary?: string;
+  question?: boolean; // 新版投影直接给出形态；旧投影需从详情判定
   origin?: { task?: string; session?: string; step?: string };
   /** 阶段三：批次进度（executing/partial 行由 useDecisionFeed 聚合注入）→ done x/y 等宽 */
   progress?: { done: number; total: number };

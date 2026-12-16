@@ -5,11 +5,17 @@ import type { AskCardAsk } from "./AskCard";
 import type { DecisionListItem } from "./DecisionList";
 
 type Row = DecisionListItem & { items?: unknown[]; answers?: object | null };
-export type AskItem = AskCardAsk & { askId?: string; deadlineAt?: number };
+export type AskItem = AskCardAsk & { deadlineAt?: number };
 
-// 列表仅投影元数据。只补查 pending 的详情，不能把未加载的清单当作空清单。
+// 优先使用列表的形态标记；旧投影缺标记时才按清单长度推断。
+function isQuestion(row: Row) {
+  return row.question ?? (row.items?.length === 0);
+}
+
+// 非问题不补查；问题缺 answers 时用详情复核，防止已答记录仍可提交。
 async function hydrate(row: Row): Promise<Row> {
-  if (row.state !== "pending" || (row.items && "answers" in row)) return row;
+  if (row.state !== "pending" || row.question === false) return row;
+  if (isQuestion(row) && "answers" in row && row.summary !== undefined) return row;
   try {
     const detail = await api<Row>(`/decisions/${encodeURIComponent(row.id)}`);
     return { ...row, ...detail };
@@ -61,7 +67,7 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         const frame = scope.frames.get(d.id);
         // 提案只由实时通知唤起，保留执行明细，不进入问题列表或阻塞发送。
         if (frame && d.state !== "cancelled" && d.state !== "answered" &&
-          (d.items?.length || scope.proposals.some(p => p.recordId === d.id))) {
+          (d.question === false || d.items?.length || scope.proposals.some(p => p.recordId === d.id))) {
           batches.push(frame);
           continue;
         }
@@ -69,9 +75,9 @@ export function useAskFeed(sessionKey: string, seq = 1) {
           items.push(d.state === "missing" && absent.has(d.id) ? { ...old, stale: true } : old);
         }
         if (old && d.state === "expired") items.push({ ...old, stale: true });
-        if (d.state !== "pending" || d.items?.length !== 0 || d.answers) continue;
+        if (d.state !== "pending" || !isQuestion(d) || d.answers) continue;
         items.push({ id: d.id, recordId: d.id, question: d.summary ?? "", deadlineAt: d.deadlineAt,
-          askId: frame?.id, options: frame?.options ?? [] });
+          options: frame?.options ?? [] });
       }
       scope.visible = [...items, ...scope.visible.filter(q => !q.recordId)];
       scope.proposals = batches;
@@ -99,7 +105,7 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         }
         return;
       }
-      // 只补充记录没有的选项和实时取消句柄；不能从通知创建待答。
+      // 只补充记录没有的选项；不能从通知创建待答。
       scope.frames.set(ev.recordId, ev);
       void reload();
     });

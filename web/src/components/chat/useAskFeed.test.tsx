@@ -10,7 +10,7 @@ vi.mock("../../lib/sse", () => ({ onSSE: (fn: (ev: object) => void) => {
 } }));
 vi.mock("../../api", () => ({ api: vi.fn() }));
 const key = "c-1:pi";
-const row = (id: string, state = "pending") => ({ id, summary: `问题${id}`, state, origin: { session: key }, deadlineAt: Date.now() + 60000 });
+const row = (id: string, state = "pending") => ({ id, question: id !== "batch", summary: `问题${id}`, state, origin: { session: key }, deadlineAt: Date.now() + 60000 });
 let rows: ReturnType<typeof row>[];
 const emit = (ev: object) => act(async () => { handlers.forEach(h => h(ev)); });
 beforeEach(() => {
@@ -27,6 +27,19 @@ test("按 session 拉投影，再查详情排除非问题、已有答案、历�
   const { result } = renderHook(() => useAskFeed(key));
   await waitFor(() => expect(result.current.askItems.map(i => i.question)).toEqual(["问题a", "问题b"]));
   expect(result.current.askItems[0].stale).toBeFalsy();
+  expect(api).not.toHaveBeenCalledWith("/decisions/batch");
+  expect(api).toHaveBeenCalledWith("/decisions/filled");
+});
+
+test("非问题不得作答；已有 answers 字段的完整问题投影无需再拉详情", async () => {
+  vi.mocked(api).mockResolvedValueOnce({ decisions: [
+    { ...row("other"), question: false, items: [], answers: null },
+    { ...row("a"), answers: null },
+    { ...row("filled"), answers: { values: { answer: "已答" } } },
+  ] });
+  const { result } = renderHook(() => useAskFeed(key));
+  await waitFor(() => expect(result.current.askItems.map(q => q.id)).toEqual(["a"]));
+  expect(api).toHaveBeenCalledTimes(1);
 });
 
 test("ask new 只触发重拉，重复通知不覆盖或增卡，pi:decision 收掉已答和取消", async () => {

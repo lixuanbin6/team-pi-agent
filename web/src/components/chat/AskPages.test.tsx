@@ -15,7 +15,7 @@ vi.mock("../../api", () => ({ api: vi.fn(), base: "", authHeaders: () => ({}) })
 vi.mock("../../state/AppContext", () => ({ useApp: () => ({ project: "", tickets: {}, roles: {}, busyList: [], onError: vi.fn() }) }));
 const key = "c-1:pi";
 const emit = (event: object) => act(async () => { handlers.forEach(fn => fn({ key, type: "ask", event: "new", ...event })); });
-const row = (id: string) => ({ id, state: "pending", summary: `原文${id}` });
+const row = (id: string) => ({ id, question: id !== "dc-3", state: "pending", summary: `原文${id}` });
 let rows: ReturnType<typeof row>[];
 let error = "";
 const writes: unknown[] = [];
@@ -33,7 +33,7 @@ beforeEach(() => {
       return { ok: true };
     }
     if (path === "/decisions?session=c-1%3Api") return { decisions: rows };
-    if (path === "/decisions") return { decisions: [] };
+    if (path === "/decisions") return { decisions: rows.filter(r => !r.question) };
     if (path.startsWith("/decisions/")) return { id: path.split("/").pop(), state: "pending", answers: null,
       items: path.endsWith("dc-3") ? [{ itemId: "i1", title: "父任务", status: "pending" }] : [] };
     if (path.startsWith("/history")) return { msgs: [] };
@@ -97,7 +97,7 @@ test("提案通知不替换待答，不提供自由作答，仍走批准 API", a
   await emit({ type: "pi:decision", id: "dc-3" });
 });
 
-test("实时问题取消用 ask id 解除挂起，历史卡取消用决策 id", async () => {
+test("实时与刷新后的历史问题均按决策 id 和当前 operator 取消", async () => {
   render(<ConvsPage onError={vi.fn()} />);
   await screen.findByText("原文dc-1");
   await emit({ id: "ask-1", recordId: "dc-1", question: "新题" });
@@ -105,5 +105,16 @@ test("实时问题取消用 ask id 解除挂起，历史卡取消用决策 id", 
   await act(async () => fireEvent.click(buttons[0]));
   expect(screen.queryByText("原文dc-1")).toBeNull();
   await act(async () => fireEvent.click(buttons[1]));
-  expect(writes).toEqual([["/ask", { id: "ask-1", answer: "__cancel__" }], ["/decisions/dc-2/cancel", { by: "小明" }]]);
+  expect(screen.getByPlaceholderText(/输入消息/)).toBeEnabled();
+  expect(writes).toEqual([["/decisions/dc-1/cancel", { by: "小明" }], ["/decisions/dc-2/cancel", { by: "小明" }]]);
+});
+
+test("非问题只在决策列表展示，不生成待答卡、不阻断输入", async () => {
+  rows = [{ ...row("dc-4"), question: false }];
+  render(<ConvsPage onError={vi.fn()} />);
+  await emit({ type: "pi:decision", id: "dc-4" });
+  expect(screen.getByText("原文dc-4")).toBeVisible();
+  expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
+  expect(screen.queryByLabelText("取消本次提问")).toBeNull();
+  expect(screen.getByPlaceholderText(/输入消息/)).toBeEnabled();
 });
