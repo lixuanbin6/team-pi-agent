@@ -4,6 +4,7 @@
 import { dbxCallBlocked, nacosCallBlocked, type DbxPolicy } from "../security";
 import { emit } from "./bus";
 import { pendingAsks, makeAskId } from "./ask-gate";
+import { audit } from "./audit";
 
 // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
 export function askGateExtension(key: string, askTools: Set<string>) {
@@ -70,4 +71,72 @@ export function nacosGuardExtension() {
 // 装配开关：只有 readOnly 角色挂 nacos-guard（analyst/reviewer/ops/tester/logbot 等）
 export function nacosGuardForRole(role: { readOnly?: boolean }) {
   return role.readOnly ? [nacosGuardExtension()] : [];
+}
+
+// ===== loopGuardExtension — 工具防循环熔断+授权（统一决策阶段三增补，用户批准设计）=====
+// 触发：同一会话内同一 name+归一化 args 连续 N 次（默认 3，TEAM_PI_TOOL_LOOP_LIMIT 可调）
+// → 第 N 次调用不执行、挂起并弹卡让用户决策（禁止静默拒绝——2026-12-16 走查发现的桌面端
+//   ACP 护栏缺口：拒绝/拦截必须有用户处理入口，且授权后必须能原地继续）：
+//   「允许重试一次」本轮放行，再失败再熔断再问（每轮授权都由用户显式给出）；
+//   「本会话放行」该调用加入会话白名单，不再熔断（会话结束即失效）；
+//   「放弃」isError 停止汇报。
+// 挂起超时（默认 10min，TEAM_PI_TOOL_AUTH_TIMEOUT_MS 可调）→ block"等待授权超时"；
+//   卡保持待答——用户事后批准仍写入授权缓存（一次性/本会话），agent 重发同一调用即可继续。
+// 换键（不同 name 或 args）即清零连续计数；对内置/扩展/自定义工具全部生效（tool_call 统一层）。
+// 审计：触发熔断写 audit（action tool.loop.block）。
+const stableStringify = (v: unknown): string =>
+  JSON.stringify(v, (_k, val) => {
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      return Object.fromEntries(Object.entries(val).sort(([a], [b]) => (a < b ? -1 : 1)));
+    }
+    return val;
+  });
+
+export function loopGuardExtension(
+  key: string,
+  opts?: { limit?: number; authTimeoutMs?: number },
+) {
+  const limit = opts?.limit ?? (Number(process.env.TEAM_PI_TOOL_LOOP_LIMIT) || 3);
+  const authTimeoutMs = opts?.authTimeoutMs ?? (Number(process.env.TEAM_PI_TOOL_AUTH_TIMEOUT_MS) || 600_000);
+  let lastKey: string | null = null;
+  let failStreak = 0;
+  const sessionAllow = new Set<string>();
+  const oneShot = new Set<string>();
+  return { name: "tool-loop-guard", hidden: true, factory: (pi: any) => {
+    pi.on("tool_call", async (event: any) => {
+      const k = event.toolName + ":" + stableStringify(event.input ?? event.args ?? {});
+      if (sessionAllow.has(k)) return;
+      if (oneShot.has(k)) { oneShot.delete(k); failStreak = 0; lastKey = k; return; }
+      failStreak = lastKey === k ? failStreak + 1 : 1;
+      lastKey = k;
+      if (failStreak < limit) return;
+      audit(key, "tool.loop.block", event.toolName, `同一调用连续 ${failStreak} 次，挂起等待用户授权`);
+      emit({ key, type: "tool-loop-blocked", tool: event.toolName, attempts: failStreak });
+      const answer = await new Promise<string>((resolve) => {
+        const askId = makeAskId("loopguard");
+        const argsSummary = (() => { try { return JSON.stringify(event.input ?? event.args ?? {}).slice(0, 200); } catch { return "{}"; } })();
+        const question = `工具 ${event.toolName} 的同一调用已连续 ${failStreak} 次失败/被拒——是否继续？`;
+        let settled = false;
+        const timer = setTimeout(() => { settled = true; resolve("__timeout__"); }, authTimeoutMs); // 超时不删卡：卡保持待答，迟到批准仍写入授权缓存（one-shot/白名单）
+        pendingAsks.set(askId, { key, question, options: ["允许重试一次", "本会话放行", "放弃"], resolve: (v: string) => {
+          if (settled) {
+            // 迟到决策（agent 已收到超时停止）：授权缓存仍生效——一次性/白名单，供 agent 重发时放行
+            if (v === "本会话放行") sessionAllow.add(k);
+            if (v === "允许重试一次") oneShot.add(k);
+            return;
+          }
+          if (v === "本会话放行") { sessionAllow.add(k); failStreak = 0; lastKey = null; }
+          else if (v === "允许重试一次") { failStreak = limit - 1; } // 重试再失败立即再熔断再问（每轮授权都由用户显式给出）
+          settled = true;
+          resolve(v);
+        }, timer });
+        emit({ key, type: "ask", id: askId, event: "new", question, options: ["允许重试一次", "本会话放行", "放弃"], detail: argsSummary });
+      });
+      if (answer === "允许重试一次") { lastKey = k; return; } // 本轮放行；failStreak 已被置 limit-1——再失败立即再熔断再问
+      if (answer === "本会话放行") { lastKey = k; return; } // 已入白名单
+      return { block: true, reason: answer === "__timeout__"
+        ? `同一调用已连续 ${failStreak} 次失败/被拒，等待授权超时已停止。批准卡仍在待确认列表——用户批准后重试同一调用即可继续；再次被拒请直接向用户说明。`
+        : `用户放弃了该操作——停止执行，向用户汇报当前状态与已完成的部分。` };
+    });
+  } };
 }

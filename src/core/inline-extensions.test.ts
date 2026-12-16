@@ -4,6 +4,7 @@
 import { describe, expect, test, afterAll } from "bun:test";
 import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardExtension, nacosGuardForRole } from "./inline-extensions";
 import { pendingAsks } from "./ask-gate";
+import { readAudit } from "./audit";
 import { listeners } from "./bus";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -167,5 +168,84 @@ describe("nacosGuardForRole（readOnly 角色装配开关）", () => {
     guard.factory({ on: (_e: string, handler: (e: any) => any) => { h = handler; } });
     expect((h({ toolName: "nacos_call", input: { tool: "publish_config" } }) as any)?.block).toBe(true);
     expect(h({ toolName: "nacos_call", input: { tool: "get_config", args: {} } })).toBeUndefined();
+  });
+});
+
+// ===== loopGuardExtension（工具防循环熔断+授权，统一决策阶段三增补）=====
+// 语义：同一会话内同一 name+归一化 args 连续 N 次（默认 3）→ 挂起调用并弹卡三选：
+//   允许重试一次（本轮放行，再失败再问）/ 本会话放行（白名单）/ 放弃（isError 停止汇报）；
+//   挂起超时（默认 10min，测试注入 50ms）→ block"等待授权超时"，卡保持待答——用户事后批准仍写入授权缓存。
+import { loopGuardExtension } from "./inline-extensions";
+
+describe("loopGuardExtension（防循环熔断+授权）", () => {
+  test("①前两次放行；第三次挂起弹卡；允许重试一次→放行；第四次同调用立即再挂起；本会话放行→不再问", async () => {
+    const h = captureHandler(loopGuardExtension("s-loop", { limit: 3, authTimeoutMs: 50 }));
+    const ev = { toolName: "yunxiao_call", input: { tool: "get_work_item", args: { workItemId: "da34ce08" } } };
+    await h(ev); await h(ev);
+    const third = h(ev); // 第三次：挂起弹卡
+    expect(third).toBeInstanceOf(Promise);
+    const entry = [...pendingAsks.values()].find((p) => p.question.includes("连续 3 次"));
+    expect(entry).toBeTruthy();
+    entry!.resolve("允许重试一次");
+    expect(await third).toBeUndefined(); // 授权后放行
+    const fourth = h(ev); // 再失败 → streak=limit-1 → 立即再挂起
+    expect(fourth).toBeInstanceOf(Promise);
+    [...pendingAsks.values()].filter((p) => p.question.includes("连续")).at(-1)!.resolve("本会话放行");
+    expect(await fourth).toBeUndefined();
+    await h(ev); // 白名单：不再问
+    await h(ev);
+    expect([...pendingAsks.values()].filter((p) => p.question.includes("连续")).length).toBe(2); // 无新卡
+  });
+
+  test("②放弃：block 含放弃语义并写审计；同调用再发会再挂起（由用户逐轮决定）", async () => {
+    const h = captureHandler(loopGuardExtension("s-loop2", { limit: 3, authTimeoutMs: 50 }));
+    const ev = { toolName: "yunxiao_call", input: { tool: "get_work_item", args: { workItemId: "xxx" } } };
+    await h(ev); await h(ev);
+    const third = h(ev);
+    const entry = [...pendingAsks.values()].filter((p) => p.question.includes("连续 3 次")).at(-1)!;
+    entry.resolve("放弃");
+    const res = await third as any;
+    expect(res?.block).toBe(true);
+    expect(res.reason).toContain("放弃");
+    expect(readAudit().some((a) => a.action === "tool.loop.block")).toBe(true);
+    const fourth = h(ev); // 模型违背纪律重发 → 再挂起（用户逐轮决定）
+    expect(fourth).toBeInstanceOf(Promise);
+    [...pendingAsks.values()].filter((p) => p.question.includes("连续 3 次")).at(-1)!.resolve("放弃");
+    expect((await fourth as any)?.block).toBe(true);
+  });
+
+  test("③挂起超时：block 提示事后批准路径；迟到批准写入一次性授权，重发即放行", async () => {
+    const h = captureHandler(loopGuardExtension("s-loop3", { limit: 3, authTimeoutMs: 50 }));
+    const ev = { toolName: "yunxiao_call", input: { tool: "get_work_item", args: { workItemId: "yyy" } } };
+    await h(ev); await h(ev);
+    const third = h(ev);
+    const res = await third as any; // 不 resolve，等 50ms 超时
+    expect(res?.block).toBe(true);
+    expect(res.reason).toContain("等待授权超时");
+    const lateEntry = [...pendingAsks.values()].filter((p) => p.question.includes("连续 3 次")).at(-1)!;
+    lateEntry.resolve("允许重试一次"); // 迟到批准 → one-shot 缓存
+    await h(ev); // 重发即放行（async 处理器返回 Promise<undefined>）
+    expect(h(ev)).toBeInstanceOf(Promise); // one-shot 已消耗 → 再次挂起
+    [...pendingAsks.values()].filter((p) => p.question.includes("连续 3 次")).at(-1)!.resolve("放弃");
+  });
+
+  test("④换键清零：同调用×2 → 换 args → 回到原调用不触发", async () => {
+    const h = captureHandler(loopGuardExtension("s-loop4", { limit: 3, authTimeoutMs: 50 }));
+    const evA = { toolName: "yunxiao_call", input: { tool: "get_work_item", args: { workItemId: "aaa" } } };
+    const evB = { toolName: "yunxiao_call", input: { tool: "get_work_item", args: { workItemId: "bbb" } } };
+    await h(evA); await h(evA);
+    await h(evB); // 换键
+    await h(evA); // streak 已清零，重新计数
+  });
+
+  test("⑤env 默认阈值：TEAM_PI_TOOL_LOOP_LIMIT=2 时第二次即触发", async () => {
+    process.env.TEAM_PI_TOOL_LOOP_LIMIT = "2";
+    const h = captureHandler(loopGuardExtension("s-loop5"));
+    const ev = { toolName: "read", input: { path: "docs/x.md" } };
+    await h(ev);
+    const second = h(ev);
+    expect(second).toBeInstanceOf(Promise);
+    [...pendingAsks.values()].filter((p) => p.question.includes("连续 2 次")).at(-1)!.resolve("放弃");
+    delete process.env.TEAM_PI_TOOL_LOOP_LIMIT;
   });
 });
