@@ -130,3 +130,25 @@ describe("停止与中断标记", () => {
     expect(wd.isAborted("wd-abort-1")).toBe(false);
   });
 });
+
+// ===== C2：等待人工输入态（ask_user 挂起期间跳过无进展判死）=====
+describe("C2 等待人工输入", () => {
+  test("watchWaitEnter 后超预算不强杀；watchWaitExit 后恢复判死", async () => {
+    const { sessions, frames, wd } = setup({ toolMs: 80, tickMs: 20 });
+    const { s, calls } = mkSession();
+    const key = "wd-wait";
+    sessions.set(key, s);
+    wd.watchStart(key);
+    wd.watchTouch(key, true); // 工具档
+    wd.watchWaitEnter(key);
+    await sleep(200); // 远超 80ms 预算，但处于等待人工输入态 → 不杀
+    expect(sessions.has(key)).toBe(true);
+    expect(calls.abort).toBe(0);
+    wd.watchWaitExit(key);
+    await sleep(150); // 退出后恢复预算（水位已在 enter/exit 刷新）→ 无进展 → 判死
+    expect(sessions.has(key)).toBe(false);
+    expect(calls.abort).toBe(1);
+    const types = frames.filter((f) => f.key === key).map((f) => f.type);
+    expect(types).toEqual(["error", "done"]);
+  });
+});

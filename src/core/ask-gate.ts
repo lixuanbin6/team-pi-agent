@@ -38,7 +38,10 @@ const createAskRecord = (sessionKey: string, question: string): { id: string; de
   }
 };
 
-export const createAskUserTool = (sessionKey: string) => ({
+export const createAskUserTool = (
+  sessionKey: string,
+  hooks?: { onWaitEnter?: () => void; onWaitExit?: () => void }, // C2：装配层注入（watchdog 等待人工输入态）
+) => ({
   name: "ask_user",
   label: "询问用户",
   description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回。无答题时限——会话被暂停/停止时本调用会收到取消提示；用户也可稍后在待确认列表中补答。",
@@ -70,6 +73,7 @@ export const createAskUserTool = (sessionKey: string) => ({
       const settle = (text: string, flags: { cancelled?: boolean; expired?: boolean } = {}) => {
         if (settled) return;
         settled = true;
+        hooks?.onWaitExit?.(); // C2：任何出口（回答/取消/过期/中止）都退出等待态，看门狗恢复预算
         signal?.removeEventListener("abort", onAbort);
         resolve({ content: [{ type: "text", text }], details: { ...(flags.cancelled ? { cancelled: true } : {}), ...(flags.expired ? { expired: true } : {}) }, isError: false });
       };
@@ -83,6 +87,7 @@ export const createAskUserTool = (sessionKey: string) => ({
         cancel: (reason: string) => settle(`${reason}（本次提问取消，记录保持待答）`, { cancelled: true }),
         expire: () => settle("提问已过期（48 小时未回答），本次等待结束——可经待确认列表补答或重新发起", { expired: true }) });
       emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
+      hooks?.onWaitEnter?.(); // C2：挂起即进入"等待人工输入"，看门狗跳过无进展判死
     });
   },
 });

@@ -340,3 +340,21 @@ describe("A 期生命周期：过期释放（C4）", () => {
     expect(loadDecisionRecord(entry!.recordId!)!.answers!.values).toEqual({ answer: "及时回答" });
   });
 });
+
+// ===== C2：ask_user 挂起/落定通知看门狗等待态 =====
+describe("C2 ask_user 等待态钩子", () => {
+  test("挂起触发 onWaitEnter；回答触发 onWaitExit", async () => {
+    let enter = 0, exit = 0;
+    const tool = createAskUserTool("s-hooks", {
+      onWaitEnter: () => { enter++; },
+      onWaitExit: () => { exit++; },
+    });
+    const p = tool.execute("t", { question: "q" });
+    expect(enter).toBe(1);
+    expect(exit).toBe(0);
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-hooks");
+    entry!.resolve("答案");
+    await p;
+    expect(exit).toBe(1);
+  });
+});

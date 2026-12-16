@@ -24,7 +24,7 @@ export function createWatchdog(deps: WatchdogDeps) {
   const WATCH_IDLE_MS = deps.budgets?.idleMs ?? envMs("TEAM_PI_WATCH_IDLE_MS", 2 * 60_000);
   const WATCH_TICK_MS = deps.budgets?.tickMs ?? envMs("TEAM_PI_WATCH_TICK_MS", 30_000);
   const { sessions, lastErrorOf, emit } = deps;
-  const watchMap = new Map<string, { last: number; inTool: boolean; timer: ReturnType<typeof setInterval>; accum: number }>();
+  const watchMap = new Map<string, { last: number; inTool: boolean; timer: ReturnType<typeof setInterval>; accum: number; waitingHuman?: boolean }>();
   // pi 1.8 破坏面适配：agent_settled 自带 {aborted}。但 agent_end 先于 agent_settled 到达且无 aborted 指示——
   // 本地 abort 入口先标记（看门狗强杀/主动停止/工单重启），收尾处理器据标记+1.8 字段判定中断收尾
   const abortedKeys = new Set<string>();
@@ -34,6 +34,8 @@ export function createWatchdog(deps: WatchdogDeps) {
     watchMap.set(key, { last: Date.now(), inTool: false, accum: 0, timer: setInterval(() => {
       const w = watchMap.get(key);
       if (!w) return;
+      // C2：等待人工输入（ask_user 挂起）不是僵死——刷新水位并跳过预算判死
+      if (w.waitingHuman) { w.last = Date.now(); return; }
       const budget = w.inTool ? WATCH_TOOL_MS : WATCH_IDLE_MS;
       if (Date.now() - w.last < budget) return;
       const sess = sessions.get(key);
@@ -56,6 +58,19 @@ export function createWatchdog(deps: WatchdogDeps) {
     w.last = Date.now();
     if (inTool !== undefined) w.inTool = inTool;
   }
+  // C2：等待人工输入进入/退出（ask_user 挂起期间跳过无进展判死；退出时刷新水位恢复预算）
+  function watchWaitEnter(key: string): void {
+    const w = watchMap.get(key);
+    if (!w) return;
+    w.waitingHuman = true;
+    w.last = Date.now();
+  }
+  function watchWaitExit(key: string): void {
+    const w = watchMap.get(key);
+    if (!w) return;
+    w.waitingHuman = false;
+    w.last = Date.now();
+  }
   function watchStop(key: string): void {
     const w = watchMap.get(key);
     if (w) { clearInterval(w.timer); watchMap.delete(key); }
@@ -74,6 +89,6 @@ export function createWatchdog(deps: WatchdogDeps) {
   const isAborted = (key: string) => abortedKeys.has(key);
   const clearAborted = (key: string) => { abortedKeys.delete(key); };
 
-  return { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted };
+  return { watchStart, watchTouch, watchStop, watchWaitEnter, watchWaitExit, watchArm, watchGet, markAborted, isAborted, clearAborted };
 }
 export type Watchdog = ReturnType<typeof createWatchdog>;

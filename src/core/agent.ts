@@ -64,7 +64,7 @@ export const lastErrorOf = new Map<string, string>();
 const sessionOperator = new Map<string, string>();
 // ---------- 拆分模块装配（PLAN-v12 E 组）：能力实现移至子模块，此处显式注入依赖（无模块级互相 import 成环） ----------
 // 看门狗：会话表/错误表/SSE 总线注入——强杀路径需 abort+dispose+error/done 终态帧+会话表摘除
-const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted } = createWatchdog({ sessions, lastErrorOf, emit });
+const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted, watchWaitEnter, watchWaitExit } = createWatchdog({ sessions, lastErrorOf, emit });
 // 消息队列：仅注入会话表——drainQueue 需判活（会话被看门狗击杀/已重建时剩余消息留队列+WAL，重投不丢）
 const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal } = createTicketQueue({ sessions });
 
@@ -446,7 +446,11 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       customTools: [...(constrainedBash ? [createSafeBash(cwd, role)] : []),
         // ponytail: write 出现在工具表且角色带 docs 守卫语义（cwd=$worktree 的 readOnly 角色）→ 换 safe_write 限 docs/ 与知识索引
         ...(toolNames.includes("write") && role.readOnly ? [createSafeWrite(cwd, { docsOnlyRoot: cwd })] : []),
-        createAskUserTool(key),
+        createAskUserTool(key, {
+          // C2：ask_user 挂起期间通知看门狗进入"等待人工输入"态（跳过无进展判死）
+          onWaitEnter: () => watchWaitEnter(key),
+          onWaitExit: () => watchWaitExit(key),
+        }),
         ...createPlanTools(key, emit),
         // 统一决策阶段三：云效批次提案工具（只创建冻结清单记录+弹批准卡，零执行能力）
         createProposeYunxiaoBatchTool(key),
