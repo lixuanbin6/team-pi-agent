@@ -122,6 +122,7 @@ export const decisionsRoutes = (): RouteTable => ({
     const list = session !== null ? listSessionDecisions(session) : listDecisions();
     return Response.json({
       decisions: list.map((d) => ({
+        question: d.items.length === 0, // question 形态（ask_user 桥创建）→ 前端渲染为可作答卡
         id: d.id,
         state: d.state as DecisionState,
         label: STATE_LABEL[d.state],
@@ -262,6 +263,10 @@ export const decisionsRoutes = (): RouteTable => ({
     try {
       const ok = guardedWrite(() => cancelDecision(id, by, reason));
       if (!ok) return Response.json({ ok: false, error: `决策记录不存在：${id}` }, { status: 404 });
+      // A 期反向桥（cancel 侧）：问题类记录取消时，挂起的 agent Promise 须收到"用户已取消"，
+      // 否则 ask_user 无限等待永久悬挂（批次 2 前端列表取消路径经由此处）
+      const cancelledRec = loadDecisionRecord(id);
+      if (cancelledRec && cancelledRec.items.length === 0) resolveAskByRecordId(id, "用户已取消该提问");
       emitDecisionChanged(id); // 幂等再取消也是 200 变更面：仍发事件（state 不变，前端可幂等消化）
       return Response.json({ ok: true });
     } catch (e) {
