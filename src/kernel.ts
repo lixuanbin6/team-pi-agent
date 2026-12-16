@@ -22,6 +22,7 @@ import { channelsRoutes } from "./routes/channels";
 import { classifyPinDescribe } from "./pin-suggest";
 import { classifyDispatch, dispatchEnabled } from "./core/dispatch"; // G-R1 对话智能路由（灰度：DISPATCH_ENABLED）
 import { startAgentsBackupWatch } from "./core/agents-backup"; // PLAN-AGENTS-WS 阶段 3：agent 工作区每日自动快照（指纹未变跳过）
+import { startMemoryGcWatch } from "./core/memory-gc"; // PLAN-MEMORY-LIFECYCLE：记忆生命周期 GC（默认干跑只报告）
 import { metaRoutes } from "./routes/meta";
 import { historyRoutes } from "./routes/history";
 import { ticketsRoutes } from "./routes/tickets";
@@ -312,5 +313,6 @@ if (import.meta.main) {
   setInterval(() => { try { expirePendingAsks(serviceNow()); } catch {} }, 60_000);
   startPluginUpdateWatch();
   startAgentsBackupWatch(); // 每日快照：首轮延迟 30s（不阻塞启动）；指纹未变跳过，同 startPluginUpdateWatch 模式
+  startMemoryGcWatch(); // 每日记忆 GC：首轮延迟 30s；首版只报告不删（干跑防误杀），TEAM_PI_MEMORY_GC_APPLY=1 才真删（备份先行）
 }
 

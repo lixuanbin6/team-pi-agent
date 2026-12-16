@@ -474,14 +474,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       try {
         const { text, kind, reqId } = await req.json();
         if (typeof text !== "string" || !text.trim()) return Response.json({ error: "text 必填" }, { status: 400 });
-        // G4 写入分级：请求可指定 kind；未指定按内容判定（纠偏类词 → correction，其余 convention）
+        // G4 写入分级：请求可指定 kind（correction/convention/episodic）；未指定按内容判定（纠偏类词 → correction，其余 convention）
         // F3 记忆：抽取阶段态经现成 SSE 总线广播（排队→抽取中→完成/失败）；reqId 由前端生成回传，只认自己的流（多端互不串台）。
         // memAdd 走 LLM 抽取实测 ~10s，响应契约不变：抽取完成才回 {ok:true}（旧客户端无感）。
         const stageEv = (stage: string, extra: Record<string, unknown> = {}) => emit({ key: "memory", type: "memory-add", stage, scope: mc.scope, reqId: typeof reqId === "string" ? reqId : undefined, at: Date.now(), ...extra });
         stageEv("queued");
         stageEv("extracting");
         try {
-          await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" ? kind : memoryKindOf(text));
+          await memAdd(mc, text.trim(), "", undefined, kind === "correction" || kind === "convention" || kind === "episodic" ? kind : memoryKindOf(text));
           stageEv("done");
           return Response.json({ ok: true, stage: "done" });
         } catch (e: any) {

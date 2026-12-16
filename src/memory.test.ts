@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import {
   readMemoryGlobal, writeMemoryGlobal, readMemoryProject, writeMemoryProject,
   memScope, memCfgOf, shouldRemember, memoryKindOf, renderMemoryBlock, MEMORY_FRAMEWORK,
-  memSearch, memAdd, memList, sanitizeMemError, type MemCfg,
+  memSearch, memAdd, memList, sanitizeMemError, type MemCfg, type MemKind,
 } from "./memory";
 import { MEMORY_HITS_FILE, memoryHitsOf } from "./core/memory-hits";
 
@@ -150,6 +150,41 @@ test("memAdd: kind 写进 metadata（纠偏/约定分级）", async () => {
     expect(typeof m.added[0].metadata.at).toBe("string"); // 约定/纠偏 metadata 都带日期
     expect(m.added[1].metadata.kind).toBe("convention");
   } finally { m.stop(); }
+});
+
+// ---------- PLAN-MEMORY-LIFECYCLE C：episodic 三分类写入 ----------
+
+test("memAdd episodic 默认分级：带 ticket 未显式 kind → episodic；无 ticket → convention（旧调用零感知）", async () => {
+  const m = mockMem0({});
+  try {
+    const url = memCfgOfUrl(`http://127.0.0.1:${m.server.port}`);
+    await memAdd(url, "完成工单 HLKCRM-9 的发布", "digest", "HLKCRM-9"); // ticket 非空 + 无 kind → episodic
+    await memAdd(url, "记住：提交前跑 verify", "");                       // 无 ticket + 无 kind → convention
+    await memAdd(url, "以后都跑 bun test", "", "");                        // 空串 ticket 视同无 ticket
+    expect(m.added[0].metadata.kind).toBe("episodic");
+    expect(m.added[0].metadata.ticket).toBe("HLKCRM-9");
+    expect(m.added[1].metadata.kind).toBe("convention");
+    expect(m.added[2].metadata.kind).toBe("convention"); // ticket="" 不触发 episodic（工单号判空）
+  } finally { m.stop(); }
+});
+
+test("memAdd 显式 kind 不被 ticket 覆盖：工单会话里的纠偏词仍落 correction", async () => {
+  const m = mockMem0({});
+  try {
+    const url = memCfgOfUrl(`http://127.0.0.1:${m.server.port}`);
+    await memAdd(url, "别再用 npm 装依赖", "", "HLKCRM-9", "correction"); // 显式 correction 优先于 ticket 默认
+    await memAdd(url, "本项目约定用 bun", "", "HLKCRM-9", "convention");   // 显式 convention 同样不覆盖
+    expect(m.added[0].metadata.kind).toBe("correction");
+    expect(m.added[1].metadata.kind).toBe("convention");
+  } finally { m.stop(); }
+});
+
+test("MemKind 三分类：memoryKindOf 判定逻辑不变（G4 正则），episodic 只由 memAdd ticket 默认规则产生", () => {
+  // G4 正则回归：纠偏词判定零改动——episodic 从不出自 memoryKindOf
+  expect(memoryKindOf("别再这样")).toBe("correction");
+  expect(memoryKindOf("记住约定")).toBe("convention");
+  const kinds: MemKind[] = ["correction", "convention", "episodic"]; // 类型面：三枚举合法
+  expect(kinds).toHaveLength(3);
 });
 
 test("memList: page/pageSize 分页切片，不再 500 静默截断", async () => {

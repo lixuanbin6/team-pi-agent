@@ -50,7 +50,10 @@ export const shouldRemember = (userText: string) => MEM_RECALL_RE.test(userText)
 // 「不再/别再/纠正」类词 = 纠偏——这类记忆过期最快，注入时带日期提醒模型核对时效；
 // 其余命中门禁的按约定存（metadata.at 已带，检索透传后每条可见日期）。
 export const CORRECTION_RE = /不再|别再|不要再|纠正|以后别|下次别|说错了|不是这样|改口/;
-export type MemKind = "correction" | "convention";
+// PLAN-MEMORY-LIFECYCLE C：三分类——纠偏（correction，180 天零召回 GC）/ 约定（convention，365 天零召回 GC）/
+// 过程（episodic，带 ticket 的工单过程性事实：工单完结 30 天后可 GC）。G4 正则判定不变，episodic 只由 memAdd 的
+// ticket 默认规则产生（写入门禁/纠偏词判定逻辑零改动）。
+export type MemKind = "correction" | "convention" | "episodic";
 export const memoryKindOf = (userText: string): MemKind => CORRECTION_RE.test(userText) ? "correction" : "convention";
 
 // G4 注入框架：明示记忆可能过期且当前指令优先——防旧纠偏顶掉新约定（治理计划 §6）
@@ -112,7 +115,7 @@ export async function memList(cfg: MemCfg, opts: MemListOpts = {}): Promise<MemL
       ticket: x.metadata?.ticket || "",
       attributedTo: x.attributed_to || "",
       createdAt,
-      kind: (x.metadata?.kind === "correction" || x.metadata?.kind === "convention") ? x.metadata.kind : "",
+      kind: (x.metadata?.kind === "correction" || x.metadata?.kind === "convention" || x.metadata?.kind === "episodic") ? x.metadata.kind : "",
       hits,
       weight: weightFactor(hits, ageDaysOf(createdAt || undefined, sc?.firstSeen)),
     };
@@ -120,13 +123,16 @@ export async function memList(cfg: MemCfg, opts: MemListOpts = {}): Promise<MemL
   return { items: all.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total: all.length, hasMore: all.length >= want };
 }
 export interface MemItem { id: string; memory: string; ticket?: string; attributedTo?: string; createdAt?: string; kind?: string; hits?: number; weight?: number }
-// kind：纠偏=一次性（correction）/ 约定=长期（convention）；metadata 带 at 日期，检索透传后注入块可见
-export async function memAdd(cfg: MemCfg, userText: string, replyText: string, ticket?: string, kind: MemKind = "convention") {
+// kind：纠偏=一次性（correction）/ 约定=长期（convention）/ 过程=工单完结可清（episodic）；metadata 带 at 日期，检索透传后注入块可见
+// PLAN-MEMORY-LIFECYCLE C 默认分级：ticket 非空且未显式指定 kind → episodic（工单过程性事实此前误落 convention，
+// 工单完结后永远清不掉）；无 ticket → convention（全局对话/手动添加，旧调用方零感知）。显式传入 kind 永不覆盖。
+export async function memAdd(cfg: MemCfg, userText: string, replyText: string, ticket?: string, kind?: MemKind) {
+  const resolvedKind = kind ?? (ticket?.trim() ? "episodic" : "convention");
   // ponytail: add 走 LLM 抽取，实测 ~10s；3s 会把真实写入全掐死
   const messages: { role: string; content: string }[] = [{ role: "user", content: userText }];
   if (replyText) messages.push({ role: "assistant", content: replyText.slice(0, 2000) });
   await mem0(cfg.url, "/memories", "POST", {
-    messages, user_id: cfg.scope, metadata: { ticket: ticket ?? "", at: new Date().toISOString(), kind },
+    messages, user_id: cfg.scope, metadata: { ticket: ticket ?? "", at: new Date().toISOString(), kind: resolvedKind },
   }, 30_000);
 }
 export async function memDelete(cfg: MemCfg, id: string) {
