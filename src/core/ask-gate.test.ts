@@ -332,8 +332,9 @@ describe("A 期生命周期：过期释放（C4）", () => {
     const tool = createAskUserTool("s-c4b");
     const pending = tool.execute("t", { question: "q" });
     const entry = [...pendingAsks.values()].find((x) => x.key === "s-c4b");
-    // 先回答（正常路径：反向桥/POST /ask 落盘+resolve），再推进时钟越过期限
-    entry!.resolve("及时回答");
+    // 先回答（完整真实路径：落盘 + 反向桥 resolve 并清理条目），再推进时钟越过期限
+    expect(submitAnswers(entry!.recordId!, "u1", { answer: "及时回答" })).toEqual({ ok: true });
+    expect(resolveAskByRecordId(entry!.recordId!, "及时回答")).toBe(true); // 路由侧清理挂起条目
     expect((await pending) as any).toMatchObject({ isError: false });
     expect(expirePendingAsks(base + 49 * 3600_000)).toEqual([]); // 条目已摘除，无可过期
     expect(loadDecisionRecord(entry!.recordId!)!.answers!.values).toEqual({ answer: "及时回答" });
