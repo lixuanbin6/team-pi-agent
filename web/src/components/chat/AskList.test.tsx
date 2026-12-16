@@ -55,3 +55,12 @@ test("卡内选项整行可点，单选圆标、多选方标，选中后强调",
   fireEvent.click(multi);
   expect(multi).toHaveAttribute("aria-pressed", "true");
 });
+
+test("记录先到、选项后到：空题不预选其他，已填写的自由答案不丢", () => {
+  const { rerender } = render(dock());
+  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "乙的草稿" } });
+  rerender(dock(items.map(item => ({ ...item, options: ["继续"] }))));
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  expect(screen.getByRole("textbox")).toHaveValue("乙的草稿");
+  expect(screen.getAllByText("提交")[0]).toBeDisabled();
+});

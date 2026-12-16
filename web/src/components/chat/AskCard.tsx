@@ -91,7 +91,9 @@ export function AskCard({ ask, agentName, questions, detail, onApprove, approveE
   onAnswer, onDismiss, onCollapse, onCancel, onRegenerate }: AskCardProps) {
   const qs: Question[] = questions?.length ? questions : [ask];
   // 没有预设选项的历史问题直接进入自由输入；普通选项和「其他」分别保留草稿。
-  const [drafts, setDrafts] = useState<Draft[]>(() => qs.map(q => ({ selected: [], other: !q.options?.length, text: "" })));
+  // 记录可能早于携带选项的 ask 帧到达；只存已编辑的题，未编辑题随选项更新默认态。
+  const [edited, setEdited] = useState<Partial<Record<number, Draft>>>({});
+  const drafts = qs.map((q, i) => edited[i] ?? { selected: [], other: !q.options?.length, text: "" });
   const answers = drafts.map(d => d.other ? d.text.trim() : d.selected.join("、"));
   const complete = answers.every(Boolean);
   // 现有桥只收一个字符串；单题不包装，保留工具闸依赖的精确字面量。
@@ -138,7 +140,7 @@ export function AskCard({ ask, agentName, questions, detail, onApprove, approveE
             <div className="ask-q">{qs.length > 1 && <b>{i + 1}. </b>}{q.question}</div>
             {i === 0 && ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
             {!showList && !ask.expired && <QuestionFields question={q} draft={drafts[i]} disabled={readOnly}
-              update={next => setDrafts(prev => prev.map((d, j) => i === j ? next : d))} />}
+              update={next => setEdited(prev => ({ ...prev, [i]: next }))} />}
           </div>
         ))}
         {showList && (
