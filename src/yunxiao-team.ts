@@ -24,10 +24,21 @@ export interface YunxiaoTeamDefaults {
 export const YUNXIAO_TEAM: YunxiaoTeamDefaults = {
   orgId: "68b533edefefeec54ed622b6",
   spaceId: "f9464a01e909d4da2a63b54e5d",
-  statusIds: { "未开始": "f98acc0cbd850d327325903227", "进行中": "100010", "已完成": "100014", "已阻塞": "100012" },
+  // 云效空间实测（2026-12-16）：状态 id 100010 的 displayName 是「处理中」；「进行中」保留为历史别名（前端下拉在用）
+  statusIds: { "未开始": "f98acc0cbd850d327325903227", "处理中": "100010", "进行中": "100010", "已完成": "100014", "已阻塞": "100012" },
   ticketIdPattern: /^HLKCRM-\d+$/,
   defaultAssignee: "68ec74a419f260d93e7bbe2f",
 };
+
+/** 云效状态名/identifier → identifier。未知名称返回 null（调用方 fail-closed：绝不把裸中文名发给云效）。
+ *  已是 identifier（纯数字或长 hex）原样返回。 */
+export function resolveYunxiaoStatusId(raw: string, map: Record<string, string> = YUNXIAO_TEAM.statusIds): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (map[s]) return map[s];
+  if (/^\d+$/.test(s) || /^[0-9a-f]{20,}$/i.test(s)) return s;
+  return null;
+}
 
 export interface YunxiaoResolved {
   orgId: string;

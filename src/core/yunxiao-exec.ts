@@ -27,7 +27,7 @@ import { loadDecisionRecord, serviceNow, setItemStatus, type DecisionItem, type 
 import { checkActionAllowed } from "./decision-authz";
 import { guardedWrite } from "./decision-gate";
 import { WF_ROOT } from "./paths";
-import { resolveYunxiaoConfig } from "../yunxiao-team";
+import { resolveYunxiaoConfig, resolveYunxiaoStatusId } from "../yunxiao-team";
 import { YunxiaoMcpClient, type McpCallResult } from "./yunxiao-mcp-client";
 
 // ---------- SpaceConfig（执行器按记录工作区解析；测试直接构造传纯函数）----------
@@ -97,7 +97,11 @@ export function buildUpdatePayload(item: DecisionItem, cfg: SpaceConfig): Record
   const customFieldValues: Record<string, string> = {};
   if (str(p.plannedStartAt)) customFieldValues["79"] = str(p.plannedStartAt);
   if (str(p.plannedEndAt)) customFieldValues["80"] = str(p.plannedEndAt);
-  if (str(p.status) === "100014" || str(p.status) === "已完成") {
+  // 状态名 → 云效状态 identifier（100010=处理中 / 100014=已完成 …）：云效 update_work_item
+  // 要求 identifier，直接发中文名会 400 "status not existed"。未知名称由执行器先行 fail-closed。
+  const rawStatus = str(p.status);
+  const statusId = rawStatus ? (resolveYunxiaoStatusId(rawStatus) ?? rawStatus) : "";
+  if (statusId === "100014") {
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -105,7 +109,7 @@ export function buildUpdatePayload(item: DecisionItem, cfg: SpaceConfig): Record
     customFieldValues["80"] ??= `${day} 23:59:59`;
   }
   const fieldUpdates: Record<string, unknown> = {};
-  if (str(p.status)) fieldUpdates.status = str(p.status);
+  if (statusId) fieldUpdates.status = statusId;
   if (str(p.assignedTo)) fieldUpdates.assignedTo = str(p.assignedTo);
   if (Object.keys(customFieldValues).length) fieldUpdates.customFieldValues = customFieldValues;
   return { organizationId: cfg.orgId, workItemId: str(p.workItemId), updateWorkItemFields: fieldUpdates };
@@ -220,6 +224,15 @@ export async function executeApprovedBatch(recordId: string): Promise<BatchResul
         finishItem(recordId, it, "failed", `未知 kind：${it.kind}，无法映射 MCP 工具`, operator);
         result.failed.push(itemId);
         break;
+      }
+      // 状态名必须先能解析为云效 identifier（fail-closed）：未知名称不发起外部调用，直接 failed 停批
+      if (it.kind === "yunxiao.update") {
+        const rawStatus = typeof it.payload?.status === "string" ? it.payload.status.trim() : "";
+        if (rawStatus && !resolveYunxiaoStatusId(rawStatus)) {
+          finishItem(recordId, it, "failed", `未知云效状态名：${rawStatus}（可用：未开始/处理中/已完成/已阻塞，或直接传状态 id）`, operator);
+          result.failed.push(itemId);
+          break;
+        }
       }
       const tool = it.kind === "yunxiao.create" ? "create_work_item" : "update_work_item";
       const args = it.kind === "yunxiao.create" ? buildCreatePayload(it, cfg) : buildUpdatePayload(it, cfg);

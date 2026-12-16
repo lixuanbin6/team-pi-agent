@@ -362,3 +362,44 @@ describe("buildCreatePayload / buildUpdatePayload：纯函数", () => {
     expect((p2.updateWorkItemFields as { customFieldValues: Record<string, string> }).customFieldValues["79"]).toBe("2026-05-01 09:00:00");
   });
 });
+
+// ===== 状态名 → identifier 映射（2026-12-16 事故：status:"处理中" 直发云效 400 status not existed）=====
+describe("yunxiao 状态名映射", () => {
+  test("buildUpdatePayload：状态名映射为云效 identifier（处理中→100010 / 已完成→100014）", () => {
+    const p1 = buildUpdatePayload(item("s1", "yunxiao.update", "t", { workItemId: "w-1", status: "处理中" }), CFG);
+    expect((p1.updateWorkItemFields as { status: string }).status).toBe("100010");
+    const p2 = buildUpdatePayload(item("s2", "yunxiao.update", "t", { workItemId: "w-2", status: "已完成" }), CFG);
+    expect((p2.updateWorkItemFields as { status: string }).status).toBe("100014");
+  });
+
+  test("执行器：状态名 → MCP 收到 identifier（处理中）", async () => {
+    process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(CFG);
+    const r = rec([item("u1", "yunxiao.update", `处理中-${MARK}`, { workItemId: "w-9", status: "处理中" })]);
+    approve(r.id, ["u1"]);
+    const c = fakeClient([ok(JSON.stringify({ id: "w-9" }))]);
+    inject(c);
+    const res = await executeApprovedBatch(r.id);
+    expect(res.done).toEqual(["u1"]);
+    expect(c.calls[0].args).toMatchObject({ updateWorkItemFields: { status: "100010" } });
+  });
+
+  test("执行器：未知状态名 fail-closed——不调 MCP、failed 停批、note 给出可用名", async () => {
+    process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(CFG);
+    const r = rec([
+      item("u1", "yunxiao.update", `未知状态-${MARK}`, { workItemId: "w-9", status: "乱写状态" }),
+      item("u2", "yunxiao.update", `后续-${MARK}`, { workItemId: "w-10", status: "已完成" }),
+    ]);
+    approve(r.id, ["u1", "u2"]);
+    const c = fakeClient([ok()]);
+    inject(c);
+    const res = await executeApprovedBatch(r.id);
+    expect(c.calls.length).toBe(0);
+    expect(res.failed).toEqual(["u1"]);
+    expect(res.remaining).toEqual([]); // 与 business 失败同语义：failed 停批，后续项保持 pending（磁盘态）
+    const saved = loadDecisionRecord(r.id)!;
+    expect(saved.items[0].status).toBe("failed");
+    expect(saved.items[0].note).toContain("未知云效状态名");
+    expect(saved.items[0].note).toContain("处理中");
+    expect(saved.items[1].status).toBe("pending"); // 后续项未发起
+  });
+});
