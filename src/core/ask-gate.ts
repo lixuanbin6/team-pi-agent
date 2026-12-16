@@ -8,9 +8,10 @@
 // 决策层故障而失败；POST /ask 侧桥接见 routes/agent.ts（先 submitAnswers 落盘再 resolve）。
 import { emit } from "./bus";
 import { createDecisionRecord, serviceNow } from "./decision-store";
+import { audit } from "./audit";
 import { currentWorkspaceName, guardedWrite } from "./decision-gate";
 
-type AskReq = { key: string; question: string; options?: string[]; recordId?: string; resolve: (v: string) => void; cancel?: (reason: string) => void; timer?: NodeJS.Timeout };
+type AskReq = { key: string; question: string; options?: string[]; recordId?: string; deadlineAt?: number; resolve: (v: string) => void; cancel?: (reason: string) => void; expire?: () => void; timer?: NodeJS.Timeout };
 export const pendingAsks = new Map<string, AskReq>();
 let askSeq = 0;
 // ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
@@ -19,9 +20,9 @@ export const makeAskId = (prefix: string) => `${prefix}-${Date.now()}-${++askSeq
 // 决策记录创建（ask 桥，任务 5）：workspace 取决策写闸当前持有者（与锁同源；kernel 启动即以
 // getCurrentWorkspace() 领取）。任何失败（gateReady false / 落盘异常）→ undefined = 降级纯内存
 // ask：帧无 recordId、不写盘，提问流程零感知（全局约束：创建失败降级，不阻塞提问）。
-const createAskRecord = (sessionKey: string, question: string): string | undefined => {
+const createAskRecord = (sessionKey: string, question: string): { id: string; deadlineAt: number } | undefined => {
   try {
-    return guardedWrite(() => createDecisionRecord({
+    const rec = guardedWrite(() => createDecisionRecord({
       planVersion: 0,
       workspace: currentWorkspaceName(),
       accountId: "da-kernel",
@@ -30,7 +31,8 @@ const createAskRecord = (sessionKey: string, question: string): string | undefin
       deadlineAt: serviceNow() + 48 * 3600_000,
       items: [], // kind:"question" 记录形态（decision-board 判读：items 空 = question）
       summary: question.slice(0, 120), // 控制者必带项：截断至 120 字符，不记完整自由文本
-    })).id;
+    }));
+    return { id: rec.id, deadlineAt: rec.deadlineAt }; // deadline 供过期释放等待（C4）
   } catch {
     return undefined; // 降级：纯内存 ask，无 recordId
   }
@@ -55,27 +57,31 @@ export const createAskUserTool = (sessionKey: string) => ({
       return { content: [{ type: "text", text: "会话已停止，本次提问取消（记录未创建）" }], details: { cancelled: true }, isError: false };
     }
     // 决策落盘（任务 5）：先建记录再发帧，帧/表携带 recordId；失败降级 undefined（纯内存 ask）
-    const recordId = createAskRecord(sessionKey, params.question);
+    const rec = createAskRecord(sessionKey, params.question);
+    const recordId = rec?.id;
+    const deadlineAt = rec?.deadlineAt;
     // A 期语义对齐：去掉 90 秒硬超时（wa 契约）——内核无限等待，直至：
     //   ①被回答（POST /ask 或决策 API 反向桥 resolveAskByRecordId）
-    //   ②会话暂停/停止（pauseAsksOf / abort signal → 取消语义，记录保持待答可补答）
+    //   ②48h 过期（C4：expirePendingAsks 落定"提问已过期"）
+    //   ③会话暂停/停止（pauseAsksOf / abort signal → 取消语义，记录保持待答可补答）
     // settle 幂等（批 1·C1）：首个到达者生效——迟到回答/迟到 abort 不覆盖已有结果。
     return new Promise((resolve) => {
       let settled = false;
-      const settle = (text: string, cancelled = false) => {
+      const settle = (text: string, flags: { cancelled?: boolean; expired?: boolean } = {}) => {
         if (settled) return;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
-        resolve({ content: [{ type: "text", text }], details: cancelled ? { cancelled: true } : {}, isError: false });
+        resolve({ content: [{ type: "text", text }], details: { ...(flags.cancelled ? { cancelled: true } : {}), ...(flags.expired ? { expired: true } : {}) }, isError: false });
       };
       const onAbort = () => {
         pendingAsks.delete(askId); // 条目摘除（C1：停止链路清理）；记录保持待答可补答
-        settle("会话已停止，本次提问取消（记录保持待答，可稍后在待确认列表补答）", true);
+        settle("会话已停止，本次提问取消（记录保持待答，可稍后在待确认列表补答）", { cancelled: true });
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId,
+      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId, deadlineAt,
         resolve: (v: string) => settle(`用户回答：${v}`),
-        cancel: (reason: string) => settle(`${reason}（本次提问取消，记录保持待答）`, true) });
+        cancel: (reason: string) => settle(`${reason}（本次提问取消，记录保持待答）`, { cancelled: true }),
+        expire: () => settle("提问已过期（48 小时未回答），本次等待结束——可经待确认列表补答或重新发起", { expired: true }) });
       emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
     });
   },
@@ -111,3 +117,19 @@ export const pauseAsksOf = (sessionKey: string, pauseText: string): number => {
   }
   return cleared;
 };
+
+// expirePendingAsks — 过期释放等待（C4）：deadlineAt 已过且未 answered/cancelled 的挂起提问，
+// 落定为"提问已过期"（agent 收到后停止汇报；决策记录转 expired 态，可经待确认列表重新发起）。
+// 由 kernel 60s tick 调用（传 serviceNow()）；now 缺省用 Date.now()。返回本批过期 id 列表。
+export function expirePendingAsks(now: number = Date.now()): string[] {
+  const expired: string[] = [];
+  for (const [askId, req] of pendingAsks) {
+    if (typeof req.deadlineAt !== "number" || now <= req.deadlineAt) continue;
+    pendingAsks.delete(askId);
+    if (req.expire) req.expire(); else req.resolve("提问已过期（48 小时未回答），本次等待结束");
+    audit("da-kernel", "ask.expire", req.recordId ?? askId);
+    emit({ key: req.key, type: "ask", id: askId, event: "expired", expired: true });
+    expired.push(req.recordId ?? askId);
+  }
+  return expired;
+}

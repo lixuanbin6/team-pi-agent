@@ -9,6 +9,8 @@ import { memCfgOf, type MemCfg } from "./memory";
 import { PORT, UI_ROOT, MEMORY_GLOBAL_FILE } from "./core/paths";
 import { getCurrentWorkspace, setCurrentWorkspace, workspaceFile, initialWorkspace } from "./core/workspace";
 import { initDecisionGate } from "./core/decision-gate";
+import { expirePendingAsks } from "./core/ask-gate";
+import { serviceNow } from "./core/decision-store";
 import { WF_ROOT } from "./core/paths";
 import { loadState, saveState, type Ticket } from "./core/tickets";
 import type { Stage } from "./core/workflow";
@@ -306,6 +308,8 @@ if (import.meta.main) {
   setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);
   await startChannels();
   startScheduler();
+  // C4：过期释放 ask_user 等待（48h 期限）——每 60s 扫一次，与空闲回收 tick 同级
+  setInterval(() => { try { expirePendingAsks(serviceNow()); } catch {} }, 60_000);
   startPluginUpdateWatch();
   startAgentsBackupWatch(); // 每日快照：首轮延迟 30s（不阻塞启动）；指纹未变跳过，同 startPluginUpdateWatch 模式
 }

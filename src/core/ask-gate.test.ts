@@ -6,10 +6,11 @@ import { describe, expect, test, afterAll, beforeEach } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId } from "./ask-gate";
+import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId, expirePendingAsks } from "./ask-gate";
 import { listeners, subscribe } from "./bus";
 import { DECISION_DIR } from "./paths";
-import { loadDecisionRecord, submitAnswers, setClock } from "./decision-store";
+import { loadDecisionRecord, submitAnswers, setClock, serviceNow } from "./decision-store";
+import { readAudit } from "./audit";
 import { initDecisionGate, gateReady, __resetDecisionGateForTest } from "./decision-gate";
 import { agentRoutes } from "../routes/agent";
 
@@ -232,8 +233,7 @@ describe("A 期：askUser 无限等待与反向桥", () => {
   });
 
   test("②recordId 反向桥：resolveAskByRecordId → agent 收到 用户回答：B", async () => {
-    const { initDecisionGate } = await import("./decision-gate");
-    initDecisionGate("projA"); // 提案落盘需要写闸就绪（未就绪时 ask 降级纯内存，无 recordId）
+    initDecisionGate("projA"); // 提案落盘需要写闸就绪（顶层已静态导入）
     const tool = createAskUserTool("s-a2");
     const pending = tool.execute("t", { question: "批准状态流转？" });
     const entry = [...pendingAsks.values()].find((x) => x.key === "s-a2");
@@ -295,5 +295,47 @@ describe("A 期生命周期：AbortSignal 与清理", () => {
     const res = (await pending) as any;
     expect(res.content[0].text).toBe("用户回答：真正的回答");
     expect(res.details?.cancelled).toBeUndefined();
+  });
+});
+
+// ===== 批 2（C4）：过期释放等待 =====
+describe("A 期生命周期：过期释放（C4）", () => {
+  beforeEach(() => { initDecisionGate("projA"); }); // 提案落盘需要写闸（未就绪时 ask 降级，无 deadline）
+  test("⑧未到期不释放；到期落定'提问已过期'+expired 标志+条目摘除+审计", async () => {
+    const { setClock } = await import("./decision-store");
+    const base = serviceNow();
+    setClock(() => base);
+    const tool = createAskUserTool("s-c4");
+    const pending = tool.execute("t", { question: "q" });
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-c4");
+    expect(entry?.deadlineAt).toBe(base + 48 * 3600_000);
+    // 未到期：不释放
+    const { expirePendingAsks } = await import("./ask-gate");
+    expect(expirePendingAsks(base)).toEqual([]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect([...pendingAsks.values()].some((x) => x.key === "s-c4")).toBe(true);
+    // 过期：释放 + agent 收到过期文案 + 记录转 expired
+    const expiredIds = expirePendingAsks(base + 49 * 3600_000);
+    expect(expiredIds).toContain(entry!.recordId!);
+    const res = (await pending) as any;
+    expect(res.isError).toBe(false);
+    expect(res.details?.expired).toBe(true);
+    expect(res.content[0].text).toContain("提问已过期");
+    expect(loadDecisionRecord(entry!.recordId!) ? true : false).toBe(true);
+    expect(readAudit().some((a) => a.action === "ask.expire" && a.object === entry!.recordId)).toBe(true);
+  });
+
+  test("⑨已回答的记录不受过期扫描影响（首答胜出不被过期覆盖）", async () => {
+    const { setClock } = await import("./decision-store");
+    const base = serviceNow();
+    setClock(() => base);
+    const tool = createAskUserTool("s-c4b");
+    const pending = tool.execute("t", { question: "q" });
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-c4b");
+    // 先回答（正常路径：反向桥/POST /ask 落盘+resolve），再推进时钟越过期限
+    entry!.resolve("及时回答");
+    expect((await pending) as any).toMatchObject({ isError: false });
+    expect(expirePendingAsks(base + 49 * 3600_000)).toEqual([]); // 条目已摘除，无可过期
+    expect(loadDecisionRecord(entry!.recordId!)!.answers!.values).toEqual({ answer: "及时回答" });
   });
 });
