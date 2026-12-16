@@ -22,6 +22,8 @@
 // 链根本没建立，槽位被占住永不释放——该供应商的池永久少一个容量，容量为 1 时直接瘫痪到重启。
 // 现在 fn 同步抛出也转成 rejected promise 走同一条路径，槽位一定释放。失败仍按上面的既有语义落定。
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export interface PoolWaiter {
   provider: string;
   key: string;
@@ -99,10 +101,123 @@ export class ProviderPool {
 
   private release(provider: string): void {
     this.inFlight.set(provider, this.inFlightOf(provider) - 1);
+    this.wakeNext();
+  }
+
+  private wakeNext(): void {
     // 只唤醒一个：挑第一个「所属供应商此刻有空位」的等待者（可能不是队首——队首的池可能还满着）
     const next = this.waiters.findIndex((w) => this.inFlightOf(w.provider) < this.max);
     if (next >= 0) this.waiters.splice(next, 1)[0].run();
   }
+
+  // ===== 可挂起租约（统一决策 A 期增补·C3）：ask_user 挂起期间释放槽位给其他会话，
+  // 回答后重新取槽继续。租约独占释放权（回合 finally 调 close），杜绝二次减计数。=====
+  private readonly leases = new Map<number, LeaseInternal>();
+  private leaseSeq = 0;
+
+  /** 申请租约：返回后立即尝试取槽（有容量即 held，否则 FIFO 入队）。用 run() 在槽内执行回合。 */
+  acquireLease(provider: string, key = ""): SlotLease {
+    const pool = this; // 对象字面量方法内的 this 是 handle——池操作一律经 pool 引用
+    const lease: LeaseInternal = { id: ++this.leaseSeq, provider, key, state: "queued" };
+    this.leases.set(lease.id, lease);
+    const tryStartOrEnqueue = () => {
+      if (lease.state !== "queued" && lease.state !== "reacquiring") return;
+      if (this.inFlightOf(provider) < this.max) {
+        this.inFlight.set(provider, this.inFlightOf(provider) + 1);
+        lease.state = "held";
+        if (lease.key && this.onStart) this.onStart(lease.key);
+        lease.startedResolve?.();
+        lease.reacquireResolve?.(); // C3：resume 在槽位重取到手时 resolve（无槽则保持挂起至容量）
+      } else {
+        const waiter: PoolWaiter = { provider, key: lease.key, run: () => tryStartOrEnqueue() };
+        lease.waiter = waiter;
+        this.waiters.push(waiter);
+        if (lease.key && this.onQueue) this.onQueue(lease.key, this.waiters.length);
+      }
+    };
+    const handle: SlotLease = {
+      id: lease.id,
+      provider,
+      run<T>(fn: () => Promise<T>): Promise<T> {
+        return new Promise<T>((res) => {
+          lease.startedResolve = () => {
+            const call = (): Promise<T> => {
+              try { return fn(); } catch (e) { return Promise.reject(e); }
+            };
+            call().then(res, res).finally(() => pool.closeLease(lease.id));
+          };
+          tryStartOrEnqueue();
+        });
+      },
+      suspend(): boolean {
+        const l = pool.leases.get(lease.id)!;
+        if (l.state !== "held") return false;
+        pool.inFlight.set(provider, pool.inFlightOf(provider) - 1);
+        l.state = "suspended";
+        pool.wakeNext(); // 容量让给等待者
+        return true;
+      },
+      resume(): Promise<void> {
+        const l = pool.leases.get(lease.id)!;
+        if (l.state !== "suspended") return Promise.resolve();
+        l.state = "reacquiring";
+        return new Promise<void>((res) => {
+          l.reacquireResolve = res;
+          tryStartOrEnqueue();
+        });
+      },
+      close(): void { pool.closeLease(lease.id); },
+    };
+    return handle;
+  }
+
+  private closeLease(id: number): void {
+    const l = this.leases.get(id);
+    if (!l || l.state === "closed") return;
+    if (l.state === "held") {
+      this.inFlight.set(l.provider, this.inFlightOf(l.provider) - 1);
+      this.wakeNext();
+    } else if (l.waiter) {
+      const i = this.waiters.indexOf(l.waiter);
+      if (i >= 0) this.waiters.splice(i, 1);
+      l.startedResolve?.(); l.reacquireResolve?.(); // 关闭即放弃排队：resolve 挂起的 run/reacquire（无槽）
+    }
+    // suspended/reacquiring 关闭：无占用可还（挂起时已还容量/重取尚未到手）
+    l.state = "closed";
+    this.leases.delete(id);
+  }
+}
+
+export interface SlotLease {
+  readonly id: number;
+  readonly provider: string;
+  /** 槽位到手（held）后解析；挂起/重取期间挂起 */
+  run<T>(fn: () => Promise<T>): Promise<T>;
+  /** 挂起：释放槽位（容量让给等待者）。仅 held 态可挂起；返回是否真的挂起 */
+  suspend(): boolean;
+  /** 恢复：重新取槽（必要时 FIFO 入队），resolve 于槽位重新到手 */
+  resume(): Promise<void>;
+  /** 关闭租约（回合结束释放槽位）。幂等 */
+  close(): void;
+}
+
+interface LeaseInternal {
+  id: number;
+  provider: string;
+  key: string;
+  state: "queued" | "held" | "suspended" | "reacquiring" | "closed";
+  waiter?: PoolWaiter;
+  startedResolve?: () => void;
+  reacquireResolve?: () => void;
+}
+
+// ALS 传播：ask_user 工具经 getAgentSlotLease 取当前回合租约（挂起/恢复），不依赖 key
+const agentSlotStorage = new AsyncLocalStorage<SlotLease>();
+export function runWithSlotLease<T>(lease: SlotLease | undefined, fn: () => T): T {
+  return lease ? agentSlotStorage.run(lease, fn) : fn();
+}
+export function getAgentSlotLease(): SlotLease | undefined {
+  return agentSlotStorage.getStore();
 }
 
 /**

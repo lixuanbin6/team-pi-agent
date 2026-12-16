@@ -8,6 +8,7 @@
 // 决策层故障而失败；POST /ask 侧桥接见 routes/agent.ts（先 submitAnswers 落盘再 resolve）。
 import { emit } from "./bus";
 import { createDecisionRecord, serviceNow } from "./decision-store";
+import { getAgentSlotLease } from "../provider-pool";
 import { audit } from "./audit";
 import { currentWorkspaceName, guardedWrite } from "./decision-gate";
 
@@ -68,13 +69,17 @@ export const createAskUserTool = (
     //   ②48h 过期（C4：expirePendingAsks 落定"提问已过期"）
     //   ③会话暂停/停止（pauseAsksOf / abort signal → 取消语义，记录保持待答可补答）
     // settle 幂等（批 1·C1）：首个到达者生效——迟到回答/迟到 abort 不覆盖已有结果。
+    const lease = getAgentSlotLease(); // C3：当前回合的槽位租约（ALS 传播；降级路径无租约=纯内存 ask 同样无槽）
     return new Promise((resolve) => {
       let settled = false;
-      const settle = (text: string, flags: { cancelled?: boolean; expired?: boolean } = {}) => {
+      const settle = async (text: string, flags: { cancelled?: boolean; expired?: boolean } = {}) => {
         if (settled) return;
         settled = true;
         hooks?.onWaitExit?.(); // C2：任何出口（回答/取消/过期/中止）都退出等待态，看门狗恢复预算
         signal?.removeEventListener("abort", onAbort);
+        // C3：回答后 agent 要继续模型推理——先把挂起时让出的槽位取回来（必要时 FIFO 等待），
+        // 再把答案交给 agent。取消/过期/中止路径回合即将结束，槽位由外层 finally 归还，不重取。
+        if (!flags.cancelled && !flags.expired) await lease?.resume();
         resolve({ content: [{ type: "text", text }], details: { ...(flags.cancelled ? { cancelled: true } : {}), ...(flags.expired ? { expired: true } : {}) }, isError: false });
       };
       const onAbort = () => {
@@ -88,6 +93,7 @@ export const createAskUserTool = (
         expire: () => settle("提问已过期（48 小时未回答），本次等待结束——可经待确认列表补答或重新发起", { expired: true }) });
       emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
       hooks?.onWaitEnter?.(); // C2：挂起即进入"等待人工输入"，看门狗跳过无进展判死
+      lease?.suspend(); // C3：挂起期间释放模型并发槽（容量让给其他会话）
     });
   },
 });

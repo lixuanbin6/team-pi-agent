@@ -223,3 +223,82 @@ describe("parseConcurrency：AGENT_MAX_CONCURRENT 的取值", () => {
     expect(parseConcurrency("0").warning).toContain("永远排队");
   });
 });
+
+// ===== 可挂起租约（统一决策 A 期增补·C3）=====
+describe("ProviderPool：可挂起租约", () => {
+  test("suspend 释放容量给等待者；再次 suspend 返回 false", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    const hold = latch();
+    const leaseA = pool.acquireLease("zai");
+    const runA = leaseA.run(async () => hold.promise);
+    await settle();
+    expect(pool.snapshot()).toEqual({ slots: { used: 1, max: 1 }, waiters: 0 });
+    expect(leaseA.suspend()).toBe(true);
+    await settle();
+    expect(pool.snapshot()).toEqual({ slots: { used: 0, max: 1 }, waiters: 0 });
+    expect(leaseA.suspend()).toBe(false); // 已挂起，幂等拒绝
+    hold.resolve();
+    await runA;
+  });
+
+  test("挂起后等待者获得容量；resume 重新 FIFO 取槽", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    const hold = latch();
+    const leaseA = pool.acquireLease("zai");
+    const runA = leaseA.run(async () => hold.promise);
+    await settle();
+    let bRan = false;
+    const bHold = latch();
+    const leaseB = pool.acquireLease("zai");
+    const runB = leaseB.run(async () => { bRan = true; await bHold.promise; });
+    await settle();
+    expect(bRan).toBe(false); // B 排队
+    expect(leaseA.suspend()).toBe(true);
+    await settle();
+    expect(bRan).toBe(true);  // 挂起后 B 获得容量
+    // A resume：容量满（B 在跑）→ FIFO 排队；B 结束后 A 恢复
+    let aResumed = false;
+    const resumeP = leaseA.resume().then(() => { aResumed = true; });
+    await settle();
+    expect(aResumed).toBe(false);
+    hold.resolve();
+    await runB;
+    await resumeP;
+    expect(aResumed).toBe(true);
+    await runA;
+    expect(pool.used()).toBe(0);
+  });
+
+  test("重取等待中 close：摘除等待者，resolve 不占槽、不幽灵续跑", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    const hold = latch();
+    const leaseA = pool.acquireLease("zai");
+    const runA = leaseA.run(async () => hold.promise);
+    await settle();
+    expect(leaseA.suspend()).toBe(true);
+    await settle();
+    let bRan = false;
+    const leaseB = pool.acquireLease("zai");
+    const runB = leaseB.run(async () => { bRan = true; });
+    await settle();
+    expect(bRan).toBe(true);
+    const resumeP = leaseA.resume();
+    await settle(); // A 在队列重取（B 占满）
+    leaseA.close(); // 回合终止：关闭租约
+    hold.resolve();
+    await runB;
+    await resumeP;
+    expect(pool.used()).toBe(0); // A 未幽灵续跑
+    expect(pool.snapshot().waiters).toBe(0);
+  });
+
+  test("close 幂等：双 close 不重复释放容量", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 2 });
+    const lease = pool.acquireLease("zai");
+    const run = lease.run(async () => 1);
+    lease.close();
+    lease.close();
+    await run;
+    expect(pool.snapshot()).toEqual({ slots: { used: 0, max: 2 }, waiters: 0 });
+  });
+});
