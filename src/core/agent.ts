@@ -48,7 +48,7 @@ import { createAskUserTool, pauseAsksOf } from "./ask-gate";
 import { createPlanTools } from "./plan-tools";
 import { createProposeYunxiaoBatchTool } from "./propose-batch";
 import { createProposeGitlabMergeTool } from "./propose-gitlab-merge";
-import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole } from "./inline-extensions";
+import {askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole, loopGuardExtension } from "./inline-extensions";
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
 import { maybeRetro } from "./retro";
@@ -381,6 +381,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
       // ponytail: read 去重守卫——规范/文档/SKILL 同路径重复 read 直接 block（实测全仓重复读 212 次）；DBX 防线——仅 role.dbx 角色生效，判定在 security.ts
       extensionFactories: [
         ...(askTools.size ? [askGateExtension(key, askTools)] : []),
+        loopGuardExtension(key), // C2 配套：同一调用连发 3 次即熔断弹卡授权（2026-12-16 复发修复）
         readDedupExtension(),
         ...(role.dbx ? [dbxGuardExtension(role.dbx)] : []),
         // NACOS 防线（G1-C）：readOnly 角色挂 nacos-guard——nacos_call 透传只放行只读白名单，写类硬拒
@@ -519,7 +520,9 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
           if (mc) {
             const userMsgs = loadHist(key).filter((m) => m.who === "user");
             const lastUser = userMsgs[userMsgs.length - 1]?.text ?? "";
-            if (lastUser && shouldRemember(lastUser)) memAdd(mc, lastUser, text, key.split(":")[0], memoryKindOf(lastUser)).catch(() => {});
+            // PLAN-MEMORY-LIFECYCLE C：带 ticket 的工单过程性记忆默认 episodic（工单完结 30 天后可 GC，此前误落 convention）。
+            // G4 正则不变：纠偏词仍显式 correction（180 天零召回口径）；其余交给 memAdd 按 ticket 默认 episodic。
+            if (lastUser && shouldRemember(lastUser)) memAdd(mc, lastUser, text, key.split(":")[0], memoryKindOf(lastUser) === "correction" ? "correction" : undefined).catch(() => {});
           }
         }
         if (e.message.errorMessage) {
@@ -909,7 +912,9 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
     const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(st2.tickets[id]!.project ?? getCurrentWorkspace())); } catch { return null; } })();
     if (mc) {
       const digest = Object.entries(st2.tickets[id]!.artifacts ?? {}).map(([k, v]: [string, any]) => `${k}: ${(v?.reply ?? "").slice(0, 400)}`).join("\n").slice(0, 2000);
-      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, st2.tickets[id]!.project ?? getCurrentWorkspace(), "convention").catch(() => {});
+      // PLAN-MEMORY-LIFECYCLE C：发布摘要就是典型 episodic（工单完结 30 天后可 GC）。此前 metadata.ticket 误存项目名、
+      // kind 误标 convention——GC 永远解析不到完结状态；现在带真实工单号 + 未显式指定 kind → memAdd 默认 episodic。
+      memAdd(mc, `完成工单 ${id}`, digest || `工单 ${id} 已部署`, id).catch(() => {});
     }
   }
   if (to === "deployed") saveState(st2);
