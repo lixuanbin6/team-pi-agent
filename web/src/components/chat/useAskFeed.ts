@@ -77,7 +77,7 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         if (old && d.state === "expired") items.push({ ...old, stale: true });
         if (d.state !== "pending" || !isQuestion(d) || d.answers) continue;
         items.push({ id: d.id, recordId: d.id, question: d.summary ?? "", deadlineAt: d.deadlineAt,
-          options: frame?.options ?? [] });
+          options: frame?.options ?? [], multiSelect: frame?.multiSelect, detail: frame?.detail });
       }
       scope.visible = [...items, ...scope.visible.filter(q => !q.recordId)];
       scope.proposals = batches;

@@ -48,6 +48,7 @@ test.each(["Chat", "ConvsPage"])("%s 多卡独立作答，失败可重试；过�
   else render(<ConvsPage onError={vi.fn()} />);
   const composer = await screen.findByPlaceholderText("有 2 项待确认——先处理上方卡片");
   expect(composer).toBeDisabled();
+  expect(screen.getAllByText(/pi 请你确认/)).toHaveLength(2);
   const list = screen.getByRole("region", { name: "待确认卡片" });
   expect(list.parentElement?.nextElementSibling).toContainElement(composer);
   fireEvent.click(within(list).getAllByText("收起")[0]);
@@ -58,13 +59,13 @@ test.each(["Chat", "ConvsPage"])("%s 多卡独立作答，失败可重试；过�
   fireEvent.change(one, { target: { value: "先别动" } });
   fireEvent.change(two, { target: { value: "执行" } });
   error = "写入失败";
-  fireEvent.keyDown(two, { key: "Enter" });
+  fireEvent.click(screen.getAllByText("提交")[1]);
   expect(await screen.findByRole("alert")).toHaveTextContent("写入失败");
   expect(two).toHaveValue("执行");
   expect(writes).toEqual([["/decisions/dc-2/answers", { by: "小明", values: { answer: "执行" } }]]);
   error = "";
   rows[1].state = "answered";
-  fireEvent.keyDown(two, { key: "Enter" });
+  fireEvent.click(screen.getAllByText("提交")[1]);
   await waitFor(() => expect(composer).toHaveAttribute("placeholder", "有 1 项待确认——先处理上方卡片"));
   expect(screen.getByPlaceholderText("自定义答案…")).toHaveValue("先别动");
   rows[0].state = "expired";
@@ -83,10 +84,13 @@ test("无 recordId 的降级提问可并存、只向 /ask 提交，各自收卡"
   await emit({ id: "b", question: "第二题" });
   const composer = screen.getByPlaceholderText("有 2 项待确认——先处理上方卡片");
   fireEvent.click(screen.getByText("继续"));
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getAllByText("提交")[0]);
   await waitFor(() => expect(screen.queryByText("第一题")).toBeNull());
   expect(writes).toEqual([["/ask", { id: "a", answer: "继续" }]]);
   expect(screen.getByText("第二题")).toBeVisible();
-  await emit({ event: "answered", id: "b" });
+  await act(async () => fireEvent.click(screen.getByLabelText("取消本次提问")));
+  expect(writes[1]).toEqual(["/ask", { id: "b", answer: "__cancel__" }]);
   expect(composer).toBeEnabled();
 });
 
@@ -123,4 +127,20 @@ test("非问题只在决策列表展示，不生成待答卡、不阻断输入",
   expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
   expect(screen.queryByLabelText("取消本次提问")).toBeNull();
   expect(screen.getByPlaceholderText(/输入消息/)).toBeEnabled();
+});
+
+
+test("同会话授权卡保留明细，实时决策的多选与描述只影响本卡", async () => {
+  rows = [row("dc-1")];
+  render(<ConvsPage onError={vi.fn()} />);
+  await screen.findByText("原文dc-1");
+  await emit({ id: "ask-1", recordId: "dc-1", multiSelect: true, options: [{ label: "A", description: "甲" }, "B"] });
+  await emit({ id: "guard", question: "放行？", options: ["允许重试一次", "放弃"], detail: "工具详情" });
+  expect(screen.getByText("工具详情")).toBeVisible();
+  fireEvent.click(screen.getByText("甲"));
+  fireEvent.click(screen.getByText("B"));
+  expect(screen.getAllByText("提交")[1]).toBeDisabled();
+  await act(async () => fireEvent.click(screen.getAllByText("提交")[0]));
+  expect(writes).toEqual([["/decisions/dc-1/answers", { by: "小明", values: { answer: "A、B" } }]]);
+  expect(screen.getByText("放行？")).toBeVisible();
 });

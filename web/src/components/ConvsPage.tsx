@@ -403,7 +403,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
-      <AskList feed={askFeed} onRegenerate={setMessage} />
+      <AskList feed={askFeed} agentName={cfg?.displayName ?? cur?.role} onRegenerate={setMessage} />
       <Composer askCount={askFeed.askItems.length}
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
         imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}

@@ -15,11 +15,6 @@ button:focus-visible,select:focus-visible,[role="button"]:focus-visible,.switch:
 .gate-float-body{font-size:14px;line-height:1.55;color:var(--muted);word-break:break-all}
 .gate-float-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
 .gate-float-actions button{padding:5px 12px;font-size:12px}
-/* ask_user 提问卡：选项按钮 + 自定义输入 */
-.ask-opts{display:grid;gap:6px}
-.ask-opt{text-align:left;word-break:break-all;padding:6px 10px;font-size:13px}
-.ask-input-row{display:flex;gap:6px}
-.ask-input-row input{flex:1;padding:6px 10px;font-size:13px}
 .gate-dot{width:9px;height:9px;border-radius:50%;background:var(--amber);flex:none;animation:gate-pulse 1.6s ease-in-out infinite}
 .gate-dot.ok{background:var(--success);animation:none}
 @keyframes gate-pulse{0%,100%{opacity:1}50%{opacity:.25}}
@@ -618,8 +613,8 @@ header{padding-left:14px;padding-right:14px}
 .ask-detail { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 8px 0 0; font-size: 12px; color: var(--text-3); white-space: pre-wrap; word-break: break-all; max-height: 130px; overflow: auto; }
 .ask-countdown { position: relative; height: 18px; margin-top: 8px; border-radius: 4px; background: var(--hover-overlay); overflow: hidden; font-size: 11px; line-height: 18px; text-align: right; padding-right: 8px; color: var(--amber); }
 .ask-countdown i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--amber); opacity: .6; transition: width 1s linear; }
-.gate-float.ask-card.expired { opacity: .75; filter: grayscale(.4); }
-.ask-expired-note { margin-left: 8px; color: var(--danger-deep); font-style: normal; font-size: 12px; }
+.ask-card.expired { opacity: .75; filter: grayscale(.4); }
+.ask-expired-note { color: var(--danger-deep); font-style: normal; font-size: 12px; }
 .gate-float .toast-x { margin-left: auto; }
 /* ---- C6: 带行动按钮的 toast ---- */
 .toast-act { flex-shrink: 0; margin-left: 8px; background: rgba(255,255,255,.12); border: none; color: inherit; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
@@ -1117,7 +1112,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 
 /* U2 补丁：紧凑语境下的 pill CTA（列表操作列/卡片动作行）——缩水平 padding 防竖排换行 */
 .tl-ops .accent,.ticket-actions .accent,.tl-ops .primary,.ticket-actions .primary{padding:4px 12px;font-size:12px}
-.ask-input-row .primary,.modal-foot .primary{white-space:nowrap}
+.modal-foot .primary{white-space:nowrap}
 
 /* ============================================================
    TEAM-DEPLOY A1-A4（deploy-ui 批次）：登录页 / 顶栏身份 / 审计 / 供应商用量卡
@@ -1297,9 +1292,6 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-approved-note { color: var(--amber); font-style: normal; font-size: 12px; }
 .ask-approve-error { color: var(--danger-deep); font-size: 11.5px; line-height: 1.5; word-break: break-all; }
 .decision-progress { flex: none; margin-left: auto; font-family: "IBM Plex Mono", monospace; font-size: 11px; color: var(--amber); }
-.ask-cancel-btn { margin-left: auto; padding: 2px 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--border-light); border-radius: 6px; }
-.ask-cancel-btn:hover { color: var(--text-bright); border-color: var(--amber); }
-
 /* 待答/提案位于消息与输入之间，列表独立滚动，卡片不再叠在同一个浮层坐标。 */
 .ask-dock { position: relative; margin: 0 16px; min-width: 0; }
 .ask-list { position: absolute; bottom: 0; left: 0; right: 0; z-index: 20; max-width: 860px; margin: 0 auto; max-height: calc(100vh - 160px); overflow-y: auto; overscroll-behavior: contain; padding: 12px 0; }
@@ -1307,10 +1299,30 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-quick-bar { display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 860px; margin: 0 auto 8px; font-size: 12px; color: var(--text-3); }
 .ask-quick-bar span:last-child { color: var(--accent); font-weight: 600; }
 .ask-entry { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.ask-list .ask-card { position: static; z-index: auto; width: 100%; grid-template-columns: minmax(0, 1fr); box-shadow: none; }
-.ask-list .gate-float-head { flex-wrap: wrap; }
-.ask-list .ask-input-row input { min-width: 0; }
-.ask-list .stale { border-left-color: var(--muted); }
-.ask-list .stale .ask-q { white-space: pre-wrap; color: var(--text-2); }
-.ask-submit-error { margin-top: 4px; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
+.ask-card { width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-2); }
+.ask-card > header, .ask-card > footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 16px; font-size: 12px; }
+.ask-card > header { height: auto; min-height: 0; justify-content: flex-start; font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--border); }
+.ask-body { padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: 50vh; overflow: auto; }
+.ask-question { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ask-q { white-space: pre-wrap; font-weight: 600; color: var(--text-1); }
+.ask-opt { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; padding: 7px 10px; font-weight: 500; color: var(--text-1); }
+.ask-opt:hover:not(:disabled), .ask-opt[aria-pressed="true"] { border-color: var(--accent); }
+.ask-opt[aria-pressed="true"] { background: var(--accent-soft); }
+.ask-mark { display: grid; place-items: center; flex: none; margin-top: 3px; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--muted); }
+.ask-mark.multi { border-radius: 3px; }
+.ask-opt[aria-pressed="true"] .ask-mark { border-color: var(--accent); }
+.ask-opt[aria-pressed="true"] .ask-mark::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.ask-opt[aria-pressed="true"] .multi::after { width: 4px; height: 7px; background: none; border: solid var(--accent); border-width: 0 2px 2px 0; border-radius: 0; transform: translateY(-1px) rotate(45deg); }
+.ask-desc { margin-left: 8px; font-weight: 400; color: var(--text-3); }
+.ask-question textarea { width: 100%; min-width: 0; padding: 8px; resize: vertical; }
+.ask-card > footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.ask-card > footer button { padding: 6px 12px; border-radius: var(--radius-pill); }
+.ask-collapse { margin-right: auto; color: var(--text-3); background: var(--bg-secondary); }
+.ask-cancel-btn { color: var(--danger-deep); background: var(--danger-soft); border-color: transparent; }
+.ask-cancel-btn:hover:not(:disabled) { color: var(--danger-deep); border-color: var(--danger); }
+.ask-submit-error { flex: 1 1 120px; font-size: 12px; color: var(--danger); }
+.ask-card button:focus-visible, .ask-quick-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .ask-card button, .ask-quick-bar { min-height: 44px; }
+}
 .ask-dock + .composer textarea:disabled::placeholder { color: var(--amber); }

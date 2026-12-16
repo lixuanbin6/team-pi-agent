@@ -6,11 +6,11 @@ import type { AskItem, useAskFeed } from "./useAskFeed";
 import { useDecisionDetail } from "./useDecisionDetail";
 
 type Feed = ReturnType<typeof useAskFeed>;
-type Props = { feed: Feed; onRegenerate: (question: string) => void };
+type Props = { feed: Feed; agentName?: string; onRegenerate: (question: string) => void };
 
-type CardActions = { onCollapse: () => void };
+type CardActions = { onCollapse: () => void; agentName?: string };
 
-function QuestionCard({ ask, feed, onRegenerate, onCollapse }: Props & CardActions & { ask: AskItem }) {
+function QuestionCard({ ask, feed, onRegenerate, agentName, onCollapse }: Props & CardActions & { ask: AskItem }) {
   const operator = useAuth(s => s.operator);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -31,37 +31,37 @@ function QuestionCard({ ask, feed, onRegenerate, onCollapse }: Props & CardActio
     } finally { setSending(false); }
   };
   return <fieldset className="ask-entry" aria-label={ask.question} disabled={sending}>
-    <AskCard ask={ask} onCollapse={onCollapse} onDismiss={dismiss} onAnswer={submit}
-      onCancel={ask.recordId ? () => submit() : undefined}
+    <AskCard ask={ask} agentName={agentName} onCollapse={onCollapse} onDismiss={dismiss} onAnswer={submit}
+      submitError={error} onCancel={() => submit(ask.recordId ? undefined : "__cancel__")}
       onRegenerate={text => { dismiss(); onRegenerate(text); }} />
-    {error && !ask.stale && <div className="ask-submit-error" role="alert">{error}</div>}
   </fieldset>;
 }
 
-function ProposalCard({ ask, feed, onCollapse }: CardActions & { ask: AskCardAsk; feed: Feed }) {
+function ProposalCard({ ask, feed, agentName, onCollapse }: CardActions & { ask: AskCardAsk; feed: Feed }) {
   const { detail, approveError, approve } = useDecisionDetail(ask.recordId);
   if (!detail?.items?.length) return null;
   return <div role="group" aria-label={ask.question}>
-    <AskCard ask={ask} onCollapse={onCollapse} detail={detail} approveError={approveError} onApprove={approve}
+    <AskCard ask={ask} agentName={agentName} onCollapse={onCollapse} detail={detail} approveError={approveError} onApprove={approve}
       onDismiss={() => feed.dismiss(detail.id)} onAnswer={() => {}} />
   </div>;
 }
 
-export function AskList({ feed, onRegenerate }: Props) {
+export function AskList(props: Props) {
+  const { feed } = props;
   const count = feed.askItems.length + feed.proposals.length;
   if (!count) return null;
-  return <AskDock feed={feed} onRegenerate={onRegenerate} count={count} />;
+  return <AskDock {...props} count={count} />;
 }
 
-function AskDock({ feed, onRegenerate, count }: Props & { count: number }) {
+function AskDock({ feed, onRegenerate, agentName, count }: Props & { count: number }) {
   const [collapsed, setCollapsed] = useState(false);
   const collapse = () => setCollapsed(true);
   // 只隐藏浮层，不卸载卡片：保留草稿、提交中状态和逐卡错误。
   return <div className="ask-dock">
     <section className="ask-list" aria-label="待确认卡片" hidden={collapsed}>
-      {feed.askItems.map(item => <QuestionCard key={item.recordId ?? item.id} ask={item} feed={feed}
+      {feed.askItems.map(item => <QuestionCard key={item.recordId ?? item.id} ask={item} feed={feed} agentName={agentName}
         onCollapse={collapse} onRegenerate={onRegenerate} />)}
-      {feed.proposals.map(item => <ProposalCard key={item.recordId} ask={item} feed={feed} onCollapse={collapse} />)}
+      {feed.proposals.map(item => <ProposalCard key={item.recordId} ask={item} feed={feed} agentName={agentName} onCollapse={collapse} />)}
     </section>
     {collapsed && <button type="button" className="ask-quick-bar" aria-expanded={false} onClick={() => setCollapsed(false)}>
       <span>{count} 项确认卡片</span><span>展开</span>

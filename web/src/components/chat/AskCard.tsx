@@ -1,15 +1,14 @@
-// AskCard.tsx — 公共提问卡（统一决策阶段二·任务 6）：Chat/ConvsPage 重复块抽取
-// 纯受控组件：props 进、回调出，不发任何请求（api 调用留在页面层）。
-// 决策接入：ask.recordId 存在且记录已取消（cancelled）时整卡只读——取消不继续。
-// 阶段三·任务 3：批准清单态——recordId 存在且详情 items 非空时渲染逐项清单 +「批准清单」按钮
-// （onApprove(pending itemIds) 回调给页面发 approve）；已批准（approved）渲染「已批准，执行中」
-// 不重复出按钮；cancelled/终态（state ∈ done/failed/verify/expired）不显示；approveError 透传后端文案。
+// 表单只持有草稿；提交、取消及批准由列表接线。
 import { useEffect, useState } from "react";
+
+type AskOption = string | { label: string; description?: string };
+type Question = { question: string; options?: AskOption[]; multiSelect?: boolean };
 
 export interface AskCardAsk {
   id: string;
   question: string;
-  options: string[];
+  options: AskOption[];
+  multiSelect?: boolean;
   detail?: string;
   expiresAt?: number;
   expired?: boolean;
@@ -40,8 +39,9 @@ const TERMINAL_STATES = new Set(["cancelled", "failed", "verify", "done", "expir
 
 export interface AskCardProps {
   ask: AskCardAsk;
-  /** 多问预留：优先于 ask.question 渲染（单问流程不传） */
-  questions?: Array<{ question: string; options?: string[] }>;
+  agentName?: string;
+  questions?: Question[];
+  submitError?: string;
   /** 决策详情（页面拉取传入）：recordId+items 非空 → 批准清单区块 */
   detail?: AskCardDetail | null;
   /** 批准清单回调：参数=待批（pending）条目的 itemIds；缺省不渲染按钮（区块仍可只读展示） */
@@ -56,21 +56,62 @@ export interface AskCardProps {
   onCancel?: () => void;
 }
 
-export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCollapse, onCancel, onRegenerate }: AskCardProps) {
-  const [text, setText] = useState("");
-  const collapse = onCollapse && <button type="button" onClick={onCollapse}>收起</button>;
+type Draft = { selected: string[]; other: boolean; text: string };
+
+function QuestionFields({ question, draft, update, disabled }: {
+  question: Question; draft: Draft; update: (draft: Draft) => void; disabled: boolean;
+}) {
+  const multi = question.multiSelect;
+  function select(label: string) {
+    const selected = new Set(multi ? draft.selected : []);
+    if (!draft.other && selected.has(label)) selected.delete(label);
+    else selected.add(label);
+    update({ ...draft, selected: [...selected], other: false });
+  }
+  return <>
+    {question.options?.map((option, index) => {
+      const { label, description } = typeof option === "string" ? { label: option } : option;
+      const checked = !draft.other && draft.selected.includes(label);
+      return <button type="button" className="ask-opt" key={index} aria-pressed={checked}
+        disabled={disabled} onClick={() => select(label)}>
+        <span aria-hidden="true" className={multi ? "ask-mark multi" : "ask-mark"} />
+        <span>{label}{description && <span className="ask-desc">{description}</span>}</span>
+      </button>;
+    })}
+    {!disabled && <button type="button" className="ask-opt" aria-pressed={draft.other}
+      onClick={() => update({ ...draft, other: true })}>
+      <span aria-hidden="true" className="ask-mark" />其他…
+    </button>}
+    {!disabled && draft.other && <textarea rows={2} aria-label={`${question.question} 自定义答案`}
+      placeholder="自定义答案…" value={draft.text} onChange={e => update({ ...draft, text: e.target.value })} />}
+  </>;
+}
+
+export function AskCard({ ask, agentName, questions, detail, onApprove, approveError, submitError,
+  onAnswer, onDismiss, onCollapse, onCancel, onRegenerate }: AskCardProps) {
+  const qs: Question[] = questions?.length ? questions : [ask];
+  // 没有预设选项的历史问题直接进入自由输入；普通选项和「其他」分别保留草稿。
+  const [drafts, setDrafts] = useState<Draft[]>(() => qs.map(q => ({ selected: [], other: !q.options?.length, text: "" })));
+  const answers = drafts.map(d => d.other ? d.text.trim() : d.selected.join("、"));
+  const complete = answers.every(Boolean);
+  // 现有桥只收一个字符串；单题不包装，保留工具闸依赖的精确字面量。
+  const submit = () => onAnswer(qs.length === 1 ? answers[0] : qs.map((q, i) => `${q.question}：${answers[i]}`).join("\n"));
+  const collapse = onCollapse && <button type="button" className="ask-collapse" onClick={onCollapse}>收起</button>;
+  const identity = <span>{agentName || "Agent"} 请你确认</span>;
   if (ask.stale) return (
-    <div className="gate-float ask-card stale">
-      <div className="gate-float-head">提问已过期</div>
-      <div className="gate-float-body ask-q">{ask.question}</div>
-      <div className="gate-float-actions">
+    <article className="ask-card stale">
+      <header>{identity}</header>
+      <div className="ask-body">
+        <div className="ask-q">{ask.question}</div>
+        <span className="ask-expired-note" role="status">提问已过期</span>
+      </div>
+      <footer>
         {collapse}
         <button onClick={onDismiss}>关闭</button>
         <button className="primary" onClick={() => onRegenerate?.(ask.question)}>重新发起</button>
-      </div>
-    </div>
+      </footer>
+    </article>
   );
-  const qs = questions ?? [{ question: ask.question, options: ask.options }];
   const readOnly = Boolean(ask.expired || ask.cancelled);
   const detailItems = detail?.items ?? [];
   const terminal = detail?.state ? TERMINAL_STATES.has(detail.state) : false;
@@ -84,93 +125,71 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
   // 终审 C1：明细/结果区（note/MR 链接/失败原因）在终态也必须可见——批准按钮才受 showApprove 管控
   const showList = Boolean(ask.recordId) && detailItems.length > 0 && !ask.cancelled;
   const pendingIds = detailItems.filter((x) => x.status === "pending").map((x) => x.itemId);
-  const submit = () => {
-    const v = text.trim();
-    if (!v) return;
-    onAnswer(v);
-    // 成功由列表收卡，失败保留原文。
-  };
   return (
-    <div className={`gate-float ask-card${ask.expired ? " expired" : ""}${ask.cancelled ? " cancelled" : ""}`}>
-      <div className="gate-float-head">
-        <span className="gate-dot" aria-hidden="true" />Agent 请你确认
+    <article className={`ask-card${ask.expired ? " expired" : ""}`}>
+      <header>
+        {identity}
         {ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}
         {ask.cancelled && <em className="ask-cancelled-note">已取消</em>}
-        {!ask.cancelled && onCancel && ask.recordId && (
-          <button className="ask-cancel-btn" aria-label="取消本次提问" onClick={onCancel}>取消</button>
-        )}
-        <button className="toast-x" aria-label="关闭" onClick={onDismiss}>×</button>
-      </div>
-      <div className="gate-float-body">
+      </header>
+      <div className="ask-body">
         {qs.map((q, i) => (
-          <div key={i} className="ask-q" style={{ color: "var(--accent)", whiteSpace: "pre-wrap", marginBottom: qs.length > 1 ? 8 : 0 }}>
-            {qs.length > 1 ? <b>{i + 1}. </b> : null}
-            {q.question}
+          <div key={i} className="ask-question">
+            <div className="ask-q">{qs.length > 1 && <b>{i + 1}. </b>}{q.question}</div>
+            {i === 0 && ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
+            {!showList && !ask.expired && <QuestionFields question={q} draft={drafts[i]} disabled={readOnly}
+              update={next => setDrafts(prev => prev.map((d, j) => i === j ? next : d))} />}
           </div>
         ))}
+        {showList && (
+          <div className="ask-approve">
+            <ul className="ask-approve-list">
+              {detailItems.map((x) => {
+                const hint = x.payloadHint;
+                const commits = hint?.commits ?? [];
+                const files = hint?.files ?? [];
+                return (
+                <li key={x.itemId}>
+                  {x.title}
+                  {x.kind === "gitlab.merge_request" && hint && (
+                    <div className="ask-gitlab-detail">
+                      <div className="ask-gitlab-route">[source] {hint.source} → [target] {hint.target}</div>
+                      {commits.length > 0 && (
+                        <details className="ask-gitlab-fold"><summary>提交 {commits.length}</summary>
+                          <ul className="ask-gitlab-list">{commits.map((c, i2) => <li key={i2}>{c}</li>)}</ul>
+                        </details>
+                      )}
+                      {files.length > 0 && (
+                        <details className="ask-gitlab-fold"><summary>变更文件 {hint.filesTotal ?? files.length}</summary>
+                          <ul className="ask-gitlab-list">{files.map((f, i2) => <li key={i2}>{f}</li>)}</ul>
+                        </details>
+                      )}
+                    </div>
+                  )}
+                  {x.status === "done" && x.externalRef && <div className="ask-gitlab-mr"><a href={x.externalRef} target="_blank" rel="noreferrer">{x.externalRef}</a></div>}
+                  {x.note && <div className={`ask-gitlab-note${x.status === "done" ? " ok" : ""}`}>{x.note}</div>}
+                </li>
+                );
+              })}
+            </ul>
+            {approved && <em className="ask-approved-note">已批准，执行中</em>}
+            {!approved && showApprove && approveError && <div role="alert" className="ask-approve-error">{approveError}</div>}
+          </div>
+        )}
+        {!approved && !readOnly && ask.expiresAt !== undefined && <LegacyCountdown expiresAt={ask.expiresAt} />}
       </div>
-      {ask.detail && <pre className="ask-detail">{ask.detail}</pre>}
-      {showList && (
-        <div className="ask-approve">
-          <ul className="ask-approve-list">
-            {detailItems.map((x) => {
-              const hint = x.payloadHint;
-              const commits = hint?.commits ?? [];
-              const files = hint?.files ?? [];
-              return (
-              <li key={x.itemId}>
-                {x.title}
-                {x.kind === "gitlab.merge_request" && hint && (
-                  <div className="ask-gitlab-detail">
-                    <div className="ask-gitlab-route">[source] {hint.source} → [target] {hint.target}</div>
-                    {commits.length > 0 && (
-                      <details className="ask-gitlab-fold"><summary>提交 {commits.length}</summary>
-                        <ul className="ask-gitlab-list">{commits.map((c, i2) => <li key={i2}>{c}</li>)}</ul>
-                      </details>
-                    )}
-                    {files.length > 0 && (
-                      <details className="ask-gitlab-fold"><summary>变更文件 {hint.filesTotal ?? files.length}</summary>
-                        <ul className="ask-gitlab-list">{files.map((f, i2) => <li key={i2}>{f}</li>)}</ul>
-                      </details>
-                    )}
-                  </div>
-                )}
-                {x.status === "done" && x.externalRef && <div className="ask-gitlab-mr"><a href={x.externalRef} target="_blank" rel="noreferrer">{x.externalRef}</a></div>}
-                {x.note && <div className={`ask-gitlab-note${x.status === "done" ? " ok" : ""}`}>{x.note}</div>}
-              </li>
-              );
-            })}
-          </ul>
-          {detail?.approved
-            ? <em className="ask-approved-note">已批准，执行中</em>
-            : showApprove && onApprove && (
-              <button className="ask-approve-btn" disabled={pendingIds.length === 0} onClick={() => onApprove(pendingIds)}>批准清单</button>
-            )}
-          {!detail?.approved && showApprove && approveError && <div className="ask-approve-error">{approveError}</div>}
-        </div>
-      )}
-      {!approved && !readOnly && ask.expiresAt !== undefined && <LegacyCountdown expiresAt={ask.expiresAt} />}
-      {!showList && !ask.expired && qs.length === 1 && qs[0].options && qs[0].options.length > 0 && (
-        <div className="ask-opts">
-          {qs[0].options.map((o) => (
-            <button key={o} className="ask-opt" disabled={ask.cancelled} onClick={() => onAnswer(o)}>{o}</button>
-          ))}
-        </div>
-      )}
-      {/* 批准清单态：入口是「批准清单」按钮，自由输入行不渲染（答案≠授权） */}
-      {!readOnly && !showList && (
-        <div className="ask-input-row">
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="自定义答案…"
-            onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) submit(); }}
-          />
-          <button className="primary" disabled={!text.trim()} onClick={submit}>发送</button>
-        </div>
-      )}
-      {collapse}
-    </div>
+      <footer>
+        {collapse}
+        {submitError && <span className="ask-submit-error" role="alert">{submitError}</span>}
+        {readOnly || showList || !onCancel
+          ? <button type="button" onClick={onDismiss}>关闭</button>
+          : <button type="button" className="ask-cancel-btn" aria-label="取消本次提问" onClick={onCancel}>取消</button>}
+        {showList && !approved && showApprove && onApprove && (
+          <button className="ask-approve-btn" disabled={!pendingIds.length} onClick={() => onApprove(pendingIds)}>批准清单</button>
+        )}
+        {!showList && !readOnly && <button type="button" className="primary" disabled={!complete} onClick={submit}>提交</button>}
+      </footer>
+    </article>
   );
 }
 

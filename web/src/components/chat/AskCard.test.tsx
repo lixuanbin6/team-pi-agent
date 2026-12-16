@@ -1,8 +1,4 @@
-// AskCard.test.tsx — 公共提问卡组件测试（统一决策阶段二·任务 6；阶段三·任务 3 增补批准清单）
-// 覆盖：①问题/选项渲染 ②点选项回调 ③自定义输入提交 ④取消按钮回调
-// ⑤已取消记录只读（徽标+选项禁用） ⑥多问 props 渲染多题
-// 阶段三：⑦批准清单渲染+回调 ⑧已批准态 ⑨cancelled 隐藏 ⑩403 文案透传 ⑪终态隐藏
-// 纯受控组件：不发请求，全部断言回调被调
+// 卡片交互与批准清单，真实请求在 AskPages.test.tsx 验证。
 import { describe, test, expect, vi } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
 import { AskCard, type AskCardProps } from "./AskCard";
@@ -24,33 +20,81 @@ describe("AskCard", () => {
     expect(screen.getByText("暂不创建")).toBeTruthy();
   });
 
-  test("②点选项触发 onAnswer(选项文本)", () => {
-    const onAnswer = vi.fn();
-    render(<AskCard {...baseProps({ onAnswer })} />);
-    fireEvent.click(screen.getByText("确认创建"));
-    expect(onAnswer).toHaveBeenCalledWith("确认创建");
+  test("单选整行显示说明，点选只改草稿，提交仅发送最后的 label", () => {
+    const p = baseProps({ ask: { ...baseProps().ask, options: [{ label: "创建", description: "立即执行" }, "暂缓"] } });
+    render(<AskCard {...p} />);
+    const submit = screen.getByRole("button", { name: "提交" });
+    expect(submit).toBeDisabled();
+    const create = screen.getByRole("button", { name: /创建.*立即执行/ });
+    fireEvent.click(screen.getByText("立即执行"));
+    expect(create).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByText("暂缓"));
+    expect(create).toHaveAttribute("aria-pressed", "false");
+    expect(p.onAnswer).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    expect(p.onAnswer).toHaveBeenCalledWith("暂缓");
   });
 
-  test("③自定义输入提交触发 onAnswer(输入值)", () => {
-    const onAnswer = vi.fn();
-    render(<AskCard {...baseProps({ onAnswer })} />);
-    const input = screen.getByPlaceholderText("自定义答案…") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "标题改成 A" } });
-    fireEvent.click(screen.getByText("发送"));
-    expect(onAnswer).toHaveBeenCalledWith("标题改成 A");
+  test("其他与常规选项互斥，空白不可提交，切回保留原文", () => {
+    const p = baseProps();
+    render(<AskCard {...p} />);
+    const option = screen.getByRole("button", { name: "确认创建" });
+    const other = screen.getByRole("button", { name: "其他…" });
+    fireEvent.click(option);
+    fireEvent.click(other);
+    expect(option).toHaveAttribute("aria-pressed", "false");
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "  " } });
+    expect(screen.getByText("提交")).toBeDisabled();
+    fireEvent.change(input, { target: { value: " 标题改成 A " } });
+    fireEvent.click(option);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(other);
+    expect(screen.getByRole("textbox")).toHaveValue(" 标题改成 A ");
+    fireEvent.click(screen.getByText("提交"));
+    expect(p.onAnswer).toHaveBeenCalledWith("标题改成 A");
   });
 
-  test("④取消按钮触发 onDismiss", () => {
-    const onDismiss = vi.fn();
-    render(<AskCard {...baseProps({ onDismiss })} />);
-    fireEvent.click(screen.getByLabelText("关闭"));
-    expect(onDismiss).toHaveBeenCalled();
+  test("每题独立：多选可反选，切换其他后恢复选择，所有题答完才可提交", () => {
+    const p = baseProps({ questions: [
+      { question: "覆盖平台", options: ["Web", "App"], multiSelect: true },
+      { question: "范围", options: ["全部"] },
+    ] });
+    render(<AskCard {...p} />);
+    const [other1, other2] = screen.getAllByText("其他…");
+    const web = screen.getByRole("button", { name: "Web" });
+    const app = screen.getByRole("button", { name: "App" });
+    fireEvent.click(web);
+    fireEvent.click(app);
+    fireEvent.click(app);
+    expect(app).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(other1);
+    expect(web).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(app);
+    expect(web).toHaveAttribute("aria-pressed", "true");
+    expect(app).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("提交")).toBeDisabled();
+    fireEvent.click(other2);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "仅首页" } });
+    fireEvent.click(screen.getByText("提交"));
+    expect(p.onAnswer).toHaveBeenCalledWith("覆盖平台：Web、App\n范围：仅首页");
+  });
+
+  test("头部署名，底部收起、取消和提交；取消不直接移除卡片", () => {
+    const p = baseProps({ agentName: "开发者", onCancel: vi.fn(), onCollapse: vi.fn() });
+    render(<AskCard {...p} />);
+    expect(screen.getByText(/开发者/).closest("header")).toBeTruthy();
+    const footer = screen.getByText("提交").closest("footer");
+    expect(footer).toHaveTextContent(/收起.*取消.*提交/);
+    fireEvent.click(screen.getByText("取消"));
+    expect(p.onCancel).toHaveBeenCalledOnce();
+    expect(p.onDismiss).not.toHaveBeenCalled();
   });
 
   test("⑤已取消记录：只读徽标、选项与输入禁用", () => {
     render(<AskCard {...baseProps({ ask: { ...baseProps().ask, cancelled: true } })} />);
     expect(screen.getByText("已取消")).toBeTruthy();
-    const opt = screen.getByText("确认创建") as HTMLButtonElement;
+    const opt = screen.getByRole("button", { name: "确认创建" }) as HTMLButtonElement;
     expect(opt.disabled).toBe(true);
     expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
   });
@@ -218,9 +262,10 @@ test("stale 保留问题，仅可关闭或回填原文，不能作答、取消�
 
 test("提交未成功收卡前保留输入以便重试", () => {
   render(<AskCard {...baseProps()} />);
+  fireEvent.click(screen.getByText("其他…"));
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "暂缓" } });
-  fireEvent.click(screen.getByText("发送"));
+  fireEvent.click(screen.getByText("提交"));
   expect(input).toHaveValue("暂缓");
 });
 
