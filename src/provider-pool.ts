@@ -122,6 +122,7 @@ export class ProviderPool {
     this.leases.set(lease.id, lease);
     const tryStartOrEnqueue = () => {
       if (lease.state !== "queued" && lease.state !== "reacquiring") return;
+      console.log("[dbg tryStart]", JSON.stringify({ state: lease.state, inFlightOf: this.inFlightOf(provider), max: this.max, maxType: typeof this.max }));
       if (this.inFlightOf(provider) < this.max) {
         this.inFlight.set(provider, this.inFlightOf(provider) + 1);
         lease.state = "held";
