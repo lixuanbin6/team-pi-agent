@@ -1299,3 +1299,14 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .decision-progress { flex: none; margin-left: auto; font-family: "IBM Plex Mono", monospace; font-size: 11px; color: var(--amber); }
 .ask-cancel-btn { margin-left: auto; padding: 2px 8px; font-size: 11px; color: var(--muted); border: 1px solid var(--border-light); border-radius: 6px; }
 .ask-cancel-btn:hover { color: var(--text-bright); border-color: var(--amber); }
+
+/* 待答/提案位于消息与输入之间，列表独立滚动，卡片不再叠在同一个浮层坐标。 */
+.ask-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-height: 0; max-height: 40vh; overflow: auto; overscroll-behavior: contain; padding: 4px 16px 12px; }
+.ask-entry { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.ask-list .ask-card { position: static; z-index: auto; width: 100%; grid-template-columns: minmax(0, 1fr); box-shadow: none; }
+.ask-list .gate-float-head { flex-wrap: wrap; }
+.ask-list .ask-input-row input { min-width: 0; }
+.ask-list .stale { border-left-color: var(--muted); }
+.ask-list .stale .ask-q { white-space: pre-wrap; color: var(--text-2); }
+.ask-submit-error { margin-top: 4px; font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
+.ask-list + .composer textarea:disabled::placeholder { color: var(--amber); }

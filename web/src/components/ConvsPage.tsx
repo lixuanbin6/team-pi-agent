@@ -4,9 +4,9 @@ import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
-import { AskCard } from "./chat/AskCard";
+import { AskList } from "./chat/AskList";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
-import { useDecisionDetail } from "./chat/useDecisionDetail";
+import { useAskFeed } from "./chat/useAskFeed";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
 import { useStream } from "./chat/useStream";
@@ -31,10 +31,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [thinkBuf, setThinkBuf] = useState("");
   const [liveTool, setLiveTool] = useState("");
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan）
-  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
+  const askFeed = useAskFeed(cur ? `${cur.id}:${cur.role}` : "", cur?.seq);
   const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
-  const askDetail = useDecisionDetail(ask?.recordId); // 阶段三：批准清单详情（recordId 存在时拉取；批准动作+403 文案）
-  const [, setAskTick] = useState(0);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
@@ -70,7 +68,6 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (atBottom && history.length) msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight }); }, [history.length, atBottom]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
 
   // 默认角色链（对齐 Wa pickDefaultAgent）：当前会话角色 → lastRole → 第一个 general 角色 → pi
   const defaultRole = () => {
@@ -225,7 +222,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setAsk, setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
+    setProcessLog, setHistory, setSseDown: () => {}, onError, setPluginSpeed,
   });
 
   // G-R1 路由三态落地（对话页）：
@@ -273,6 +270,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     } catch (e: any) { onError(e.message); setBusy(false); }
   };
   const send = async () => {
+    if (askFeed.askItems.length) return;
     if (!cur || (!message.trim() && !imgPreview)) return;
     const q = message;
     const img = imgPreview; // 弹窗后重发（ask 选角色）要用原图：state 已清空，这里取闭包值
@@ -405,22 +403,14 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
-      <Composer
+      <AskList feed={askFeed} onRegenerate={setMessage} />
+      <Composer askCount={askFeed.askItems.length}
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
         imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={handleSetModel}
         thinking={thinking} setThinking={handleSetThinking} groups={groups} role={cur?.role ?? ""} curSeq={cur?.seq ?? 0}
         onError={onError} stop={stop}
       />
-      {ask && <AskCard
-        ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
-        detail={askDetail.detail}
-        approveError={askDetail.approveError}
-        onApprove={askDetail.approve}
-        onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
-        onDismiss={() => setAsk(null)}
-        onCancel={ask.recordId ? () => { api("/ask", { id: ask.id, answer: "__cancel__" }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); } : undefined}
-      />}
     </div>
     <aside className="role-panel">
       <h3>待确认</h3><DecisionList items={decisionFeed.items} />

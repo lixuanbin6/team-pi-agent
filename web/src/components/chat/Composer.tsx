@@ -115,6 +115,7 @@ export interface ComposerProps {
   setMessage: (v: string) => void;
   send: () => void;
   busy: boolean;
+  askCount?: number;
   ticket?: Ticket;
   imgPreview: string;
   setImgPreview: (v: string) => void;
@@ -132,6 +133,8 @@ export interface ComposerProps {
 }
 
 export function Composer(p: ComposerProps) {
+  const blocked = !p.ticket || Boolean(p.askCount);
+  const hint = p.askCount ? `有 ${p.askCount} 项待确认——先处理上方卡片` : "输入消息... (Enter 发送，Shift+Enter 换行，可粘贴图片)";
   const pickModel = (value: string) => {
     p.setModelRef(value);
     localStorage.setItem("pi:model", value);
@@ -140,9 +143,10 @@ export function Composer(p: ComposerProps) {
     p.setThinking(lv.includes("high") ? "high" : lv[lv.length - 1]);
   };
   return <div className="composer"><div className="composer-card">
-    <textarea disabled={!p.ticket} value={p.message} onChange={(e) => p.setMessage(e.target.value)}
-      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); p.send(); } }}
+    <textarea disabled={blocked} aria-label={hint} value={p.message} onChange={(e) => p.setMessage(e.target.value)}
+      onKeyDown={(e) => { if (!blocked && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); p.send(); } }}
       onPaste={(e) => {
+        if (blocked) return;
         const items = Array.from(e.clipboardData?.items ?? []);
         const img = items.find((i) => i.type.startsWith("image/"));
         if (img) {
@@ -154,7 +158,7 @@ export function Composer(p: ComposerProps) {
           rd.readAsDataURL(f);
         }
       }}
-      placeholder="输入消息... (Enter 发送，Shift+Enter 换行，可粘贴图片)" rows={1}/>
+      placeholder={hint} rows={1}/>
     {p.imgPreview && <div className="img-preview"><img src={p.imgPreview} alt="粘贴的图片预览"/><button aria-label="移除图片" onClick={() => p.setImgPreview("")}>×</button></div>}
     <div className="composer-tools">
       <ModelCombobox cur={p.curModel} modelRef={p.modelRef} groups={p.groups} onPick={pickModel}/>
@@ -162,7 +166,7 @@ export function Composer(p: ComposerProps) {
         {(p.curModel?.levels ?? ["high"]).map((x) => <option key={x} value={x}>{x === "off" ? "思考关" : x}</option>)}
       </select>
       {p.busy && <button className="stop-btn" onClick={p.stop}>停止</button>}
-      <button className="send-btn" disabled={!p.ticket || (!p.message.trim() && !p.imgPreview)} onClick={p.send} aria-label={p.busy ? "插话排队" : "发送"} title={p.busy ? "插话：本轮完成后自动送达" : "发送（Enter）"}>{p.busy ? "⇥" : "↑"}</button>
+      <button className="send-btn" disabled={blocked || (!p.message.trim() && !p.imgPreview)} onClick={p.send} aria-label={p.busy ? "插话排队" : "发送"} title={p.busy ? "插话：本轮完成后自动送达" : "发送（Enter）"}>{p.busy ? "⇥" : "↑"}</button>
     </div>
   </div></div>;
 }

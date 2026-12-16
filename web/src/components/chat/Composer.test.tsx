@@ -115,3 +115,21 @@ describe("ModelCombobox（Composer 内）", () => {
     expect(p.setModelRef).not.toHaveBeenCalled();
   });
 });
+
+test("有待答时禁用输入、Enter 和插话，仍可停止；全部收卡后恢复草稿和发送", () => {
+  const props = { ...baseProps(), busy: true, message: "草稿", ticket: { id: "t", stage: "picked", updatedAt: "" } as ComposerProps["ticket"] };
+  const { rerender } = render(<Composer {...props} askCount={2} />);
+  const input = screen.getByRole("textbox");
+  expect(input).toBeDisabled();
+  expect(input).toHaveAttribute("placeholder", "有 2 项待确认——先处理上方卡片");
+  expect(screen.getByLabelText("插话排队")).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(props.send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("停止"));
+  expect(props.stop).toHaveBeenCalledOnce();
+  rerender(<Composer {...props} askCount={0} />);
+  expect(input).toBeEnabled();
+  expect(input).toHaveValue("草稿");
+  fireEvent.click(screen.getByLabelText("插话排队"));
+  expect(props.send).toHaveBeenCalledOnce();
+});

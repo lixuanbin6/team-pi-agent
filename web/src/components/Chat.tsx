@@ -7,9 +7,9 @@ import type { Conv, ModelGroup } from "../ui";
 import type { Ticket } from "../model";
 import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { stripPlanLiveShared } from "./chat/stream-shared";
-import { AskCard } from "./chat/AskCard";
+import { AskList } from "./chat/AskList";
 import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
-import { useDecisionDetail } from "./chat/useDecisionDetail";
+import { useAskFeed } from "./chat/useAskFeed";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
 import { useChatStore } from "../stores/chat";
@@ -257,11 +257,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useEffect(() => { if (!busy) return; const iv = setInterval(() => setTurnElapsed((n) => n + 1), 1000); return () => clearInterval(iv); }, [busy]); // live 计时重绘
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
   useEffect(() => { if (busy) setProcessLog([]); }, [busy]);
-  const [ask, setAsk] = useState<{ id: string; question: string; options: string[]; detail?: string; expiresAt?: number; expired?: boolean; recordId?: string } | null>(null);
+  const askFeed = useAskFeed(ticket ? `${ticket.id}:${role}` : "", curSeq);
   const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
-  const askDetail = useDecisionDetail(ask?.recordId); // 阶段三：批准清单详情（recordId 存在时拉取；批准动作+403 文案）
-  const [, setAskTick] = useState(0);
-  useEffect(() => { if (!ask || ask.expired || !ask.expiresAt) return; const iv = setInterval(() => setAskTick((n) => n + 1), 1000); return () => clearInterval(iv); }, [ask?.id, ask?.expired, ask?.expiresAt]);
   const [liveText, setLiveText] = useState("");
   const deltaBuf = useRef("");
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan；跨回合存活——send 不再清空）
@@ -316,7 +313,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   useStream({
     activeKey, turnStartRef, deltaBuf, sendingRef,
     setBusyMap, setBusy, setActiveModel, setLiveTool, setThinkBuf, setLiveText,
-    setAsk, setProcessLog, setHistory, setSseDown, setPluginSpeed, onError,
+    setProcessLog, setHistory, setSseDown, setPluginSpeed, onError,
   });
   useEffect(() => {
     const pull = () => api<ModelGroup[]>("/models").then(setGroups).catch((e: any) => onError(e.message));
@@ -346,6 +343,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   // 第二批任务2：发送失败草稿回填——toast「重发」按钮用 ref 拿到最新 send（闭包里的 message 已是回填后的原文）
   const sendRef = useRef<() => void>(() => {});
   const send = async () => {
+    if (askFeed.askItems.length) return;
     if (!ticket || (!message.trim() && !imgPreview)) return;
     const q = message, qImg = imgPreview, dKey = draftKey.current;
     const restoreDraft = () => { // 失败回填：原文/图片/草稿全部恢复，不再让长 prompt 一次失败即丢失
@@ -446,22 +444,14 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => scrollToBottom()}>↓</button>}
-      <Composer
+      <AskList feed={askFeed} onRegenerate={setMessage} />
+      <Composer askCount={askFeed.askItems.length}
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticket}
         imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={pickModelRef}
         thinking={thinking} setThinking={setThinking} groups={groups} role={role} curSeq={curSeq}
         onError={onError} stop={stop}
       />
-      {ask && <AskCard
-        ask={{ ...ask, cancelled: !!(ask.recordId && decisionFeed.items.some((d) => d.id === ask.recordId && d.state === "cancelled")) }}
-        detail={askDetail.detail}
-        approveError={askDetail.approveError}
-        onApprove={askDetail.approve}
-        onAnswer={(a) => { api("/ask", { id: ask.id, answer: a }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); }}
-        onDismiss={() => setAsk(null)}
-        onCancel={ask.recordId ? () => { api("/ask", { id: ask.id, answer: "__cancel__" }).then(() => setAsk(null)).catch((e: any) => onError(e.message)); } : undefined}
-      />}
     </div>
     <aside className="role-panel">
       <h3>待确认</h3><DecisionList items={decisionFeed.items} />

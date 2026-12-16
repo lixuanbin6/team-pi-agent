@@ -4,7 +4,7 @@
 // 阶段三：⑦批准清单渲染+回调 ⑧已批准态 ⑨cancelled 隐藏 ⑩403 文案透传 ⑪终态隐藏
 // 纯受控组件：不发请求，全部断言回调被调
 import { describe, test, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { AskCard, type AskCardProps } from "./AskCard";
 
 function baseProps(overrides: Partial<AskCardProps> = {}): AskCardProps {
@@ -199,4 +199,44 @@ describe("AskCard GitLab 合并明细", () => {
     render(<AskCard {...withDetail([old])} />);
     expect(screen.getByText("旧记录")).toBeTruthy();
   });
+});
+
+test("stale 保留问题，仅可关闭或回填原文，不能作答、取消或批准", () => {
+  const p = baseProps({ onCancel: vi.fn(), onApprove: vi.fn(), onRegenerate: vi.fn(),
+    ask: { ...baseProps().ask, stale: true } });
+  render(<AskCard {...p} />);
+  expect(screen.getByText(p.ask.question)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByText("确认创建")).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "重新发起" }));
+  expect(p.onRegenerate).toHaveBeenCalledWith(p.ask.question);
+  expect(p.onAnswer).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(p.onDismiss).toHaveBeenCalledTimes(1);
+});
+
+test("提交未成功收卡前保留输入以便重试", () => {
+  render(<AskCard {...baseProps()} />);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "暂缓" } });
+  fireEvent.click(screen.getByText("发送"));
+  expect(input).toHaveValue("暂缓");
+});
+
+test("批准清单进入终态后也不出现问题的自由作答框", () => {
+  render(<AskCard {...baseProps({ ask: { ...baseProps().ask, options: [] }, detail: {
+    id: "dc-7", state: "done", approved: true, items: [{ itemId: "i1", kind: "yunxiao.create", title: "父任务", status: "done" }],
+  } })} />);
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("旧工具闸显式带 expiresAt 的卡片继续独立更新倒计时", async () => {
+  vi.useFakeTimers();
+  try {
+    render(<AskCard {...baseProps({ ask: { id: "gate", question: "是否继续", options: [], expiresAt: Date.now() + 5000 } })} />);
+    expect(screen.getByText(/剩 5s/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByText(/剩 4s/)).toBeVisible();
+  } finally { vi.useRealTimers(); }
 });

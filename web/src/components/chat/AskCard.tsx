@@ -4,7 +4,7 @@
 // 阶段三·任务 3：批准清单态——recordId 存在且详情 items 非空时渲染逐项清单 +「批准清单」按钮
 // （onApprove(pending itemIds) 回调给页面发 approve）；已批准（approved）渲染「已批准，执行中」
 // 不重复出按钮；cancelled/终态（state ∈ done/failed/verify/expired）不显示；approveError 透传后端文案。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface AskCardAsk {
   id: string;
@@ -13,6 +13,7 @@ export interface AskCardAsk {
   detail?: string;
   expiresAt?: number;
   expired?: boolean;
+  stale?: boolean;
   recordId?: string;
   cancelled?: boolean; // 决策记录已取消 → 整卡只读（选项禁用、无输入行、徽标）
 }
@@ -49,12 +50,23 @@ export interface AskCardProps {
   approveError?: string;
   onAnswer: (answer: string) => void;
   onDismiss: () => void;
+  onRegenerate?: (question: string) => void;
   /** 显式取消：recordId 存在时由页面发 __cancel__（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
   onCancel?: () => void;
 }
 
-export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCancel }: AskCardProps) {
+export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCancel, onRegenerate }: AskCardProps) {
   const [text, setText] = useState("");
+  if (ask.stale) return (
+    <div className="gate-float ask-card stale">
+      <div className="gate-float-head">提问已过期</div>
+      <div className="gate-float-body ask-q">{ask.question}</div>
+      <div className="gate-float-actions">
+        <button onClick={onDismiss}>关闭</button>
+        <button className="primary" onClick={() => onRegenerate?.(ask.question)}>重新发起</button>
+      </div>
+    </div>
+  );
   const qs = questions ?? [{ question: ask.question, options: ask.options }];
   const readOnly = Boolean(ask.expired || ask.cancelled);
   const detailItems = detail?.items ?? [];
@@ -73,10 +85,10 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
     const v = text.trim();
     if (!v) return;
     onAnswer(v);
-    setText("");
+    // 成功由列表收卡，失败保留原文。
   };
   return (
-    <div className={`gate-float ask-card${ask.expired ? " expired" : ""}${ask.cancelled ? " cancelled" : ""}`} style={{ bottom: 64 }}>
+    <div className={`gate-float ask-card${ask.expired ? " expired" : ""}${ask.cancelled ? " cancelled" : ""}`}>
       <div className="gate-float-head">
         <span className="gate-dot" aria-hidden="true" />Agent 请你确认
         {ask.expired && <em className="ask-expired-note">已超时，已按拒绝处理</em>}
@@ -134,13 +146,8 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
           {!detail?.approved && showApprove && approveError && <div className="ask-approve-error">{approveError}</div>}
         </div>
       )}
-      {/* 倒计时同批豁免（裁决①）：已批准后「剩 Xs 自动拒绝」与「已批准，执行中」同卡矛盾——不渲染；readOnly 闸照旧 */}
-      {!approved && !readOnly && ask.expiresAt !== undefined && (() => {
-        const remain = Math.max(0, Math.ceil(((ask.expiresAt as number) - Date.now()) / 1000));
-        const pct = Math.max(0, Math.min(100, Math.round((remain / 90) * 100)));
-        return <div className="ask-countdown" title="90 秒内不答复将自动按拒绝处理"><i style={{ width: pct + "%" }}/>剩 {remain}s 自动拒绝</div>;
-      })()}
-      {!ask.expired && qs.length === 1 && qs[0].options && qs[0].options.length > 0 && (
+      {!approved && !readOnly && ask.expiresAt !== undefined && <LegacyCountdown expiresAt={ask.expiresAt} />}
+      {!showList && !ask.expired && qs.length === 1 && qs[0].options && qs[0].options.length > 0 && (
         <div className="ask-opts">
           {qs[0].options.map((o) => (
             <button key={o} className="ask-opt" disabled={ask.cancelled} onClick={() => onAnswer(o)}>{o}</button>
@@ -148,7 +155,7 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
         </div>
       )}
       {/* 批准清单态：入口是「批准清单」按钮，自由输入行不渲染（答案≠授权） */}
-      {!readOnly && !showApprove && (
+      {!readOnly && !showList && (
         <div className="ask-input-row">
           <input
             value={text}
@@ -161,4 +168,16 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
       )}
     </div>
   );
+}
+
+// 只给仍带 expiresAt 的旧工具闸/插件计时，普通 ask_user 不倒计时。
+function LegacyCountdown({ expiresAt }: { expiresAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const remain = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  const pct = Math.min(100, Math.round((remain / 90) * 100));
+  return <div className="ask-countdown"><i style={{ width: pct + "%" }}/>剩 {remain}s 自动拒绝</div>;
 }

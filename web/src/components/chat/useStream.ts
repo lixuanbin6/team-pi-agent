@@ -19,7 +19,6 @@ export interface StreamDeps {
   setLiveTool: (v: string) => void;
   setThinkBuf: (fn: (b: string) => string) => void;
   setLiveText: (v: string) => void;
-  setAsk: (v: any) => void;
   setProcessLog: (rows: any[]) => void;
   setHistory: (fn: (h: any[]) => any[]) => void;
   setSseDown: (v: boolean) => void;
@@ -60,10 +59,7 @@ export function useStream(d: StreamDeps) {
         if (ev.type === "plan") applyFrame(ev.plan); // 结构化 Plan：updatedAt 单调合并（旧帧丢弃）
         if (ev.type === "queue") { cur.setBusy(true); cur.setLiveTool(`⏳ 模型并发已满，排队中（第 ${ev.position} 位）——前序任务完成后自动开始`); }
         // 阶段三·任务 4：旧写窗口 pi:yunxiao 派发已删（唯一消费方门控条已退场，全仓无其他监听者）
-        if (ev.type === "ask") {
-          if (ev.event === "new") cur.setAsk({ id: ev.id, question: ev.question, options: ev.options ?? [], detail: ev.detail, expiresAt: ev.expiresAt, expired: false, recordId: ev.recordId });
-          else cur.setAsk((a: any) => (a && a.id === ev.id ? { ...a, expired: true } : a));
-        }
+        // ask 和 pi:decision 由 useAskFeed 直接订阅同一 SSE，按决策的 session key 过滤。
         if (ev.type === "error") cur.onError(ev.message);
         if (ev.type === "done") {
           cur.setBusy(false); cur.setLiveTool(""); cur.setThinkBuf(() => ""); cur.setLiveText(""); cur.deltaBuf.current = "";
