@@ -50,18 +50,21 @@ export interface AskCardProps {
   approveError?: string;
   onAnswer: (answer: string) => void;
   onDismiss: () => void;
+  onCollapse?: () => void;
   onRegenerate?: (question: string) => void;
   /** 显式取消：recordId 存在时由列表调用决策取消接口（终止决策记录，非仅收起卡片）；缺省则 onDismiss 仅收起 */
   onCancel?: () => void;
 }
 
-export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCancel, onRegenerate }: AskCardProps) {
+export function AskCard({ ask, questions, detail, onApprove, approveError, onAnswer, onDismiss, onCollapse, onCancel, onRegenerate }: AskCardProps) {
   const [text, setText] = useState("");
+  const collapse = onCollapse && <button type="button" onClick={onCollapse}>收起</button>;
   if (ask.stale) return (
     <div className="gate-float ask-card stale">
       <div className="gate-float-head">提问已过期</div>
       <div className="gate-float-body ask-q">{ask.question}</div>
       <div className="gate-float-actions">
+        {collapse}
         <button onClick={onDismiss}>关闭</button>
         <button className="primary" onClick={() => onRegenerate?.(ask.question)}>重新发起</button>
       </div>
@@ -166,6 +169,7 @@ export function AskCard({ ask, questions, detail, onApprove, approveError, onAns
           <button className="primary" disabled={!text.trim()} onClick={submit}>发送</button>
         </div>
       )}
+      {collapse}
     </div>
   );
 }

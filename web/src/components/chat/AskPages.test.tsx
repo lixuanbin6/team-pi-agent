@@ -48,6 +48,12 @@ test.each(["Chat", "ConvsPage"])("%s 多卡独立作答，失败可重试；过�
   else render(<ConvsPage onError={vi.fn()} />);
   const composer = await screen.findByPlaceholderText("有 2 项待确认——先处理上方卡片");
   expect(composer).toBeDisabled();
+  const list = screen.getByRole("region", { name: "待确认卡片" });
+  expect(list.parentElement?.nextElementSibling).toContainElement(composer);
+  fireEvent.click(within(list).getAllByText("收起")[0]);
+  expect(composer).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: /2 项.*展开/ }));
   const [one, two] = screen.getAllByPlaceholderText("自定义答案…");
   fireEvent.change(one, { target: { value: "先别动" } });
   fireEvent.change(two, { target: { value: "执行" } });
