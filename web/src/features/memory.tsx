@@ -144,6 +144,7 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
         <span className="no">{String(i + 1).padStart(2, "0")}</span>
         {it.kind === "correction" && <span className="pill info mem-kind">纠偏</span>}
         {it.kind === "convention" && <span className="pill ok mem-kind">约定</span>}
+        {it.kind === "episodic" && <span className="pill mem-kind" title="工单过程性记忆：工单完结 30 天后可被 GC 清理">过程</span>}
         {/* §1 重要性评分：召回次数小标（仅列表接口 /memory/list 透传 hits；搜索结果不带召回小标；无召回不显示） */}
         {(it.hits ?? 0) > 0 && <span className="pill info mem-hits" title="注入排序按召回次数加权">召回 {it.hits} 次</span>}
         <span className="tag">{topicOf(it.memory)}</span>
