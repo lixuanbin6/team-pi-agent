@@ -53,9 +53,18 @@ import { createDecisionRecord, submitAnswers, cancelDecision, loadDecisionRecord
 import { gateReady, guardedWrite, currentWorkspaceName } from "../core/decision-gate";
 import { assignAccountId } from "../core/decision-accounts";
 import { audit } from "../core/audit";
+import { currentOperator, LEGACY_OPERATOR } from "../core/auth";
+import { userInfo } from "node:os";
 import { approveItems } from "../core/decision-authz";
 import { executeApprovedBatch } from "../core/yunxiao-exec";
 import { routeParam, type RouteTable } from "./types";
+/** by 缺省回退（单人模式没有登录名）：鉴权开启取上下文 operator；否则取本机用户名（与 accounts/allowlist 对齐） */
+function fallbackOperator(): string {
+  const cur = currentOperator();
+  if (cur && cur !== LEGACY_OPERATOR) return cur;
+  try { return userInfo().username || "local"; } catch { return "local"; }
+}
+
 
 /** 提交冲突的 402~422 状态映射表（接口节 1:1，缺项不可） */
 const ANSWER_STATUS: Record<"answered" | "expired" | "not-found" | "cancelled", number> = {
@@ -283,8 +292,11 @@ export const decisionsRoutes = (): RouteTable => ({
     if (!gateReady()) return gateUnavailable(); // 一律 503，先于 body 校验
     if (!DECISION_ID.test(id)) return badId(id);
     const body = (await req.json().catch(() => null)) as { by?: unknown; itemIds?: unknown } | null;
-    const by = typeof body?.by === "string" ? body.by : "";
-    if (!by) return Response.json({ ok: false, error: "body 需含 by（string，操作者名；路由内幂等映射为账号编号再核验）" }, { status: 400 });
+    if (body?.by !== undefined && body?.by !== null && typeof body.by !== "string") {
+      return Response.json({ ok: false, error: "by 需为 string（操作者名）" }, { status: 400 });
+    }
+    // 单人模式（无登录名）前端拿不到 operator：by 缺省回退 fallbackOperator()，不再 400 阻断批准
+    const by = (typeof body?.by === "string" ? body.by.trim() : "") || fallbackOperator();
     let itemIds: string[] | null = null; // null = 缺省 → 全部 pending 项
     if (body?.itemIds !== undefined && body?.itemIds !== null) {
       if (!Array.isArray(body.itemIds) || !body.itemIds.every((x) => typeof x === "string")) {

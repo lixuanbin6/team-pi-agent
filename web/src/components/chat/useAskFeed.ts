@@ -73,10 +73,13 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         if (scope.dismissed.has(d.id) || (d.origin?.session && d.origin.session !== sessionKey)) continue;
         const old = previous.get(d.id);
         const frame = scope.frames.get(d.id);
-        // 提案只由实时通知唤起，保留执行明细，不进入问题列表或阻塞发送。
-        if (frame && d.state !== "cancelled" && d.state !== "answered" &&
-          (d.question === false || d.items?.length || scope.proposals.some(p => p.recordId === d.id))) {
-          batches.push(frame);
+        // 提案卡（带 items/非 question 形态）从决策列表派生，不再只靠实时帧——
+        // 刷新/重进会话后仍能显示批准卡与执行明细；实时帧只补充展示信息。不进入问题列表或阻塞发送。
+        const isProposal = d.question === false || Boolean(d.items?.length) || scope.proposals.some(p => p.recordId === d.id);
+        if (isProposal) {
+          if (d.state !== "cancelled") {
+            batches.push(frame ?? { id: d.id, recordId: d.id, question: d.summary ?? "", options: [] });
+          }
           continue;
         }
         if (old && (d.state === "unavailable" || d.state === "missing")) {

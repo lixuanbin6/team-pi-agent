@@ -153,3 +153,14 @@ test("带线号的旧插件帧只对当前线可见；仅显式有 expiresAt 的
     expect(result.current.askItems.map(q => q.id)).toEqual(["plain"]);
   } finally { vi.useRealTimers(); }
 });
+
+
+test("pending 提案从决策列表派生（无实时帧也能显示批准卡）；cancelled 提案不显示", async () => {
+  rows = [row("a"), row("batch")];
+  const { result } = renderHook(() => useAskFeed(key));
+  await waitFor(() => expect(result.current.proposals.map(p => p.recordId)).toEqual(["batch"]));
+  expect(result.current.proposals[0]).toMatchObject({ id: "batch", question: "问题batch" });
+  rows = [row("a"), row("batch", "cancelled")];
+  await emit({ type: "pi:decision", id: "batch" });
+  expect(result.current.proposals).toEqual([]);
+});

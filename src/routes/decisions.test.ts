@@ -12,7 +12,7 @@
 // bus 断言经 core/bus subscribe 收帧。
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { DECISION_DIR } from "../core/paths";
 import {
@@ -663,4 +663,21 @@ describe("批次创建入口（阶段三终审修复 1：POST /decisions）", ()
     await waitFor(() => loadDecisionRecord(f.id)?.items.find((x) => x.itemId === "it-2")?.status === "done");
     expect(fake2.calls.length).toBe(1); // 只跑 it-2，failed 绝不自动重发
   });
+});
+
+
+test("⑳approve by 缺省（单人模式空串）回退本机用户名；by 非 string 仍 400", async () => {
+  initDecisionGate("projA");
+  const u = userInfo().username;
+  mkdirSync(DECISION_DIR(), { recursive: true });
+  writeFileSync(join(DECISION_DIR(), "accounts.json"), JSON.stringify({ [u]: { id: "da-1", createdAt: 0 } }));
+  setApproveAllowlist("projA", ["da-1"]);
+  const rec = mkBatch([batchItem("it-1")]);
+  __setBatchClientFactoryForTest(() => fakeClient());
+  const badRes = await postApprove(rec.id, { by: 123 });
+  expect(badRes.status).toBe(400);
+  const res = await postApprove(rec.id, { by: "" });
+  expect(res.status).toBe(200);
+  expect((await res.json()) as Record<string, unknown>).toEqual({ approved: true, run: "started" });
+  expect(loadDecisionRecord(rec.id)?.approval?.by).toBe("da-1");
 });
