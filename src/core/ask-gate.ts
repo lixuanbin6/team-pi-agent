@@ -10,7 +10,7 @@ import { emit } from "./bus";
 import { createDecisionRecord, serviceNow } from "./decision-store";
 import { currentWorkspaceName, guardedWrite } from "./decision-gate";
 
-type AskReq = { key: string; question: string; options?: string[]; recordId?: string; resolve: (v: string) => void; timer?: NodeJS.Timeout };
+type AskReq = { key: string; question: string; options?: string[]; recordId?: string; resolve: (v: string) => void; cancel?: (reason: string) => void; timer?: NodeJS.Timeout };
 export const pendingAsks = new Map<string, AskReq>();
 let askSeq = 0;
 // ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
@@ -48,16 +48,34 @@ export const createAskUserTool = (sessionKey: string) => ({
     },
     required: ["question"],
   },
-  async execute(_id: string, params: { question: string; options?: string[] }) {
+  async execute(_id: string, params: { question: string; options?: string[] }, signal?: AbortSignal) {
     const askId = makeAskId("ask");
+    // 批 1（C1）：已中止回合不建卡不落盘——直接取消落定
+    if (signal?.aborted) {
+      return { content: [{ type: "text", text: "会话已停止，本次提问取消（记录未创建）" }], details: { cancelled: true }, isError: false };
+    }
     // 决策落盘（任务 5）：先建记录再发帧，帧/表携带 recordId；失败降级 undefined（纯内存 ask）
     const recordId = createAskRecord(sessionKey, params.question);
     // A 期语义对齐：去掉 90 秒硬超时（wa 契约）——内核无限等待，直至：
     //   ①被回答（POST /ask 或决策 API 反向桥 resolveAskByRecordId）
-    //   ②会话暂停/停止（pauseAsksOf resolve 暂停提示）
-    // 决策记录保持待答；用户可稍后在待确认列表补答（跨重启：反向桥无 promise 则仅落盘，恢复会话可用）。
+    //   ②会话暂停/停止（pauseAsksOf / abort signal → 取消语义，记录保持待答可补答）
+    // settle 幂等（批 1·C1）：首个到达者生效——迟到回答/迟到 abort 不覆盖已有结果。
     return new Promise((resolve) => {
-      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }) });
+      let settled = false;
+      const settle = (text: string, cancelled = false) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        resolve({ content: [{ type: "text", text }], details: cancelled ? { cancelled: true } : {}, isError: false });
+      };
+      const onAbort = () => {
+        pendingAsks.delete(askId); // 条目摘除（C1：停止链路清理）；记录保持待答可补答
+        settle("会话已停止，本次提问取消（记录保持待答，可稍后在待确认列表补答）", true);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId,
+        resolve: (v: string) => settle(`用户回答：${v}`),
+        cancel: (reason: string) => settle(`${reason}（本次提问取消，记录保持待答）`, true) });
       emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
     });
   },
@@ -87,7 +105,8 @@ export const pauseAsksOf = (sessionKey: string, pauseText: string): number => {
     if (req.key !== sessionKey) continue;
     clearTimeout(req.timer);
     pendingAsks.delete(askId);
-    req.resolve(pauseText);
+    // 批 1（C1）：优先取消语义（cancelled:true，区别于用户回答）；旧条目无 cancel 时回落 resolve
+    if (req.cancel) req.cancel(pauseText); else req.resolve(pauseText);
     cleared++;
   }
   return cleared;

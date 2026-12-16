@@ -3,6 +3,7 @@
 // 档位：工具执行中 20 分钟（mvn 全量编译等长命令）/ 非工具 2 分钟（LLM 流式卡死）
 // 依赖注入：会话表/错误表/emit 经 createWatchdog 显式传入——本模块不 import agent.ts（防成环），单测可用假会话表直测强杀路径。
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { pauseAsksOf } from "./ask-gate";
 
 // 看门狗预算。默认：工具执行中 20 分钟 / 其余 2 分钟，每 30 秒巡检一次。
 // 环境变量只为测试缩短时间线而存在（集成测试里跑不了一轮 2 分钟）；生产不设置。
@@ -40,6 +41,8 @@ export function createWatchdog(deps: WatchdogDeps) {
       const msg = `看门狗：${fmtBudget(budget)}无任何进展事件，判定僵死，已中断本会话`;
       lastErrorOf.set(key, msg);
       markAborted(key); // 中断收尾：收尾处理器不当作正常完成（不报 turn/不全勾计划卡）
+      // 批 1（C1）：强杀同样清理挂起提问（取消语义）——否则删定时器后挂起永不释放
+      pauseAsksOf(key, "[看门狗判死] 会话强制中断，挂起提问取消");
       emit({ key, type: "error", message: msg });
       emit({ key, type: "done" });
       try { sess?.abort(); } catch {}

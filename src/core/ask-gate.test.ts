@@ -255,3 +255,45 @@ describe("A 期：askUser 无限等待与反向桥", () => {
     expect(res.content[0].text).toContain("暂停");
   });
 });
+
+// ===== 批 1（C1）：AbortSignal 接入与停止/销毁清理 =====
+describe("A 期生命周期：AbortSignal 与清理", () => {
+  test("⑤abort 触发：挂起 ask 立即落定为取消（cancelled:true），条目摘除，幂等", async () => {
+    const ac = new AbortController();
+    const tool = createAskUserTool("s-abort");
+    const pending = tool.execute("t", { question: "q" }, ac.signal);
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-abort");
+    expect(entry).toBeTruthy();
+    ac.abort();
+    const res = (await pending) as any;
+    expect(res.isError).toBe(false);
+    expect(res.details?.cancelled).toBe(true);
+    expect(res.content[0].text).toContain("取消");
+    expect([...pendingAsks.values()].some((x) => x.key === "s-abort")).toBe(false); // 条目摘除
+    // 幂等：迟到回答不再覆盖取消结果
+    entry!.resolve("迟到的回答");
+    expect(res.content[0].text).toContain("取消"); // 首个 settle（取消）仍生效
+  });
+
+  test("⑥已中止的 signal：不创建决策记录、立即取消落定", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const tool = createAskUserTool("s-abort2");
+    const pending = tool.execute("t", { question: "q" }, ac.signal);
+    const res = (await pending) as any;
+    expect(res.details?.cancelled).toBe(true);
+    expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false); // 不建卡
+  });
+
+  test("⑦settle 幂等：先回答后 abort，回答仍生效", async () => {
+    const ac = new AbortController();
+    const tool = createAskUserTool("s-abort3");
+    const pending = tool.execute("t", { question: "q" }, ac.signal);
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-abort3");
+    entry!.resolve("真正的回答");
+    ac.abort(); // 迟到 abort 不覆盖
+    const res = (await pending) as any;
+    expect(res.content[0].text).toBe("用户回答：真正的回答");
+    expect(res.details?.cancelled).toBeUndefined();
+  });
+});

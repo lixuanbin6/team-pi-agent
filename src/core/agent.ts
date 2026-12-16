@@ -44,7 +44,7 @@ import { createWatchdog } from "./watchdog";
 import { createTicketQueue, lastActiveAt } from "./ticket-queue";
 import { syncYunxiaoStatus } from "./yunxiao-sync";
 import { lastUsageOf, sampleUsage } from "./usage";
-import { createAskUserTool } from "./ask-gate";
+import { createAskUserTool, pauseAsksOf } from "./ask-gate";
 import { createPlanTools } from "./plan-tools";
 import { createProposeYunxiaoBatchTool } from "./propose-batch";
 import { createProposeGitlabMergeTool } from "./propose-gitlab-merge";
@@ -207,6 +207,9 @@ export function agentsSnapshot() {
 }
 // ponytail: dispose 不 abort 会留僵尸生成器（prompt 在飞、SSE 照发 → UI busy 永挂/双思考）；杀会话必先 abort
 export function disposeSession(key: string) {
+  // 批 1（C1）：销毁前清理挂起提问（取消语义，决策记录保持待答可补答）+ 停看门狗
+  pauseAsksOf(key, "[会话已销毁] 停止等待");
+  watchStop(key);
   const s = sessions.get(key);
   if (s?.agent.state.isStreaming) { markAborted(key); void s.abort().catch(() => {}); }
   s?.dispose(); sessions.delete(key); lastReplyOf.delete(key); lastErrorOf.delete(key); lastUsageOf.delete(key); dirtySessions.delete(key); sessionOperator.delete(key);
