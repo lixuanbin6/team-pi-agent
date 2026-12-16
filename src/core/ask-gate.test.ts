@@ -1,12 +1,12 @@
 // ask-gate.test.ts — ask_user 工具与 pending 应答表（自 core/agent.ts 拆出的 ask-gate.ts 针对性单测）
-// SSE 帧捕获经 core/bus listeners；应答走 pendingAsks 表（/ask 路由同款通路）。90 秒超时分支不测（真实定时器太长）。
+// SSE 帧捕获经 core/bus listeners；应答走 pendingAsks 表（/ask 路由同款通路）。A 期语义：无答题硬超时（无限等待，暂停/反向桥/回答三出口）。
 // 阶段二·任务 5 增补：ask-gate ↔ decision 桥五条断言（创建落盘/帧 recordId//ask 桥接落盘/降级/card-dismissed）
 // + summary 截断断言。隔离与固定时钟对齐 decisions.test.ts 惯例（beforeEach 重指临时 DECISION_DIR + 复位写闸 + setClock）。
 import { describe, expect, test, afterAll, beforeEach } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf } from "./ask-gate";
+import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId } from "./ask-gate";
 import { listeners, subscribe } from "./bus";
 import { DECISION_DIR } from "./paths";
 import { loadDecisionRecord, submitAnswers, setClock } from "./decision-store";
@@ -167,7 +167,7 @@ describe("决策落盘桥（阶段二·任务 5）", () => {
     expect(result.content[0].text).toContain("（用户未填写，按你建议的默认方案继续）");
   });
 
-  test("③b 落盘失败：500 不 resolve（pending 条目与 timer 保留，agent 走 90 秒超时），记录保持首答", async () => {
+  test("③b 落盘失败：500 不 resolve（pending 条目保留，agent 无限等待——暂停/反向桥/回答均可续），记录保持首答", async () => {
     initDecisionGate("proj-ask");
     const { newFrame, pending } = await fireAsk("TKT-5:developer", "用哪个方案？");
     // 预置异值首答（首个合法提交胜出）→ 本次 /ask 提交冲突 = 落盘失败
@@ -175,7 +175,7 @@ describe("决策落盘桥（阶段二·任务 5）", () => {
     const res = await postAsk(askRoutes(), newFrame.id, "B");
     expect(res.status).toBe(500);
     expect(((await res.json()) as any).ok).toBe(false);
-    // 不 resolve：Promise 不落定（agent 等 90 秒超时，不假装成功）；pendingAsks 条目未拆（timer 仍活着）
+    // 不 resolve：Promise 不落定（agent 无限等待，不假装成功）；pendingAsks 条目未拆（暂停/反向桥可续）
     const raced = await Promise.race([
       pending.then(() => "resolved"),
       new Promise((r) => setTimeout(() => r("unresolved"), 40)),
@@ -213,5 +213,45 @@ describe("决策落盘桥（阶段二·任务 5）", () => {
     // 卡片关闭=未填写：agent 拿到与空答复同款兜底文案（不假设用户同意或拒绝）
     expect(result.content[0].text).toContain("（用户未填写，按你建议的默认方案继续）");
     expect(pendingAsks.has(newFrame.id)).toBe(false);
+  });
+});
+
+
+// ===== A 期语义：无答题硬超时 + recordId 反向桥 =====
+describe("A 期：askUser 无限等待与反向桥", () => {
+  test("①无 90 秒硬超时：挂起 150ms 不自动落定（无限等待）", async () => {
+    const tool = createAskUserTool("s-a1");
+    let settled = false;
+    const p = tool.execute("t", { question: "选哪个？" }).then(() => { settled = true; });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(settled).toBe(false); // 未被自动超时 resolve
+    // 清理：暂停语义落定
+    const { pauseAsksOf } = await import("./ask-gate");
+    pauseAsksOf("s-a1", "[会话暂停] 已停止等待");
+    await p;
+  });
+
+  test("②recordId 反向桥：resolveAskByRecordId → agent 收到 用户回答：B", async () => {
+    const { initDecisionGate } = await import("./decision-gate");
+    initDecisionGate("projA"); // 提案落盘需要写闸就绪（未就绪时 ask 降级纯内存，无 recordId）
+    const tool = createAskUserTool("s-a2");
+    const pending = tool.execute("t", { question: "批准状态流转？" });
+    const entry = [...pendingAsks.values()].find((x) => x.key === "s-a2");
+    expect(entry?.recordId).toMatch(/^dc-\d+$/);
+    expect(resolveAskByRecordId(entry!.recordId!, "B")).toBe(true);
+    expect(await pending).toMatchObject({ isError: false });
+  });
+
+  test("③反向桥未命中 → false，不误伤", () => {
+    expect(resolveAskByRecordId("dc-9999", "x")).toBe(false);
+  });
+
+  test("④暂停：pauseAsksOf 让挂起的 ask_user 收到暂停提示", async () => {
+    const tool = createAskUserTool("s-a4");
+    const pending = tool.execute("t", { question: "q" });
+    const { pauseAsksOf } = await import("./ask-gate");
+    pauseAsksOf("s-a4", "[会话暂停] 已停止等待");
+    const res = await pending as any;
+    expect(res.content[0].text).toContain("暂停");
   });
 });

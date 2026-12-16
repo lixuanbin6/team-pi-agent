@@ -48,6 +48,7 @@
 // 无 items → 空串。
 import { emit } from "../core/bus";
 import { listDecisions, listSessionDecisions, deriveDecisionState, STATE_LABEL, type DecisionState } from "../core/decision-board";
+import { resolveAskByRecordId } from "../core/ask-gate";
 import { createDecisionRecord, submitAnswers, cancelDecision, loadDecisionRecord, serviceNow, type DecisionItem, type DecisionRecord } from "../core/decision-store";
 import { gateReady, guardedWrite, currentWorkspaceName } from "../core/decision-gate";
 import { assignAccountId } from "../core/decision-accounts";
@@ -232,6 +233,14 @@ export const decisionsRoutes = (): RouteTable => ({
       const res = guardedWrite(() => submitAnswers(id, by, values));
       if (!res.ok) {
         return Response.json({ ok: false, reason: res.reason, error: ANSWER_ERROR[res.reason] }, { status: ANSWER_STATUS[res.reason] });
+      }
+      // A 期·反向桥：问题类记录（items 空，ask_user 桥创建）被回答时，同步 resolve 挂起的
+      // agent Promise（"用户回答：…" 契约与 /ask 一致）。跨重启场景无挂起 promise → false，
+      // 答案已在盘上，恢复会话读取。非问题记录（批次）无挂起 ask，调用返回 false 无副作用。
+      const answered = loadDecisionRecord(id);
+      if (answered && answered.items.length === 0) {
+        const answerText = typeof values.answer === "string" ? values.answer : JSON.stringify(values);
+        resolveAskByRecordId(id, answerText);
       }
       emitDecisionChanged(id);
       return Response.json({ ok: true });

@@ -10,7 +10,7 @@ import { emit } from "./bus";
 import { createDecisionRecord, serviceNow } from "./decision-store";
 import { currentWorkspaceName, guardedWrite } from "./decision-gate";
 
-type AskReq = { key: string; question: string; options?: string[]; recordId?: string; resolve: (v: string) => void; timer: NodeJS.Timeout };
+type AskReq = { key: string; question: string; options?: string[]; recordId?: string; resolve: (v: string) => void; timer?: NodeJS.Timeout };
 export const pendingAsks = new Map<string, AskReq>();
 let askSeq = 0;
 // ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
@@ -39,7 +39,7 @@ const createAskRecord = (sessionKey: string, question: string): string | undefin
 export const createAskUserTool = (sessionKey: string) => ({
   name: "ask_user",
   label: "询问用户",
-  description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回；无人应答 90 秒则返回超时提示，此时停止等待，把问题写成文字让用户回复。",
+  description: "需要用户拍板时调用（方案二选一、歧义澄清、确认执行）。把问题与候选项说清；一次只问一个问题。用户答案会作为工具结果返回。无答题时限——会话被暂停/停止时本调用会收到取消提示；用户也可稍后在待确认列表中补答。",
   parameters: {
     type: "object" as const,
     properties: {
@@ -52,17 +52,29 @@ export const createAskUserTool = (sessionKey: string) => ({
     const askId = makeAskId("ask");
     // 决策落盘（任务 5）：先建记录再发帧，帧/表携带 recordId；失败降级 undefined（纯内存 ask）
     const recordId = createAskRecord(sessionKey, params.question);
+    // A 期语义对齐：去掉 90 秒硬超时（wa 契约）——内核无限等待，直至：
+    //   ①被回答（POST /ask 或决策 API 反向桥 resolveAskByRecordId）
+    //   ②会话暂停/停止（pauseAsksOf resolve 暂停提示）
+    // 决策记录保持待答；用户可稍后在待确认列表补答（跨重启：反向桥无 promise 则仅落盘，恢复会话可用）。
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        if (pendingAsks.delete(askId)) emit({ key: sessionKey, type: "ask", id: askId, event: "expired" });
-        // 超时不当拒绝或同意：决策记录保持待答（不随超时取消），答案可后续经决策列表补交
-        resolve({ content: [{ type: "text", text: "[无人应答，已超时] 不要继续假设——把这个问题作为普通文字发给用户，等下一轮用户回复。" }], details: {}, isError: false });
-      }, 90_000);
-      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }), timer });
+      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId, resolve: (v: string) => resolve({ content: [{ type: "text", text: `用户回答：${v}` }], details: {}, isError: false }) });
       emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
     });
   },
 });
+
+// resolveAskByRecordId — recordId 反向桥（A 期任务 1）：决策 API 回答问题类记录时，
+// 同步 resolve 挂起的 agent Promise（“用户回答：…“ 契约与 /ask 一致）。跨重启场景无
+// 挂起 promise → false（答案已在盘上，恢复会话读取）；命中并 resolve → true。
+export const resolveAskByRecordId = (recordId: string, answer: string): boolean => {
+  for (const [askId, req] of pendingAsks) {
+    if (req.recordId !== recordId) continue;
+    pendingAsks.delete(askId);
+    req.resolve(answer);
+    return true;
+  }
+  return false;
+};
 
 // pauseAsksOf — 指定会话的全部 pending ask 暂停（统一决策阶段一·任务 5）：遍历 pendingAsks，
 // 匹配 key 即 clearTimeout（释放运行资源，进程可自然退出，无遗留 timer）+ resolve(暂停提示)
