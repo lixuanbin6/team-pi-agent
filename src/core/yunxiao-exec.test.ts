@@ -403,3 +403,17 @@ describe("yunxiao 状态名映射", () => {
     expect(saved.items[1].status).toBe("pending"); // 后续项未发起
   });
 });
+
+test("update 成功返回无 id 文本（Work item updated successfully）→ done + externalRef=payload.workItemId，不误判 verify", async () => {
+  process.env.YUNXIAO_SPACE_CONFIG = JSON.stringify(CFG);
+  const r = rec([item("u1", "yunxiao.update", `更新-${MARK}`, { workItemId: "7ba9f90c73611e2b6fd130b96f", status: "已完成" })]);
+  approve(r.id, ["u1"]);
+  const c = fakeClient([ok('{\n  "success": true,\n  "message": "Work item updated successfully"\n}')]);
+  inject(c);
+  const res = await executeApprovedBatch(r.id);
+  expect(res.done).toEqual(["u1"]);
+  expect(res.verify).toEqual([]);
+  const saved = loadDecisionRecord(r.id)!;
+  expect(saved.items[0].status).toBe("done");
+  expect(saved.items[0].externalRef).toBe("7ba9f90c73611e2b6fd130b96f");
+});

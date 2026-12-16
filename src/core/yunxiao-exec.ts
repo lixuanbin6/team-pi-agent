@@ -238,7 +238,11 @@ export async function executeApprovedBatch(recordId: string): Promise<BatchResul
       const args = it.kind === "yunxiao.create" ? buildCreatePayload(it, cfg) : buildUpdatePayload(it, cfg);
       const r = await client.call(tool, args);
       if (r.ok) {
-        const ref = extractWorkitemId(r.text);
+        // update_work_item 成功返回只有 {"success":true,"message":"Work item updated successfully"}（无 id）：
+        // 更新目标由冻结清单 payload.workItemId 唯一确定，externalRef 直接取它；create 仍从返回文本解析。
+        const ref = it.kind === "yunxiao.update"
+          ? (typeof it.payload?.workItemId === "string" && it.payload.workItemId) || extractWorkitemId(r.text)
+          : extractWorkitemId(r.text);
         if (!ref) {
           // 返回成功但解析不出工单编号：不能唯一对应 → verify 停批（绝不猜）
           finishItem(recordId, it, "verify", `返回文本解析不出工单编号：${r.text.slice(0, 120)}`, operator);
