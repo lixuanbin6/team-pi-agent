@@ -1262,17 +1262,10 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .set-lamp.warn{background:var(--warning)}
 .set-lamp.error{background:var(--danger)}
 
-/* 统一决策阶段二·任务 6：待确认决策列表 + 已取消提问卡态 */
+/* 统一决策阶段二·任务 6：已取消提问卡态 */
 .ask-cancelled-note { color: var(--muted); font-weight: 400; font-style: normal; margin-left: 6px; }
 .ask-q b { color: var(--text-bright); }
-.decision-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
-.decision-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-light); border-radius: 8px; cursor: pointer; font-size: 12px; }
-.decision-row:hover { border-color: var(--amber); }
-.decision-badge { flex: none; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-light); color: var(--muted); font-size: 11px; font-family: "IBM Plex Mono", monospace; }
-.decision-row.state-pending .decision-badge { color: var(--amber); border-color: var(--amber); }
-.decision-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.decision-empty { color: var(--muted); font-size: 12px; }
-/* 统一决策阶段三·任务 3：批准清单入口 + 批次进度（暗色 tokens；进度数字等宽） */
+/* 统一决策阶段三·任务 3：批准清单入口 */
 .ask-approve { margin-top: 8px; border-top: 1px solid var(--border-light); padding-top: 8px; display: grid; gap: 6px; justify-items: start; }
 .ask-approve-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; color: var(--text-2); max-height: 96px; overflow: auto; }
 .ask-approve-list li { display: flex; align-items: baseline; gap: 6px; }
@@ -1291,7 +1284,6 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-approve-btn:disabled { opacity: .5; cursor: default; }
 .ask-approved-note { color: var(--amber); font-style: normal; font-size: 12px; }
 .ask-approve-error { color: var(--danger-deep); font-size: 11.5px; line-height: 1.5; word-break: break-all; }
-.decision-progress { flex: none; margin-left: auto; font-family: "IBM Plex Mono", monospace; font-size: 11px; color: var(--amber); }
 /* 待答/提案位于消息与输入之间，列表独立滚动，卡片不再叠在同一个浮层坐标。 */
 .ask-dock { position: relative; margin: 0 16px; min-width: 0; }
 .ask-list { position: absolute; bottom: 0; left: 0; right: 0; z-index: 20; max-width: 860px; margin: 0 auto; max-height: calc(100vh - 160px); overflow-y: auto; overscroll-behavior: contain; padding: 12px 0; }

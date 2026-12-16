@@ -8,7 +8,6 @@ import type { Ticket } from "../model";
 import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { stripPlanLiveShared } from "./chat/stream-shared";
 import { AskList } from "./chat/AskList";
-import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { useAskFeed } from "./chat/useAskFeed";
 import { STAGE_NAME, stripMemoryBlock } from "../lib";
 import { useApp } from "../state/AppContext";
@@ -258,7 +257,6 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
   useEffect(() => { if (busy) setProcessLog([]); }, [busy]);
   const askFeed = useAskFeed(ticket ? `${ticket.id}:${role}` : "", curSeq);
-  const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
   const [liveText, setLiveText] = useState("");
   const deltaBuf = useRef("");
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan；跨回合存活——send 不再清空）
@@ -454,7 +452,6 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
       />
     </div>
     <aside className="role-panel">
-      <h3>待确认</h3><DecisionList items={decisionFeed.items} />
       <h3>执行角色</h3><select value={role} onChange={(e) => switchRole(e.target.value)}>{(() => {
       // v10：全局对话只显示通用角色（general:true）；没配就回退全量，行为不变
       const entries = Object.entries(roles);

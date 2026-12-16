@@ -2,7 +2,7 @@
 // ask.recordId 存在时拉 GET /decisions/:id 投影详情（items 摘要/approved/state）给 AskCard；
 // onApprove → POST /decisions/:id/approve {by: 当前登录 operator 名, itemIds}——
 // 后端在路由内 assignAccountId 幂等映射为账号编号再核验名单，前端不做任何账号逻辑；
-// pi:decision 事件（同 id）重拉 → 批准后与批次进度实时刷新（feed 由 useDecisionFeed 消费同一事件流）；
+// pi:decision 事件（同 id）重拉 → 批准后与批次进度实时刷新（feed 由 useAskFeed 消费同一事件流）；
 // 非 2xx 的后端 error（403 名单外原因文案等）透传 approveError 给卡片展示。错误不吞、不重试。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
@@ -59,7 +59,7 @@ export function useDecisionDetail(recordId?: string) {
         itemIds,
       });
       setApproveError("");
-      load(); // 详情刷新（approved/approved 态）；列表 feed 由 pi:decision 事件驱动 useDecisionFeed 重拉
+      load(); // 详情刷新（approved/approved 态）；列表 feed 由 pi:decision 事件驱动 useAskFeed 重拉
     } catch (e) {
       setApproveError((e as Error)?.message || "批准失败"); // api() 把后端 error 原文放 message → 403 文案透传
     }

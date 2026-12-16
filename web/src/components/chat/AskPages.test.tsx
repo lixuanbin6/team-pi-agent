@@ -119,16 +119,18 @@ test("实时与刷新后的历史问题均按决策 id 和当前 operator 取消
   expect(writes).toEqual([["/decisions/dc-1/cancel", { by: "小明" }], ["/decisions/dc-2/cancel", { by: "小明" }]]);
 });
 
-test("非问题只在决策列表展示，不生成待答卡、不阻断输入", async () => {
+test.each(["Chat", "ConvsPage"])("%s 移除跨会话待确认面板，非问题不生成待答卡、不阻断输入", async page => {
   rows = [{ ...row("dc-4"), question: false }];
-  render(<ConvsPage onError={vi.fn()} />);
+  if (page === "Chat") render(<Chat ticket={{ id: "c-1", stage: "picked" } as Ticket} initialRole="pi" aliasMap={{}} />);
+  else render(<ConvsPage onError={vi.fn()} />);
   await emit({ type: "pi:decision", id: "dc-4" });
-  expect(screen.getByText("原文dc-4")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "执行角色" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "待确认" })).toBeNull();
+  expect(screen.queryByText("原文dc-4")).toBeNull();
   expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
   expect(screen.queryByLabelText("取消本次提问")).toBeNull();
   expect(screen.getByPlaceholderText(/输入消息/)).toBeEnabled();
 });
-
 
 test("同会话授权卡保留明细，实时决策的多选与描述只影响本卡", async () => {
   rows = [row("dc-1")];

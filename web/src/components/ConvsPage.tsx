@@ -5,7 +5,6 @@ import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { AskList } from "./chat/AskList";
-import { DecisionList, useDecisionFeed } from "./chat/DecisionList";
 import { useAskFeed } from "./chat/useAskFeed";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
@@ -32,7 +31,6 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [liveTool, setLiveTool] = useState("");
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan）
   const askFeed = useAskFeed(cur ? `${cur.id}:${cur.role}` : "", cur?.seq);
-  const decisionFeed = useDecisionFeed(); // 统一决策阶段二：待确认列表（跨会话可见）
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
@@ -413,7 +411,6 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
       />
     </div>
     <aside className="role-panel">
-      <h3>待确认</h3><DecisionList items={decisionFeed.items} />
       <label>项目（新会话默认；空 = 跟随工作区）</label>
       <select value={cur ? (curRow?.project ?? "") : newProject} onChange={(e) => {
         const v = e.target.value;

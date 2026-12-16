@@ -2,9 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import { onSSE } from "../../lib/sse";
 import type { AskCardAsk } from "./AskCard";
-import type { DecisionListItem } from "./DecisionList";
 
-type Row = DecisionListItem & { items?: unknown[]; answers?: object | null };
+type Row = {
+  id: string;
+  state: string;
+  deadlineAt?: number;
+  summary?: string;
+  question?: boolean;
+  origin?: { session?: string };
+  items?: unknown[];
+  answers?: object | null;
+};
 export type AskItem = AskCardAsk & { deadlineAt?: number };
 
 // 优先使用列表的形态标记；旧投影缺标记时才按清单长度推断。
@@ -54,7 +62,7 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         if (candidates.has(q.id)) continue;
         absent.add(q.id);
         candidates.set(q.id, {
-          id: q.id, summary: q.question, deadlineAt: q.deadlineAt, label: "", state: q.stale ? "expired" : "pending",
+          id: q.id, summary: q.question, deadlineAt: q.deadlineAt, state: q.stale ? "expired" : "pending",
         });
       }
       const rows = await Promise.all(Array.from(candidates.values(), hydrate));

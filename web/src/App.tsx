@@ -169,7 +169,7 @@ export default function App() {
   }); // 每次渲染重挂——setTabAndHash 闭包吃最新 tab
 
   // 阶段三·任务 4：云效写闸门（门控条/10s 轮询/gateDecide/自动续跑）已删——
-  // 写唯一入口 = 批准清单（AskCard 批准按钮 → POST /decisions/:id/approve），进度见决策列表。
+  // 写唯一入口 = 批准清单（AskCard 批准按钮 → POST /decisions/:id/approve），结果见提案卡。
   const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
   const deleteWs = async () => {
     const name = ws.current;
