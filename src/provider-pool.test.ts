@@ -262,6 +262,7 @@ describe("ProviderPool：可挂起租约", () => {
     await settle();
     expect(aResumed).toBe(false);
     hold.resolve();
+    bHold.resolve(); // 释放 B：A 的租约在暂停态已被 close（无槽），B 释放后容量归零
     await runB;
     await resumeP;
     expect(aResumed).toBe(true);
