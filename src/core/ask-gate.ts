@@ -39,6 +39,23 @@ const createAskRecord = (sessionKey: string, question: string): { id: string; de
   }
 };
 
+
+// 频率熔断（2026-12-17 事故：模型把 ask_user 当播报通道，10 秒一弹、5 分钟 10 次）：
+// 每会话滚动 5 分钟窗口计数，超过上限后 ask_user 直接 isError 拒绝——提示模型改用普通文字输出。
+// 上限 env 可调（TEAM_PI_ASK_RATE_LIMIT，默认 5）；正常提问决策远低于此频率。
+const askRateWindow: Map<string, number[]> = new Map();
+/** 仅供测试复位频率窗口（test-only，生产禁用） */
+export const __resetAskRateForTest = () => askRateWindow.clear();
+const ASK_RATE_LIMIT = Number(process.env.TEAM_PI_ASK_RATE_LIMIT) || 5;
+const ASK_RATE_WINDOW_MS = 5 * 60_000;
+const askRateExceeded = (sessionKey: string): boolean => {
+  const now = Date.now();
+  const arr = (askRateWindow.get(sessionKey) ?? []).filter((t) => now - t < ASK_RATE_WINDOW_MS);
+  arr.push(now);
+  askRateWindow.set(sessionKey, arr);
+  return arr.length > ASK_RATE_LIMIT;
+};
+
 export const createAskUserTool = (
   sessionKey: string,
   hooks?: { onWaitEnter?: () => void; onWaitExit?: () => void }, // C2：装配层注入（watchdog 等待人工输入态）
@@ -63,6 +80,10 @@ export const createAskUserTool = (
     const qText = typeof params?.question === "string" ? params.question.trim() : "";
     if (!qText || (qText.length <= 24 && /^(placeholder|todo|tbd|待补充|待定|xxx|fixme)[\s\d_\-a-zA-Z]*/i.test(qText))) {
       return { content: [{ type: "text", text: "question 不能是空或占位文字（如 placeholder）：请把真正要问用户的问题写进去，再调用 ask_user。" }], details: {}, isError: true };
+    }
+    // 频率熔断：本会话 5 分钟内已超过上限次 ask_user——提问通道关闭，进度用普通文字输出
+    if (askRateExceeded(sessionKey)) {
+      return { content: [{ type: "text", text: `本会话 5 分钟内 ask_user 已超过 ${ASK_RATE_LIMIT} 次，提问通道已暂时关闭（防刷屏）。你接下来的内容直接作为普通文字回复输出即可，不要再调用 ask_user；若确有关键决策需要用户拍板，用一句话清晰陈述并等待用户下一条消息。窗口滑动 5 分钟后自动恢复。` }], details: { rateLimited: true }, isError: true };
     }
     // 批 1（C1）：已中止回合不建卡不落盘——直接取消落定
     if (signal?.aborted) {

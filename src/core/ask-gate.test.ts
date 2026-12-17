@@ -6,7 +6,7 @@ import { describe, expect, test, afterAll, beforeEach } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId, expirePendingAsks } from "./ask-gate";
+import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId, expirePendingAsks, __resetAskRateForTest } from "./ask-gate";
 import { listeners, subscribe } from "./bus";
 import { DECISION_DIR } from "./paths";
 import { loadDecisionRecord, submitAnswers, setClock, serviceNow } from "./decision-store";
@@ -28,6 +28,7 @@ const NOW = 1_752_000_000_000;
 beforeEach(() => {
   process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "ask-gate-dec-"));
   __resetDecisionGateForTest();
+  __resetAskRateForTest();
   setClock(() => NOW);
 });
 
@@ -367,5 +368,25 @@ describe("占位问题拒答（2026-12-17）", () => {
     const r2 = await tool.execute("t", { question: "  " }, undefined);
     expect((r2 as any).isError).toBe(true);
     expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false);
+  });
+});
+
+describe("频率熔断（2026-12-17）", () => {
+  test("5 分钟内超过 5 次 ask_user → 第 6 次起 isError（提示改文字播报）", async () => {
+    const tool = createAskUserTool("s-rate");
+    let rejected = 0;
+    const pendings: Promise<unknown>[] = [];
+    for (let i = 0; i < 7; i++) {
+      // 正常路径会无限挂起（无限等待语义）——不 await，收集后统一 pause 清理
+      const p = tool.execute("t", { question: `这是第 ${i + 1} 个真实的问题，内容各不相同需要用户决策吗？${i}` }, undefined);
+      pendings.push(p);
+      // isError 分支同步落定；正常分支保持挂起。给一个微任务让同步段先跑
+      await Promise.resolve();
+      const early = await Promise.race([p.then(r => [r] as const), new Promise<readonly [unknown] | null>(r => setTimeout(() => r(null), 30))]) as readonly [unknown] | null;
+      if (early && (early[0] as { isError?: boolean }).isError) rejected++;
+    }
+    pauseAsksOf("s-rate", "[清理]");
+    await Promise.allSettled(pendings);
+    expect(rejected).toBeGreaterThanOrEqual(2); // 第 6、7 次被拒
   });
 });
