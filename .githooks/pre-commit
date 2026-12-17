@@ -1,0 +1,7 @@
+#!/bin/sh
+# pre-commit — 提交前对暂存代码文件跑 Biome 检查（毫秒级，不卡提交）。
+# 类型检查/测试/集成闸门在 scripts/verify.sh 与 CI；这里只拦「低级错误当场不过」。
+# 安装：bun install 时经 package.json "prepare" 自动执行 git config core.hooksPath .githooks。
+BIN="$(git rev-parse --show-toplevel)/node_modules/.bin/biome"
+[ -x "$BIN" ] || exit 0  # 依赖未装好时不拦提交（CI 与 verify.sh 兜底）
+"$BIN" check --staged --no-errors-on-unmatched

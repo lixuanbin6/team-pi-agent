@@ -1,0 +1,62 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"**",
+			"!dist",
+			"!.ekko-tmp",
+			"!scripts/routes.snapshot.json",
+			"!nacos-mcp-tools.snapshot.json",
+			"!personal-skills",
+			"!pi-workflows-bootstrap",
+			"!design-demos",
+			"!docs",
+			"!.agents",
+			"!.prd",
+			"!.venv-mem0",
+			"!.zwork",
+			"!.playwright-mcp"
+		]
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"a11y": "off",
+			"suspicious": {
+				"noExplicitAny": "off",
+				"noArrayIndexKey": "off",
+				"useIterableCallbackReturn": "off",
+				"noImplicitAnyLet": "off",
+				"noAssignInExpressions": "off",
+				"noControlCharactersInRegex": "off",
+				"noTemplateCurlyInString": "off"
+			},
+			"style": {
+				"noNonNullAssertion": "off"
+			},
+			"correctness": {
+				"useExhaustiveDependencies": "off",
+				"noUnusedVariables": "off",
+				"noUnusedFunctionParameters": "off",
+				"noUnsafeOptionalChaining": "off"
+			},
+			"security": {
+				"noDangerouslySetInnerHtml": "off"
+			},
+			"complexity": {
+				"noUselessTernary": "off",
+				"noUselessFragments": "off"
+			}
+		}
+	},
+	"css": {
+		"linter": {
+			"enabled": false
+		}
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": { "actions": { "source": { "organizeImports": "off" } } }
+}
