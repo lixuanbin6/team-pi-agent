@@ -54,6 +54,8 @@ fi
 
 echo "verify: root=$ROOT  bun=$("$BUN" --version)  integration=$DO_INTEGRATION  web=$DO_WEB"
 
+# 个人技能仓库备份对账（源目录不存在则跳过，CI 环境无 ~/.pi/agent 不受影响）
+step "personal-skills 对账（用户技能目录 vs 仓库镜像）" "$ROOT/scripts/sync-personal-skills.sh" --check
 step "typecheck (tsc --noEmit，含 src/ 与 web/)" "$BUN" x tsc --noEmit -p tsconfig.json
 step "unit tests (bun test；集成测试在非隔离目录下显示为 skip)" "$BUN" test
 
