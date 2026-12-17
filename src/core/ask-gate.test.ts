@@ -358,3 +358,14 @@ describe("C2 ask_user 等待态钩子", () => {
     expect(exit).toBe(1);
   });
 });
+
+describe("占位问题拒答（2026-12-17）", () => {
+  test("question 为空/placeholder → isError，不建卡不落盘", async () => {
+    const tool = createAskUserTool("s-ph");
+    const r1 = await tool.execute("t", { question: "placeholder" }, undefined);
+    expect((r1 as any).isError).toBe(true);
+    const r2 = await tool.execute("t", { question: "  " }, undefined);
+    expect((r2 as any).isError).toBe(true);
+    expect(existsSync(join(DECISION_DIR(), "records"))).toBe(false);
+  });
+});
