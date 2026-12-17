@@ -30,7 +30,7 @@ import { contractInjectForTicket, contractConsistencyGate, contractChangeHook, r
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
-import { ProviderPool, parseConcurrency } from "../provider-pool";
+import { ProviderPool, parseConcurrency , acquireSlotWithLease } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, renderMemoryBlock, memoryKindOf, type MemCfg, type MemHit } from "../memory";
 import { memoryQueryFor, injectsKnowledgeIndex, knowledgeIndexBlock } from "./memory-inject";
 import { memCfgFor } from "./mem0-wiring";
@@ -199,7 +199,9 @@ const pool = new ProviderPool({
   onStart: (k) => emit({ key: ekey(k), type: "queue-start" }),
   onQueue: (k, position) => emit({ key: ekey(k), type: "queue", position }),
 });
-export const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> => pool.acquire(provider, fn, key);
+// C3 生产接线（2026-12-17）：经租约路径——fn 执行期 ALS 注入租约，ask_user 挂起让槽/
+// 回答重取真正生效（此前直连 pool.acquire，租约机制从未被生产调用）。对外签名不变。
+export const withAgentSlot = <T,>(provider: string, fn: () => Promise<T>, key = ""): Promise<T> => acquireSlotWithLease(pool, provider, fn, key);
 export const busyList = (): string[] => [...busyTickets, ...[...sessions].filter(([, s]) => s.agent.state.isStreaming).map(([key]) => key.split(":")[0])];
 // v7-O4 全局并发仪表快照
 export function agentsSnapshot() {

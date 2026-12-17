@@ -303,3 +303,91 @@ describe("ProviderPool：可挂起租约", () => {
     expect(pool.snapshot()).toEqual({ slots: { used: 0, max: 2 }, waiters: 0 });
   });
 });
+
+// ---------- C3 生产接线（2026-12-17）：acquireSlotWithLease = withAgentSlot 的可测真身 ----------
+import { acquireSlotWithLease, getAgentSlotLease } from "./provider-pool";
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+describe("acquireSlotWithLease（C3 接线：fn 执行期 ALS 注入租约）", () => {
+  test("① fn 执行期 getAgentSlotLease 返回本回合租约；ask_user 挂起 suspend 让槽 → B 立即获槽；resume 重取后 A 续跑，终态 used=0", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    let leaseSeen: ReturnType<typeof getAgentSlotLease> = undefined;
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((r) => { releaseA = r; });
+    let aDone = false;
+    const a = acquireSlotWithLease(pool, "zai", async () => {
+      leaseSeen = getAgentSlotLease(); // ① ALS 注入：ask_user 将取到它做 suspend/resume
+      await gateA;                     // 模拟 ask_user 挂起等人
+      aDone = true;
+    });
+    await sleep(30); // 让 A 取槽并进入挂起等待
+    expect(leaseSeen).toBeDefined();                       // ① 注入生效
+    expect(pool.snapshot().slots.used).toBe(1);
+    // ask_user 挂起：suspend 让槽（真实流程在 ask-gate.ts:194）
+    expect(leaseSeen!.suspend()).toBe(true);
+    expect(pool.snapshot().slots.used).toBe(0);            // ② 容量已让出
+    // B 会话立即获槽（旧行为：A 占槽时 B 只能排队）
+    let bDone = false;
+    const b = acquireSlotWithLease(pool, "zai", async () => { bDone = true; });
+    await sleep(30);
+    expect(bDone).toBe(true);                              // ③ B 不被 A 的挂起卡死
+    await b;
+    expect(pool.snapshot().slots.used).toBe(0);
+    // 用户回答：resume 重取槽（ask-gate.ts:180），随后 A 续跑收尾
+    await leaseSeen!.resume();
+    expect(pool.snapshot().slots.used).toBe(1);            // A 重取到手
+    releaseA();
+    await a;
+    expect(aDone).toBe(true);
+    await sleep(10); // run 的 finally(closeLease) 在外层 resolve 之后的微任务执行
+    expect(pool.snapshot().slots.used).toBe(0);            // 终态：无泄漏
+  });
+
+  test("② resume 排队：B 占槽不放时 A 的重取 FIFO 等待，B 释放后 A 才续跑", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((r) => { releaseA = r; });
+    let releaseB!: () => void;
+    const gateB = new Promise<void>((r) => { releaseB = r; });
+    const order: string[] = [];
+    let leaseA!: ReturnType<typeof getAgentSlotLease>;
+    const a = acquireSlotWithLease(pool, "zai", async () => {
+      leaseA = getAgentSlotLease(); // ALS 仅在 fn 执行期有效——从回合内捕获
+      await gateA; order.push("A-resumed");
+    });
+    await sleep(30);
+    expect(leaseA).toBeDefined();
+    leaseA!.suspend();
+    // B 先占住唯一的槽不放
+    const b = acquireSlotWithLease(pool, "zai", async () => {
+      order.push("B-start");
+      await gateB;
+      order.push("B-end");
+    });
+    await sleep(30);
+    expect(order).toEqual(["B-start"]);
+    const resumed = leaseA!.resume(); // A 重取：槽被 B 占着 → FIFO 排队
+    await sleep(30);
+    expect(order).toEqual(["B-start"]);                    // 未抢跑
+    releaseB();                                            // B 释放 → A 重取到手
+    await resumed;
+    expect(order).toContain("B-end");
+    releaseA();
+    await a;
+    expect(order[order.length - 1]).toBe("A-resumed");     // A 续跑在 B 之后
+    await sleep(10);
+    expect(pool.snapshot().slots.used).toBe(0);
+  });
+
+  test("③ fn 同步抛错：租约仍关闭、槽位归零（不瘫痪池）", async () => {
+    const pool = new ProviderPool({ maxConcurrent: 1 });
+    const a = acquireSlotWithLease(pool, "zai", ((): Promise<void> => {
+      throw new Error("sync boom");
+    }) as unknown as () => Promise<void>);
+    const r = (await a) as unknown as Error;
+    expect(r.message).toBe("sync boom");                   // 失败转返回值（既有语义）
+    await sleep(10);
+    expect(pool.snapshot().slots.used).toBe(0);
+  });
+});

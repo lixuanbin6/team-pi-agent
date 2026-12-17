@@ -221,6 +221,19 @@ export function getAgentSlotLease(): SlotLease | undefined {
   return agentSlotStorage.getStore();
 }
 
+// ===== C3 生产接线（2026-12-17）：回合入口统一走租约路径 =====
+// 此前 agent.ts 的 withAgentSlot 直连 pool.acquire——租约机制存在但从未被生产调用，
+// ALS 里永远没有租约，ask_user 挂起时的 suspend/resume 是空操作（并发会话时 A 挂起
+// 等人白占槽，B 被排队卡死）。现在 fn 执行期注入租约：ask-gate 挂起让槽、回答重取，
+// fn 落定/抛出由 run 的 finally 关闭租约（同步抛错也释放，见 closeLease 兜底）。
+// 失败转返回值的既有语义不变（lease.run 内 then(res, res) 同款）。
+export function acquireSlotWithLease<T>(
+  pool: ProviderPool, provider: string, fn: () => Promise<T>, key = "",
+): Promise<T> {
+  const lease = pool.acquireLease(provider, key);
+  return lease.run(() => runWithSlotLease(lease, fn));
+}
+
 /**
  * 解析并发容量（AGENT_MAX_CONCURRENT）。
  *

@@ -93,6 +93,9 @@ export const createAskUserTool = (
 ) => ({
   name: "ask_user",
   label: "询问用户",
+  // C3 前置裁决：sequential = SDK 同轮工具整批转串行（agent-loop.js:374）——
+  // 防同轮并行工具共享租约陷阱：ask_user 挂起 suspend 让槽时，同轮不得还有并行工具在跑。
+  executionMode: "sequential" as const,
   description: "仅在答案会改变你下一步行为时调用（方案二选一、口径歧义、方案批准）。禁止用它做进度播报或确认在场——『是否了解进度』『收到吗』这类不需要用户决策的问题一律不调，把进度写成普通文字继续干活。同一执行循环最多 1 次澄清提问；执行过程中的逐步确认不需要（方案已批准=已授权执行）。一次只问一个问题。无答题时限；会话停止会收到取消提示。",
   parameters: {
     type: "object" as const,
