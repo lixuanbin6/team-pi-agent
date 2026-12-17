@@ -59,7 +59,7 @@ export const createAskUserTool = (
     // 2026-12-17 事故：模型把占位词当问题发来（question:"placeholder"），弹了一张空问题的卡。
     // 拒绝占位/空问题：不建卡不落盘，isError 让模型改成真正的问题再来。
     const qText = typeof params?.question === "string" ? params.question.trim() : "";
-    if (!qText || /^(placeholder|todo|tbd|待补充|\.\.\.|…)$/i.test(qText)) {
+    if (!qText || /^(placeholder|todo|tbd|待补充|待定|\.{3}|…)[\s\d_-]*$/i.test(qText)) {
       return { content: [{ type: "text", text: "question 不能是空或占位文字（如 placeholder）：请把真正要问用户的问题写进去，再调用 ask_user。" }], details: {}, isError: true };
     }
     // 批 1（C1）：已中止回合不建卡不落盘——直接取消落定
