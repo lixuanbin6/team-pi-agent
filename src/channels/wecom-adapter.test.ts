@@ -223,13 +223,10 @@ describe("状态生命周期：SDK 事件 → 四态映射（状态灯数据源�
 // ---------- 掉线告知（2026-12-17 锁屏断连核实后加固）----------
 describe("掉线告知：重连成功后按掉线时长主动推送（阈值 10s + 30 分钟节流）", () => {
   test("① 长掉线（≥10s）→ 重连后向最近会话推送提示，含时长语义", async () => {
-    const { ad, client } = (function () {
-      const client = new FakeClient();
-      const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
-      ad.onMessage(() => {}); // handleFrame 首行 msgCb=null 直接 return——不注册连 lastChatId 都不记
-      ad.connect();
-      return { ad, client };
-    })();
+    const client = new FakeClient();
+    const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
+    ad.onMessage(() => {}); // handleFrame 首行 msgCb=null 直接 return——不注册连 lastChatId 都不记
+    ad.connect();
     client.emit(frame({ group: false, text: "在吗" })); // 记录 lastChatId
     client.trigger("disconnected", "network");
     // 模拟 15 秒掉线（>10s 阈值）
