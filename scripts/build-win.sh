@@ -14,7 +14,8 @@ export ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
 export ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
 bun run build:web
 bun run build:kernel:win
-electron-builder --win --x64
+# 显式用本地二进制：裸调 electron-builder 只在经 bun run（自动注入 node_modules/.bin 到 PATH）时才能找到
+"$ROOT/node_modules/.bin/electron-builder" --win --x64
 export EXE_PATH="$EXE"
 python3 - <<'EOF'
 import os, struct
