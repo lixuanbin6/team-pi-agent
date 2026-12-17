@@ -2,7 +2,7 @@
 # 原则：升级自动化程度与破坏风险成反比。
 #   - devDependencies（vitest/testing-library/happy-dom/types 等）→ 一组打包升级（minor/patch），CI（verify.sh）绿即合；
 #     如需全自动：仓库 Settings → Actions → 勾选允许 Dependabot 自动合并（配合分支保护「要求状态检查」），此处不强制。
-#   - production 依赖（@wecom/aibot-node-sdk、marked、dompurify、react 系等）→ 不进组 = 逐个 PR；CI 绿 + 跑 src/smoke.ts 真机冒烟后手动合；major 手动评估。
+#   - production 依赖（@wecom/aibot-node-sdk、marked、dompurify、react 系等）→ 不进组 = 逐个 PR；CI 绿 + bash scripts/verify.sh --smoke 真机冒烟后手动合；major 手动评估。
 #   - 引擎/打包链依赖 → 进 ignore（理由见各条注释），人工专项评估，不做自动升级。
 # 合并闸门：verify.sh 全绿（CI 已强制）；prod 依赖合并前跑冒烟。手动改 package.json 后 Dependabot PR 自动 rebase。
 version: 2

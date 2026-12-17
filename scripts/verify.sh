@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # verify.sh — 一条命令跑完全部工程闸门。CI 与本机跑的是同一个脚本，避免「本机过了 CI 挂」。
 #
-# 用法：scripts/verify.sh [--web] [--no-integration]
+# 用法：scripts/verify.sh [--web] [--no-integration] [--smoke]
 #   --web             额外跑前端组件测试（vitest）+ 构建到临时目录（验证 web/ 能打包；不写 dist/，见下）
 #   --no-integration  跳过四套集成测试（只想快速看单测/类型时用）
+#   --smoke           全部闸门过后追加真实 GLM 冒烟（bun run src/smoke.ts，继承 ~/.pi/agent 凭据；
+#                     生产依赖升级合并前必跑——dependabot 政策的自动化载体，CI 无凭据不跑）
 #
 # 退出码：0 = 全部通过；1 = 有步骤失败。所有步骤都会跑完再退出（一次看全问题），
 # 某一步失败不会被后面的步骤掩盖——每步的退出码单独记录并打印。
@@ -20,10 +22,12 @@ cd "$ROOT"
 
 DO_WEB=0
 DO_INTEGRATION=1
+DO_SMOKE=0
 for arg in "$@"; do
   case "$arg" in
     --web) DO_WEB=1 ;;
     --no-integration) DO_INTEGRATION=0 ;;
+    --smoke) DO_SMOKE=1 ;;
     -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
@@ -102,6 +106,11 @@ if [ "$DO_WEB" -eq 1 ]; then
   step "web tests (vitest run: 组件渲染测试，见 web/vitest.config.ts)" "$BUN" run test:web
   # UI 纪律（G-R1 弹窗体系防复发）：web 界面禁用浏览器原生 prompt/confirm/alert，统一走 ui.tsx 原语
   step "web native-dialog check (禁浏览器原生弹窗)" bash scripts/check-native-dialogs.sh
+fi
+
+if [ "$DO_SMOKE" -eq 1 ]; then
+  # 冒烟放在最后：全闸门过完才发真实请求。cwd=/tmp、不碰工作区，只验证「SDK+凭据+模型链」活链路。
+  step "smoke (真实 GLM 往返，继承 ~/.pi/agent 凭据)" "$BUN" run src/smoke.ts
 fi
 
 echo
