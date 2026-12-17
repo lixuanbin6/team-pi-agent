@@ -34,10 +34,21 @@ const pushReceipt = (sessionKey: string, r: AskReceipt) => {
   receiptsBySession.set(sessionKey, list.slice(0, 20)); // 上限 20 条防增长
 };
 
+const RECEIPT_TTL_MS = 6000; // 回执条展示窗口：答完即知结果，6 秒后自动淡出（不常驻占位）
+
 function ReceiptsBar({ sessionKey }: { sessionKey: string }) {
   const receipts = receiptsBySession.get(sessionKey) ?? [];
   const [open, setOpen] = useState(false);
-  if (receipts.length === 0) return null;
+  // 最新一条回执的时间戳作为 key：新回执出现时重置计时器（连续作答时窗口顺延）
+  const latestAt = receipts[0]?.at ?? 0;
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!latestAt) return;
+    setExpired(false);
+    const timer = setTimeout(() => setExpired(true), RECEIPT_TTL_MS);
+    return () => clearTimeout(timer);
+  }, [latestAt]);
+  if (receipts.length === 0 || expired) return null;
   const latest = receipts[0];
   const time = new Date(latest.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   return (

@@ -133,3 +133,28 @@ test("回执留痕：提交成功后显示已答回执条（✓ 答案 + 时间�
   fireEvent.click(receipt); // 展开回看
   expect(screen.getByText("部署到哪个环境？")).toBeTruthy();
 });
+
+test("回执条不常驻：6 秒展示窗口后自动消失", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as unknown as Response));
+    const feed = {
+      askItems: [{ id: "a1", recordId: "dc-ttl", question: "部署到哪个环境？", options: ["staging", "prod"] }] as AskItem[],
+      proposals: [], reload: vi.fn(), dismiss: vi.fn(),
+    };
+    const { rerender } = render(<><style>{styles}</style><AskList feed={feed as any} sessionKey="TKT-TTL:developer" onRegenerate={vi.fn()} /></>);
+    fireEvent.click(screen.getByRole("button", { name: "staging" }));
+    fireEvent.click(screen.getByText("提交"));
+    // 提交是异步的：推进微任务让 api() 完成并写入回执
+    await vi.advanceTimersByTimeAsync(100);
+    rerender(<><style>{styles}</style><AskList feed={{ ...feed, askItems: [] } as any} sessionKey="TKT-TTL:developer" onRegenerate={vi.fn()} /></>);
+    // fake timers 下 findBy* 内部轮询会停摆：回执写入（微任务已推进）后 rerender 同步渲染，直接同步断言
+    expect(screen.getByRole("button", { name: /staging/ })).toBeTruthy(); // 窗口内可见
+    await vi.advanceTimersByTimeAsync(6000);
+    rerender(<><style>{styles}</style><AskList feed={{ ...feed, askItems: [] } as any} sessionKey="TKT-TTL:developer" onRegenerate={vi.fn()} /></>);
+    expect(screen.queryByRole("button", { name: /staging/ })).toBeNull(); // 窗口外消失
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
