@@ -41,6 +41,15 @@ export class WecomAdapter implements ChannelAdapter {
   // CU-1 #2/#4：msgId 排重表（近 200 条/10 分钟）与非文本提示限频器（同 chat 60s 一次），实例级生命周期随连接
   private dedupe = createDeduper();
   private nudge = createNudger();
+  // ===== 掉线告知（2026-12-17 锁屏断连核实后加固）=====
+  // 断连窗口内企微不补推消息（SDK 无拉取 API）——静默丢失最伤人。重连成功后按掉线时长
+  // 主动推送一条「掉线了，请重发」。阈值 10s（夜间心跳循环断连窗口中位仅 1.1s，天然不触发）+
+  // 30 分钟节流（防反复长掉线刷屏）。msgId/时长语义见 notifyReconnect。
+  private lastChatId: string | null = null; // 最近一条入站消息的会话（提示发回这里）
+  private disconnectedAt: number | null = null; // 首次断连时刻（reconnecting 循环中不覆盖）
+  private lastNotifyAt = 0;
+  private static readonly RECONNECT_NOTIFY_MIN_MS = Number(process.env.TEAM_PI_RECONNECT_NOTIFY_MS ?? 10_000);
+  private static readonly RECONNECT_NOTIFY_THROTTLE_MS = 30 * 60_000;
   private msgCb: ((msg: InboundMessage) => void | Promise<void>) | null = null;
   private statusCb: ((status: ChannelStatus, detail?: string) => void) | null = null;
   // 文件回复允许的根目录：频道会话不属于任何工单，根 = 频道所属工作区的 repo。为空 = 禁发一切文件（fail-closed）。
@@ -56,9 +65,12 @@ export class WecomAdapter implements ChannelAdapter {
     try {
       this.client.on("message", (frame: WsFrame) => { void this.handleFrame(frame); });
       // 生命周期 → 四态映射（SDK 事件，见 @wecom/aibot-node-sdk WSClientEventMap）
-      this.client.on("connected", () => this.setStatus("connected"));
-      this.client.on("authenticated", () => this.setStatus("connected"));
-      this.client.on("disconnected", (reason: string) => this.setStatus("disconnected", reason ? String(reason).slice(0, 200) : undefined));
+      this.client.on("connected", () => { this.setStatus("connected"); void this.notifyReconnect(); });
+      this.client.on("authenticated", () => { this.setStatus("connected"); void this.notifyReconnect(); });
+      this.client.on("disconnected", (reason: string) => {
+        if (this.disconnectedAt === null) this.disconnectedAt = Date.now(); // 循环断连记首次
+        this.setStatus("disconnected", reason ? String(reason).slice(0, 200) : undefined);
+      });
       this.client.on("reconnecting", (attempt: number) => this.setStatus("connecting", `重连中(#${attempt})`));
       this.client.on("error", (e: Error) => this.setStatus("error", e?.message?.slice(0, 200)));
       this.client.connect();
@@ -97,6 +109,7 @@ export class WecomAdapter implements ChannelAdapter {
       try {
         const { buffer } = await this.client.downloadFile(img.url, img.aeskey);
         const path = saveImageAttachment(buffer);
+        this.lastChatId = chatId;
         await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), text, image: { data: buffer.toString("base64"), mimeType: path ? (path.endsWith(".png") ? "image/png" : path.endsWith(".gif") ? "image/gif" : path.endsWith(".webp") ? "image/webp" : "image/jpeg") : "image/png", path }, raw: frame });
       } catch (e: any) {
         if (this.nudge.should(chatId)) void this.client.replyStream(frame, generateReqId("r"), `图片接收失败：${String(e?.message ?? e).slice(0, 120)}`, true).catch(() => {});
@@ -106,7 +119,23 @@ export class WecomAdapter implements ChannelAdapter {
     let text: string = b.text?.content ?? "";
     if (chatKind === "group") text = text.replace(/^@\S+\s*/, "");
     if (!text.trim()) return;
+    this.lastChatId = chatId; // 掉线提示的回送目标 = 最近与你对话的会话
     await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), text, raw: frame });
+  }
+
+  /** 重连成功后的掉线告知（阈值+节流见字段注释）。通知失败静默——提示本身不能变成新的故障面。 */
+  private async notifyReconnect(): Promise<void> {
+    const down = this.disconnectedAt;
+    this.disconnectedAt = null;
+    if (down === null || !this.lastChatId) return;
+    const secs = Math.round((Date.now() - down) / 1000);
+    if (secs < WecomAdapter.RECONNECT_NOTIFY_MIN_MS / 1000) return; // 短窗口（心跳循环）不打扰
+    if (Date.now() - this.lastNotifyAt < WecomAdapter.RECONNECT_NOTIFY_THROTTLE_MS) return; // 反复长掉线节流
+    this.lastNotifyAt = Date.now();
+    const dur = secs >= 90 ? `约 ${Math.round(secs / 60)} 分钟` : `${secs} 秒`;
+    try {
+      await this.pushMessage(this.lastChatId, `⚠ 刚才掉线${dur}（锁屏休眠/网络波动），期间发我的消息收不到，重要的话请重发一遍。`);
+    } catch { /* 主动通道失败：连接已恢复，用户下一条消息会自然继续 */ }
   }
 
   // 被动回复文本：replyStream 带 frame 的 req_id（有时效窗；超窗兜底走 pushMessage，属 CU-2 #4/后续任务）

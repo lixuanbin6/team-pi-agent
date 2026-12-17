@@ -219,3 +219,71 @@ describe("状态生命周期：SDK 事件 → 四态映射（状态灯数据源�
     } finally { setWecomClientFactory(undefined); }
   });
 });
+
+// ---------- 掉线告知（2026-12-17 锁屏断连核实后加固）----------
+describe("掉线告知：重连成功后按掉线时长主动推送（阈值 10s + 30 分钟节流）", () => {
+  test("① 长掉线（≥10s）→ 重连后向最近会话推送提示，含时长语义", async () => {
+    const { ad, client } = (function () {
+      const client = new FakeClient();
+      const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
+      ad.onMessage(() => {}); // handleFrame 首行 msgCb=null 直接 return——不注册连 lastChatId 都不记
+      ad.connect();
+      return { ad, client };
+    })();
+    client.emit(frame({ group: false, text: "在吗" })); // 记录 lastChatId
+    client.trigger("disconnected", "network");
+    // 模拟 15 秒掉线（>10s 阈值）
+    const orig = Date.now;
+    Date.now = () => orig() + 15000;
+    client.trigger("connected", null);
+    await new Promise((r) => setTimeout(r, 20));
+    Date.now = orig;
+    expect(client.sent.some((s) => JSON.stringify(s.body).includes("掉线"))).toBe(true);
+  });
+
+  test("② 短窗口（<10s，夜间心跳循环）→ 不打扰", async () => {
+    const client = new FakeClient();
+    const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
+    ad.onMessage(() => {});
+    ad.connect();
+    client.emit(frame({ group: false, text: "hi" }));
+    client.trigger("disconnected", "network");
+    client.trigger("connected", null); // 立即重连（窗口 ~0s）
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.sent.length).toBe(0);
+  });
+
+  test("③ 从未收过消息（无 lastChatId）→ 不推（不知道发给谁）", async () => {
+    const client = new FakeClient();
+    const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
+    ad.connect(); // ③ 特意不注册 onMessage：模拟从未收过消息，lastChatId 保持 null
+    const orig = Date.now;
+    Date.now = () => orig() + 60000;
+    client.trigger("disconnected", "network");
+    client.trigger("connected", null);
+    await new Promise((r) => setTimeout(r, 20));
+    Date.now = orig;
+    expect(client.sent.length).toBe(0);
+  });
+
+  test("④ 30 分钟节流：两次长掉线只提示一次", async () => {
+    const client = new FakeClient();
+    const ad = new WecomAdapter(mkCfg(), [], client as unknown as WecomClientLike);
+    ad.onMessage(() => {});
+    ad.connect();
+    client.emit(frame({ group: false, text: "hi" }));
+    const orig = Date.now;
+    client.trigger("disconnected", "network");     // disconnectedAt = 真实 now
+    Date.now = () => orig() + 15000;               // 掉线期间时钟前移（connected 前改）
+    client.trigger("connected", null);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.sent.length).toBe(1);
+    // 5 分钟后再次长掉线重连（< 30 分钟节流窗）→ 不再提示
+    Date.now = () => orig() + 5 * 60_000;
+    client.trigger("disconnected", "network");
+    client.trigger("connected", null);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(client.sent.length).toBe(1);
+    Date.now = orig;
+  });
+});
