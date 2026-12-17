@@ -25,7 +25,8 @@ export const createProposeYunxiaoBatchTool = (sessionKey: string) => ({
   label: "提交云效批次提案",
   description:
     "凡涉及云效写入——批量创建工单、批量状态流转（如把父任务与全部子任务改为已完成）、字段修改——都必须调用本工具：" +
-    "生成结构化批准卡（冻结清单），用户一键批准后由系统逐项执行。" +
+    "生成结构化批准卡（冻结清单），用户一键批准后由系统逐项执行。合并提交：同一批次内相关的写入合并成一次提案" +
+    "（如一个工单族的状态流转=一张卡；同一需求的多个任务创建=一张卡），不要把一个大任务拆成多次弹卡打扰用户。" +
     "典型场景与 payload 示例——创建：{kind:\"yunxiao.create\", title:\"父任务标题\", payload:{subject, description, parentWorkItemId?}}；" +
     "状态流转：{kind:\"yunxiao.update\", title:\"HLKCRM-5200 → 已完成\", payload:{workItemId, status}}（status 可传名称如\"已完成\"或状态 id，流转到已完成时系统自动补当日计划起止）。" +
     "严禁用文本让用户回复「确认创建」等字面确认——文字不会触发任何写入；严禁调用 yunxiao_create_task/yunxiao_update_task（已移除，云效写入唯一路径=批准后的系统执行器）；也不要用 get_work_item 轮询代替流转执行。",
