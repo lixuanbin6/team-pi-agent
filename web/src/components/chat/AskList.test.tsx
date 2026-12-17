@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
+
+// 草稿/折叠态已持久化 localStorage：每用例干净起点，防跨用例残留
+beforeEach(() => localStorage.clear());
 import { readFileSync } from "node:fs";
 import type { AskItem } from "./useAskFeed";
 import { AskList } from "./AskList";
@@ -157,4 +160,23 @@ test("回执条不常驻：6 秒展示窗口后自动消失", async () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+test("草稿持久化：卸载重挂（等价刷新）后自由答案不丢", async () => {
+  localStorage.clear();
+  const feed = {
+    askItems: [{ id: "a1", recordId: "dc-dp", question: "部署到哪个环境？", options: [] }] as AskItem[],
+    proposals: [], reload: vi.fn(), dismiss: vi.fn(),
+  };
+  const ui = (askItems: AskItem[]) => <><style>{styles}</style><AskList feed={{ ...feed, askItems } as any} sessionKey="TKT-DP:developer" onRegenerate={vi.fn()} /></>;
+  const first = render(ui(feed.askItems));
+  // 无选项题默认「其他」自由输入
+  const box = first.container.querySelector("textarea") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "先发 staging 观察半小时" } });
+  first.unmount();
+  // 重挂（等价刷新/重开浏览器）：同一 sessionKey 下草稿从 localStorage 恢复
+  render(ui(feed.askItems));
+  const restored = document.querySelector("textarea") as HTMLTextAreaElement;
+  expect(restored.value).toBe("先发 staging 观察半小时");
+  localStorage.clear();
 });

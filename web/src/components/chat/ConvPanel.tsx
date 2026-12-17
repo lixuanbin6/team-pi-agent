@@ -1,5 +1,7 @@
 // v8-P4 ConvPanel：会话线侧栏（分组/未读/置顶/回收站/拖宽）——原 Chat.tsx 返回 JSX 迁出
+// B 期·切会话问号：会话行「?N」待答角标（跨会话可见哪里在等你拍板）
 import { relativeAge } from "../../lib";
+import { usePendingAskCounts } from "./usePendingAskCounts";
 import type { Conv } from "../../ui";
 import type { Ticket } from "../../model";
 
@@ -26,6 +28,7 @@ export interface ConvPanelProps {
 }
 
 export function ConvPanel(p: ConvPanelProps) {
+  const askCounts = usePendingAskCounts();
   return <aside className="conv-panel" style={{ width: "var(--conv-w,300px)" }}>
     <div className="conv-head">
       <button className="primary" onClick={p.newConversation}>+ 新对话</button>
@@ -57,9 +60,11 @@ export function ConvPanel(p: ConvPanelProps) {
                 const seen = localStorage.getItem(k);
                 return (!seen || c.updatedAt > seen) && c.count > 0;
               })();
+              const pendingAsks = askCounts[c.id] ?? 0;
               return <div className="conv-row" key={`${c.id}:${c.role}:${c.seq}`}>
                 {isNew && <u className="new-dot" title="有新回复"/>}
                 {busyNow && <u className="busy-dot" title="生成中"/>}
+                {pendingAsks > 0 && <u className="ask-dot" title={`${pendingAsks} 项待你确认（提问/批准卡）`}>?{pendingAsks}</u>}
                 <button className={active ? "conv-item active" : "conv-item"} onClick={() => p.openConv(c)}
                   onDoubleClick={(e) => { e.stopPropagation(); p.renameConversation(c); }}
                   title={`${c.title ?? `${p.aliasMap[c.id] ?? c.id}${c.seq > 1 ? ` #${c.seq}` : ""}`}（双击重命名）`}>

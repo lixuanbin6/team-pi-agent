@@ -74,16 +74,35 @@ function ReceiptsBar({ sessionKey }: { sessionKey: string }) {
   );
 }
 
-// ---------- 草稿共享层（wa AskDock 模式：按 ask id 持有，卡片与 QuickBar 读写同一份） ----------
-function useDraftsStore() {
-  const [byAsk, setByAsk] = useState<Record<string, AskDrafts>>({});
+// ---------- 草稿共享层（wa AskDock 模式 + B 期·刷新持久化） ----------
+// 草稿按 sessionKey 隔离持久化 localStorage（team-pi:ask-drafts:<sessionKey>）：
+// 刷新/重开浏览器后重填成本高的自由答案不丢；ask 终结后 prune 同步清理存储防无界增长。
+const draftsStorageKey = (sessionKey: string) => `team-pi:ask-drafts:${sessionKey}`;
+type DraftsByAsk = Record<string, AskDrafts>;
+const loadDrafts = (sessionKey: string): DraftsByAsk => {
+  try { return JSON.parse(localStorage.getItem(draftsStorageKey(sessionKey)) ?? "{}") as DraftsByAsk; }
+  catch { return {}; }
+};
+const persistDrafts = (sessionKey: string, byAsk: DraftsByAsk) => {
+  try {
+    if (Object.keys(byAsk).length === 0) localStorage.removeItem(draftsStorageKey(sessionKey));
+    else localStorage.setItem(draftsStorageKey(sessionKey), JSON.stringify(byAsk));
+  } catch { /* 存储不可用时静默降级为内存级 */ }
+};
+function useDraftsStore(sessionKey: string) {
+  const [byAsk, setByAsk] = useState<DraftsByAsk>(() => loadDrafts(sessionKey));
+  // 切会话：重载该会话的持久化草稿
+  useEffect(() => { setByAsk(loadDrafts(sessionKey)); }, [sessionKey]);
   // ask 消失后回收草稿，避免无界增长
   const prune = useCallback((aliveIds: string[]) => {
     setByAsk((prev) => {
-      const kept = Object.entries(prev).filter(([id]) => aliveIds.includes(id));
-      return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept);
+      const keptEntries = Object.entries(prev).filter(([id]) => aliveIds.includes(id));
+      if (keptEntries.length === Object.keys(prev).length) return prev;
+      const next = Object.fromEntries(keptEntries);
+      persistDrafts(sessionKey, next);
+      return next;
     });
-  }, []);
+  }, [sessionKey]);
   // 未编辑的题即时计算默认（无选项 → 预选「其他」自由输入；选项后到自动退出版）；
   // 已编辑的题固定为编辑值（自由答案不丢）。复刻旧版 edited[i] ?? 默认 语义。
   const draftsFor = (a: AskItem): AskDrafts => {
@@ -91,7 +110,11 @@ function useDraftsStore() {
     const edited = byAsk[a.recordId ?? a.id] ?? {};
     return Object.fromEntries(qs.map((q, i) => [i, edited[i] ?? { selected: [], other: !q.options?.length, text: "", notes: "" }]));
   };
-  const save = (id: string, d: AskDrafts) => setByAsk((prev) => ({ ...prev, [id]: d }));
+  const save = (id: string, d: AskDrafts) => setByAsk((prev) => {
+    const next = { ...prev, [id]: d };
+    persistDrafts(sessionKey, next);
+    return next;
+  });
   return { draftsFor, save, prune };
 }
 
@@ -191,7 +214,7 @@ export function AskList(props: Props) {
   const count = questionItems.length + feed.proposals.length;
   const [expanded, setExpanded] = useState(loadExpanded);
   const setExpandedPersist = (v: boolean) => { saveExpanded(v); setExpanded(v); };
-  const { draftsFor, save, prune } = useDraftsStore();
+  const { draftsFor, save, prune } = useDraftsStore(sessionKey ?? "");
   const { submit, errorFor } = useQuestionSubmit(feed, sessionKey ?? "");
   const aliveIds = useMemo(() => questionItems.map(q => q.recordId ?? q.id), [questionItems]);
   useEffect(() => { prune(aliveIds); }, [aliveIds, prune]);

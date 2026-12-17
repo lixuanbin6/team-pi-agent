@@ -1376,3 +1376,5 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-receipt-q { color: var(--text-3); font-size: 11.5px; }
 .ask-receipt-a { margin-top: 2px; color: var(--text-1); font-size: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
+/* 会话行「?N」待答角标（B 期·切会话问号）：amber 提示色与未读/生成中圆点区分 */
+.ask-dot { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--amber); color: var(--text-on-warn); font-size: 10px; font-weight: 700; line-height: 15px; font-style: normal; text-decoration: none; }

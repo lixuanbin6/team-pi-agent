@@ -5,6 +5,7 @@ import { uiConfirm, uiPick, uiPrompt } from "../ui";
 import type { ModelGroup, Role } from "../ui";
 import { switchTo as planStoreSwitch, clearView as planStoreClear, restoreFromHistory, usePlan } from "../lib/planStore";
 import { AskList } from "./chat/AskList";
+import { usePendingAskCounts } from "./chat/usePendingAskCounts";
 import { useAskFeed } from "./chat/useAskFeed";
 import { MessageList } from "./chat/MessageList";
 import { Composer } from "./chat/Composer";
@@ -32,6 +33,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan）
   const convKey = cur ? `${cur.id}:${cur.role}` : "";
   const askFeed = useAskFeed(convKey, cur?.seq);
+  const askCounts = usePendingAskCounts();
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
@@ -316,9 +318,11 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
     const busyNow = busyMap[`${c.id}:${c.role}`] || busyMap[`${c.id}:${c.role}#${cur?.seq}`];
     const seen = localStorage.getItem(`pi:seenC:${c.id}`);
     const isNew = (!seen || c.updatedAt > seen) && c.count > 0;
+    const pendingAsks = askCounts[c.id] ?? 0;
     return <div className="conv-row" key={c.id}>
       {isNew && <u className="new-dot" title="有新回复"/>}
       {busyNow && <u className="busy-dot" title="生成中"/>}
+      {pendingAsks > 0 && <u className="ask-dot" title={`${pendingAsks} 项待你确认（提问/批准卡）`}>?{pendingAsks}</u>}
       <button className={active ? "conv-item active" : "conv-item"} onClick={() => openConv(c.id, c.role)}
         onDoubleClick={() => renameConv(c)}
         title={`${c.channel ? `#${c.channel} · ` : ""}${c.title ?? c.id}（双击重命名）`}>
