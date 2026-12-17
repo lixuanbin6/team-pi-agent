@@ -164,3 +164,19 @@ test("pending 提案从决策列表派生（无实时帧也能显示批准卡）
   await emit({ type: "pi:decision", id: "batch" });
   expect(result.current.proposals).toEqual([]);
 });
+
+
+test("刷新只派生待答（pending）提案；已批准/已完成/失败提案不再重弹；实时帧仍保留", async () => {
+  rows = [row("a"), { ...row("doneP"), question: false, state: "done" }, { ...row("failedP"), question: false, state: "failed" }];
+  const { result } = renderHook(() => useAskFeed(key));
+  await waitFor(() => expect(result.current.askItems).toHaveLength(1));
+  expect(result.current.proposals).toEqual([]); // done/failed 不派生
+  rows = [row("a"), { ...row("p1"), question: false, state: "pending" }];
+  await emit({ type: "pi:decision" });
+  await waitFor(() => expect(result.current.proposals.map(p => p.recordId)).toEqual(["p1"]));
+  // 实时帧驱动的已批准提案仍显示（旧行为）
+  rows = [row("a"), { ...row("p1"), question: false, state: "done" }];
+  await emit({ type: "ask", event: "new", key, recordId: "p1", id: "ask-p1", question: "批", options: [] });
+  await emit({ type: "pi:decision", id: "p1" });
+  await waitFor(() => expect(result.current.proposals.map(p => p.recordId)).toEqual(["p1"]));
+});
