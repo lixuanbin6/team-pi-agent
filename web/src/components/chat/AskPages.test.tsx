@@ -70,7 +70,8 @@ test.each(["Chat", "ConvsPage"])("%s 多卡独立作答，失败可重试；过�
   expect(screen.getByPlaceholderText("自定义答案…")).toHaveValue("先别动");
   rows[0].state = "expired";
   await emit({ type: "pi:decision", id: "dc-1" });
-  expect(composer).toBeDisabled();
+  // 新规格：过期/失效卡不再阻塞 composer（旧规格为 disabled，属审查违规③持续阻塞）；
+  expect(composer).toBeEnabled();
   fireEvent.click(screen.getByText("重新发起"));
   expect(composer).toBeEnabled();
   expect(composer).toHaveValue("原文dc-1");
@@ -102,7 +103,7 @@ test("提案通知不替换待答，不提供自由作答，仍走批准 API", a
   await emit({ id: "propose", recordId: "dc-3", question: "提案" });
   expect(screen.getAllByPlaceholderText("自定义答案…")).toHaveLength(1);
   const group = screen.getByRole("group", { name: "提案" });
-  fireEvent.click(within(group).getByText("批准清单"));
+  fireEvent.click(within(group).getByText(/批准(清单|创建|流转)/));
   expect(writes).toEqual([["/decisions/dc-3/approve", { by: "小明", itemIds: ["i1"] }]]);
   await emit({ type: "pi:decision", id: "dc-3" });
 });

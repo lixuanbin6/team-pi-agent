@@ -75,9 +75,10 @@ describe("AskCard", () => {
     expect(app).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("提交")).toBeDisabled();
     fireEvent.click(other2);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "仅首页" } });
+    // 多题卡新增 per-question 备注（textbox 多个）：自由文本按 aria-label 定位
+    fireEvent.change(screen.getByLabelText("范围 自定义答案"), { target: { value: "仅首页" } });
     fireEvent.click(screen.getByText("提交"));
-    expect(p.onAnswer).toHaveBeenCalledWith("覆盖平台：Web、App\n范围：仅首页");
+    expect(p.onAnswer).toHaveBeenCalledWith("Q1·覆盖平台：Web、App\nQ2·范围：仅首页");
   });
 
   test("头部署名，底部收起、取消和提交；取消不直接移除卡片", () => {
@@ -105,7 +106,7 @@ describe("AskCard", () => {
       onApprove: vi.fn(),
       detail: { id: "dc-7", state: "pending", approved: false, items: [{ itemId: "it-1", kind: "yunxiao.create", title: "父任务", status: "pending" }] },
     })} />);
-    expect(screen.getByText("批准清单")).toBeTruthy();
+    expect(screen.getByText(/批准(清单|创建|流转)/)).toBeTruthy();
     expect(screen.queryByPlaceholderText("自定义答案…")).toBeNull();
   });
 
@@ -114,7 +115,7 @@ describe("AskCard", () => {
       ask: { ...baseProps().ask, expired: true },
       detail: { id: "dc-8", state: "expired", approved: false, items: [{ itemId: "it-1", kind: "yunxiao.create", title: "父任务", status: "pending" }] },
     })} />);
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
   });
 
   test("⑥多问 props 渲染多题", () => {
@@ -137,22 +138,22 @@ describe("AskCard", () => {
   test("⑦recordId+items 非空：渲染批准清单（逐项 title）+按钮，回调带 pending itemIds", () => {
     const onApprove = vi.fn();
     render(<AskCard {...baseProps({ detail: batchDetail, onApprove })} />);
-    expect(screen.getByText("批准清单")).toBeTruthy();
+    expect(screen.getByText(/批准(清单|创建|流转)/)).toBeTruthy();
     expect(screen.getByText("父任务：阶段三验收")).toBeTruthy();
     expect(screen.getByText("子任务 A")).toBeTruthy();
-    fireEvent.click(screen.getByText("批准清单"));
+    fireEvent.click(screen.getByText(/批准(清单|创建|流转)/));
     expect(onApprove).toHaveBeenCalledWith(["it-1", "it-2"]);
   });
 
   test("⑧已批准（approval 存在）：显示「已批准，执行中」态，不重复显示批准按钮", () => {
     render(<AskCard {...baseProps({ detail: { ...batchDetail, approved: true } })} />);
     expect(screen.getByText("已批准，执行中")).toBeTruthy();
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
   });
 
   test("⑨cancelled 记录：不渲染批准区块（连清单一起隐藏）", () => {
     render(<AskCard {...baseProps({ ask: { ...baseProps().ask, cancelled: true }, detail: batchDetail })} />);
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
     expect(screen.queryByText("父任务：阶段三验收")).toBeNull();
   });
 
@@ -163,15 +164,15 @@ describe("AskCard", () => {
 
   test("⑪终态记录（state=done/failed）：不渲染批准区块", () => {
     render(<AskCard {...baseProps({ detail: { ...batchDetail, state: "done" } })} />);
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
     const onApprove = vi.fn();
     render(<AskCard {...baseProps({ detail: { ...batchDetail, state: "failed" }, onApprove })} />);
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
   });
 
   test("⑫items 为空/缺 detail：不渲染批准区块（普通提问不受影响）", () => {
     const { unmount } = render(<AskCard {...baseProps({ detail: { ...batchDetail, items: [] } })} />);
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
     unmount();
     render(<AskCard {...baseProps()} />);
     expect(screen.getByText("确认创建")).toBeTruthy();
@@ -224,7 +225,7 @@ describe("AskCard GitLab 合并明细", () => {
     const link = screen.getByRole("link");
     expect(link.getAttribute("href")).toContain("merge_requests/7");
     expect(screen.getByText("已合并")).toBeTruthy();
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
     expect(screen.getByText("已批准，执行中")).toBeTruthy();
   });
 
@@ -232,7 +233,7 @@ describe("AskCard GitLab 合并明细", () => {
     const item = { ...gitlabItem, status: "failed", note: "GitLab HTTP 403: forbidden" };
     render(<AskCard {...withDetail([item], "failed")} />);
     expect(screen.getByText("GitLab HTTP 403: forbidden")).toBeTruthy();
-    expect(screen.queryByText("批准清单")).toBeNull();
+    expect(screen.queryByText(/批准(清单|创建|流转)/)).toBeNull();
   });
 
   test("⑮非 gitlab kind 不渲染明细区块；旧记录无 payloadHint 不崩", () => {

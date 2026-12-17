@@ -442,8 +442,8 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => scrollToBottom()}>↓</button>}
-      <AskList feed={askFeed} agentName={cfg?.displayName ?? role} onRegenerate={setMessage} />
-      <Composer askCount={askFeed.askItems.length}
+      <AskList feed={askFeed} sessionKey={ticket ? `${ticket.id}:${role}` : ""} agentName={cfg?.displayName ?? role} onRegenerate={setMessage} />
+      <Composer askCount={askFeed.askItems.filter((i) => !i.stale && !i.expired).length}
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticket}
         imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={pickModelRef}

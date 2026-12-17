@@ -12,6 +12,7 @@ type Row = {
   origin?: { session?: string };
   items?: unknown[];
   answers?: object | null;
+  ask?: { questions?: unknown[] }; // 决策记录落盘的结构化问题体（刷新后选项不丢）
 };
 export type AskItem = AskCardAsk & { deadlineAt?: number };
 
@@ -87,8 +88,10 @@ export function useAskFeed(sessionKey: string, seq = 1) {
         }
         if (old && d.state === "expired") items.push({ ...old, stale: true });
         if (d.state !== "pending" || !isQuestion(d) || d.answers) continue;
+        // questions 双来源：实时帧优先（最新），落盘投影兜底（刷新/重启后帧已死）
+        const qs = (frame?.questions as AskCardAsk["questions"]) ?? (d.ask?.questions as AskCardAsk["questions"] | undefined);
         items.push({ id: d.id, recordId: d.id, question: d.summary ?? "", deadlineAt: d.deadlineAt,
-          options: frame?.options ?? [], multiSelect: frame?.multiSelect, detail: frame?.detail });
+          questions: qs, options: qs ? [] : (frame?.options ?? []), multiSelect: frame?.multiSelect, detail: frame?.detail });
       }
       scope.visible = [...items, ...scope.visible.filter(q => !q.recordId)];
       scope.proposals = batches;
@@ -111,7 +114,7 @@ export function useAskFeed(sessionKey: string, seq = 1) {
       if (ev.event !== "new") return;
       if (!ev.recordId) {
         if (!scope.visible.some(q => q.id === ev.id)) {
-          scope.visible = [...scope.visible, { ...ev, options: ev.options ?? [] }];
+          scope.visible = [...scope.visible, { ...ev, options: ev.options ?? [], questions: (ev as { questions?: AskCardAsk["questions"] }).questions }];
           publish();
         }
         return;

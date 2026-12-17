@@ -12,7 +12,36 @@ import { getAgentSlotLease } from "../provider-pool";
 import { audit } from "./audit";
 import { currentWorkspaceName, guardedWrite } from "./decision-gate";
 
-type AskReq = { key: string; question: string; options?: string[]; recordId?: string; deadlineAt?: number; resolve: (v: string) => void; cancel?: (reason: string) => void; expire?: () => void; timer?: NodeJS.Timeout };
+type AskOptionRec = { label: string; description?: string; preview?: string };
+export type AskQuestionRec = {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  /** 推荐选项下标（前端高亮 + Enter 快捷采纳） */
+  recommended?: number;
+  options?: AskOptionRec[];
+};
+type AskReq = { key: string; question: string; options?: string[]; questions?: AskQuestionRec[]; recordId?: string; deadlineAt?: number; resolve: (v: string) => void; cancel?: (reason: string) => void; expire?: () => void; timer?: NodeJS.Timeout };
+
+// 结构化协议归一（2026-12-17 AskDock 改造）：questions[] 为新形态，question+options 老参数
+// 包装成单题——内核只处理归一后的 questions，帧/落盘统一带 questions（question 字段保留作兼容）。
+const normalizeAskParams = (params: { question?: string; options?: string[]; questions?: AskQuestionRec[] }):
+  { questions: AskQuestionRec[]; question: string } | null => {
+  let qs: AskQuestionRec[] = [];
+  if (Array.isArray(params?.questions) && params.questions.length > 0) {
+    qs = params.questions;
+  } else if (typeof params?.question === "string" && params.question.trim()) {
+    qs = [{
+      question: params.question,
+      ...(Array.isArray(params.options) && params.options.length > 0
+        ? { options: params.options.map((label) => ({ label })) }
+        : {}),
+    }];
+  }
+  if (qs.length === 0) return null;
+  const question = qs[0].question; // 兼容字段=第一题文本
+  return { questions: qs, question };
+};
 export const pendingAsks = new Map<string, AskReq>();
 let askSeq = 0;
 // ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
@@ -21,7 +50,7 @@ export const makeAskId = (prefix: string) => `${prefix}-${Date.now()}-${++askSeq
 // 决策记录创建（ask 桥，任务 5）：workspace 取决策写闸当前持有者（与锁同源；kernel 启动即以
 // getCurrentWorkspace() 领取）。任何失败（gateReady false / 落盘异常）→ undefined = 降级纯内存
 // ask：帧无 recordId、不写盘，提问流程零感知（全局约束：创建失败降级，不阻塞提问）。
-const createAskRecord = (sessionKey: string, question: string): { id: string; deadlineAt: number } | undefined => {
+const createAskRecord = (sessionKey: string, question: string, questions?: AskQuestionRec[]): { id: string; deadlineAt: number } | undefined => {
   try {
     const rec = guardedWrite(() => createDecisionRecord({
       planVersion: 0,
@@ -32,6 +61,8 @@ const createAskRecord = (sessionKey: string, question: string): { id: string; de
       deadlineAt: serviceNow() + 48 * 3600_000,
       items: [], // kind:"question" 记录形态（decision-board 判读：items 空 = question）
       summary: question.slice(0, 120), // 控制者必带项：截断至 120 字符，不记完整自由文本
+      // 结构化问题体落盘（AskDock 改造）：刷新/重启后卡片仍能渲染完整选项，不再依赖实时帧
+      ...(questions ? { ask: { questions } } : {}),
     }));
     return { id: rec.id, deadlineAt: rec.deadlineAt }; // deadline 供过期释放等待（C4）
   } catch {
@@ -66,10 +97,35 @@ export const createAskUserTool = (
   parameters: {
     type: "object" as const,
     properties: {
-      question: { type: "string", description: "要问的问题（具体、可直接回答）" },
-      options: { type: "array", items: { type: "string" }, description: "候选项（1-4 个，可省略=自由输入）" },
+      question: { type: "string", description: "（兼容形态）要问的单个问题；与新 questions 二选一" },
+      options: { type: "array", items: { type: "string" }, description: "（兼容形态）候选项文本；优先用 questions" },
+      questions: {
+        type: "array",
+        description: "结构化问题（1-4 个，推荐形态）：每题可带选项 label/description/preview 与 recommended 推荐项下标",
+        items: {
+          type: "object",
+          properties: {
+            question: { type: "string", description: "完整问题文本" },
+            header: { type: "string", description: "chip 短标签，≤16 字符" },
+            multiSelect: { type: "boolean", description: "是否多选，默认 false" },
+            recommended: { type: "number", description: "推荐选项下标（你有倾向时填，用户可一键采纳）" },
+            options: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string", description: "选项标识（1-5 词）" },
+                  description: { type: "string", description: "取舍说明" },
+                  preview: { type: "string", description: "可选 markdown 预览（代码片段等）" },
+                },
+                required: ["label"],
+              },
+            },
+          },
+          required: ["question"],
+        },
+      },
     },
-    required: ["question"],
   },
   async execute(_id: string, params: { question: string; options?: string[] }, signal?: AbortSignal) {
     const askId = makeAskId("ask");
@@ -77,10 +133,23 @@ export const createAskUserTool = (
     // 拒绝占位/空问题：不建卡不落盘，isError 让模型改成真正的问题再来。
     // 判定（2026-12-17 两轮事故：placeholder、placeholder2）：以占位词开头的短串（≤24 字符）都拒——
     // 真正的问题必然有实际内容，长串即便误含 placeholder 前缀也放行（描述性文字不是占位调用）。
-    const qText = typeof params?.question === "string" ? params.question.trim() : "";
-    if (!qText || (qText.length <= 24 && /^(placeholder|todo|tbd|待补充|待定|xxx|fixme)[\s\d_\-a-zA-Z]*/i.test(qText))) {
-      return { content: [{ type: "text", text: "question 不能是空或占位文字（如 placeholder）：请把真正要问用户的问题写进去，再调用 ask_user。" }], details: {}, isError: true };
+    // 结构化归一：questions[] 新形态 / question+options 老形态 → 统一 questions
+    const norm = normalizeAskParams(params ?? {});
+    if (!norm) {
+      return { content: [{ type: "text", text: "ask_user 需要至少一个问题：传 questions[]（推荐）或 question 字符串，两者都没有无法提问。" }], details: {}, isError: true };
     }
+    // 2026-12-17 事故：模型把占位词当问题发来（question:"placeholder"），弹了一张空问题的卡。
+    // 拒绝占位/空问题：不建卡不落盘，isError 让模型改成真正的问题再来。
+    // 判定（两轮事故：placeholder、placeholder2）：以占位词开头的短串（≤24 字符）都拒——
+    // 真正的问题必然有实际内容，长串即便误含 placeholder 前缀也放行（描述性文字不是占位调用）。
+    // questions 形态：任一子问题占位即整次拒绝（半真半假的提问一样会弹空卡）。
+    for (const q of norm.questions) {
+      const t = typeof q?.question === "string" ? q.question.trim() : "";
+      if (!t || (t.length <= 24 && /^(placeholder|todo|tbd|待补充|待定|xxx|fixme)[\s\d_\-a-zA-Z]*/i.test(t))) {
+        return { content: [{ type: "text", text: "question 不能是空或占位文字（如 placeholder）：请把真正要问用户的问题写进去，再调用 ask_user。" }], details: {}, isError: true };
+      }
+    }
+    const { questions, question } = norm;
     // 频率熔断：本会话 5 分钟内已超过上限次 ask_user——提问通道关闭，进度用普通文字输出
     if (askRateExceeded(sessionKey)) {
       return { content: [{ type: "text", text: `本会话 5 分钟内 ask_user 已超过 ${ASK_RATE_LIMIT} 次，提问通道已暂时关闭（防刷屏）。你接下来的内容直接作为普通文字回复输出即可，不要再调用 ask_user；若确有关键决策需要用户拍板，用一句话清晰陈述并等待用户下一条消息。窗口滑动 5 分钟后自动恢复。` }], details: { rateLimited: true }, isError: true };
@@ -90,7 +159,7 @@ export const createAskUserTool = (
       return { content: [{ type: "text", text: "会话已停止，本次提问取消（记录未创建）" }], details: { cancelled: true }, isError: false };
     }
     // 决策落盘（任务 5）：先建记录再发帧，帧/表携带 recordId；失败降级 undefined（纯内存 ask）
-    const rec = createAskRecord(sessionKey, params.question);
+    const rec = createAskRecord(sessionKey, question, questions);
     const recordId = rec?.id;
     const deadlineAt = rec?.deadlineAt;
     // A 期语义对齐：去掉 90 秒硬超时（wa 契约）——内核无限等待，直至：
@@ -116,11 +185,11 @@ export const createAskUserTool = (
         settle("会话已停止，本次提问取消（记录保持待答，可稍后在待确认列表补答）", { cancelled: true });
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      pendingAsks.set(askId, { key: sessionKey, question: params.question, options: params.options, recordId, deadlineAt,
+      pendingAsks.set(askId, { key: sessionKey, question, options: params.options, questions, recordId, deadlineAt,
         resolve: (v: string) => settle(`用户回答：${v}`),
         cancel: (reason: string) => settle(`${reason}（本次提问取消，记录保持待答）`, { cancelled: true }),
         expire: () => settle("提问已过期（48 小时未回答），本次等待结束——可经待确认列表补答或重新发起", { expired: true }) });
-      emit({ key: sessionKey, type: "ask", id: askId, event: "new", question: params.question, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
+      emit({ key: sessionKey, type: "ask", id: askId, event: "new", question, questions, options: params.options ?? [], ...(recordId ? { recordId } : {}) });
       hooks?.onWaitEnter?.(); // C2：挂起即进入"等待人工输入"，看门狗跳过无进展判死
       lease?.suspend(); // C3：挂起期间释放模型并发槽（容量让给其他会话）
     });

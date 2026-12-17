@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { AskItem } from "./useAskFeed";
@@ -63,4 +63,73 @@ test("记录先到、选项后到：空题不预选其他，已填写的自由�
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
   expect(screen.getByRole("textbox")).toHaveValue("乙的草稿");
   expect(screen.getAllByText("提交")[0]).toBeDisabled();
+});
+
+// ---------- 2026-12-17 AskDock 一次到位改造：QuickBar / 折叠持久化 / 回执留痕 ----------
+import { readFileSync as _rf } from "node:fs";
+
+test("折叠态·单问带预设选项 → QuickBar 内嵌 chip：点选即选、✓ 提交走决策答案接口", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as unknown as Response));
+  localStorage.setItem("team-pi:ask-dock-expanded", "0"); // 折叠态
+  const feed = {
+    askItems: [{ id: "a1", recordId: "dc-qb", question: "类名用哪个？", options: ["A 名", "B 名"] }] as AskItem[],
+    proposals: [], reload: vi.fn(), dismiss: vi.fn(),
+  };
+  const onRegenerate = vi.fn();
+  render(<><style>{styles}</style><AskList feed={feed as any} sessionKey="TKT-QB:developer" onRegenerate={onRegenerate} /></>);
+  const quick = screen.getByTestId("ask-quickbar");
+  expect(quick).toBeTruthy();
+  const chipA = screen.getByRole("button", { name: "A 名" });
+  const submitBtn = screen.getByRole("button", { name: "提交回答" });
+  expect(submitBtn).toBeDisabled(); // 未选不可提交
+  fireEvent.click(chipA);
+  fireEvent.click(submitBtn);
+  // 提交按钮点亮后点击走决策答案 API（api mock 由全局 setup 提供 /decisions/:id/answers）
+  await vi.waitFor(() => expect(feed.dismiss).toHaveBeenCalledWith("a1"));
+  localStorage.removeItem("team-pi:ask-dock-expanded");
+});
+
+test("多卡/提案折叠态 → 计数便签（N 项待确认），不内嵌选项", () => {
+  localStorage.setItem("team-pi:ask-dock-expanded", "0");
+  const feed = {
+    askItems: [
+      { id: "a1", recordId: "dc-1", question: "问题一？", options: ["A", "B"] },
+      { id: "a2", recordId: "dc-2", question: "问题二？", options: [] },
+    ] as AskItem[],
+    proposals: [], reload: vi.fn(), dismiss: vi.fn(),
+  };
+  render(<><style>{styles}</style><AskList feed={feed as any} sessionKey="TKT-QB2:developer" onRegenerate={vi.fn()} /></>);
+  expect(screen.getByRole("button", { name: /2 项待确认/ })).toBeTruthy();
+  expect(screen.queryByTestId("ask-quickbar")).toBeNull();
+  localStorage.removeItem("team-pi:ask-dock-expanded");
+});
+
+test("展开/折叠状态持久化 localStorage（刷新恢复）", () => {
+  localStorage.setItem("team-pi:ask-dock-expanded", "0");
+  const feed = { askItems: items, proposals: [], reload: vi.fn(), dismiss: vi.fn() };
+  render(<><style>{styles}</style><AskList feed={feed as any} sessionKey="TKT-P:developer" onRegenerate={vi.fn()} /></>);
+  expect(screen.queryByRole("region", { name: "待确认卡片" })).toBeNull(); // 折叠
+  fireEvent.click(screen.getByRole("button", { name: /2 项待确认/ }));
+  expect(screen.getByRole("region", { name: "待确认卡片" })).toBeTruthy(); // 展开
+  expect(localStorage.getItem("team-pi:ask-dock-expanded")).toBe("1");
+  localStorage.removeItem("team-pi:ask-dock-expanded");
+});
+
+test("回执留痕：提交成功后显示已答回执条（✓ 答案 + 时间），点开回看完整问答", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as unknown as Response));
+  const feed = {
+    askItems: [{ id: "a1", recordId: "dc-r", question: "部署到哪个环境？", options: ["staging", "prod"] }] as AskItem[],
+    proposals: [], reload: vi.fn(), dismiss: vi.fn(),
+  };
+  const { rerender } = render(<><style>{styles}</style><AskList feed={feed as any} sessionKey="TKT-R:developer" onRegenerate={vi.fn()} /></>);
+  fireEvent.click(screen.getByRole("button", { name: "staging" }));
+  fireEvent.click(screen.getByText("提交"));
+  await vi.waitFor(() => expect(feed.dismiss).toHaveBeenCalledWith("a1"));
+  // feed 为静态对象（本用例不 rerender）：回执在 dismiss 时已写入会话内存。
+  // 直接重渲染空列表验证回执条存活（等价于卡片消失后的 dock 状态）。
+  rerender(<><style>{styles}</style><AskList feed={{ ...feed, askItems: [] } as any} sessionKey="TKT-R:developer" onRegenerate={vi.fn()} /></>);
+  const receipt = await screen.findByRole("button", { name: /staging/ });
+  expect(receipt).toBeTruthy();
+  fireEvent.click(receipt); // 展开回看
+  expect(screen.getByText("部署到哪个环境？")).toBeTruthy();
 });

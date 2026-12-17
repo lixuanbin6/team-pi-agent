@@ -140,6 +140,8 @@ export const decisionsRoutes = (): RouteTable => ({
         workspace: d.workspace,
         origin: d.origin,
         summary: summarize(d),
+        // 结构化问题体（AskDock 改造）：刷新后前端仍能渲染完整选项卡，不再依赖实时帧
+        ask: d.ask,
       })),
     });
   },

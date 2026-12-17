@@ -13,6 +13,8 @@ import {
   currentWorkspaceName,
   __resetDecisionGateForTest,
 } from "./decision-gate";
+import { createDecisionRecord, serviceNow } from "./decision-store";
+import { decisionsRoutes } from "../routes/decisions";
 
 beforeEach(() => {
   process.env.TEAM_PI_DECISION_DIR = mkdtempSync(join(tmpdir(), "dec-"));
@@ -88,5 +90,24 @@ describe("decision-gate", () => {
     expect(res).toEqual({ ok: false, reason: "multi-host" });
     expect(gateReady()).toBe(false);
     expect(() => guardedWrite(() => "x")).toThrow();
+  });
+});
+
+describe("决策列表投影带 questions（2026-12-17 AskDock 改造）", () => {
+  test("GET /decisions 列表项携带 ask.questions（刷新后选项不丢）", async () => {
+    initDecisionGate("proj-askq");
+    guardedWrite(() => createDecisionRecord({
+      planVersion: 0, workspace: "proj-askq", accountId: "da-kernel",
+      origin: { task: "ask", session: "TKT-AQ:developer", step: "ask_user" },
+      source: "web", deadlineAt: serviceNow() + 3600_000, items: [],
+      summary: "单测类名用哪个？",
+      ask: { questions: [{ question: "单测类名用哪个？", recommended: 0, options: [{ label: "A" }, { label: "B" }] }] },
+    }));
+    const rt = decisionsRoutes();
+    const res = await rt["GET /decisions"](new Request("http://x/decisions?session=TKT-AQ:developer"));
+    const body = await res.json() as any;
+    expect(body.decisions).toHaveLength(1);
+    expect(body.decisions[0].ask?.questions?.[0]?.options).toHaveLength(2);
+    expect(body.decisions[0].ask?.questions?.[0]?.recommended).toBe(0);
   });
 });

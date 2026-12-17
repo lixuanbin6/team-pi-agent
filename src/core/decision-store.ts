@@ -55,6 +55,10 @@ export interface DecisionRecord {
   // 摘要（阶段二任务 5·控制者必带项，可选向后兼容）：ask 桥写入问题文本截断至 120 字符
   // （规格：列表/日志不记完整自由文本）；无此字段时决策列表由 items title 派生（decisions.ts summarize）
   summary?: string;
+  // 结构化问题体（2026-12-17 AskDock 改造，可选向后兼容）：ask 桥写入完整 questions
+  // （question/header/multiSelect/recommended/options{label,description,preview}）——
+  // 刷新/重启后前端仍能渲染完整选项卡，不再依赖实时帧；旧记录无此字段走帧兜底不变。
+  ask?: { questions: unknown[] };
 }
 
 // ---------- 服务时钟（逐次取值，不信任本地时钟单调；setClock 仅测试注入）----------

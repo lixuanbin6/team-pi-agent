@@ -30,7 +30,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   const [thinkBuf, setThinkBuf] = useState("");
   const [liveTool, setLiveTool] = useState("");
   const { active: plan } = usePlan(); // 计划卡唯一数据源（kernel 结构化 Plan）
-  const askFeed = useAskFeed(cur ? `${cur.id}:${cur.role}` : "", cur?.seq);
+  const convKey = cur ? `${cur.id}:${cur.role}` : "";
+  const askFeed = useAskFeed(convKey, cur?.seq);
   const [queue, setQueue] = useState<{ id: string; text: string }[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [processLog, setProcessLog] = useState<{ type: string; text: string; ts: number }[]>([]);
@@ -401,8 +402,8 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         onQueueRun={onQueueRun} onQueueClear={onQueueClear}
       />
       {!atBottom && <button className="scroll-bottom-btn" title="滚动到底部" onClick={() => msgsRef.current?.scrollTo({ top: msgsRef.current.scrollHeight, behavior: "smooth" })}>↓</button>}
-      <AskList feed={askFeed} agentName={cfg?.displayName ?? cur?.role} onRegenerate={setMessage} />
-      <Composer askCount={askFeed.askItems.length}
+      <AskList feed={askFeed} sessionKey={convKey} agentName={cfg?.displayName ?? cur?.role} onRegenerate={setMessage} />
+      <Composer askCount={askFeed.askItems.filter((i) => !i.stale && !i.expired).length}
         message={message} setMessage={setMessage} send={send} busy={busy} ticket={ticketish}
         imgPreview={imgPreview} setImgPreview={setImgPreview} curModel={curModel}
         activeModel={activeModel} modelRef={modelRef} setModelRef={handleSetModel}

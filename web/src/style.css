@@ -1318,3 +1318,61 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
   .ask-card button, .ask-quick-bar { min-height: 44px; }
 }
 .ask-dock + .composer textarea:disabled::placeholder { color: var(--amber); }
+
+/* ---------- AskDock 一次到位改造（2026-12-17）：wa 视觉 + 增量交互 ---------- */
+/* 卡片聚焦光环：键盘流入口（Tab 进入卡片后 1-4/Enter/Esc 生效），不抢焦点 */
+.ask-card:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 1px; }
+/* class="on" 与 aria-pressed 双通道（AskCard 重写后用 class 控制） */
+.ask-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.ask-opt.on .ask-mark { border-color: var(--accent); }
+.ask-opt.on .ask-mark::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.ask-opt.on .multi::after { width: 4px; height: 7px; background: none; border: solid var(--accent); border-width: 0 2px 2px 0; border-radius: 0; transform: translateY(-1px) rotate(45deg); }
+/* 推荐项（agent 有倾向）：左侧 accent 描边 + 「推荐」小徽标 */
+.ask-opt.recommended { border-left: 3px solid var(--accent); }
+.ask-rec-badge { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; }
+.ask-q-header { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-3); font-size: 11px; font-weight: 500; line-height: 18px; vertical-align: 1px; }
+.ask-kbd-hint { float: right; color: var(--text-4); font-size: 11px; font-weight: 400; }
+/* 选项 preview：暗色代码块（wa 同款信息形态） */
+.ask-preview { margin: 0; padding: 8px 10px; background: #0d1117; color: #c9d1d9; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+/* per-question 备注 */
+.ask-notes-row { display: flex; align-items: center; gap: 8px; }
+.ask-notes-label { flex: none; font-size: 11px; color: var(--text-4); }
+.ask-notes-row input { flex: 1; min-width: 0; padding: 4px 8px; font-size: 12px; }
+/* 折叠态单行便签（QuickBar）：问题摘要 + chip 选项 + ✓ 提交 + ↑ 展开 */
+.ask-quickbar { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 860px; margin: 0 auto 8px; padding: 6px 10px; background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-1); font-size: 12px; }
+.ask-quickbar-label { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-weight: 600; }
+.ask-quickbar-chips { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.ask-quickbar-chips::-webkit-scrollbar { display: none; }
+.ask-chip { flex: none; padding: 3px 12px; border-radius: var(--radius-pill); font-size: 11.5px; color: var(--text-3); background: var(--bg-card); border: 1px solid var(--border-strong); }
+.ask-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--text-1); }
+.ask-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.ask-chip.recommended:not(.on) { border-color: var(--accent); }
+.ask-quickbar-error { color: var(--danger-deep); font-size: 11px; flex: none; }
+.ask-quickbar-submit { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 0; background: var(--fill-muted, #eee); color: var(--text-3); cursor: not-allowed; }
+.ask-quickbar-submit:not(:disabled) { background: var(--accent); color: var(--text-on-accent); cursor: pointer; }
+.ask-quickbar-expand { flex: none; padding: 2px 6px; border: 0; background: transparent; color: var(--text-3); cursor: pointer; }
+.ask-quickbar-expand:hover { color: var(--text-1); }
+/* 批准清单：kind 徽标 + 撤销类确认 */
+.ask-item-kind { display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 4px; background: var(--bg-secondary); color: var(--text-3); font-family: var(--font-mono); font-size: 10.5px; line-height: 18px; vertical-align: 1px; }
+.ask-item-kind.kind-yunxiao-create { background: var(--accent-soft); color: var(--accent); }
+.ask-item-kind.kind-yunxiao-update { background: var(--info-soft, rgba(59,130,246,.12)); color: var(--info); }
+.ask-destructive-confirm { display: grid; gap: 6px; }
+.ask-destructive-warn { color: var(--danger-deep); font-size: 11.5px; font-weight: 600; }
+.ask-destructive-confirm input { padding: 6px 10px; font-size: 12.5px; }
+.ask-approve-btn { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); border-radius: var(--radius-pill); padding: 6px 16px; font-weight: 500; }
+.ask-approve-btn:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.ask-approve-btn:disabled { background: var(--fill-muted, #eee); border-color: var(--border); color: var(--text-dim); }
+/* 回执留痕：已答历史单行条 + 展开列表 */
+.ask-receipts { margin-top: 4px; }
+.ask-receipt-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--bg-card); color: var(--text-3); font-size: 11.5px; cursor: pointer; }
+.ask-receipt-toggle:hover { color: var(--text-2); border-color: var(--accent); }
+.ask-receipt-ok { color: var(--success); font-weight: 700; }
+.ask-receipt-answer { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text-2); }
+.ask-receipt-time { flex: none; color: var(--text-4); }
+.ask-receipt-count { flex: none; padding: 0 6px; border-radius: var(--radius-pill); background: var(--bg-secondary); color: var(--text-3); font-size: 10.5px; line-height: 16px; }
+.ask-receipt-caret { flex: none; color: var(--text-4); }
+.ask-receipt-list { margin: 6px 0 0; padding: 0 10px; display: grid; gap: 8px; list-style: none; }
+.ask-receipt-list li { padding: 6px 10px; background: var(--bg-secondary); border-radius: var(--radius-sm); }
+.ask-receipt-q { color: var(--text-3); font-size: 11.5px; }
+.ask-receipt-a { margin-top: 2px; color: var(--text-1); font-size: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }

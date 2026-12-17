@@ -57,12 +57,15 @@ describe("pauseAsksOf", () => {
 
 
 describe("createAskUserTool", () => {
-  test("工具形状：name/label/parameters（question 必填，options 可选）", () => {
+  test("工具形状：name/label/parameters（question/questions 二选一，options 可选）", () => {
     const tool = createAskUserTool("TKT-1:developer");
     expect(tool.name).toBe("ask_user");
     expect(tool.label).toBe("询问用户");
-    expect((tool.parameters as any).required).toEqual(["question"]);
+    // 2026-12-17 AskDock 改造：question 不再硬必填（questions[] 结构化形态等价入口），execute 内校验二者必有其一
+    expect((tool.parameters as any).required).toBeUndefined();
     expect((tool.parameters as any).properties.options.items).toEqual({ type: "string" });
+    expect((tool.parameters as any).properties.questions.items.required).toEqual(["question"]);
+    expect((tool.parameters as any).properties.questions.items.properties.recommended.type).toBe("number");
   });
   test("execute：推 ask new 帧 + 落 pendingAsks；应答后 Promise 落定为「用户回答：…」", async () => {
     const tool = createAskUserTool("TKT-1:developer");
@@ -388,5 +391,64 @@ describe("频率熔断（2026-12-17）", () => {
     pauseAsksOf("s-rate", "[清理]");
     await Promise.allSettled(pendings);
     expect(rejected).toBeGreaterThanOrEqual(2); // 第 6、7 次被拒
+  });
+});
+
+describe("结构化协议 questions[]（2026-12-17 AskDock 一次到位）", () => {
+  test("① questions 结构化入参：帧与决策记录均透传 questions（含 recommended/preview/description）", async () => {
+    initDecisionGate("proj-struct");
+    frames.length = 0;
+    const tool = createAskUserTool("TKT-Q1:developer");
+    const p = tool.execute("c1", {
+      questions: [{
+        question: "单测类名用哪个？",
+        header: "类名",
+        options: [
+          { label: "A 名", description: "贴近被测类", preview: "class A {}" },
+          { label: "B 名", description: "更短" },
+        ],
+        recommended: 0,
+      }],
+    } as any) as Promise<any>;
+    await Promise.resolve();
+    const frame = frames.find((f) => f.type === "ask" && f.event === "new") as any;
+    expect(frame.questions).toHaveLength(1);
+    expect(frame.questions[0].recommended).toBe(0);
+    expect(frame.questions[0].options[0].preview).toBe("class A {}");
+    const rec = loadDecisionRecord(frame.recordId)!;
+    expect((rec as any).ask?.questions?.[0]?.question).toBe("单测类名用哪个？");
+    pauseAsksOf("TKT-Q1:developer", "[清理]");
+    await p;
+  });
+
+  test("② 老参数兼容：question+options 字符串包装成单题 questions", async () => {
+    initDecisionGate("proj-struct");
+    frames.length = 0;
+    const tool = createAskUserTool("TKT-Q2:developer");
+    const p = tool.execute("c2", { question: "方案 A 还是 B？", options: ["A", "B"] } as any) as Promise<any>;
+    await Promise.resolve();
+    const frame = frames.find((f) => f.type === "ask" && f.event === "new") as any;
+    expect(frame.questions).toHaveLength(1);
+    expect(frame.questions[0].options.map((o: any) => o.label)).toEqual(["A", "B"]);
+    expect(frame.question).toBe("方案 A 还是 B？"); // 帧向后兼容字段保留
+    pauseAsksOf("TKT-Q2:developer", "[清理]");
+    await p;
+  });
+
+  test("③ questions 任一子问题占位 → 整次拒绝（isError 不建卡）", async () => {
+    frames.length = 0;
+    const tool = createAskUserTool("TKT-Q3:developer");
+    const r = await tool.execute("c3", { questions: [
+      { question: "真实的第一问，需要用户拍板？", options: [{ label: "A" }, { label: "B" }] },
+      { question: "placeholder" },
+    ] } as any, undefined) as any;
+    expect(r.isError).toBe(true);
+    expect(frames.find((f) => f.type === "ask" && f.event === "new")).toBeUndefined();
+  });
+
+  test("④ questions 为空数组 → isError（等价无问题）", async () => {
+    const tool = createAskUserTool("TKT-Q4:developer");
+    const r = await tool.execute("c4", { questions: [] } as any, undefined) as any;
+    expect(r.isError).toBe(true);
   });
 });
