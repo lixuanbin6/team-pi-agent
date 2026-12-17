@@ -58,8 +58,10 @@ export const createAskUserTool = (
     const askId = makeAskId("ask");
     // 2026-12-17 事故：模型把占位词当问题发来（question:"placeholder"），弹了一张空问题的卡。
     // 拒绝占位/空问题：不建卡不落盘，isError 让模型改成真正的问题再来。
+    // 判定（2026-12-17 两轮事故：placeholder、placeholder2）：以占位词开头的短串（≤24 字符）都拒——
+    // 真正的问题必然有实际内容，长串即便误含 placeholder 前缀也放行（描述性文字不是占位调用）。
     const qText = typeof params?.question === "string" ? params.question.trim() : "";
-    if (!qText || /^(placeholder|todo|tbd|待补充|待定|\.{3}|…)[\s\d_-]*$/i.test(qText)) {
+    if (!qText || (qText.length <= 24 && /^(placeholder|todo|tbd|待补充|待定|xxx|fixme)[\s\d_\-a-zA-Z]*/i.test(qText))) {
       return { content: [{ type: "text", text: "question 不能是空或占位文字（如 placeholder）：请把真正要问用户的问题写进去，再调用 ask_user。" }], details: {}, isError: true };
     }
     // 批 1（C1）：已中止回合不建卡不落盘——直接取消落定
