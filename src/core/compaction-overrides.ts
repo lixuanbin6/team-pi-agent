@@ -72,7 +72,7 @@ export function syncCompactionOverrides(
   }
   if (!changed) return { changed: false };
   try {
-    writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + "\n", "utf8");
+    writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
     return { changed: true };
   } catch {
     return { changed: false };

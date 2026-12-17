@@ -10,7 +10,7 @@
 //     其他（含无 subject 的 update/comment 调用）→ 正常应答，文本为含 id/serialNumber 的 JSON
 import { createInterface } from "node:readline";
 
-const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+const send = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const okText = () => JSON.stringify({ id: "wfFake123", serialNumber: "HLKCRM-9527" });
 
 createInterface({ input: process.stdin }).on("line", (line) => {

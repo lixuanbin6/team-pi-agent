@@ -7,8 +7,7 @@ import { join } from "node:path";
 import {
   MEMORY_CLEANUP_DIR, ageDays, backupMemoriesJsonl, bigramDice, classifyMemoryGc, completedAtOf,
   gcFetchScopeMemories, itemAtOf, knownMemoryScopes, metaOf, normalizeFingerprint, normalizeText, pickKeeper,
-  planMemoryGc, planMerge, pruneGcReports, runMemoryGcOnce, stampNow,
-  EPISODIC_TTL_DAYS, CORRECTION_IDLE_DAYS, CONVENTION_IDLE_DAYS,
+  planMemoryGc, planMerge, pruneGcReports, runMemoryGcOnce, stampNow,CORRECTION_IDLE_DAYS, CONVENTION_IDLE_DAYS,
 } from "./memory-gc";
 import { WF_ROOT } from "./paths";
 

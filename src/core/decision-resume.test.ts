@@ -1,7 +1,7 @@
 // decision-resume.test.ts — 暂停恢复与重启扫描（统一决策阶段一·任务 5）
 // 验证重点：中断恢复——暂停后无遗留 timer；恢复由唯一领取者核对 origin 与账号；
 // 返回体只有已保存回答与逐项进度；重启扫描只读+标记，零执行调用。
-import { describe, test, expect, beforeEach } from "bun:test";
+import { test, expect, beforeEach } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

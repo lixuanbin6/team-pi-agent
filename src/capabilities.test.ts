@@ -37,7 +37,7 @@ describe("capabilities.json 加载与校验", () => {
     }));
     const reg = loadCapabilities(FILE)!;
     expect(reg.some_cap).toBeDefined();
-    expect(reg["projectAliases"]).toBeUndefined(); // 不混进能力条目
+    expect(reg.projectAliases).toBeUndefined(); // 不混进能力条目
     expect(loadProjectAliases(FILE)).toEqual({ "hlk-touch": ["touch"] }); // 空数组条目被滤
   });
 

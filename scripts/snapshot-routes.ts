@@ -30,6 +30,6 @@ if (process.argv.includes("--check")) {
   if (drift.length) { console.error(`✗ 快照漂移\n  - ${drift.join("\n  - ")}`); process.exit(1); }
   console.log(`✓ 快照一致：${routes.length} 路由 / ${exports.length} 导出`);
 } else {
-  writeFileSync(snapFile, JSON.stringify(snap, null, 2) + "\n");
+  writeFileSync(snapFile, `${JSON.stringify(snap, null, 2)}\n`);
   console.log(`✓ 基线已写入 ${snapFile}（${routes.length} 路由 / ${exports.length} 导出）`);
 }

@@ -25,12 +25,12 @@ export function renderMd(src: string): string {
   };
   for (const line of lines) {
     if (line.startsWith("```")) { closeTable(); html += inCode ? "</code></pre>" : "<pre class=\"kb-code\"><code>"; inCode = !inCode; continue; }
-    if (inCode) { html += line + "\n"; continue; }
+    if (inCode) { html += `${line}\n`; continue; }
     if (/^\|.*\|$/.test(line)) {
       const cells = line.split("|").slice(1, -1).map((c) => c.trim());
       if (/^[\s:-]+$/.test(line.replace(/\|/g, ""))) continue; // 分隔行
-      if (!inTable) { html += '<table class="kb-table"><thead><tr>' + cells.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>"; inTable = true; continue; }
-      html += "<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>"; continue;
+      if (!inTable) { html += `<table class="kb-table"><thead><tr>${cells.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>`; inTable = true; continue; }
+      html += `<tr>${cells.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`; continue;
     }
     closeTable();
     const h = /^(#{1,4})\s+(.*)/.exec(line);

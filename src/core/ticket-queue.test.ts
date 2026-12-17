@@ -51,7 +51,7 @@ describe("入队与 WAL 兜底", () => {
     const q = createTicketQueue({ sessions: new Map() });
     q.enqueueQueued(key, "好条目");
     await until(() => walList(PENDING_DIR, key).length === 1);
-    appendFileSync(join(PENDING_DIR, `${key}.jsonl`), JSON.stringify({ id: "x", text: "无 key 字段" }) + "\n"); // 坏条目
+    appendFileSync(join(PENDING_DIR, `${key}.jsonl`), `${JSON.stringify({ id: "x", text: "无 key 字段" })}\n`); // 坏条目
     const q2 = createTicketQueue({ sessions: new Map() });
     q2.restorePendingFromWal();
     expect(q2.pendingQueue(key).map((m) => m.text)).toEqual(["好条目"]);
@@ -82,7 +82,7 @@ describe("drainQueue 交付语义", () => {
     const sessions = new Map();
     const q = createTicketQueue({ sessions });
     const key = uniq("tq-img");
-    let got: any = undefined;
+    let got: any ;
     const session = {
       agent: { state: { isStreaming: false, model: { contextWindow: 0 } } },
       waitForIdle: async () => {},

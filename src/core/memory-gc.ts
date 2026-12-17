@@ -7,7 +7,7 @@
 //   * 干跑原则：runMemoryGcOnce 默认只写报告不删；TEAM_PI_MEMORY_GC_APPLY=1（或 opts.apply 供测试）才真删，
 //     且删前先落 jsonl 备份（id/memory/metadata 全量字段，可 POST /memory/add 重灌）。
 //   * 定时挂载复刻 agents-backup 的 startAgentsBackupWatch 模式：unref、stop 连首检定时器一并清。
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ARTIFACT_DIR, WF_ROOT, workspaceConfigFile } from "./paths";
 import { listWorkspaces } from "./workspace";
@@ -342,7 +342,7 @@ export async function runMemoryGcOnce(opts: GcRunOpts = {}): Promise<GcRunReport
   mkdirSync(MEMORY_CLEANUP_DIR, { recursive: true });
   const reportFile = join(MEMORY_CLEANUP_DIR, `${stamp}-gc-report.json`);
   const report = finish({ apply, scopes: perScope.map(({ rep }) => rep), deleteTotal, reportFile });
-  writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
+  writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`);
   pruneGcReports();
 
   if (!opts.quiet) {

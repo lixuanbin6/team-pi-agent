@@ -15,7 +15,7 @@
 // 水位自洽，引擎/kernel 判定都按真实请求大小走。
 // 隔离目录由 scripts/run-integration.sh auto-compact 提供。
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, } from "node:fs";
 import { join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -24,7 +24,7 @@ import { desiredCompactionOverrides, syncCompactionOverrides } from "./core/comp
 import { maybeCompactBeforeSend, compactionLog } from "./core/auto-compact";
 
 const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
-const ISO_OK = Boolean(ISO && ISO.includes("compact-it"));
+const ISO_OK = Boolean(ISO?.includes("compact-it"));
 if (!ISO_OK) {
   describe.skip("auto-compact 集成（需隔离：scripts/run-integration.sh auto-compact）", () => { test("未隔离，跳过", () => {}); });
 } else {

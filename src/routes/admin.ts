@@ -2,7 +2,7 @@
 // 纯移动自 kernel.ts routes 表；kernel 状态（currentWorkspace 单例/reloadSessions/testMcp/记忆配置）经 deps 注入
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, rmSync, renameSync, realpathSync, cpSync, lstatSync, statSync, type Stats } from "node:fs";
 import { join, resolve as pathResolve, dirname, basename, sep } from "node:path";
-import { WF_ROOT, AGENT_DIR, MODELS_FILE, AUTH_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
+import { WF_ROOT, AGENT_DIR, MODELS_FILE, WS_CURRENT_FILE, MEMORY_GLOBAL_FILE } from "../core/paths";
 import { ROLES } from "../core/workflow";
 import { loadSched, saveSched, validateCron, mergeSchedPatch } from "../core/scheduler";
 import { listProviders, saveProviderKey, writeCustomProviderConfig, discoverProviderModels, providerUsages, deleteProvider, pruneUnconfiguredProviders, sampleProviderModels, saveProviderTestResult, type ProviderTestResult } from "../core/provider-store";
@@ -65,7 +65,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         ...(dbxFromDisk ? { dbx: dbxFromDisk } : {}),
         ...(dbxExemptNoteFromDisk ? { dbxExemptNote: dbxExemptNoteFromDisk } : {}),
       };
-      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      writeFileSync(p, `${JSON.stringify(all, null, 1)}\n`);
       for (const k of Object.keys(ROLES)) if (!store[k]) delete ROLES[k];
       Object.assign(ROLES, store);
       // markAgentDirty：旧会话仍握旧 systemPrompt/工具，按角色重建。
@@ -80,14 +80,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const store = all.roles ?? all;
       if (!store[name]) return Response.json({ error: `角色 ${name} 不存在` }, { status: 404 });
       delete store[name]; delete ROLES[name];
-      writeFileSync(p, JSON.stringify(all, null, 1) + "\n");
+      writeFileSync(p, `${JSON.stringify(all, null, 1)}\n`);
       d.disposeSessionsOfRole(name); // 被删角色的会话一并回收
       return Response.json({ ok: true });
     },
     "POST /apitest": async (req) => {
       try {
         const { cfg: cfg0 } = await req.json();
-        if (!cfg0 || !cfg0.baseUrl || !cfg0.loginPath) return Response.json({ error: "baseUrl 和 loginPath 必填" }, { status: 400 });
+        if (!cfg0?.baseUrl || !cfg0.loginPath) return Response.json({ error: "baseUrl 和 loginPath 必填" }, { status: 400 });
         const wFile = d.workspaceFile();
         const wsCfg = (() => { try { return JSON.parse(readFileSync(wFile, "utf8")); } catch { return {}; } })();
         wsCfg.apiTest = { ...wsCfg.apiTest, ...cfg0 };
@@ -97,7 +97,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         } else {
           wsCfg.mcp = wsCfg.mcp.map((x: McpConnector) => x.name === "api-test" ? { ...x, enabled: true } : x);
         }
-        writeFileSync(wFile, JSON.stringify(wsCfg, null, 2) + "\n");
+        writeFileSync(wFile, `${JSON.stringify(wsCfg, null, 2)}\n`);
         return Response.json({ ok: true, cfg: wsCfg.apiTest });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
     },
@@ -147,7 +147,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       if (isCurrent) {
         const rest = listWorkspaces().filter((w: any) => w.name !== name);
         d.setCurrentWorkspace(rest[0]?.name ?? "");
-        writeFileSync(WS_CURRENT_FILE, d.currentWorkspace() + "\n");
+        writeFileSync(WS_CURRENT_FILE, `${d.currentWorkspace()}\n`);
         d.reloadSessions();
       }
       return Response.json({ ok: true, removedDir: !isPathMode });
@@ -167,9 +167,9 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       } else if (!path) {
         mkdirSync(join(dir, "repo"), { recursive: true });
       }
-      writeFileSync(cfgFile, JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo, mainBranch: baseBranch ?? "main" } } : {}), ...(!path && baseBranch ? { worktreeBaseBranch: baseBranch } : {}) }, null, 2) + "\n");
+      writeFileSync(cfgFile, `${JSON.stringify({ name, ...(path ? { path: pathResolve(String(path)) } : {}), ...(repo ? { repo: { remote: repo, mainBranch: baseBranch ?? "main" } } : {}), ...(!path && baseBranch ? { worktreeBaseBranch: baseBranch } : {}) }, null, 2)}\n`);
       d.setCurrentWorkspace(name);
-      writeFileSync(WS_CURRENT_FILE, name + "\n");
+      writeFileSync(WS_CURRENT_FILE, `${name}\n`);
       d.reloadSessions();
       return Response.json({ ok: true, current: d.currentWorkspace() });
     },
@@ -512,7 +512,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         const curHash = contentHash(cur);
         if (hash !== curHash) return Response.json({ error: "索引已被其他修改更新，请重新加载后再保存", currentHash: curHash, current: cur, diff: diffSummary(cur, content) }, { status: 409 });
         mkdirSync(dirname(file), { recursive: true }); // 首次保存时 knowledge/ 目录可能还不存在
-        const tmp = file + ".tmp"; // 原子写：临时文件 + rename（对齐 saveSched 模式），写中途 kill 不留半截文件
+        const tmp = `${file}.tmp`; // 原子写：临时文件 + rename（对齐 saveSched 模式），写中途 kill 不留半截文件
         writeFileSync(tmp, content);
         renameSync(tmp, file);
         return Response.json({ ok: true, hash: contentHash(content) });
@@ -522,7 +522,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const { name } = await req.json();
       if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
       d.setCurrentWorkspace(name);
-      writeFileSync(WS_CURRENT_FILE, name + "\n");
+      writeFileSync(WS_CURRENT_FILE, `${name}\n`);
       d.reloadSessions();
       return Response.json({ current: d.currentWorkspace() });
     },

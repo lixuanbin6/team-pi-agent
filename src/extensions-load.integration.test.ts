@@ -11,13 +11,13 @@
 //
 // 隔离目录由 scripts/run-integration.sh extensions 提供。
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { commandAllowed, createSafeBash } from "./security";
+import { createSafeBash } from "./security";
 
 const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
-const ISO_OK = Boolean(ISO && ISO.includes("extensions-it"));
+const ISO_OK = Boolean(ISO?.includes("extensions-it"));
 if (!ISO_OK) {
   describe.skip("extensions-load 集成（需隔离：scripts/run-integration.sh extensions）", () => { test("未隔离，跳过", () => {}); });
 } else {

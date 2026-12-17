@@ -32,7 +32,7 @@ export function loadUsageLedger(operator: string): UsageLedger {
 }
 
 const putLedger = (operator: string, l: UsageLedger): void => {
-  const tmp = usageFileFor(operator) + ".tmp";
+  const tmp = `${usageFileFor(operator)}.tmp`;
   writeFileSync(tmp, JSON.stringify(l, null, 1));
   renameSync(tmp, usageFileFor(operator)); // 原子替换（对齐 saveState 模式，防半截 JSON）
 };

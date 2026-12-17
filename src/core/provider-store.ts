@@ -31,7 +31,7 @@ export function planApplyTestResult(store: Record<string, any>, name: string, re
  *  不互覆对方 lastTest。file 参数供测试注入临时文件（纪律：单测严禁直写真 models-store.json）。 */
 export function saveProviderTestResult(name: string, result: ProviderTestResult, file: string = MODELS_FILE): void {
   const store = loadStore(file);
-  const tmp = file + ".tmp";
+  const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(planApplyTestResult(store, name, result), null, 2));
   renameSync(tmp, file);
 }
@@ -185,7 +185,7 @@ export function planPruneUnconfigured(
   const skipped: { name: string; reason: string }[] = [];
   for (const name of Object.keys(store)) {
     if (name === "schemaVersion") continue;
-    if (Boolean(auth[name]?.key)) continue; // 已配置密钥 → 保留
+    if (auth[name]?.key) continue; // 已配置密钥 → 保留
     if (custom[name]) continue;             // 自定义供应商（含未填 key 的新建中间态）→ 保留
     const usages = providerUsages(name, { roles: input.roles, settings: input.settings, catalog: store });
     if (usages.length) { skipped.push({ name, reason: usages.map((u) => `${u.where} ${u.detail}`).join("；") }); continue; }

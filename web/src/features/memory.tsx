@@ -1,8 +1,7 @@
 // v8-P2 自 panels.tsx 拆出：memory；治理批次2（F2-4/F2-5/G4）：healthy 探测条、语义搜索、服务端真分页、kind 徽标
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
-import type { Mcp, Provider, Role, Task } from "../ui";
-import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { uiConfirm, } from "../ui";
 import { onSSE } from "../lib/sse";
 import "./memory.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
@@ -61,7 +60,7 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     if (d.stage === "done" || d.stage === "failed") addSeq.current = ""; // 终态后不再接后续帧
     setAddStage(d.stage);
   }), []);
-  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(base + "/memory/global", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
+  const saveGlobal = () => { if (!cfg || url === cfg.url) return; fetch(`${base}/memory/global`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ url }) }).then(refresh).catch((e) => onError(e.message)); };
   // F3：scope 变更前弹确认——说明影响面（切范围后旧记忆不可见但不删除）；取消则回显原值不改
   const saveScopeWithConfirm = async () => {
     if (!cfg || scope === cfg.scope) return;
@@ -69,7 +68,7 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     const ok = await uiConfirm(`确认修改记忆 scope？影响面：改后记忆注入与手动添加都切到新范围（${desc(cfg.scope)} → ${desc(scope)}），旧范围的已有记忆不会迁移、将不再可见（不删除）；跨项目共享的内容也随之切换。`, { danger: false });
     if (ok) saveProject(cfg.enabled, scope); else setScope(cfg.scope);
   };
-  const saveProject = (enabled: boolean, sc: string) => fetch(base + "/memory/project", { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
+  const saveProject = (enabled: boolean, sc: string) => fetch(`${base}/memory/project`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ enabled, scope: sc }) }).then(refresh).catch((e) => onError(e.message));
   // unslop：安静两段删除——第一次点「删除」只 arm，再点「确认删除」才发请求；不再弹 uiConfirm 全屏框
   const remove = async (id: string) => {
     try { const r = await fetch(`${base}/memory/item?id=${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders() }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "删除失败"); setHits((h) => (h ? h.filter((i) => i.id !== id) : h)); setList((l) => (l ? { ...l, items: l.items.filter((i) => i.id !== id), total: Math.max(0, l.total - 1) } : l)); if (openId === id) setOpenId(""); } catch (e: any) { onError(e.message); }
@@ -78,7 +77,7 @@ export function MemoryPanel({ onError }: { onError: (e: string) => void }) {
     if (!draft.trim() || saving) return;
     setSaving(true); setAddErr(""); setAddStage("queued");
     addSeq.current = Math.random().toString(36).slice(2, 10);
-    try { const r = await fetch(base + "/memory/add", { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim(), reqId: addSeq.current }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setAddStage("done"); addSeq.current = ""; setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { setAddStage("failed"); setAddErr(e.message); addSeq.current = ""; onError(e.message); } finally { setSaving(false); }
+    try { const r = await fetch(`${base}/memory/add`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ text: draft.trim(), reqId: addSeq.current }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error ?? "写入失败"); setAddStage("done"); addSeq.current = ""; setDraft(""); setTimeout(() => loadList(page), 800); } catch (e: any) { setAddStage("failed"); setAddErr(e.message); addSeq.current = ""; onError(e.message); } finally { setSaving(false); }
   };
   // 自动归类：抽取端写入【分类|功能】或【分类/功能】前缀；无标签的走正则兜底
   const topicOf = (m: string) => {

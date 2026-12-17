@@ -1,5 +1,4 @@
-// 共享类型 + 弹层原语（App 与 panels 共用）
-import { api, base } from "./api";
+
 import type { Ticket } from "./model";
 export type Role = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 

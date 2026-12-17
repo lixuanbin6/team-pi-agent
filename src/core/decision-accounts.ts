@@ -60,7 +60,7 @@ export function assignAccountId(operator: string): string {
   const accounts = loadAccounts();
   const existing = accounts[operator];
   if (existing) return existing.id;
-  const id = "da-" + Date.now().toString(36) + "-" + randomBytes(4).toString("hex");
+  const id = `da-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
   accounts[operator] = { id, createdAt: Date.now() };
   atomicWriteJson(accountsFile(), accounts);
   return id;

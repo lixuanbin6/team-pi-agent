@@ -2,7 +2,7 @@
 // 核心验收：改 A 频道配置时 B 频道连接不断（B 实例不变、零 disconnect）。不连任何网络。
 import { describe, expect, test, afterEach } from "bun:test";
 import { channelStatuses, planReconcile, pushToChannel, reconcileChannels, resetChannelsForTest, adapterOf } from "./manager";
-import { MockAdapter } from "./mock-adapter";
+import type { MockAdapter } from "./mock-adapter";
 import type { ChannelConfig } from "./types";
 
 const cfg = (name: string, over: Partial<ChannelConfig> = {}): ChannelConfig => ({ type: "mock", name, role: "assistant", ...over });
@@ -79,8 +79,8 @@ describe("reconcileChannels：delta 落地（mock Adapter 实例级断言）", (
     const r = reconcileChannels([cfg("A")], noopHandler, []);
     expect(r.disconnected).toEqual(["B"]);
     expect(adapterOf("B")).toBeUndefined();
-    expect(channelStatuses()["B"]).toBeUndefined();
-    expect(channelStatuses()["A"].status).toBe("connected");
+    expect(channelStatuses().B).toBeUndefined();
+    expect(channelStatuses().A.status).toBe("connected");
   });
 
   test("状态回调汇聚：mock failConnect → error 态可见（状态灯数据源）", () => {
@@ -88,13 +88,13 @@ describe("reconcileChannels：delta 落地（mock Adapter 实例级断言）", (
     (adapterOf("X") as MockAdapter).failConnect = false;
     // 直接经 setStatus 驱动（真机上是 SDK 事件触发）
     (adapterOf("X") as MockAdapter).setStatus("error", "conn refused");
-    const st = channelStatuses()["X"];
+    const st = channelStatuses().X;
     expect(st.status).toBe("error");
     expect(st.detail).toContain("conn refused");
     expect(st.at).toBeTruthy();
     // 恢复 connected（SDK 重连成功路径）
     (adapterOf("X") as MockAdapter).setStatus("connected");
-    expect(channelStatuses()["X"].status).toBe("connected");
+    expect(channelStatuses().X.status).toBe("connected");
   });
 
   test("进站消息经 onMessage 绑定路由到 handler（adapter+msg 传参）", async () => {
@@ -118,7 +118,7 @@ describe("reconcileChannels：delta 落地（mock Adapter 实例级断言）", (
   test("未知 type 创建失败 → 该频道 error 态，其它频道不受影响", () => {
     const r = reconcileChannels([{ type: "dingtalk" as any, name: "钉", role: "assistant" }, cfg("A")], noopHandler, []);
     expect(r.connected).toEqual(["A"]);
-    expect(channelStatuses()["钉"].status).toBe("error");
-    expect(channelStatuses()["A"].status).toBe("connected");
+    expect(channelStatuses().钉.status).toBe("error");
+    expect(channelStatuses().A.status).toBe("connected");
   });
 });

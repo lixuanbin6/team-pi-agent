@@ -28,7 +28,7 @@ import {
   type DecisionRecord,
 } from "./decision-store";
 import { listDecisions, listSessionDecisions, deriveDecisionState, STATE_LABEL } from "./decision-board";
-import { initDecisionGate, gateReady, guardedWrite, __resetDecisionGateForTest } from "./decision-gate";
+import { initDecisionGate, gateReady, __resetDecisionGateForTest } from "./decision-gate";
 import { checkActionAllowed } from "./decision-authz";
 import { acquireDecisionLock } from "./decision-lock";
 import { pendingAsks, createAskUserTool } from "./ask-gate";

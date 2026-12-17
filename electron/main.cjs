@@ -29,7 +29,7 @@ const isOurKernel = async (port) => {
 const portFree = (port) => new Promise((res) => { const s = net.createServer(); s.once("error", () => res(false)); s.once("listening", () => s.close(() => res(true))); s.listen(port); });
 
 // ---- splash：无框小窗，kernel 就绪再开主窗 ----
-const SPLASH_HTML = "data:text/html," + encodeURIComponent(`<html><body style="margin:0;background:#141517;color:#e8e8e8;font-family:system-ui;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px"><div style="font-size:36px">π</div><div id="s" style="color:#9a9a9a;font-size:13px">启动内核…</div></body></html>`);
+const SPLASH_HTML = `data:text/html,${encodeURIComponent(`<html><body style="margin:0;background:#141517;color:#e8e8e8;font-family:system-ui;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px"><div style="font-size:36px">π</div><div id="s" style="color:#9a9a9a;font-size:13px">启动内核…</div></body></html>`)}`;
 const setSplash = (msg) => { try { splash?.webContents?.executeJavaScript(`document.getElementById('s').textContent=${JSON.stringify(msg)}`).catch(() => {}); } catch {} };
 
 const showSplash = () => {

@@ -36,7 +36,7 @@ export function saveImageAttachment(buf: Buffer): string | null {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
-    const name = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + Math.random().toString(36).slice(2, 6) + "." + sniff.ext;
+    const name = `${pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds())}-${Math.random().toString(36).slice(2, 6)}.${sniff.ext}`;
     const dir = join(ATTACH_DIR, day);
     mkdirSync(dir, { recursive: true });
     const target = join(dir, name);
@@ -52,7 +52,7 @@ export function saveAttachment(image?: string): string | null {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
-    const name = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + "-" + Math.random().toString(36).slice(2, 6) + "." + ext;
+    const name = `${pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds())}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
     const dir = join(ATTACH_DIR, day);
     mkdirSync(dir, { recursive: true });
     const target = join(dir, name);

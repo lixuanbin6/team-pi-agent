@@ -107,7 +107,7 @@ describe("PUT /knowledge/index（冲突检测 + 原子写）", () => {
     const res = await put({ content: "# 索引\n", hash: contentHash("") });
     expect(res.status).toBe(200);
     expect(readFileSync(idxFile(), "utf8")).toBe("# 索引\n");
-    expect(existsSync(idxFile() + ".tmp")).toBe(false);
+    expect(existsSync(`${idxFile()}.tmp`)).toBe(false);
     const body = await res.json();
     expect(body.hash).toBe(contentHash("# 索引\n"));
   });
@@ -123,7 +123,7 @@ describe("PUT /knowledge/index（冲突检测 + 原子写）", () => {
     expect(body.currentHash).toBe(contentHash("# 索引\n- 他人条目 → docs/x/（别人加的）\n"));
     expect(body.diff).toEqual({ added: 1, removed: 1 }); // 改一行 = +1/-1（多重集口径）
     expect(readFileSync(idxFile(), "utf8")).toContain("他人条目"); // 磁盘未被覆盖
-    expect(existsSync(idxFile() + ".tmp")).toBe(false); // 冲突路径不落任何文件
+    expect(existsSync(`${idxFile()}.tmp`)).toBe(false); // 冲突路径不落任何文件
   });
 
   test("带最新 hash 保存成功（写后指纹同步更新）", async () => {
@@ -131,7 +131,7 @@ describe("PUT /knowledge/index（冲突检测 + 原子写）", () => {
     const res = await put({ content: "# 索引\n- 合并后的条目\n", hash: contentHash(cur) });
     expect(res.status).toBe(200);
     expect(readFileSync(idxFile(), "utf8")).toBe("# 索引\n- 合并后的条目\n");
-    expect(existsSync(idxFile() + ".tmp")).toBe(false);
+    expect(existsSync(`${idxFile()}.tmp`)).toBe(false);
   });
 
   test("参数缺失 → 400；越界工作区名 → 400 路径越界", async () => {

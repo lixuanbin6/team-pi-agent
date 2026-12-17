@@ -18,7 +18,7 @@ const load = (): Record<string, Conv> => {
   if (!existsSync(CONVS_FILE)) return {};
   try { return JSON.parse(readFileSync(CONVS_FILE, "utf8")); } catch { return {}; }
 };
-const save = (c: Record<string, Conv>) => { const tmp = CONVS_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(c, null, 2)); renameSync(tmp, CONVS_FILE); };
+const save = (c: Record<string, Conv>) => { const tmp = `${CONVS_FILE}.tmp`; writeFileSync(tmp, JSON.stringify(c, null, 2)); renameSync(tmp, CONVS_FILE); };
 
 export const getConv = (id: string): Conv | undefined => load()[id];
 

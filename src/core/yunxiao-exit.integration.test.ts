@@ -19,7 +19,7 @@ import { agentRoutes } from "../routes/agent";
 import { decisionsRoutes } from "../routes/decisions";
 import { withRouteParam, type RouteTable } from "../routes/types";
 import {
-  createDecisionRecord, loadDecisionRecord, cancelDecision, setClock, serviceNow,
+  createDecisionRecord, loadDecisionRecord, setClock, serviceNow,
   type DecisionItem, type DecisionRecord,
 } from "./decision-store";
 import { initDecisionGate, __resetDecisionGateForTest } from "./decision-gate";

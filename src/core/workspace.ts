@@ -32,7 +32,7 @@ export const workspaceFile = () => workspaceConfigFile(currentWorkspace);
 
 export function selectWorkspace(name: string) {
   currentWorkspace = name;
-  writeFileSync(WS_CURRENT_FILE, name + "\n");
+  writeFileSync(WS_CURRENT_FILE, `${name}\n`);
 }
 
 export const workspaceConfigFile = (name: string) => {

@@ -94,8 +94,8 @@ export const agentsWsRoutes = (d: AgentsWsDeps): RouteTable => {
           memory: { enabled: false, scope: "" },
           ...(typeof description === "string" && description ? { description } : {}),
         };
-        const tmp = cfgFile + ".tmp"; // tmp+rename 原子写：写中途 kill 不留半截 workspace.json（风险表 #5，复刻 mcp-config atomicWrite）
-        writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
+        const tmp = `${cfgFile}.tmp`; // tmp+rename 原子写：写中途 kill 不留半截 workspace.json（风险表 #5，复刻 mcp-config atomicWrite）
+        writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`);
         renameSync(tmp, cfgFile);
         for (const s of wantSkills) {
           const from = existsSync(join(shared, s)) ? join(shared, s) : join(dir, "skills", s);
@@ -129,7 +129,7 @@ export const agentsWsRoutes = (d: AgentsWsDeps): RouteTable => {
         if (isCurrent) { // 逐行对齐 /projects/delete：切到剩余第一个 + WS_CURRENT_FILE 落盘 + 再重建
           const rest = listWorkspaces().filter((w) => w.name !== n);
           d.setCurrentWorkspace(rest[0]?.name ?? "");
-          writeFileSync(WS_CURRENT_FILE, d.currentWorkspace() + "\n");
+          writeFileSync(WS_CURRENT_FILE, `${d.currentWorkspace()}\n`);
           d.reloadSessions();
         }
         auditHere("agents-ws.delete", n, `snapshot:${snap.dir} 回收:${trash}${force && busy.length ? ` force(流式 ${busy.length})` : ""}`);
@@ -211,7 +211,7 @@ export const agentsWsRoutes = (d: AgentsWsDeps): RouteTable => {
           if (hash !== curHash) return Response.json({ error: "文件已被其他修改更新，请重新加载后再保存", currentHash: curHash, current: cur, diff: diffSummary(cur, content) }, { status: 409 });
         }
         mkdirSync(dirname(full), { recursive: true });
-        const tmp = full + ".tmp"; // tmp+rename 原子写（风险表 #5）
+        const tmp = `${full}.tmp`; // tmp+rename 原子写（风险表 #5）
         writeFileSync(tmp, content);
         renameSync(tmp, full);
         auditHere("agents-ws.file.write", `${w}/${dd}/${path}`, `${exists ? "edit" : "create"} bytes:${Buffer.byteLength(content, "utf8")}`);

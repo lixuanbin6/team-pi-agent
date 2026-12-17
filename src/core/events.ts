@@ -14,7 +14,7 @@ export function logEvent(ev: Record<string, unknown>): void {
   try {
     mkdirSync(EVENTS_DIR, { recursive: true });
     const day = new Date().toISOString().slice(0, 10);
-    const line = JSON.stringify({ ts: Date.now(), ...ev }) + "\n";
+    const line = `${JSON.stringify({ ts: Date.now(), ...ev })}\n`;
     appendFileSync(join(EVENTS_DIR, `${day}.jsonl`), line);
   } catch { /* 台账失败不阻塞主流程 */ }
 }
@@ -52,7 +52,7 @@ export function queryEvents(opts: { ticket?: string; role?: string; since?: numb
         try {
           const ev = JSON.parse(line) as ActivityItem;
           if (!ev.ts || ev.ts < since) continue;
-          if (prefix && !(typeof ev.key === "string" && (ev.key === prefix || ev.key.startsWith(prefix + ":") || ev.key.startsWith(prefix + "#")))) continue;
+          if (prefix && !(typeof ev.key === "string" && (ev.key === prefix || ev.key.startsWith(`${prefix}:`) || ev.key.startsWith(`${prefix}#`)))) continue;
           if (opts.type && ev.type !== opts.type) continue;
           out.push(ev);
           if (out.length >= limit) break;

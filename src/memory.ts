@@ -14,7 +14,7 @@ export const readMemoryGlobal = (file: string): MemoryGlobal => {
 };
 export const writeMemoryGlobal = (file: string, url: string) => {
   const cfg = (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } })();
-  writeFileSync(file, JSON.stringify({ ...cfg, url }, null, 2) + "\n");
+  writeFileSync(file, `${JSON.stringify({ ...cfg, url }, null, 2)}\n`);
 };
 
 export const readMemoryProject = (file: string): MemoryProject => {
@@ -24,7 +24,7 @@ export const readMemoryProject = (file: string): MemoryProject => {
 export function writeMemoryProject(file: string, p: MemoryProject) {
   const cfg = (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } })();
   cfg.memory = { enabled: p.enabled, scope: p.scope };
-  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
 }
 
 // scope 唯一解析入口：留空=项目 name

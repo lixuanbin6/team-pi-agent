@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 // 草稿/折叠态已持久化 localStorage：每用例干净起点，防跨用例残留
@@ -68,8 +68,6 @@ test("记录先到、选项后到：空题不预选其他，已填写的自由�
   expect(screen.getAllByText("提交")[0]).toBeDisabled();
 });
 
-// ---------- 2026-12-17 AskDock 一次到位改造：QuickBar / 折叠持久化 / 回执留痕 ----------
-import { readFileSync as _rf } from "node:fs";
 
 test("折叠态·单问带预设选项 → QuickBar 内嵌 chip：点选即选、✓ 提交走决策答案接口", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) }) as unknown as Response));

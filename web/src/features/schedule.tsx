@@ -1,8 +1,8 @@
 // v8-P2 自 panels.tsx 拆出：schedule；治理批次2（F2-1）：cron 人话翻译/once 徽标/失败可见/单操作列/表单错误内联展示
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, base, authHeaders } from "../api";
-import type { ExecRecord, Mcp, Provider, Role, Task } from "../ui";
-import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import type { ExecRecord, Role, Task } from "../ui";
+import { uiConfirm, } from "../ui";
 import { cronToText } from "./cron-text";
 import "./schedule.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 
@@ -35,7 +35,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
       .finally(() => setToggling((s) => { const { [t.name]: _drop, ...rest } = s; return rest; }));
   };
   const run = async (t: Task) => { setRunning(t.name); try { await api("/schedule/run", { name: t.name }); await refresh(); } catch (e: any) { onError(e.message); } finally { setRunning(""); } };
-  const del = async (t: Task) => { if (await uiConfirm(`删除任务 ${t.name}？`, { danger: true })) fetch(base + "/schedule", { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
+  const del = async (t: Task) => { if (await uiConfirm(`删除任务 ${t.name}？`, { danger: true })) fetch(`${base}/schedule`, { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
   // 治理批次2：后端 400 人话错误（cron 深度校验）不再只走 toast——内联展示在表单里，改完即见
   const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
   const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true }); };

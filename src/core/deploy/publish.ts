@@ -55,11 +55,11 @@ export function writePublishBlock(project: string, publish: unknown, io: {
   ws.publish = block; // 只动 publish 键（重读后的最新内容上合并，防覆盖手工编辑）
   const write = io.writeFile ?? ((p: string, s: string) => {
     mkdirSync(dirname(p), { recursive: true });
-    const tmp = p + ".tmp";
+    const tmp = `${p}.tmp`;
     writeFileSync(tmp, s);
     renameSync(tmp, p);
   });
-  write(file, JSON.stringify(ws, null, 2) + "\n");
+  write(file, `${JSON.stringify(ws, null, 2)}\n`);
   auditHere("deploy.publish.save", name, `connection=${block.connection} target=${block.target}`);
   return { file, block };
 }

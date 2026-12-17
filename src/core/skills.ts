@@ -133,5 +133,5 @@ export function readWorkspaceSkills(file = workspaceConfigFile(getCurrentWorkspa
 export function writeWorkspaceSkills(file: string, disabled: string[]) {
   const cfg = JSON.parse(readFileSync(file, "utf8"));
   cfg.skills = { disabled };
-  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
 }

@@ -18,7 +18,7 @@ const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
 // 未在隔离目录下运行（直接 bun test / CI 的单测阶段）：整份文件不求值——不建夹具、不起假模型、不起内核。
 // 这些测试会往 PI_WORKFLOWS_ROOT 写配置并启动内核，隔离目录是它们唯一合法的运行环境。
 // 显示为 skip 而不是 fail：裸跑时的退出码才能如实反映「单测是否通过」。
-const ISO_OK = Boolean(ISO && ISO.includes("unattended-it"));
+const ISO_OK = Boolean(ISO?.includes("unattended-it"));
 if (!ISO_OK) {
   describe.skip("unattended 集成（需隔离：scripts/run-integration.sh unattended）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -36,7 +36,7 @@ const fakeLLM = Bun.serve({
     const userText = flatten(body.messages);
     const sse = (content: string) => {
       const chunk = { id: "x", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }] };
-      return new Response("data: " + JSON.stringify(chunk) + NL + NL + "data: [DONE]" + NL + NL, { headers: { "content-type": "text/event-stream" } });
+      return new Response(`data: ${JSON.stringify(chunk)}${NL}${NL}data: [DONE]${NL}${NL}`, { headers: { "content-type": "text/event-stream" } });
     };
     // HANG 判定只看最后一条 user 消息（本轮是否要求挂起）：排队交付轮的上下文里带着历史 "HANG" 字样，
     // 全量拼接判定会把交付轮也挂死，永远不会回复。
@@ -45,7 +45,7 @@ const fakeLLM = Bun.serve({
     const lastText = typeof lastUser?.content === "string" ? lastUser.content
       : Array.isArray(lastUser?.content) ? lastUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "";
     if (lastText.includes("HANG")) return new Promise<Response>((resolve) => { hangs.push({ release: (t) => resolve(sse(t)) }); });
-    return sse("回复:" + lastText.slice(0, 40)); // 回显最后一条 user 消息：每轮回复可区分（全量拼接会被系统注入占满截断窗口，各轮回复雷同）
+    return sse(`回复:${lastText.slice(0, 40)}`); // 回显最后一条 user 消息：每轮回复可区分（全量拼接会被系统注入占满截断窗口，各轮回复雷同）
   },
 });
 function flatten(msgs: any[]): string {
@@ -62,7 +62,7 @@ function flatten(msgs: any[]): string {
 mkdirSync(join(ISO, "projects", "demo"), { recursive: true });
 const REPO = join(ISO, "projects", "demo", "repo");
 mkdirSync(REPO, { recursive: true });
-writeFileSync(join(REPO, "README.md"), "hello" + NL);
+writeFileSync(join(REPO, "README.md"), `hello${NL}`);
 writeFileSync(join(ISO, "projects", "demo", "workspace.json"), JSON.stringify({ name: "demo", path: REPO }));
 writeFileSync(join(ISO, "current-workspace"), "demo");
 writeFileSync(join(ISO, "workflow.json"), JSON.stringify({
@@ -76,7 +76,7 @@ writeFileSync(join(ISO, "roles.json"), JSON.stringify({
   analyst: { ...base, displayName: "分析师", general: true }, // maybeRetro 写死用 analyst
 }));
 mkdirSync(AGENT_DIR, { recursive: true });
-const llm = "http://127.0.0.1:" + fakeLLM.port! + "/v1";
+const llm = `http://127.0.0.1:${fakeLLM.port!}/v1`;
 const m = { id: "m1", name: "m1", api: "openai-completions", provider: "fake", baseUrl: llm, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 };
 writeFileSync(join(AGENT_DIR, "models.json"), JSON.stringify({ providers: { fake: { baseUrl: llm, api: "openai-completions", models: [m] } } }));
 writeFileSync(join(AGENT_DIR, "models-store.json"), JSON.stringify({ schemaVersion: 1, fake: { models: [m] } }));
@@ -102,7 +102,7 @@ async function drive(handler: (a: any, m: any) => Promise<void>, text: string, n
   const adapter: any = {
     config: { type: "wecom", name, role: "assistant" }, type: "wecom", name,
     replyText: async (_m: any, t: string) => { replies.push(t); },
-    replyFile: async (_m: any, f: string) => { replies.push("FILE:" + f); },
+    replyFile: async (_m: any, f: string) => { replies.push(`FILE:${f}`); },
   };
   await handler(adapter, { msgId: `drive_${++driveSeq}`, chatId, chatKind, userId: chatId, text, raw: null });
   return replies;
@@ -125,7 +125,7 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     expect(userMsgs.some((t) => t.includes("你好"))).toBe(true);
     const st = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
     expect(st.tickets["wecom:测试频道:u1"]).toBeDefined();
-    expect(st.tickets["__global__"]).toBeUndefined();
+    expect(st.tickets.__global__).toBeUndefined();
     expect(st.tickets["wecom:测试频道:u1"].project).toBeUndefined(); // 不再被钉到「当前工作区」
     expect(st.tickets["wecom:测试频道:u1"].channel).toBe("测试频道");
     const convs = JSON.parse(readFileSync(join(ISO, "convs.json"), "utf8"));
@@ -223,7 +223,7 @@ describe("C1：一次性任务——登记后下一轮巡检即跑，跑完即�
     // 让 saveSched 必然失败：schedule.json 这个路径被一个目录占住（writeFileSync → EISDIR）。
     // 不用「目录只读」：schedule.json 文件此时已存在，往只读目录里的已有文件写入是允许的，拦不住。
     const schedFile = join(ISO, "schedule.json");
-    const parked = schedFile + ".parked";
+    const parked = `${schedFile}.parked`;
     renameSync(schedFile, parked);
     mkdirSync(schedFile);
     const state: { tickets: Record<string, Ticket>; retros?: Record<string, string> } =
@@ -317,8 +317,8 @@ class FakeClient {
   downloadFails = false;
   private handlers: Record<string, ((arg: any) => void)[]> = {};
   on(ev: string, cb: (arg: any) => void) { (this.handlers[ev] ??= []).push(cb); return this; }
-  connect() { (this.handlers["connected"] ?? []).forEach((cb) => cb(null)); return this; }
-  disconnect() { this.disconnects++; (this.handlers["disconnected"] ?? []).forEach((cb) => cb("test-close")); }
+  connect() { (this.handlers.connected ?? []).forEach((cb) => cb(null)); return this; }
+  disconnect() { this.disconnects++; (this.handlers.disconnected ?? []).forEach((cb) => cb("test-close")); }
   async replyStream(headers: any, _id: string, content: string, _finish?: boolean) { this.replies.push({ frameReqId: String(headers?.headers?.req_id ?? ""), text: content }); return {}; }
   async reply() { return {}; }
   async replyMedia() { return {}; }
@@ -330,7 +330,7 @@ class FakeClient {
     if (this.downloadFails) throw new Error("download denied");
     return { buffer: FakeClient.PNG, filename: "y.png" };
   }
-  emit(frame: any) { (this.handlers["message"] ?? []).forEach((cb) => cb(frame)); }
+  emit(frame: any) { (this.handlers.message ?? []).forEach((cb) => cb(frame)); }
 }
 
 // ============================ CU-1 真机隔离验证（mock WSClient 全链路，不连真企微）============================
@@ -474,11 +474,11 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
   test("GET /wecom-channels 脱敏（无明文、尾4位+masked）；save 合并语义（masked 不覆盖、secretEnv 不落盘、新频道缺凭据 400）", async () => {
     const wsFile = join(ISO, "projects", "demo", "workspace.json");
     const original = readFileSync(wsFile, "utf8");
-    writeFileSync(wsFile, JSON.stringify({ ...JSON.parse(original),
+    writeFileSync(wsFile, `${JSON.stringify({ ...JSON.parse(original),
       wecomChannels: [
         { name: "敏频道", botId: "b1", secret: "supersecret12345", role: "assistant" },
         { name: "环境变量频道", botId: "b2", secretEnv: "WE_COM_IT_ENVCH_SECRET", role: "assistant" },
-      ] }, null, 2) + "\n");
+      ] }, null, 2)}\n`);
     process.env.WE_COM_IT_ENVCH_SECRET = "envsecret6789";
     try {
       const { metaRoutes } = await import("./routes/meta");
@@ -564,9 +564,9 @@ describe("CU-2：真机隔离验证（mock Adapter 双频道实例）", () => {
 
     // 状态灯数据：四态表里两频道都是 connected
     const st = channelStatuses();
-    expect(st["甲频道"].status).toBe("connected");
-    expect(st["乙频道"].status).toBe("connected");
-    expect(st["甲频道"].at).toBeTruthy();
+    expect(st.甲频道.status).toBe("connected");
+    expect(st.乙频道.status).toBe("connected");
+    expect(st.甲频道.at).toBeTruthy();
 
     // 测试发送：pushMessage 主动通道路由到 A 的出站
     await pushToChannel("甲频道", "wr_test", "你好呀");
@@ -593,7 +593,7 @@ describe("CU-2：真机隔离验证（mock Adapter 双频道实例）", () => {
     const r = await res.json();
     expect(r.disconnected).toEqual(["乙频道"]);
     expect(adapterOf("乙频道")).toBeUndefined();
-    expect(channelStatuses()["乙频道"]).toBeUndefined();
+    expect(channelStatuses().乙频道).toBeUndefined();
     expect(adapterOf("甲频道")).toBeDefined(); // 甲不受影响
     const on = await toggle("乙频道", true);
     expect((await on.json()).connected).toEqual(["乙频道"]);

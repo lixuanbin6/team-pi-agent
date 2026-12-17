@@ -160,7 +160,7 @@ export function Providers({ onError }: { onError: (e: string, level?: any) => vo
         <div className="prov-row"><span>Provider</span><code>{p.name}</code></div>
         {p.baseUrl && <div className="prov-row"><span>Base URL</span><code>{p.baseUrl}</code></div>}
         <div className="prov-row"><span>模型列表</span><span className="prov-count">{p.models.length} 个模型</span></div>
-        <div className="prov-row"><span>默认模型</span><select className="default-model-select" value={def.defaultProvider === p.name ? def.defaultModel : ""} onChange={(e) => { if (e.target.value) setDefaultModel(p.name, e.target.value); }} disabled={def.defaultProvider === p.name && !!def.defaultModel ? false : false}>
+        <div className="prov-row"><span>默认模型</span><select className="default-model-select" value={def.defaultProvider === p.name ? def.defaultModel : ""} onChange={(e) => { if (e.target.value) setDefaultModel(p.name, e.target.value); }} disabled={def.defaultProvider === p.name && def.defaultModel ? false : false}>
           <option value="">{def.defaultProvider === p.name && def.defaultModel ? def.defaultModel : "选择模型..."}</option>
           {p.models.filter((m) => !(def.defaultProvider === p.name && def.defaultModel === m.id)).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
         </select></div>

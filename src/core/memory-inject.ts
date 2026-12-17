@@ -32,7 +32,7 @@ export interface TicketContext { ticketId?: string; project?: string; title?: st
  * precision 不足无害（过滤为空会回退全量），recall 优先；单字与纯数字 token（如工单号 3809）区分度差，不取。
  */
 export function ticketKeywords(ctx: TicketContext | undefined): string[] {
-  const text = [ctx?.title, ctx?.project].filter((x): x is string => Boolean(x && x.trim())).join(" ");
+  const text = [ctx?.title, ctx?.project].filter((x): x is string => Boolean(x?.trim())).join(" ");
   if (!text) return [];
   const words = new Set<string>();
   for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9_-]+/g)) words.add(m[0].toLowerCase());

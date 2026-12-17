@@ -20,7 +20,7 @@ describe("saveProviderTestResult：临时文件 + rename 原子写，不互覆 l
   test("首次保存：rename 落盘建文件，无 .tmp 残留", () => {
     saveProviderTestResult("prov-a", RESULT("2026-12-11T01:00:00.000Z"), file);
     expect(existsSync(file)).toBe(true);
-    expect(existsSync(file + ".tmp")).toBe(false); // rename 后临时文件不残留
+    expect(existsSync(`${file}.tmp`)).toBe(false); // rename 后临时文件不残留
     const store = JSON.parse(readFileSync(file, "utf8"));
     expect(store["prov-a"].lastTest.at).toBe("2026-12-11T01:00:00.000Z");
     expect(store["prov-a"].lastTest.passed).toBe(2);

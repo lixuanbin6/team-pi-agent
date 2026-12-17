@@ -118,8 +118,8 @@ export function loadDeployConfig(file: string = deployConfigFile()): DeployConfi
 /** 原子写配置（tmp + rename，复刻 mcp-config 先例：写中途 kill 不留半截 JSON）+ 失效 mtime 缓存 */
 export function saveDeployConfig(file: string, cfg: DeployConfig): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = file + ".tmp";
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`);
   renameSync(tmp, file);
   cfgCache.delete(file); // 同毫秒连写两次 mtime 不变，显式失效比依赖 mtime 可靠
 }

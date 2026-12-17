@@ -284,7 +284,7 @@ describe("probeMcpTools：initialize 通道扩展到 tools/list", () => {
   const realFetch = globalThis.fetch;
   afterAll(() => { globalThis.fetch = realFetch; });
   test("HTTP MCP：initialize → initialized → tools/list（SSE 响应解析）；缺 env 拒绝", async () => {
-    let step = 0;
+    const step = 0;
     globalThis.fetch = (async (_url: any, init: any) => {
       const body = JSON.parse(init.body);
       if (body.method === "initialize") return new Response(`data: ${JSON.stringify({ id: 1, result: { protocolVersion: "2025-03-26" } })}\n\n`, { status: 200 });

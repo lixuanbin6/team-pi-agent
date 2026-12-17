@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach } from "bun:test";
+import { test, expect, beforeEach } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -55,7 +55,7 @@ test("恶意 workspace 名不得逃出 DECISION_DIR：编码落 allowlist/ 内�
   // （修复前会多出 "escaped.json" → 失败；修复后仅 decision-root/allowlist/<编码名>.json）
   expect(after.filter((p) => p !== "decision-root" && !p.startsWith("decision-root/"))).toEqual([]);
   // (b) 编码后文件落在 allowlist/ 内
-  expect(existsSync(join(DECISION_DIR(), "allowlist", encodeURIComponent(evil) + ".json"))).toBe(true);
+  expect(existsSync(join(DECISION_DIR(), "allowlist", `${encodeURIComponent(evil)}.json`))).toBe(true);
   // (c) canApprove 用原始 workspace 名往返命中同一文件
   expect(canApprove(evil, "da-x")).toBe(true);
 });

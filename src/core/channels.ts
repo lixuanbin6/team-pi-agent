@@ -260,7 +260,7 @@ export async function saveChannels(req: Request): Promise<Response> {
   // CU-2 #2 一次性迁移：保存后新格式 channels[] 生效，旧 wecomChannels 键移除（读取侧双读，回滚旧代码仍可用）
   ws.channels = next;
   delete ws.wecomChannels;
-  writeFileSync(f, JSON.stringify(ws, null, 2) + "\n");
+  writeFileSync(f, `${JSON.stringify(ws, null, 2)}\n`);
   // 频道会话与频道配置同步——保存频道即建/刷新 convs.json 侧的频道会话（UI 会话页按频道分组立即可见）
   for (const c of next) if (c.enabled !== false) upsertChannelConv(c.name, c.role, getCurrentWorkspace());
   const { reconcileFromWsFile } = await import("../channels/manager");
@@ -282,7 +282,7 @@ export async function toggleChannel(req: Request): Promise<Response> {
   hit.enabled = enabled;
   ws.channels = list;
   delete ws.wecomChannels; // 顺带完成一次性迁移（与 saveChannels 同一写盘口径）
-  writeFileSync(f, JSON.stringify(ws, null, 2) + "\n");
+  writeFileSync(f, `${JSON.stringify(ws, null, 2)}\n`);
   if (enabled) upsertChannelConv(String(name), String(hit.role ?? "assistant"), getCurrentWorkspace());
   const { reconcileFromWsFile } = await import("../channels/manager");
   const r = reconcileFromWsFile(WF_ROOT, f, makeChannelHandler());

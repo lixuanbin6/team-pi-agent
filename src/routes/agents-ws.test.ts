@@ -42,7 +42,7 @@ beforeAll(() => {
   mkdirSync(join(WF_ROOT, "_shared", "skills", "real-skill"), { recursive: true });
   writeFileSync(join(WF_ROOT, "_shared", "skills", "real-skill", "SKILL.md"), "---\nname: real-skill\n---\ndescription: x\n");
   current = "proj-base";
-  writeFileSync(WS_CURRENT_FILE, current + "\n");
+  writeFileSync(WS_CURRENT_FILE, `${current}\n`);
 });
 
 afterAll(() => {
@@ -120,7 +120,7 @@ describe("DELETE /agents/workspaces", () => {
     writeFileSync(join(wsDir("doomed-ws"), "ticket_watch.log"), "noise\n");
     writeFileSync(join(wsDir("doomed-ws"), ".DS_Store"), "junk");
     current = "doomed-ws";
-    writeFileSync(WS_CURRENT_FILE, current + "\n");
+    writeFileSync(WS_CURRENT_FILE, `${current}\n`);
   });
 
   test("缺 confirm → 400；不存在 → 400；. 开头名 → 400", async () => {

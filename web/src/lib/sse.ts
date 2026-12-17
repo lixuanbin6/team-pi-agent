@@ -13,7 +13,7 @@ let isDown = false;
 function connect() {
   if (es) return;
   const token = authToken();
-  es = new EventSource(base + "/events" + (token ? `?token=${encodeURIComponent(token)}` : ""));
+  es = new EventSource(`${base}/events${token ? `?token=${encodeURIComponent(token)}` : ""}`);
   es.onmessage = (ev) => {
     if (isDown) { isDown = false; downHandlers.forEach((h) => h(false)); }
     try { const d = JSON.parse(ev.data); handlers.forEach((h) => h(d)); } catch { /* 坏帧跳过 */ }

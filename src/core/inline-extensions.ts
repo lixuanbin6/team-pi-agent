@@ -104,7 +104,7 @@ export function loopGuardExtension(
   const oneShot = new Set<string>();
   return { name: "tool-loop-guard", hidden: true, factory: (pi: any) => {
     pi.on("tool_call", async (event: any) => {
-      const k = event.toolName + ":" + stableStringify(event.input ?? event.args ?? {});
+      const k = `${event.toolName}:${stableStringify(event.input ?? event.args ?? {})}`;
       if (sessionAllow.has(k)) return;
       if (oneShot.has(k)) { oneShot.delete(k); failStreak = 0; lastKey = k; return; }
       failStreak = lastKey === k ? failStreak + 1 : 1;

@@ -46,7 +46,7 @@ describe("chunkByBytes：基础行为", () => {
   });
 
   test("多字节字符不被切断：3998 字节 ASCII + 1 个汉字（3 字节放不下）落到下一片", () => {
-    const text = "a".repeat(3998) + "汉";
+    const text = `${"a".repeat(3998)}汉`;
     const chunks = chunkByBytes(text);
     expect(chunks[0]).toBe("a".repeat(3998));
     expect(chunks[1]).toBe("汉");
@@ -64,7 +64,7 @@ describe("chunkByBytes：基础行为", () => {
 
   test("中文+emoji+ASCII 混合长文：总量与不变量成立", () => {
     const seg = "结论如下：✅ 通过；❌ 失败——详见 docs/a.md\n";
-    const text = (seg + "数据 12345、指标👍。").repeat(200); // 数千字节混合
+    const text = (`${seg}数据 12345、指标👍。`).repeat(200); // 数千字节混合
     const chunks = chunkByBytes(text);
     expect(chunks.length).toBeGreaterThan(1);
     expectLossless(text, chunks);
@@ -73,17 +73,17 @@ describe("chunkByBytes：基础行为", () => {
 
 describe("chunkByBytes：断点选择", () => {
   test("优先换行处断开：窗口内最后换行处收片，换行符留在上一片末尾", () => {
-    const text = "a".repeat(2000) + "\n" + "b".repeat(3000);
+    const text = `${"a".repeat(2000)}\n${"b".repeat(3000)}`;
     const chunks = chunkByBytes(text);
-    expect(chunks[0]).toBe("a".repeat(2000) + "\n");
+    expect(chunks[0]).toBe(`${"a".repeat(2000)}\n`);
     expect(chunks[1]).toBe("b".repeat(3000));
     expectLossless(text, chunks);
   });
 
   test("无换行时次选空格：空格留在上一片末尾（拼接无损）", () => {
-    const text = "a".repeat(2500) + " " + "b".repeat(2500);
+    const text = `${"a".repeat(2500)} ${"b".repeat(2500)}`;
     const chunks = chunkByBytes(text);
-    expect(chunks[0]).toBe("a".repeat(2500) + " ");
+    expect(chunks[0]).toBe(`${"a".repeat(2500)} `);
     expect(chunks[1]).toBe("b".repeat(2500));
     expectLossless(text, chunks);
   });
@@ -119,7 +119,7 @@ describe("chunkByBytes：📎文件行处理", () => {
 
   test("📎行不因正文超限被切断：正文恰在📎行中间到达上限时，📎行整行挪到下一片", () => {
     const fp = "📎文件: /home/u/repo/docs/a.md";
-    const text = "汉".repeat(1366) + "\n" + fp; // 1366×3=4098 字节 → 正文片超限，📎行独占
+    const text = `${"汉".repeat(1366)}\n${fp}`; // 1366×3=4098 字节 → 正文片超限，📎行独占
     const chunks = chunkByBytes(text);
     expect(chunks.some((c) => c === fp)).toBe(true);
     expect(chunks.some((c) => c.includes("📎") && !c.startsWith("📎"))).toBe(false);

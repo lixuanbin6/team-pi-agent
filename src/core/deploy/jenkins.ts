@@ -56,7 +56,7 @@ export function parseCredConf(text: string): Record<string, string> {
 
 /** KEY=VALUE 序列化（parseCredConf 的逆操作，与 skill 共用的文件格式）：按记录键序输出 */
 export function serializeCredConf(rec: Record<string, string>): string {
-  return Object.entries(rec).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+  return `${Object.entries(rec).map(([k, v]) => `${k}=${v}`).join("\n")}\n`;
 }
 
 /** 凭据文件路径解析：~ 展开到 HOME（与 resolveCreds 同规则；raw 空 = 缺省凭据文件） */
@@ -303,7 +303,7 @@ export class JenkinsAdapter implements DeployAdapter {
     try { crumb = parseCrumb(await this.getJson(`${base}/crumbIssuer/api/json`, creds)); } catch { crumb = null; }
     const plan = planTrigger({
       baseUrl: base, targetId: req.target.id, params: req.target.params, environment: req.environment,
-      envParam: String((req.options ?? {}).envParam ?? "env"), crumb, user: creds.user, token: creds.token,
+      envParam: String(req.options?.envParam ?? "env"), crumb, user: creds.user, token: creds.token,
     });
     const body = new URLSearchParams(plan.params).toString();
     const res = await this.fetchImpl(plan.url, {

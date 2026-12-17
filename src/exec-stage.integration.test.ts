@@ -14,7 +14,7 @@ const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
 // 未在隔离目录下运行（直接 bun test / CI 的单测阶段）：整份文件不求值——不建夹具、不起假模型、不起内核。
 // 这些测试会往 PI_WORKFLOWS_ROOT 写配置并启动内核，隔离目录是它们唯一合法的运行环境。
 // 显示为 skip 而不是 fail：裸跑时的退出码才能如实反映「单测是否通过」。
-const ISO_OK = Boolean(ISO && ISO.includes("exec-stage-it"));
+const ISO_OK = Boolean(ISO?.includes("exec-stage-it"));
 if (!ISO_OK) {
   describe.skip("exec-stage 集成（需隔离：scripts/run-integration.sh exec-stage）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -66,7 +66,7 @@ const fakeLLM = Bun.serve({
         { choices: [{ index: 0, delta: { role: "assistant", content: text } }] },
         { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } },
       ];
-      const sse = chunks.map((x) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: body.model, ...x })}\n\n`).join("") + "data: [DONE]\n\n";
+      const sse = `${chunks.map((x) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: body.model, ...x })}\n\n`).join("")}data: [DONE]\n\n`;
       return new Response(sse, { headers: { "content-type": "text/event-stream" } });
     }
     return Response.json({ id: "x", object: "chat.completion", created: 1, model: body.model, choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
@@ -155,10 +155,10 @@ beforeAll(async () => {
   });
   const NL = String.fromCharCode(10); // 不在模板字符串里写 \n：多层转义会把它变成真实换行、撕开字符串字面量
   // Bun.spawn 的 stdout:"pipe" 是 ReadableStream（getReader），不是旧式 .read()
-  const rd = (s: any) => { const t = new TextDecoder(); (async () => { try { const reader = s.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) break; log += t.decode(value); } } catch (e) { log += "[log-reader] " + String(e) + NL; } })(); };
+  const rd = (s: any) => { const t = new TextDecoder(); (async () => { try { const reader = s.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) break; log += t.decode(value); } } catch (e) { log += `[log-reader] ${String(e)}${NL}`; } })(); };
   rd(proc.stdout); rd(proc.stderr);
   for (let i = 0; i < 300; i++) { try { if ((await fetch(`${BASE}/agents`)).ok) return; } catch {} await sleep(100); }
-  throw new Error("kernel did not start in 30s\n" + log);
+  throw new Error(`kernel did not start in 30s\n${log}`);
 }, 60_000);
 
 afterAll(() => { proc?.kill(); fakeLLM.stop(true); }, 30_000);
@@ -338,7 +338,7 @@ describe("C2 集成：execStage 期间内核不被 git 命令阻塞", () => {
     const id = "IT-BLOCK";
     await ticketToDeveloping(id);
     // 写进工单实际绑定的 worktree：/advance 到 developing 时可能已被 ensureWorktree 换成 worktrees/<id>
-    let wt = (await json<any>("/state")).data.tickets[id].worktree as string;
+    const wt = (await json<any>("/state")).data.tickets[id].worktree as string;
     // ensureWorktree 在 /advance developing 时被调用；隔离 repo 没有远端、分支名也可能不匹配，失败会被 advance 吞掉。
     // execStage 只要求 t.worktree 存在且能跑 git——这里兜底把它造成一个独立 git 仓库，与 worktree 机制解耦。
     if (!existsSync(wt)) {

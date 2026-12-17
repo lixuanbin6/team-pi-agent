@@ -93,7 +93,7 @@ export class YunxiaoMcpClient {
       const timer = setTimeout(() => { this.pending.delete(id); resolve({ t: "timeout", ms: timeoutMs }); }, timeoutMs);
       this.pending.set(id, (o) => { clearTimeout(timer); resolve(o); });
       try {
-        child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n");
+        child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) })}\n`);
       } catch (err) {
         // 写入失败（进程已死 EPIPE 等）= 连接失败 → transport
         this.pending.delete(id);
@@ -114,7 +114,7 @@ export class YunxiaoMcpClient {
       if (init.t === "timeout") throw new McpError("timeout", `云效 MCP initialize 超时 (${INIT_TIMEOUT_MS / 1000}s)`);
       if (init.t === "crash") throw new McpError("transport", init.message);
       if (init.r.error) throw new McpError("transport", init.r.error.message ?? "initialize 失败");
-      this.child!.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+      this.child!.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
     })();
     try {
       await this.inited;

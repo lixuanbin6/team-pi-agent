@@ -37,7 +37,7 @@ export function recordMemoryHits(ids: string[]): void {
   try {
     mkdirSync(WF_ROOT, { recursive: true });
     const tmp = `${MEMORY_HITS_FILE}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(all, null, 2) + "\n");
+    writeFileSync(tmp, `${JSON.stringify(all, null, 2)}\n`);
     renameSync(tmp, MEMORY_HITS_FILE); // 同目录 rename：原子替换，读方只见旧或新
   } catch (e: any) {
     console.error(`[memory-hits] 召回计数写入失败（不阻断）：${e?.message ?? e}`);

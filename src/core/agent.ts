@@ -6,8 +6,8 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
-import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, AUTH_FILE, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
-import { ROLES, NEXT, PREV, getWorkflowFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, type ProjectType } from "./workflow";
+import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
+import { ROLES, NEXT, PREV, getWorkflowFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, } from "./workflow";
 import { readHistFile, histFile, curSeq, ekey, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, appendTicketEvent, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
@@ -22,7 +22,7 @@ import { runWithTicket } from "./call-context"; // A2 遗留：工单号进共�
 import { recordOperatorUsage } from "./operator-usage";
 import { connectorsForRole, resolvePath, type McpConnector } from "../mcp-config";
 import { prefetchGlobalMcpTools } from "../../pi-workflows-bootstrap/extensions/global-mcp";
-import { commandAllowed, createSafeBash, createSafeWrite, dbxCallBlocked, pickGlobalMcpServers } from "../security";
+import { commandAllowed, createSafeBash, createSafeWrite, pickGlobalMcpServers } from "../security";
 import { resolveVerdict, gateFailNote, frontendBuildEvidence } from "../stage-verdict";
 import { buildFixLoopPrompt, parseClassification } from "../risk-classification";
 import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../models";
@@ -145,7 +145,7 @@ function resolveCwd(role: RoleCfg, t: Ticket): string {
     return t.worktree;
   }
   // ponytail: 自定义绝对路径（如 pi 角色钉 team-pi-agent 仓库）
-  if (role.cwd && role.cwd.startsWith("/")) return role.cwd;
+  if (role.cwd?.startsWith("/")) return role.cwd;
   // $repo = worktree 所在 repo 根；没钉的用当前项目 repo 兜底
   return t.worktree ? join(t.worktree, "..") : join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo");
 }
@@ -268,7 +268,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
   }
 
   const cwd = isGlobal
-    ? ((): string => { const viaEnv = resolveCwdEnv(role); if (viaEnv) return viaEnv; if (role.cwd && role.cwd.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(t.project ?? getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo"); })()
+    ? ((): string => { const viaEnv = resolveCwdEnv(role); if (viaEnv) return viaEnv; if (role.cwd?.startsWith("/")) return role.cwd; try { const p = JSON.parse(readFileSync(workspaceConfigFile(t.project ?? getCurrentWorkspace()), "utf8")).path; if (p && existsSync(p)) return p; } catch {} return join(WF_ROOT, "projects", t.project ?? getCurrentWorkspace(), "repo"); })()
     : resolveCwd(role, t);
   const key = `${ticketId}:${roleName}`;
   let session = sessions.get(key);
@@ -607,7 +607,7 @@ export async function execStage(id: string, stage: Stage): Promise<Artifact> {
     if (!a) return [];
     let body = "";
     try { body = readFileSync(a.ref, "utf8").slice(0, 6000); } catch {}
-    return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || "（内容不可读，见 " + a.ref + "）"}`];
+    return [`# 前序产物：${st}${a.verdict ? `（verdict=${a.verdict}）` : ""}\n${body || a.reply || `（内容不可读，见 ${a.ref}）`}`];
   });
   const ctx = [
     `工单 ${id}（类型：${(t as { kind?: TicketKind }).kind === "risk" ? "风险项排查" : (t as { kind?: TicketKind }).kind === "bug" ? "缺陷修复" : "需求"}，规模：${scale ?? "full"}），阶段 ${stage}。`,

@@ -20,8 +20,8 @@ describe("parsePinSuggestion：LLM 回复容错解析（宁可拒绝不猜）", 
   test("裸 JSON / markdown 围栏 / 前后带话的 JSON 都能提", () => {
     const raw = JSON.stringify(GOOD);
     expect(parsePinSuggestion(raw)).toMatchObject({ type: "fullstack" });
-    expect(parsePinSuggestion("```json\n" + raw + "\n```")).toMatchObject({ type: "fullstack" });
-    expect(parsePinSuggestion("拆票建议如下：\n" + raw + "\n以上请确认。")).toMatchObject({ type: "fullstack" });
+    expect(parsePinSuggestion(`\`\`\`json\n${raw}\n\`\`\``)).toMatchObject({ type: "fullstack" });
+    expect(parsePinSuggestion(`拆票建议如下：\n${raw}\n以上请确认。`)).toMatchObject({ type: "fullstack" });
   });
   test("非法形态整体拒绝返回 null", () => {
     expect(parsePinSuggestion("")).toBeNull();

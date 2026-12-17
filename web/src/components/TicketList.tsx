@@ -77,7 +77,7 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
         return <div className="tl-rowwrap" key={t.id}>
           <div className={selected === t.id ? "tl-row selected" : "tl-row"} onClick={() => onSelect(t.id)}>
           <span className="tl-exp" role="button" title="展开/收起" aria-expanded={expanded.has(t.id)} onClick={(e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; }); }}><Ico name="chev" className={expanded.has(t.id) ? "open" : ""}/></span>
-          <span className="tl-id" title={`${t.id}${t.alias ? " · " + t.alias : ""}${t.sprint ? " · 迭代 " + t.sprint : ""}`}>
+          <span className="tl-id" title={`${t.id}${t.alias ? ` · ${t.alias}` : ""}${t.sprint ? ` · 迭代 ${t.sprint}` : ""}`}>
             <span className="tl-name">
               {t.pendingGate && !isBusy && <span className="gate-badge" title="人工闸门待确认">⏎ 待确认</span>}
               {t.contractStale && <span className="contract-stale-badge" title="FE-BE P3：后端契约在本票开发期间有更新——重读最新契约核对后回炉 developing 即清除">⚠️ 契约已更新</span>}
@@ -115,7 +115,7 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
             <button className="ws-add tl-more" title="更多操作（回修 / 回退 / 改 worktree / 归档 / 关联工单）" aria-label="更多操作" onClick={() => openTicketMenu(t, menuExtra(t))}><Ico name="more"/></button>
           </span>
           </div>
-          {expanded.has(t.id) && <ExpandRow key={t.id + ":d"} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
+          {expanded.has(t.id) && <ExpandRow key={`${t.id}:d`} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
         </div>;
       })}
       {loadError ? <div className="empty load-failed" style={{ padding: 24 }} role="alert">加载失败：{loadError}（点右上 ⟳ 或按 R 重试）</div>

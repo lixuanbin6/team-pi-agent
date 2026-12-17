@@ -22,7 +22,7 @@ import { YunxiaoMcpClient, type McpCallResult } from "./yunxiao-mcp-client";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "fake-yunxiao-mcp.mjs");
 const CFG = { orgId: "org-1", spaceId: "sp-1", taskTypeId: "tt-1" };
-const MARK = "EX-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e6).toString(36); // audit 条目独有标记
+const MARK = `EX-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`; // audit 条目独有标记
 let NOW = 0;
 
 beforeEach(() => {
@@ -221,7 +221,7 @@ describe("executeApprovedBatch：状态机", () => {
   });
 
   test("成功返回纯散文 → verify 停批（截断原文只进审计 note，不造垃圾 externalRef）", async () => {
-    const myMark = "EX-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+    const myMark = `EX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const r = rec([item("i1", "yunxiao.create", `散文-${myMark}`), item("i2")]);
     approve(r.id, ["i1", "i2"]);
     const c = fakeClient([ok("Created successfully"), ok()]);
@@ -258,7 +258,7 @@ describe("executeApprovedBatch：状态机", () => {
   });
 
   test("逐项写 kernel audit（action=yunxiao.batch.item，operator=批准账号）", async () => {
-    const myMark = "EX-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8); // 本用例独有标记（同文件其余用例的 title 不含它）
+    const myMark = `EX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`; // 本用例独有标记（同文件其余用例的 title 不含它）
     const r = rec([item("i1", "yunxiao.create", `任务一-${myMark}`), item("i2", "yunxiao.create", `任务二-${myMark}`)]);
     approve(r.id, ["i1", "i2"]);
     const c = fakeClient([ok(JSON.stringify({ id: "wf-a" })), biz()]);

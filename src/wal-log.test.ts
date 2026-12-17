@@ -10,22 +10,22 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "wal-log-")); });
 afterAll(() => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
 
 // ---------- 旧实现（内联复刻 agent.ts 修复前的 walAppend / walRemove，作为对照组）----------
-const fileName = (key: string) => join(dir, `${key.replace(/[^a-zA-Z0-9_\-]/g, "_")}.jsonl`);
+const fileName = (key: string) => join(dir, `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`);
 function oldWalAppend(key: string, entry: any) {
-  appendFileSync(fileName(key), JSON.stringify(entry) + "\n");
+  appendFileSync(fileName(key), `${JSON.stringify(entry)}\n`);
 }
 function oldWalRemove(key: string, id: string) {
   const f = fileName(key);
   if (!existsSync(f)) return;
   const lines = readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x: any) => x.id !== id);
-  const tmp = f + ".tmp"; writeFileSync(tmp, lines.map((x) => JSON.stringify(x)).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f);
+  const tmp = `${f}.tmp`; writeFileSync(tmp, lines.map((x) => JSON.stringify(x)).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f);
 }
 // 把旧实现的「读」和「写」拆开，制造交错窗口——这正是同步代码在两次调用之间被事件循环切开的形态
 function oldWalRemoveSplit(key: string, id: string): { read: () => void; write: () => void } {
   let lines: any[] = [];
   return {
     read: () => { const f = fileName(key); lines = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x: any) => x.id !== id) : []; },
-    write: () => { const f = fileName(key); const tmp = f + ".tmp"; writeFileSync(tmp, lines.map((x) => JSON.stringify(x)).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f); },
+    write: () => { const f = fileName(key); const tmp = `${f}.tmp`; writeFileSync(tmp, lines.map((x) => JSON.stringify(x)).join("\n") + (lines.length ? "\n" : "")); renameSync(tmp, f); },
   };
 }
 

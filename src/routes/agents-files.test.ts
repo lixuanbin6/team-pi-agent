@@ -21,9 +21,9 @@ const deps: AgentsWsDeps = {
 };
 const routes = agentsWsRoutes(deps);
 
-const q = (params: Record<string, string>) => new URL("http://x/f?" + new URLSearchParams(params)).search;
-const listReq = (ws: string, dir: string) => routes["GET /agents/files"]!(new Request("http://x/f" + q({ ws, dir }))) as Response;
-const readReq = (ws: string, dir: string, path: string) => routes["GET /agents/files/read"]!(new Request("http://x/f" + q({ ws, dir, path }))) as Response;
+const q = (params: Record<string, string>) => new URL(`http://x/f?${new URLSearchParams(params)}`).search;
+const listReq = (ws: string, dir: string) => routes["GET /agents/files"]!(new Request(`http://x/f${q({ ws, dir })}`)) as Response;
+const readReq = (ws: string, dir: string, path: string) => routes["GET /agents/files/read"]!(new Request(`http://x/f${q({ ws, dir, path })}`)) as Response;
 const listJson = async (ws: string, dir: string) => await listReq(ws, dir).json() as any;
 const readJson = async (ws: string, dir: string, path: string) => await readReq(ws, dir, path).json() as any;
 const put = (body: unknown) =>

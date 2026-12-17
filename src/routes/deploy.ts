@@ -14,7 +14,7 @@ import { deployConfigFile } from "../core/paths";
 import { auditHere } from "../core/audit";
 // 统一从 index 出口引入（副作用拉起内置适配器自注册——否则 registered/适配器查找恒为空）
 import {
-  loadDeployConfig, saveDeployConfig, deployEnvironments, validateDeployConfigInput, validatePublishBlock,
+  loadDeployConfig, saveDeployConfig, deployEnvironments, validateDeployConfigInput, 
   listDeployAdapters, getDeployAdapter, loadPublishBlock, credSummary, sanitizeOptionsForClient,
   mergeCredFile, testConnection as jenkinsTestConnection, deployingTickets, isDeploying,
   type DeployConfig,

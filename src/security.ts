@@ -92,8 +92,11 @@ export function stripSqlLiterals(sql: string): string {
 // 每消费完一块后看下一个非空白字符：逗号 → 还有 CTE，继续；否则其后即主语句。
 // 这样不依赖「CTE 名/列清单」的解析，多个逗号分隔的 CTE 自然支持。
 function dropWithPrefixes(stmt: string): string {
-  let s = stmt;
-  for (let round = 0; round < 8 && /^WITH\b/i.test(s); round++) {
+  const s = stmt;
+  // 单趟消费：内层 while 逐个吃「AS ( … )」块（逗号 → i 前进继续走），主体每条路径都会 return——
+  // 原先包一层 for(round) 是死结构（体永远 return，round++ 不可达），改 if 消除静态告警。
+  if (!/^WITH\b/i.test(s)) return s;
+  {
     let i = 4;                       // 跳过 "WITH"
     const n = s.length;
     let consumed = 0;
@@ -122,7 +125,6 @@ function dropWithPrefixes(stmt: string): string {
     if (!consumed) return s;
     return s;
   }
-  return s;
 }
 
 export function dbxSqlAllowed(sql: string, policy: DbxPolicy): { ok: true } | { ok: false; reason: string } {
@@ -270,10 +272,10 @@ export function createSafeWrite(cwd: string, policy: WritePolicy) {
   const root = policy.docsOnlyRoot;
   const allowed = (p: string) => {
     const r = pathResolve(p.startsWith("/") ? p : join(root, p)); // 相对路径相对守卫根（=工具 cwd）解析，防 Node CWD 漂移误拒
-    return r.startsWith(pathResolve(join(root, "docs")) + "/") || r === pathResolve(join(root, "docs")) || /knowledge[\\/]_index\.md$/.test(r);
+    return r.startsWith(`${pathResolve(join(root, "docs"))}/`) || r === pathResolve(join(root, "docs")) || /knowledge[\\/]_index\.md$/.test(r);
   };
   const safe: any = { ...base, name: "safe_write", label: "Safe Write" };
-  safe.execute = function (id: string, params: { path: string }, signal: AbortSignal | undefined, onUpdate: any, ctx: any) {
+  safe.execute = (id: string, params: { path: string }, signal: AbortSignal | undefined, onUpdate: any, ctx: any) => {
     if (!allowed(params.path)) return {
       content: [{ type: "text", text: `ROLE_BOUNDARY: write 拒绝 ${params.path}——本角色只允许写 docs/ 目录与 knowledge/_index.md。把方案写成 docs/ 下的文档。` }],
       details: {}, isError: true,

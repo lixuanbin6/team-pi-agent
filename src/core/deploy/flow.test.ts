@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { WF_ROOT } from "../paths";
 import { loadState, saveState } from "../tickets";
 import { runDeployFlow, scheduleDeploy, deployPlanFor, isDeploying, clearDeployInflight, type DeployFlowOpts } from "./flow";
-import { registerDeployAdapter, unregisterDeployAdapter, type DeployAdapter, type DeployRequest, type DeployStatus } from "./adapter";
+import type { DeployAdapter, DeployRequest, DeployStatus } from "./adapter";
 import { writePublishBlock } from "./publish";
 import type { DeployConfig, PublishBlock } from "./config";
 

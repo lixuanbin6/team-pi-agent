@@ -2,7 +2,7 @@
 // 列表里展示、删除却 400「id 必填（c- 前缀）」，UI 报错）；wecom 删除额外销毁内存会话（按前缀，含角色/线变体）
 // 并落审计。隔离：bunfig preload 已把 WF_ROOT 指向临时目录；disposeSession 用注入 spy，不碰真会话表。
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createConv, upsertChannelConv, CONVS_FILE } from "../core/conv-store";
 import { histFile, writeHist } from "../core/history";

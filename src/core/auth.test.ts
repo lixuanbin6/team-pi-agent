@@ -8,7 +8,6 @@ import {
   OPERATORS_FILE, loadOperators, authMode, resolveOperator, verifyLogin,
   authGate, runWithOperator, currentOperator, isLegacyOperator, authPathFor, LEGACY_OPERATOR, isExemptPath,
 } from "./auth";
-import { WF_ROOT } from "./paths";
 
 const sandbox = join(tmpdir(), `auth-test-${process.pid}-${Date.now()}`);
 mkdirSync(sandbox, { recursive: true });
@@ -118,7 +117,7 @@ describe("operator 上下文：AsyncLocalStorage 沿 await 链传播", () => {
     // null/undefined → legacy（无登录的本地调试）
     expect(runWithOperator(null, () => currentOperator())).toBe(LEGACY_OPERATOR);
     // 嵌套：内层覆盖、外层恢复
-    const nested = runWithOperator("a", () => runWithOperator("b", () => currentOperator()) + "|" + currentOperator());
+    const nested = runWithOperator("a", () => `${runWithOperator("b", () => currentOperator())}|${currentOperator()}`);
     expect(nested).toBe("b|a");
   });
   test("isLegacyOperator：空/legacy → true（沿用全局 auth.json，单人模式不变）", () => {

@@ -3,7 +3,7 @@
 // 生产 state.json 里 SPRINT-V62 / v38 早已标记「已复盘」，schedule.json 里却根本没有 retro 任务。
 // F3（任务 2.1）：追加 nextCronRun（nextRunAt）/ missedCronRun + 补跑编排 / ExecutionRecord 落盘与读取。
 import { describe, expect, test, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDue, cronMatches, validateCron, mergeSchedPatch, nextCronRun, missedCronRun, planMissedReconcile, reconcileMissedTasks, appendExecRecord, readExecRecords, rotateExecHistory, SCHED_HIST_MAX_BYTES, type SchedTask } from "./scheduler";
@@ -253,7 +253,7 @@ describe("appendExecRecord / readExecRecords：schedule-history.jsonl 追加与�
   });
   test("limit 取最近 N 条；坏行跳过；文件不存在 → []", () => {
     expect(readExecRecords(1, file)).toHaveLength(1);
-    writeFileSync(file, readFileSync(file, "utf8") + "{broken\n");
+    writeFileSync(file, `${readFileSync(file, "utf8")}{broken\n`);
     expect(readExecRecords(10, file)).toHaveLength(2);
     expect(readExecRecords(10, join(dir, "nope.jsonl"))).toEqual([]);
   });
@@ -273,18 +273,18 @@ describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留�
   const taskOf = (r: { task?: string }) => Number((r.task ?? "").slice(1));
 
   test("rotateExecHistory：6 行超限 → 主文件留最新 3 行，.old 拿老 3 行，无 .tmp 残留", () => {
-    writeFileSync(file, [0, 1, 2, 3, 4, 5].map(line).join("\n") + "\n");
+    writeFileSync(file, `${[0, 1, 2, 3, 4, 5].map(line).join("\n")}\n`);
     expect(rotateExecHistory(file, 16)).toBe(true); // 每行 >8 字节，6 行总量远超 16B 阈值
     const main = readFileSync(file, "utf8").trim().split("\n");
     expect(main).toHaveLength(3);
     expect(JSON.parse(main[0]).task).toBe("t0003"); // 最新一半：t3–t5
     expect(JSON.parse(main[2]).task).toBe("t0005");
-    const old = readFileSync(file + ".old", "utf8").trim().split("\n");
+    const old = readFileSync(`${file}.old`, "utf8").trim().split("\n");
     expect(old).toHaveLength(3);
     expect(JSON.parse(old[0]).task).toBe("t0000"); // 老一半：t0–t2，序保持老→新
     expect(JSON.parse(old[2]).task).toBe("t0002");
-    expect(existsSync(file + ".tmp")).toBe(false);
-    expect(existsSync(file + ".old.tmp")).toBe(false);
+    expect(existsSync(`${file}.tmp`)).toBe(false);
+    expect(existsSync(`${file}.old.tmp`)).toBe(false);
   });
 
   test("读侧跨 .old 合并：readExecRecords 能读到轮转前的老记录，新→旧总序不变", () => {
@@ -298,7 +298,7 @@ describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留�
     const big = join(dir, "big.jsonl");
     const rows: string[] = [];
     for (let i = 0; i < 5000; i++) rows.push(line(i));
-    writeFileSync(big, rows.join("\n") + "\n");
+    writeFileSync(big, `${rows.join("\n")}\n`);
     const last5 = readExecRecords(5, big);
     expect(last5.map(taskOf)).toEqual([4999, 4998, 4997, 4996, 4995]);
     const last500 = readExecRecords(500, big); // 500 行 ≈ 75KB > 64KB 块：必须跨块倒读才能取齐
@@ -316,7 +316,7 @@ describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留�
     const head = Buffer.from(`${prefix}${"a".repeat(P)}契约外端点调用","ok":true}\n`, "utf8");
     expect(head.subarray(64 * 1024 - 1, 64 * 1024 + 2).toString("hex")).toBe(Buffer.from("契", "utf8").toString("hex")); // 确实跨块
     const rest: string[] = [];
-    for (let i = 1; i <= 600; i++) rest.push(JSON.stringify({ task: `u${String(i).padStart(4, "0")}`, error: `e${i}`, startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true }) + "\n");
+    for (let i = 1; i <= 600; i++) rest.push(`${JSON.stringify({ task: `u${String(i).padStart(4, "0")}`, error: `e${i}`, startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true })}\n`);
     writeFileSync(bnd, Buffer.concat([head, Buffer.from(rest.join(""), "utf8")]));
     const recs = readExecRecords(700, bnd); // 全量读：尾部倒读必须跨 64KB 块边界
     expect(recs).toHaveLength(601);
@@ -332,10 +332,10 @@ describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留�
     // 直接写到刚好超过 1MB：3400 行 × ~530B ≈ 1.8MB
     const many: string[] = [];
     for (let i = 0; i < 3400; i++) many.push(fatLine(i));
-    writeFileSync(fat, many.join("\n") + "\n");
+    writeFileSync(fat, `${many.join("\n")}\n`);
     expect(readFileSync(fat).length).toBeGreaterThan(SCHED_HIST_MAX_BYTES);
     appendExecRecord({ task: "fNEW", plannedAt: "2026-12-14T09:00:00.000Z", startedAt: "2026-12-14T09:00:01.000Z", endedAt: "2026-12-14T09:00:02.000Z", ok: true }, fat);
-    expect(existsSync(fat + ".old")).toBe(true); // 追加触发了轮转
+    expect(existsSync(`${fat}.old`)).toBe(true); // 追加触发了轮转
     expect(readFileSync(fat).length).toBeLessThan(SCHED_HIST_MAX_BYTES); // 主文件回到阈下
     const recs = readExecRecords(3, fat);
     expect(recs[0].task).toBe("fNEW"); // 刚追加的最新记录
@@ -344,15 +344,15 @@ describe("执行历史轮转与尾读（BATCH-EXEC 任务 3.6）：超限保留�
 
   test("向后兼容：未超限文件不轮转；坏行/缺文件/缺 .old 均不炸（旧文件照读）", () => {
     const small = join(dir, "small.jsonl");
-    writeFileSync(small, [0, 1].map(line).join("\n") + "\n");
+    writeFileSync(small, `${[0, 1].map(line).join("\n")}\n`);
     expect(rotateExecHistory(small, SCHED_HIST_MAX_BYTES)).toBe(false); // 阈下不轮转、不建 .old
-    expect(existsSync(small + ".old")).toBe(false);
+    expect(existsSync(`${small}.old`)).toBe(false);
     expect(readExecRecords(10, small).map(taskOf)).toEqual([1, 0]); // 旧行为不变
-    writeFileSync(small, readFileSync(small, "utf8") + "{broken\n"); // 坏行：读侧跳过（旧口径）
+    writeFileSync(small, `${readFileSync(small, "utf8")}{broken\n`); // 坏行：读侧跳过（旧口径）
     expect(readExecRecords(10, small)).toHaveLength(2);
     expect(readExecRecords(10, join(dir, "nope.jsonl"))).toEqual([]); // 缺文件
     const rotSmall = join(dir, "rot-small.jsonl");
-    writeFileSync(rotSmall, line(9) + "\n");
+    writeFileSync(rotSmall, `${line(9)}\n`);
     expect(readExecRecords(5, rotSmall)).toHaveLength(1); // 无 .old 也不炸
   });
 });

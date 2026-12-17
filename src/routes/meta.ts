@@ -146,7 +146,7 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       const root = pathResolve(new URL(req.url).searchParams.get("root") || fallback);
       if (!existsSync(root)) return Response.json({ error: `目录不存在：${root}` }, { status: 400 });
       const parent = pathResolve(root, "..");
-      let dirs: { name: string; git: boolean }[] = [];
+      const dirs: { name: string; git: boolean }[] = [];
       try { for (const f of readdirSync(root, { withFileTypes: true })) if (f.isDirectory() && !f.name.startsWith(".")) dirs.push({ name: f.name, git: existsSync(join(root, f.name, ".git")) }); } catch {}
       // ponytail: 截断 300 条；真要浏览巨型目录再说
       dirs.sort((a, b) => Number(b.git) - Number(a.git) || a.name.localeCompare(b.name));
@@ -225,7 +225,7 @@ const parseDocMd = (file: string, rel: string): { title: string; path: string; s
     if (h) { if (!title) title = h[1].replace(/#+\s*$/, "").trim(); continue; }
     if (!summary) summary = t.replace(/^[>\-*+]\s+/, "").replace(/^\d+[.)]\s+/, "").replace(/`/g, "").replace(/\s+/g, " ").trim();
   }
-  if (summary.length > 80) summary = summary.slice(0, 79) + "…";
+  if (summary.length > 80) summary = `${summary.slice(0, 79)}…`;
   return { title: title || rel.replace(/\.md$/, "").split("/").pop() || rel, path: rel, summary };
 };
 

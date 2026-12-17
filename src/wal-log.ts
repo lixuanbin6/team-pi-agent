@@ -46,7 +46,7 @@ function readAll(file: string): WalEntry[] {
 function writeAll(file: string, entries: WalEntry[]): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-  writeFileSync(tmp, entries.length ? entries.map((e) => JSON.stringify(e)).join("\n") + "\n" : "");
+  writeFileSync(tmp, entries.length ? `${entries.map((e) => JSON.stringify(e)).join("\n")}\n` : "");
   renameSync(tmp, file);
 }
 

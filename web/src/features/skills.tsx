@@ -1,8 +1,7 @@
 // v8-P2 自 panels.tsx 拆出：skills；治理批次2（F2-3）：来源标签、遮蔽显式化（开关置灰）、名称/描述过滤
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, base } from "../api";
-import type { Mcp, Provider, Role, Task } from "../ui";
-import { uiConfirm, uiPrompt, uiPick } from "../ui";
+import { useEffect, useMemo, useState } from "react";
+import { api, } from "../api";
+import { uiConfirm, } from "../ui";
 type SkillUi = { name: string; description: string; enabled: boolean; path: string; source: string; shadowed: boolean };
 const SRC_LABEL: Record<string, string> = { user: "用户级", shared: "共享", project: "项目", agent: "专属" };
 export function SkillsPanel({ onError }: { onError: (e: string, level?: any) => void }) {

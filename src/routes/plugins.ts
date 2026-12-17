@@ -2,7 +2,6 @@
 // 供应链闸门在 core/plugins（包名校验/--ignore-scripts/工具清单与敏感面预览/默认不授权）；
 // 本文件做装配：workspace.json mcp[] 登记、受影响会话标脏、审计。wfRoot 由 deps 注入（单测可指向临时目录）。
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
 import { WF_ROOT } from "../core/paths";
 import {
   installPlugin, upgradePlugin, uninstallPlugin, loadManifest, saveManifest, authorizePlugin,
@@ -35,8 +34,8 @@ function registerPluginConnector(wsFile: string, name: string, entryRel: string,
   const rest = list.filter((x) => x.name !== connectorName);
   if (enabled) rest.push({ name: connectorName, path, enabled: true });
   cfg.mcp = rest;
-  const tmp = wsFile + ".tmp";
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
+  const tmp = `${wsFile}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`);
   renameSync(tmp, wsFile);
 }
 

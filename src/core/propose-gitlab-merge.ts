@@ -22,7 +22,7 @@ export interface GitlabMergeIo {
 const defaultIo = (sessionKey: string): GitlabMergeIo => ({
   runGit: (cwd, args) => {
     const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 30000 });
-    const out = (r.stdout ?? "") + (r.status === 0 ? "" : "\n" + (r.stderr ?? ""));
+    const out = (r.stdout ?? "") + (r.status === 0 ? "" : `\n${r.stderr ?? ""}`);
     return { ok: r.status === 0, stdout: out };
   },
   createDecisionRecord: (rec) => guardedWrite(() => createDecisionRecord(rec)),

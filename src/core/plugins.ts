@@ -40,8 +40,8 @@ export function loadManifest(): PluginManifest {
 
 export function saveManifest(m: PluginManifest): void {
   mkdirSync(DYN_DIR, { recursive: true });
-  const tmp = MANIFEST_FILE + ".tmp";
-  writeFileSync(tmp, JSON.stringify(m, null, 2) + "\n");
+  const tmp = `${MANIFEST_FILE}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(m, null, 2)}\n`);
   renameSync(tmp, MANIFEST_FILE); // 原子替换：写中途 kill 不留半截 manifest（对齐 saveState 模式）
 }
 
@@ -93,10 +93,11 @@ function comparatorSatisfies(version: number[], raw: string): boolean | undefine
     case ">=": return k >= 0;
     case "<": return k < 0;
     case "<=": return k <= 0;
-    case "^": // ^1.2.3 → >=1.2.3 <2.0.0；^0.2.3 → <0.3.0；^0.0.3 → <0.0.4（左非零段锁定）
+    case "^": { // ^1.2.3 → >=1.2.3 <2.0.0；^0.2.3 → <0.3.0；^0.0.3 → <0.0.4（左非零段锁定）
       if (k < 0) return false;
       const up = target[0] > 0 ? [target[0] + 1, 0, 0] : target[1] > 0 ? [0, target[1] + 1, 0] : [0, 0, target[2] + 1];
       return cmpSemver(version, up) < 0;
+    }
     case "~": // ~1.2.3 → >=1.2.3 <1.3.0；~1 → >=1.0.0 <2.0.0
       if (k < 0) return false;
       return cmpSemver(version, [target[0], target[1] + 1, 0]) < 0;
@@ -244,9 +245,13 @@ export function enablePlugin(name: string, opts?: { wfRoot?: string; wsFile?: st
   if (!hit) throw new Error(`未知插件 ${name}`);
   hit.enabled = true;
   const root = opts?.wfRoot ?? WF_ROOT;
-  const registered = hit.scope === "workspace" && opts?.wsFile
-    ? (upsertPluginConnectorInFile(opts.wsFile, hit.name, hit.entry, true), 1)
-    : upsertPluginConnectorInAllWorkspaces(root, hit.name, hit.entry, true);
+  let registered: number;
+  if (hit.scope === "workspace" && opts?.wsFile) {
+    upsertPluginConnectorInFile(opts.wsFile, hit.name, hit.entry, true);
+    registered = 1;
+  } else {
+    registered = upsertPluginConnectorInAllWorkspaces(root, hit.name, hit.entry, true);
+  }
   saveManifest(manifest);
   return { entry: hit, registered };
 }
@@ -255,8 +260,8 @@ export function enablePlugin(name: string, opts?: { wfRoot?: string; wsFile?: st
 // 目录即工作区（projects/* + agents/*）；只动已存在的 workspace.json（与卸载全扫对称）。
 /** workspace.json 原子写（临时文件 + renameSync，对齐 saveManifest/registerPluginConnector）：scope=all 批量写中途 kill 不留半写 */
 function writeJsonAtomic(file: string, cfg: unknown): void {
-  const tmp = file + ".tmp";
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n");
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`);
   renameSync(tmp, file);
 }
 
@@ -445,7 +450,7 @@ const defaultRun = (cmd: string, args: string[], cwd: string): Promise<void> =>
 function seedPackageJson(target: string, name: string): void {
   const pj = join(target, "package.json");
   if (existsSync(pj)) return;
-  writeFileSync(pj, JSON.stringify({ name: "plugin-" + name.replace(/[^a-z0-9-]/gi, "-"), private: true }, null, 2) + "\n");
+  writeFileSync(pj, `${JSON.stringify({ name: `plugin-${name.replace(/[^a-z0-9-]/gi, "-")}`, private: true }, null, 2)}\n`);
 }
 
 /** npm 通道装完后的入口/版本读取：node_modules/<pkg>/package.json */
@@ -505,7 +510,7 @@ export async function installPlugin(source: string, opts?: { name?: string; scop
     } else {
       const src = pathResolve(parsed.dir);
       if (!existsSync(src) || !statSync(src).isDirectory()) throw new Error(`本地路径不存在或不是目录：${parsed.dir}`);
-      if (!src.startsWith(pathResolve(DYN_DIR + "-") + "/") && src.startsWith(pathResolve(DYN_DIR))) throw new Error("path 来源不能在动态区内（源=目标自拷贝）；请放到其它目录后安装");
+      if (!src.startsWith(`${pathResolve(`${DYN_DIR}-`)}/`) && src.startsWith(pathResolve(DYN_DIR))) throw new Error("path 来源不能在动态区内（源=目标自拷贝）；请放到其它目录后安装");
       rmSync(target, { recursive: true, force: true });
       cpSync(src, target, { recursive: true });
       entry = detectEntry(target);
@@ -621,7 +626,7 @@ export function authorizePlugin(name: string, roles: string[]): { entry: PluginM
   }
   const out = all.roles ? { ...all, roles: store } : store;
   mkdirSync(dirname(join(WF_ROOT, "roles.json")), { recursive: true });
-  writeFileSync(join(WF_ROOT, "roles.json"), JSON.stringify(out, null, 1) + "\n");
+  writeFileSync(join(WF_ROOT, "roles.json"), `${JSON.stringify(out, null, 1)}\n`);
   hit.grantedRoles = [...roles];
   saveManifest(manifest);
   return { entry: hit, merged };

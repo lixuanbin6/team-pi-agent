@@ -11,7 +11,7 @@ const P = "pub-ws-x"; // 本文件专用项目名（避免与同进程其他测�
 const wsFile = () => join(WF_ROOT, "projects", P, "workspace.json");
 const seed = (obj: unknown) => {
   mkdirSync(join(WF_ROOT, "projects", P), { recursive: true });
-  writeFileSync(wsFile(), JSON.stringify(obj, null, 2) + "\n");
+  writeFileSync(wsFile(), `${JSON.stringify(obj, null, 2)}\n`);
 };
 afterAll(() => { rmSync(join(WF_ROOT, "projects", P), { recursive: true, force: true }); });
 
@@ -42,7 +42,7 @@ describe("writePublishBlock", () => {
     expect(block).toEqual({ connection: "dev", target: "job-a" });
     const onDisk = JSON.parse(readFileSync(wsFile(), "utf8"));
     expect(onDisk).toMatchObject({ name: P, kind: "project", publish: { connection: "dev", target: "job-a" } });
-    expect(existsSync(wsFile() + ".tmp")).toBe(false);
+    expect(existsSync(`${wsFile()}.tmp`)).toBe(false);
   });
   test("合并写：只动 publish 键，其余键（name/kind/mcp/memory…）原样保留（写前重读防覆盖）", () => {
     seed({ name: P, kind: "project", mcp: [{ name: "x", path: "/x" }], description: "手工描述", publish: { connection: "old", target: "old-job" } });

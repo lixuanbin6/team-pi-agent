@@ -28,7 +28,7 @@ import { checkActionAllowed } from "./decision-authz";
 import { guardedWrite } from "./decision-gate";
 import { WF_ROOT } from "./paths";
 import { resolveYunxiaoConfig, resolveYunxiaoStatusId } from "../yunxiao-team";
-import { YunxiaoMcpClient, type McpCallResult } from "./yunxiao-mcp-client";
+import { YunxiaoMcpClient, } from "./yunxiao-mcp-client";
 
 // ---------- SpaceConfig（执行器按记录工作区解析；测试直接构造传纯函数）----------
 export interface SpaceConfig {
@@ -165,7 +165,7 @@ type ClaimOutcome =
 
 function runGitLocal(cwd: string, args: string[]): { ok: boolean; stdout: string } {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 120000 }); // 终审 I3：阻塞式 push 加超时兜底
-  const out = (r.stdout ?? "") + (r.status === 0 ? "" : "\n" + (r.stderr ?? ""));
+  const out = (r.stdout ?? "") + (r.status === 0 ? "" : `\n${r.stderr ?? ""}`);
   return { ok: r.status === 0, stdout: out };
 }
 

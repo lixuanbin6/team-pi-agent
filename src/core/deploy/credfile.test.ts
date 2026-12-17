@@ -1,7 +1,7 @@
 // credfile.test.ts — 凭据文件合并写（600/保留无关键）/脱敏摘要/jobs 与 test-connection（mock，不发真实网络）
 // jenkins.ts 的凭据面是零 token 断言的源头：真实值只落凭据文件，任何返回值/错误里都不得出现。
 import { describe, expect, test, afterAll } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {

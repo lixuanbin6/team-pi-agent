@@ -175,12 +175,12 @@ function stripComments(code: string): string {
 // 显式调用形态正则（CALL_NAME 词边界：api.get/request/fetch 算调用；useFetch 里的 Fetch 无词边界不误匹配）
 const CALL_NAME = "(?:get|post|put|delete|patch|request|fetch|del)";
 const CALL_RES = [
-  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`](\/[${PATH_CHARS}]+)["'\`]`, "gi"),       // 调用 + 字面量 path（含 ?query）
-  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`]https?:\/\/[^/"'\`\\s]+(\/[${PATH_CHARS}]+)["'\`]`, "gi"), // 调用 + 全 URL
-  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*\`[^\`]*?(\/[${PATH_CHARS}]+)\``, "gi"),        // 调用 + 模板串（${BASE} 拼接）
-  new RegExp(`\\burl\\s*[:=]\\s*["'\`](\/[${PATH_CHARS}]+)["'\`]`, "gi"),                  // uni.request({ url: "/x" }) 形态
-  new RegExp(`\\burl\\s*[:=]\\s*["'\`]https?:\/\/[^/"'\`\\s]+(\/[${PATH_CHARS}]+)["'\`]`, "gi"),
-  new RegExp(`\\burl\\s*[:=]\\s*\`[^\`]*?(\/[${PATH_CHARS}]+)\``, "gi"),
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`](/[${PATH_CHARS}]+)["'\`]`, "gi"),       // 调用 + 字面量 path（含 ?query）
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*["'\`]https?://[^/"'\`\\s]+(/[${PATH_CHARS}]+)["'\`]`, "gi"), // 调用 + 全 URL
+  new RegExp(`\\b(?:${CALL_NAME})\\s*\\(\\s*\`[^\`]*?(/[${PATH_CHARS}]+)\``, "gi"),        // 调用 + 模板串（${BASE} 拼接）
+  new RegExp(`\\burl\\s*[:=]\\s*["'\`](/[${PATH_CHARS}]+)["'\`]`, "gi"),                  // uni.request({ url: "/x" }) 形态
+  new RegExp(`\\burl\\s*[:=]\\s*["'\`]https?://[^/"'\`\\s]+(/[${PATH_CHARS}]+)["'\`]`, "gi"),
+  new RegExp(`\\burl\\s*[:=]\\s*\`[^\`]*?(/[${PATH_CHARS}]+)\``, "gi"),
 ];
 
 /**

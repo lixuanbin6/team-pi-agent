@@ -196,7 +196,7 @@ describe("contractGateDecision：硬闸判定（P3 遗留升级）", () => {
     const gate = (file: string, content: string) =>
       contractGateDecision({ contractReady: true, anchorId: "B", calls: extractApiPathsWithSource([{ file, content }]), eps: eps2, project: "hlk-touch", dataAliases: ["touch"] });
     expect(gate("src/api.test.ts", rogueCall).fail).toBe(false);                            // 路径只在测试文件
-    expect(gate("src/api.ts", "// " + rogueCall).fail).toBe(false);                          // 只在注释
+    expect(gate("src/api.ts", `// ${rogueCall}`).fail).toBe(false);                          // 只在注释
     expect(gate("src/api.ts", 'const X = "/api/v1/not-in-contract/do";').fail).toBe(false); // 只在常量声明
     expect(gate("src/api.ts", rogueCall).fail).toBe(true);                                   // 真实显式调用 → FAIL
   });
@@ -342,7 +342,7 @@ describe("P3 契约一致性附录 / contractStale 打标 / relatedSummary（隔
     const d1 = loadState().tickets[BE]!.contractDigest;
     expect(d1).toBeTruthy();
     // 格式微调（加说明行）→ 指纹不变（只看端点/consumers）
-    writeFileSync(join(beRepo, "docs", "v1", "03-API设计.md"), contractMd("touch") + "\n- 说明: 格式微调\n");
+    writeFileSync(join(beRepo, "docs", "v1", "03-API设计.md"), `${contractMd("touch")}\n- 说明: 格式微调\n`);
     const noop = await contractChangeHook(BE);
     expect(noop).toEqual({ changed: false, staleMarked: [] });
     // 真变更（consumers 变化 + 新端点）→ 前端票打标

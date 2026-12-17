@@ -58,7 +58,7 @@ for (const dir of scanDirs) {
       migrated++;
       console.log(`[migrate] 频道「${c.name}」→ ${envName}${hasVar ? "（.env 已有变量，未覆盖）" : "（已写入 .env）"}`);
     }
-    if (dirty) { writeFileSync(f, JSON.stringify(ws, null, 2) + "\n"); touchedFiles.add(f); }
+    if (dirty) { writeFileSync(f, `${JSON.stringify(ws, null, 2)}\n`); touchedFiles.add(f); }
   }
 }
 

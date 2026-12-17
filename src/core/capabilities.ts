@@ -103,7 +103,7 @@ export function loadProjectAliases(file?: string): Record<string, string[]> {
 }
 
 // join 用局部小函数避免为了一行 import 整个 node:path（保持本文件依赖面窄）
-function joinSafe(a: string, b: string): string { return a.endsWith("/") ? a + b : a + "/" + b; }
+function joinSafe(a: string, b: string): string { return a.endsWith("/") ? a + b : `${a}/${b}`; }
 
 /** 单个能力的注册查询（未注册 → undefined） */
 export function capabilityMeta(name: string, reg: CapabilityRegistry | null = loadCapabilities()): CapabilityMeta | undefined {

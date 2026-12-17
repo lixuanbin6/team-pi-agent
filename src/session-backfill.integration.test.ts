@@ -12,12 +12,12 @@
 //
 // 直驱 SDK（不起内核 HTTP）：与 src/core/agent.ts 同构的调用形态，隔离目录由 scripts/run-integration.sh backfill 提供。
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createAgentSession, ModelRuntime, SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 
 const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
-const ISO_OK = Boolean(ISO && ISO.includes("backfill-it"));
+const ISO_OK = Boolean(ISO?.includes("backfill-it"));
 if (!ISO_OK) {
   describe.skip("session-backfill 集成（需隔离：scripts/run-integration.sh backfill）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -29,7 +29,7 @@ mkdirSync(SESSION_DIR, { recursive: true });
 // ---------- 假 LLM（openai-completions SSE）：录制每个请求体，可按脚本发响应 ----------
 const received: any[] = [];             // 每次请求的 body（含 messages）
 const sse = (chunks: unknown[]) => new Response(
-  chunks.map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m1", ...c as any })}`).join("\n\n") + "\n\ndata: [DONE]\n\n",
+  `${chunks.map((c) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m1", ...c as any })}`).join("\n\n")}\n\ndata: [DONE]\n\n`,
   { headers: { "content-type": "text/event-stream" } });
 const release: (() => void)[] = [];     // 挂流控制：测试中手动放行
 let hangRequests = 0;                   // >0 时新请求挂起（等 release）

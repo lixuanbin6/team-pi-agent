@@ -115,8 +115,8 @@ export function deployBadgeOf(d: DeploySummary): { label: string; cls: "pass" | 
   const env = d.environment ? `环境 ${d.environment}` : "环境未指定";
   const when = d.at ? new Date(d.at).toLocaleString() : "时间未知";
   const tail = [d.adapter ? `适配器 ${d.adapter}` : "", d.deployId ? `发布号 ${d.deployId}` : "", d.detail ?? ""].filter(Boolean).join(" · ");
-  if (d.state === "success") return { label: "✓ 已发布", cls: "pass", title: `发布成功：${when}（${env}）${tail ? " · " + tail : ""}` };
-  if (d.state === "failure") return { label: "✕ 发布失败", cls: "fail", title: `发布失败：${when}（${env}）${tail ? " · " + tail : ""}` };
-  if (d.state === "running") return { label: "⟳ 发布中", cls: "doc", title: `发布进行中：${when} 触发（${env}）${tail ? " · " + tail : ""}` };
-  return { label: "? 发布未知", cls: "doc", title: `发布状态未知（回读超时/无法追溯）：${when}（${env}）${tail ? " · " + tail : ""}` };
+  if (d.state === "success") return { label: "✓ 已发布", cls: "pass", title: `发布成功：${when}（${env}）${tail ? ` · ${tail}` : ""}` };
+  if (d.state === "failure") return { label: "✕ 发布失败", cls: "fail", title: `发布失败：${when}（${env}）${tail ? ` · ${tail}` : ""}` };
+  if (d.state === "running") return { label: "⟳ 发布中", cls: "doc", title: `发布进行中：${when} 触发（${env}）${tail ? ` · ${tail}` : ""}` };
+  return { label: "? 发布未知", cls: "doc", title: `发布状态未知（回读超时/无法追溯）：${when}（${env}）${tail ? ` · ${tail}` : ""}` };
 }

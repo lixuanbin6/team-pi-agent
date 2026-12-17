@@ -25,7 +25,7 @@ import { subscribe } from "./core/bus";
 import { pendingAsks } from "./core/ask-gate";
 
 const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
-const ISO_OK = Boolean(ISO && ISO.includes("ext-bind-it"));
+const ISO_OK = Boolean(ISO?.includes("ext-bind-it"));
 if (!ISO_OK) {
   describe.skip("extension-binding 集成（需隔离：scripts/run-integration.sh ext-bind）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -46,11 +46,11 @@ const fakeLLM = Bun.serve({
     if (!pathname.endsWith("/chat/completions")) return new Response("nf", { status: 404 });
     const body = await req.json().catch(() => ({})) as any;
     // pi 默认流式（stream:true）——同 exec-stage 假端点：流式请求回 SSE，否则回 JSON（body 只能读一次，勿重复 req.json()）
-    if (Boolean(body?.stream)) {
-      const sse = [
+    if (body?.stream) {
+      const sse = `${[
         { choices: [{ index: 0, delta: { role: "assistant", content: "done" } }] },
         { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } },
-      ].map((x) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m1", ...x })}\n\n`).join("") + "data: [DONE]\n\n";
+      ].map((x) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "m1", ...x })}\n\n`).join("")}data: [DONE]\n\n`;
       return new Response(sse, { headers: { "content-type": "text/event-stream" } });
     }
     return Response.json({ id: "x", object: "chat.completion", created: 1, model: "m1", choices: [{ index: 0, message: { role: "assistant", content: "done" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
@@ -218,7 +218,7 @@ test("官方示例 notify.ts：绑定后 agent_settled 通知到达宿主 stdout
   await session.bindExtensions({ uiContext: buildExtensionUIContext(KEY) as any, mode: "rpc" });
   const orig = process.stdout.write;
   let captured = "";
-  (process.stdout as any).write = function (chunk: any, ...rest: any[]) { captured += String(chunk); return (orig as any).apply(process.stdout, [chunk, ...rest]); };
+  (process.stdout as any).write = (chunk: any, ...rest: any[]) => { captured += String(chunk); return (orig as any).apply(process.stdout, [chunk, ...rest]); };
   try {
     await session.prompt("hi");
     try { await session.waitForIdle(); } catch {}

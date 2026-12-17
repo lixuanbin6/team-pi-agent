@@ -325,7 +325,7 @@ describe("A 期生命周期：过期释放（C4）", () => {
     expect(res.isError).toBe(false);
     expect(res.details?.expired).toBe(true);
     expect(res.content[0].text).toContain("提问已过期");
-    expect(loadDecisionRecord(entry!.recordId!) ? true : false).toBe(true);
+    expect(!!loadDecisionRecord(entry!.recordId!)).toBe(true);
     expect(readAudit().some((a) => a.action === "ask.expire" && a.object === entry!.recordId)).toBe(true);
   });
 

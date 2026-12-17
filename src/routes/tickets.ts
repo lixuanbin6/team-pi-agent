@@ -118,7 +118,7 @@ export const ticketsRoutes = (d: TicketDeps): RouteTable => ({
       // 会话已存在同名 → seq 递增避让
       const m = /^(.*)__([a-z]+)__(\d+)$/i.exec(base);
       const id = m?.[1] ?? base, role = m?.[2] ?? "";
-      let seq = maxSeqInDir(`${id}:${role}`) + 1;
+      const seq = maxSeqInDir(`${id}:${role}`) + 1;
       const destHist = histFile(`${id}:${role}`, seq);
       renameSync(src, destHist);
       if (existsSync(jsonlSrc)) renameSync(jsonlSrc, join(PI_SESSION_DIR, `${base}__s${seq}.jsonl`));

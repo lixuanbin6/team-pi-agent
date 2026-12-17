@@ -10,7 +10,7 @@ import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { adminRoutes } from "./admin";
 import { WF_ROOT, AGENT_DIR } from "../core/paths";
-import { loadSkillsList, skillRootEntries, invalidateSkillParseCache, skillsCacheStats, skillsTrashRoot, clearSkillsParseCache } from "../core/skills";
+import { loadSkillsList, skillRootEntries, invalidateSkillParseCache, skillsCacheStats, clearSkillsParseCache } from "../core/skills";
 
 const TRASH = mkdtempSync(join(tmpdir(), "skills-trash-test-"));
 process.env.PI_SKILLS_TRASH_DIR = TRASH; // skillsTrashRoot() 每次调用惰性读取 → 运行前设好即可

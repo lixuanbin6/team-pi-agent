@@ -16,7 +16,7 @@ export function audit(operator: string, action: string, object: string, detail?:
     mkdirSync(WF_ROOT, { recursive: true });
     const e: AuditEntry = { ts: new Date().toISOString(), operator: String(operator).slice(0, 64), action: String(action).slice(0, 64), object: String(object).slice(0, 200) };
     if (detail !== undefined && detail !== "") e.detail = String(detail).slice(0, 500);
-    appendFileSync(AUDIT_FILE, JSON.stringify(e) + "\n"); // JSON.stringify 转义换行，行完整性天然保证
+    appendFileSync(AUDIT_FILE, `${JSON.stringify(e)}\n`); // JSON.stringify 转义换行，行完整性天然保证
   } catch (e) { console.error("[audit] 写入失败:", (e as Error).message); }
 }
 

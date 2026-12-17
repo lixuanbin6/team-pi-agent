@@ -133,7 +133,7 @@ function main() {
   };
   const dirReal = realOf(dir).toLowerCase();
   const piReal = realOf(join(homedir(), ".pi")).toLowerCase();
-  if (dirReal === piReal || dirReal.startsWith(piReal + "/") || dirReal.startsWith(piReal + "\\")) {
+  if (dirReal === piReal || dirReal.startsWith(`${piReal}/`) || dirReal.startsWith(`${piReal}\\`)) {
     console.error(`拒绝操作：传入目录（真实路径 ${dirReal}）位于 ~/.pi 下——本脚本禁止读写真实运行时数据，请对临时目录拷贝操作`);
     process.exit(3);
   }

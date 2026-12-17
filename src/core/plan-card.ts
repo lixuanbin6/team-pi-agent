@@ -8,7 +8,7 @@ export function parsePlanText(text: string): { title: string; steps: PlanStepK[]
   const title = (lines.find((l) => /PLAN[:：]/i.test(l)) ?? "").replace(/^\s*(?:\*\*)?\s*PLAN[:：]\s*/i, "").replace(/\*\*/g, "").trim() || "执行计划";
   const steps = lines.filter((l) => /STEP \d+/i.test(l)).map((l) => {
     const bare = l.replace(/\*\*/g, "").trim();
-    const m = /^STEP (\d+)\s*(done|doing)?\s*[\/／:：—-]*\s*(.*)$/i.exec(bare);
+    const m = /^STEP (\d+)\s*(done|doing)?\s*[/／:：—-]*\s*(.*)$/i.exec(bare);
     return { n: Number(m?.[1] ?? 0), text: m?.[3] ?? bare, done: /done/i.test(m?.[2] ?? ""), doing: /doing/i.test(m?.[2] ?? "") };
   });
   return steps.length ? { title, steps } : null;

@@ -8,7 +8,7 @@
 // 存活账号，简报用例硬编码 by="da-1"，故须先让 "da-1" 真实存活，七条用例才与
 // 裁决共存。assignAccountId 只能生成随机号，测试固件直接按 accounts.json 存储
 // 形态写入已知编号（仓库既有惯例：decision-store.test.ts 也直接手写记录文件）。
-import { describe, test, expect, beforeEach } from "bun:test";
+import { test, expect, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

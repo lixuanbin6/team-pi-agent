@@ -33,7 +33,7 @@ export function inboundMsgId(b: InboundBody, chatId: string): string {
   if (typeof b.msgid === "string" && b.msgid) return b.msgid;
   const content = b.text?.content ?? b.image ?? b.voice ?? b.file ?? b.mixed ?? "";
   const seed = [chatId, String(b.create_time ?? ""), String(b.msgtype ?? ""), typeof content === "string" ? content : JSON.stringify(content)].join("|");
-  return "h:" + createHash("sha256").update(seed).digest("hex").slice(0, 16);
+  return `h:${createHash("sha256").update(seed).digest("hex").slice(0, 16)}`;
 }
 
 export interface DeduperOpts { max?: number; windowMs?: number; now?: () => number }

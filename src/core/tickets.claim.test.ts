@@ -4,7 +4,7 @@ import { describe, expect, test, afterAll } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadState, saveState, claimTicket, ownerNoticeFor } from "./tickets";
-import { STATE_FILE, WF_ROOT } from "./paths";
+import { WF_ROOT } from "./paths";
 
 const ID = `CLAIM-TEST-${Date.now()}`;
 const usageFile = join(WF_ROOT, `usage-claimtest.json`);

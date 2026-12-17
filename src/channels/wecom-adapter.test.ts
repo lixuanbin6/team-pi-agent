@@ -17,8 +17,8 @@ class FakeClient implements Partial<WecomClientLike> {
   static PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
   private handlers: Record<string, ((arg: any) => void)[]> = {};
   on(ev: string, cb: (arg: any) => void) { (this.handlers[ev] ??= []).push(cb); return this; }
-  connect() { (this.handlers["connected"] ?? []).forEach((cb) => cb(null)); return this; }
-  disconnect() { this.disconnects++; (this.handlers["disconnected"] ?? []).forEach((cb) => cb("close")); }
+  connect() { (this.handlers.connected ?? []).forEach((cb) => cb(null)); return this; }
+  disconnect() { this.disconnects++; (this.handlers.disconnected ?? []).forEach((cb) => cb("close")); }
   async replyStream(_h: unknown, _id: string, content: string, _f?: boolean) { this.replies.push({ text: content }); return {}; }
   async reply() { return {}; }
   async replyMedia() { return {}; }
@@ -30,7 +30,7 @@ class FakeClient implements Partial<WecomClientLike> {
     if (this.downloadFails) throw new Error("download denied");
     return { buffer: FakeClient.PNG, filename: "y.png" };
   }
-  emit(frame: any) { (this.handlers["message"] ?? []).forEach((cb) => cb(frame)); }
+  emit(frame: any) { (this.handlers.message ?? []).forEach((cb) => cb(frame)); }
   trigger(ev: string, arg?: any) { (this.handlers[ev] ?? []).forEach((cb) => cb(arg)); }
 }
 

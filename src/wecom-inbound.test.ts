@@ -43,7 +43,7 @@ describe("createDeduper：LRU 200 条 / 10 分钟窗口", () => {
     expect(d.seen("m1")).toBe(false); // 已过窗：视为新消息
   });
   test("容量上限 200：插入第 201 条淘汰最旧；命中刷新 LRU 位次（近期命中的不被挤掉）", () => {
-    let t = 0;
+    const t = 0;
     const d = createDeduper({ max: 200, windowMs: 10 * 60_000, now: () => t });
     for (let i = 0; i < 200; i++) d.seen(`m${i}`);
     d.seen("m0"); // 刷新 m0 到最新位次

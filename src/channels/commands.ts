@@ -1,7 +1,4 @@
-// commands.ts — CU-3 #2：频道斜杠指令体系（/new /help /status + 「日志」前缀收编为指令）。
-// 借鉴 WaPi commands.ts：进站消息入口处拦截，命中即回复并 return（不进模型会话，不计入历史）。
-// 纯逻辑（无 IO）+ 可注入时钟的限频器，单测直接覆盖。未知指令回复提示并拦截（防打错字被当 prompt 烧 token）。
-import type { InboundMessage } from "./types";
+
 
 export type ChannelCommand = "new" | "help" | "status" | "log" | "unknown";
 

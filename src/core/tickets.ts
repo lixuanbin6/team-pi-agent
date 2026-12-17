@@ -1,7 +1,7 @@
 // tickets.ts — 工单状态存储（state.json 原子读写 + upsert/pin/meta）
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { join, resolve as pathResolve } from "node:path";
-import { WF_ROOT, STATE_FILE } from "./paths";
+import { STATE_FILE } from "./paths";
 
 export interface FileChange { path: string; st: string; add?: number; del?: number }
 export interface RunStat { model?: string; inTok?: number; outTok?: number; ms?: number }
@@ -67,7 +67,7 @@ export const loadState = (): State => {
   return s;
 };
 // ponytail: 临时文件+rename 原子替换——loadState/saveState 并发撞半截写入 JSON.parse 会炸（丢全部工单）
-export const saveState = (s: State) => { const tmp = STATE_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(s, null, 2)); renameSync(tmp, STATE_FILE); };
+export const saveState = (s: State) => { const tmp = `${STATE_FILE}.tmp`; writeFileSync(tmp, JSON.stringify(s, null, 2)); renameSync(tmp, STATE_FILE); };
 export const upsert = (id: string): Ticket => {
   if (!id || id === "undefined") throw new Error(`无效工单 id（收到 ${JSON.stringify(id)}）`); // 根治：别让 undefined id 再落盘
   const s = loadState();

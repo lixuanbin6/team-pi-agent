@@ -2,7 +2,7 @@
 // 纯移动自 kernel.ts routes 表；agent 能力经 AG 命名空间注入，SSE 总线直连 core/bus
 import { join } from "node:path";
 import { mkdirSync, renameSync, existsSync } from "node:fs";
-import { HIST_DIR, MEMORY_GLOBAL_FILE, WF_ROOT, workspaceConfigFile } from "../core/paths";
+import { HIST_DIR, WF_ROOT, workspaceConfigFile } from "../core/paths";
 import { readHistFile, histFile, curSeq, setActiveSeq, loadHist, writeHist, appendHist } from "../core/history";
 import { getPlanState } from "../core/plan-store";
 import { upsert } from "../core/tickets";
@@ -177,7 +177,7 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
           const oldSeq = curSeq(key);
           const old = (() => { try { return readHistFile(histFile(key, oldSeq)); } catch { return null; } })();
           const decisions = keepDecisions ? (old?.decisions ?? []) : [];
-          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.slice(key.lastIndexOf(":") + 1), who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => "- " + d).join("\n")}` } as any] } : { msgs: [] };
+          const seed = decisions.length ? { msgs: [{ at: new Date().toISOString(), role: key.slice(key.lastIndexOf(":") + 1), who: "system", text: `📎 本工单历史口径决议（/clear 继承，与这些结论冲突时先问用户）：\n${decisions.map((d) => `- ${d}`).join("\n")}` } as any] } : { msgs: [] };
           writeHist(key, next, { ...seed, decisions });
           setActiveSeq(key, next);
           ag.disposeSession(key);
@@ -200,7 +200,7 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
         // 粘贴图落盘桥接：一次落盘，三通道共用——模型侧 image content 照发；文本附路径给 zai_vision_call 等路径型视觉工具。
         let imagePath: string | null = null;
         if (image) imagePath = ag.saveAttachment(image);
-        const messageWithPath = imagePath ? message + "\n\n[附件] 图片已保存: " + imagePath : message;
+        const messageWithPath = imagePath ? `${message}\n\n[附件] 图片已保存: ${imagePath}` : message;
         if (!steer && (ag.pendingQueue(key).length || ag.isQueuePaused(key))) {
           ag.enqueueQueued(key, messageWithPath, image);
           if (!ag.isQueuePaused(key)) ag.drainQueue(key, session);

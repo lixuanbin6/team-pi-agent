@@ -9,7 +9,7 @@ describe("roleHash：键顺序无关、内容相同即相同", () => {
     expect(roleHash({ a: 1, b: [1, { x: 1, y: 2 }] })).toBe(roleHash({ b: [1, { y: 2, x: 1 }], a: 1 }));
   });
   test("systemPrompt 改一个字 → 哈希不同", () => {
-    expect(roleHash(analyst)).not.toBe(roleHash({ ...analyst, systemPrompt: analyst.systemPrompt + "。" }));
+    expect(roleHash(analyst)).not.toBe(roleHash({ ...analyst, systemPrompt: `${analyst.systemPrompt}。` }));
   });
   test("数组顺序有关（工具白名单顺序变化视为变更，保守）", () => {
     expect(roleHash({ tools: ["read", "grep"] })).not.toBe(roleHash({ tools: ["grep", "read"] }));

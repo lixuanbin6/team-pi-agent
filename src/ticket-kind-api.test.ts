@@ -37,7 +37,7 @@ const deps = (): TicketDeps => ({
 const call = async (routeKey: string, body: object) => {
   const table = ticketsRoutes(deps());
   const path = routeKey.split(" ")[1];
-  const res = await table[routeKey](new Request("http://kernel.test" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  const res = await table[routeKey](new Request(`http://kernel.test${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
   return res;
 };
 

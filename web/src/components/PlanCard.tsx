@@ -101,7 +101,7 @@ export function parsePlanLines(lines: string[]): { title: string; steps: PlanSte
     .filter((l) => /^\s*(?:\*\*)?\s*STEP \d+/i.test(l))
     .map((l) => {
       const bare = l.replace(/\*\*/g, "").trim();
-      const m = /^STEP (\d+)(\s*(?:done|doing)?)?\s*[\/／:：—-]*\s*(.*)$/i.exec(bare);
+      const m = /^STEP (\d+)(\s*(?:done|doing)?)?\s*[/／:：—-]*\s*(.*)$/i.exec(bare);
       return { n: Number(m?.[1] ?? 0), text: m?.[3] ?? bare, done: /done/i.test(m?.[2] ?? ""), doing: /doing/i.test(m?.[2] ?? "") };
     });
   return { title: title || "执行计划", steps };

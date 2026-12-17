@@ -1,9 +1,7 @@
 // scheduler.ts — 定时任务（收编 launchd ticket_watch；单阶段工作流 + cron 触发）
 // cron 解析用极简 5 字段匹配（分 时 日 月 周），足够 */30 与每日场景；不引库
 import { readFileSync, writeFileSync, existsSync, renameSync, appendFileSync, mkdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
-import { join } from "node:path";
 import { WF_ROOT, SCHED_FILE, SCHED_HIST_FILE } from "./paths";
-import { getCurrentWorkspace } from "./workspace";
 
 export interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean;
   /** 一次性任务：忽略 cron，下一次巡检即执行，跑完自动 enabled=false。用于「某事件发生后尽快跑一次」的场景（如迭代复盘）。 */
@@ -38,7 +36,7 @@ export function mergeSchedPatch(prev: SchedTask | undefined, p: SchedPatch): Sch
 
 // F1-1：临时文件 + rename 原子写（对齐 conv-store/saveState 模式）——写中途 kill 不留半截文件，
 // 半截 JSON 会让 loadSched 在定时器回调里抛错（tick 已加防崩，但源头不产坏文件才是根治）。
-export const saveSched = (t: Record<string, SchedTask>) => { const tmp = SCHED_FILE + ".tmp"; writeFileSync(tmp, JSON.stringify(t, null, 2)); renameSync(tmp, SCHED_FILE); };
+export const saveSched = (t: Record<string, SchedTask>) => { const tmp = `${SCHED_FILE}.tmp`; writeFileSync(tmp, JSON.stringify(t, null, 2)); renameSync(tmp, SCHED_FILE); };
 
 export function cronMatches(cron: string, d: Date): boolean {
   const f = cron.trim().split(/\s+/);
@@ -174,7 +172,7 @@ export async function reconcileMissedTasks(opts: { run: RunSchedTask; now?: Date
     const t = load()[m.name]; // 复核必须用现值——启动时的旧快照里的 lastRun 可能已被 tick 更新
     let planned: string | undefined;
     const stillMissed = (() => {
-      if (!t || !t.enabled) return false;
+      if (!t?.enabled) return false;
       if (t.once) return !t.lastRun; // 已运行过的不重复
       const s = missedCronRun(t.cron, t.lastRun?.at, now);
       if (!s) return false;
@@ -201,7 +199,7 @@ export interface SchedExecRecord { task: string; plannedAt: string; startedAt: s
 export function appendExecRecord(rec: SchedExecRecord, file: string = SCHED_HIST_FILE): void {
   try {
     mkdirSync(WF_ROOT, { recursive: true });
-    appendFileSync(file, JSON.stringify(rec) + "\n"); // O_APPEND 单次 write <4KB：进程内串行追加无交错
+    appendFileSync(file, `${JSON.stringify(rec)}\n`); // O_APPEND 单次 write <4KB：进程内串行追加无交错
     rotateExecHistory(file); // 超限轮转（任务 3.6）：失败只记日志，同旁路口径
   } catch (e) { console.error("[sched] 执行记录落盘失败:", (e as Error).message); }
 }
@@ -223,10 +221,10 @@ export function rotateExecHistory(file: string, maxBytes: number = SCHED_HIST_MA
     const older = lines.slice(0, lines.length - keep);
     const rotFile = `${file}.old`;
     const rotTmp = `${rotFile}.tmp`;
-    writeFileSync(rotTmp, older.map((x) => x + "\n").join(""));
+    writeFileSync(rotTmp, older.map((x) => `${x}\n`).join(""));
     renameSync(rotTmp, rotFile);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, lines.slice(-keep).map((x) => x + "\n").join(""));
+    writeFileSync(tmp, lines.slice(-keep).map((x) => `${x}\n`).join(""));
     renameSync(tmp, file);
     return true;
   } catch (e) { console.error("[sched] 执行记录轮转失败:", (e as Error).message); return false; }

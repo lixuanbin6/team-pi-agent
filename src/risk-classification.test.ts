@@ -15,7 +15,7 @@ describe("parseClassification：定性结论解析", () => {
   });
 
   test("在长报告中间也能找到（5020 实况：结论在第 33 行）", () => {
-    const report = Array.from({ length: 32 }, (_, i) => `填充行 ${i}`).join("\n") + "\n**CLASSIFICATION: BOTH**（索引为主），置信度高。";
+    const report = `${Array.from({ length: 32 }, (_, i) => `填充行 ${i}`).join("\n")}\n**CLASSIFICATION: BOTH**（索引为主），置信度高。`;
     expect(parseClassification(report)).toBe("BOTH");
   });
 

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
 import { groupTickets, prevStage, sprintsOf, stageAction, STAGES, devKickoffPrompt, feKickoffPrompt, isFrontendProject, deployBadgeOf, type Stage, type Ticket, type RelatedSummary, type DeploySummary, chatRoleFor } from "../model";;
-import { apiSafe, STAGE_NAME, relativeAge, type ToastAction, type ToastLevel } from "../lib";
+import { apiSafe, STAGE_NAME, relativeAge, } from "../lib";
 import type { State } from "../ui";
 import { TicketList } from "./TicketList";
 import { StageTrack } from "./StageTrack";
@@ -156,7 +156,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
     };
     // 风险票 done（定性闸门）已有按结论定制的确认弹窗，跳过通用文案（否则文案「推进到已生成 Case」与实际去向不符）
     const envNote = environment ? `（部署环境：${environment}；确认后自动触发发布，状态回看板）` : "";
-    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !guided && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? "下游：" + effects[a.to] : ""}${envNote}`, { danger: a.to === "deployed" }))) return;
+    if (a.confirm && !(t.kind === "risk" && t.stage === "done") && !guided && !(await uiConfirm(`人工闸门：确认将 ${t.id} 推进到「${STAGE_NAME[a.to]}」阶段？\n${effects[a.to] ? `下游：${effects[a.to]}` : ""}${envNote}`, { danger: a.to === "deployed" }))) return;
     if (a.to === "done") onError(t.kind === "risk" ? "定性报告完成，已切到 riskbot 对话——阅读报告后在此确认定性结论（INDEX/CODE）再推进" : "审查执行中：已切到审查者对话，可看实时进度（编译+审查需数分钟）", "info");
     if (a.to === "developing" && t.kind === "risk") onError("四步诊断执行中：慢SQL普查→网关影响面→测试库EXPLAIN→定性报告（10-20 分钟），已切到 riskbot 对话看实时进度", "info");
     if (a.to === "cased") onError("Case 生成中：analyst 正在按 diff+设计产出交付 Case（约 1-3 分钟），完成后看板出现 ❏ 产物徽章", "info");
@@ -298,7 +298,7 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
         {artifacts.map((a) => <details key={a.stage} open><summary>{a.verdict ? <span className={`verdict-badge ${a.verdict === "PASS" ? "pass" : "fail"}`}>{a.verdict}</span> : "❏"} {STAGE_NAME[a.stage as Stage] ?? a.stage} <em>{new Date(a.at).toLocaleString()}</em>{a.run && <em className="run-stat" title="v7-O3 单轮成本"> {a.run.model ?? ""} {a.run.inTok ?? 0}→{a.run.outTok ?? 0} tok · {Math.round((a.run.ms ?? 0) / 1000)}s</em>}</summary>
           {a.changes?.length ? <div className="changes-list">{a.changes.map((c) => <button key={c.path} className="change-row" title="点击看 diff" onClick={() => loadDiff(c.path)}><code className={`st-${c.st}`}>{c.st}</code><span className="p">{c.path}</span>{c.add != null && <em className="add">+{c.add}</em>}{c.del != null && <em className="del">−{c.del}</em>}</button>)}{a.changesTruncated && <em className="chg-trunc">超出 200 文件已截断</em>}</div> : null}
           {diff && <pre className="diff-pre" key={diff.path}>{diff.diff || "（无未暂存 diff，可能已提交）"}</pre>}
-          <pre>{a.reply || "（全文见 " + a.ref + "）"}</pre></details>)}
+          <pre>{a.reply || `（全文见 ${a.ref}）`}</pre></details>)}
       </div>
     </div>}
     {deployInfo && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setDeployInfo(null); }}>

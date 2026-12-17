@@ -46,8 +46,8 @@ export function toggleMcp(file: string, name: string, enabled: boolean): McpConn
 
 const atomicWrite = (file: string, config: WorkspaceConfig): void => {
   // F2-6：临时文件 + rename 原子写——写中途 kill 不留半截 workspace.json（半截 JSON 会让所有读配置的路径全灭，直到手动修复）
-  const tmp = file + ".tmp";
-  writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n");
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`);
   renameSync(tmp, file);
 };
 

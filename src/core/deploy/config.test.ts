@@ -90,7 +90,7 @@ describe("validateDeployConfigInput（PUT 校验矩阵）", () => {
     const v = validateDeployConfigInput({ connections: { " dev ": { adapter: "fake-ci", options: { url: " https://ci.test " } } }, environments: [{ id: " test ", label: " 测试 " }] });
     expect(v.ok).toBe(true);
     if (v.ok) {
-      expect(v.cfg.connections?.["dev"]?.options?.url).toBe("https://ci.test"); // options.url trim
+      expect(v.cfg.connections?.dev?.options?.url).toBe("https://ci.test"); // options.url trim
       expect(v.cfg.environments?.[0]).toEqual({ id: "test", label: "测试" });
     }
     const v2 = validateDeployConfigInput({ connections: conn });

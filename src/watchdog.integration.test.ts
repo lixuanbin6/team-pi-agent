@@ -14,7 +14,7 @@ const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
 // 未在隔离目录下运行（直接 bun test / CI 的单测阶段）：整份文件不求值——不建夹具、不起假模型、不起内核。
 // 这些测试会往 PI_WORKFLOWS_ROOT 写配置并启动内核，隔离目录是它们唯一合法的运行环境。
 // 显示为 skip 而不是 fail：裸跑时的退出码才能如实反映「单测是否通过」。
-const ISO_OK = Boolean(ISO && ISO.includes("watchdog-it"));
+const ISO_OK = Boolean(ISO?.includes("watchdog-it"));
 if (!ISO_OK) {
   describe.skip("watchdog 集成（需隔离：scripts/run-integration.sh watchdog）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -82,10 +82,10 @@ beforeAll(async () => {
     stdout: "pipe", stderr: "pipe",
   });
   // Bun.spawn 的 stdout:"pipe" 是 ReadableStream（getReader），不是旧式 .read()
-  const rd = (s: any) => { const t = new TextDecoder(); (async () => { try { const reader = s.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) break; log += t.decode(value); } } catch (e) { log += "[log-reader] " + String(e) + NL; } })(); };
+  const rd = (s: any) => { const t = new TextDecoder(); (async () => { try { const reader = s.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) break; log += t.decode(value); } } catch (e) { log += `[log-reader] ${String(e)}${NL}`; } })(); };
   rd(proc.stdout); rd(proc.stderr);
   for (let i = 0; i < 300; i++) { try { if ((await fetch(`${BASE}/agents`)).ok) return; } catch {} await sleep(100); }
-  throw new Error("kernel did not start\n" + log);
+  throw new Error(`kernel did not start\n${log}`);
 }, 60_000);
 
 afterAll(() => { for (const r of hangResolvers) r(); proc?.kill(); fakeLLM.stop(true); }, 30_000);
@@ -104,12 +104,12 @@ describe("B2 行为：工具结束后看门狗按非工具预算判死", () => {
     await fetch(`${BASE}/tickets`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "IT-WD" }) });
     // 热身：让 runRole 的冷启动回合先跑完（第 1 次模型请求），会话进入可复用状态
     const warm = await fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "IT-WD", role: "assistant", message: "热身" }) });
-    if (warm.status !== 200) throw new Error(`warm-up /prompt → ${warm.status}: ${(await warm.text()).slice(0, 300)}` + NL + log.slice(-800));
+    if (warm.status !== 200) throw new Error(`warm-up /prompt → ${warm.status}: ${(await warm.text()).slice(0, 300)}${NL}${log.slice(-800)}`);
     for (let i = 0; i < 50 && calls < 2; i++) await sleep(100);
     await sleep(1000); // 等热身回合完全落定（message_end / agent_end 都到完）——两个模型请求都已返回
     events.length = 0; // 从这里开始才是被测回合的事件
     const r = await fetch(`${BASE}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "IT-WD", role: "assistant", message: "读一下 README" }) });
-    if (r.status !== 200) throw new Error(`/prompt → ${r.status}: ${(await r.text()).slice(0, 300)}` + NL + log.slice(-800));
+    if (r.status !== 200) throw new Error(`/prompt → ${r.status}: ${(await r.text()).slice(0, 300)}${NL}${log.slice(-800)}`);
     // 等终态帧（error + done）。修复前：工具结束后仍是 60s 工具档 → 60s 内不会触发 → 本测试超时失败
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {

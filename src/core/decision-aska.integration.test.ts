@@ -5,12 +5,11 @@ import { describe, test, expect, beforeEach } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DECISION_DIR } from "./paths";
 import { initDecisionGate, __resetDecisionGateForTest } from "./decision-gate";
 import { createDecisionRecord, submitAnswers, loadDecisionRecord, serviceNow } from "./decision-store";
 import { deriveDecisionState } from "./decision-board";
 import { pendingAsks, createAskUserTool, pauseAsksOf, resolveAskByRecordId } from "./ask-gate";
-import { withRouteParam, type RouteTable } from "../routes/types";
+import { withRouteParam, } from "../routes/types";
 import { decisionsRoutes } from "../routes/decisions";
 
 beforeEach(() => {

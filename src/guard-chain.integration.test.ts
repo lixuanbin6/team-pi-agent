@@ -29,7 +29,7 @@ const ISO = process.env.PI_WORKFLOWS_ROOT ?? "";
 // 未在隔离目录下运行（直接 bun test / CI 的单测阶段）：整份文件不求值——不建夹具、不起假模型、不起内核。
 // 这些测试会往 PI_WORKFLOWS_ROOT 写配置并启动引擎会话，隔离目录是它们唯一合法的运行环境。
 // 显示为 skip 而不是 fail：裸跑时的退出码才能如实反映「单测是否通过」。
-const ISO_OK = Boolean(ISO && ISO.includes("guard-chain-it"));
+const ISO_OK = Boolean(ISO?.includes("guard-chain-it"));
 if (!ISO_OK) {
   describe.skip("guard-chain 集成（需隔离：scripts/run-integration.sh guard-chain）", () => { test("未隔离，跳过", () => {}); });
 } else {
@@ -78,7 +78,7 @@ const fakeLLM = Bun.serve({
 // ---------- 夹具（必须在顶层：下面是动态 import，模块求值早于 beforeAll；workflow.ts 求值期就读 workflow.json） ----------
 mkdirSync(join(ISO, "projects", "demo", "repo"), { recursive: true });
 const REPO = join(ISO, "projects", "demo", "repo");
-writeFileSync(join(REPO, "README.md"), "hello" + NL);
+writeFileSync(join(REPO, "README.md"), `hello${NL}`);
 // workspace.json 挂探针扩展（mcp 连接器 → additionalExtensionPaths）：注册 nacos_call 透传网关
 writeFileSync(join(ISO, "projects", "demo", "workspace.json"), JSON.stringify({
   name: "demo", path: REPO,
@@ -96,7 +96,7 @@ writeFileSync(join(ISO, "roles.json"), JSON.stringify({
   writer: { ...base, displayName: "写手", readOnly: false, tools: ["read", "nacos_call"] },   // 非 readOnly → 不装配
 }));
 mkdirSync(AGENT_DIR, { recursive: true });
-const llm = "http://127.0.0.1:" + fakeLLM.port! + "/v1";
+const llm = `http://127.0.0.1:${fakeLLM.port!}/v1`;
 const m = { id: "m", name: "m", api: "openai-completions", provider: "fake", baseUrl: llm, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 };
 writeFileSync(join(AGENT_DIR, "models.json"), JSON.stringify({ providers: { fake: { baseUrl: llm, api: "openai-completions", models: [m] } } }));
 writeFileSync(join(AGENT_DIR, "models-store.json"), JSON.stringify({ schemaVersion: 1, fake: { models: [m] } })); // 无 thinkingLevelMap → 全档位（含 low，不含 ultra）

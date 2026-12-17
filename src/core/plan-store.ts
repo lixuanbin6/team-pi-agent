@@ -145,7 +145,7 @@ export function updateStep(key: string, n: number, status: StepStatus): Plan | n
   const plans = cur?.file.plans ?? [];
   const idx = plans.length - 1;
   const slot = idx >= 0 ? plans[idx] : null;
-  if (!slot || slot.status !== "active") return null;
+  if (slot?.status !== "active") return null;
   const updated = applyStep(slot, n, status, Date.now());
   if (!updated) return null;
   writeCurrentHist(key, { ...cur!.file, plans: plans.map((p, i) => (i === idx ? updated : p)) });
@@ -157,7 +157,7 @@ export function markAbortedPlan(key: string): Plan | null {
   const plans = cur?.file.plans ?? [];
   const idx = plans.length - 1;
   const slot = idx >= 0 ? plans[idx] : null;
-  if (!slot || slot.status !== "active") return null;
+  if (slot?.status !== "active") return null;
   const updated = abortPlan(slot, Date.now());
   writeCurrentHist(key, { ...cur!.file, plans: plans.map((p, i) => (i === idx ? updated : p)) });
   return updated;
