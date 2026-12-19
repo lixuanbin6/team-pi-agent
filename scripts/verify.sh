@@ -107,6 +107,8 @@ if [ "$DO_WEB" -eq 1 ]; then
   step "web tests (vitest run: 组件渲染测试，见 web/vitest.config.ts)" "$BUN" run test:web
   # UI 纪律（G-R1 弹窗体系防复发）：web 界面禁用浏览器原生 prompt/confirm/alert，统一走 ui.tsx 原语
   step "web native-dialog check (禁浏览器原生弹窗)" bash scripts/check-native-dialogs.sh
+  # UI 统一防回潮（PLAN-UI-UNIFY 阶段3）：裸 hex/旧别名/内联样式阈值
+  step "ui-guard (裸 hex 0/旧别名 0/内联 ≤5)" bash scripts/ui-guard.sh
 fi
 
 if [ "$DO_SMOKE" -eq 1 ]; then

@@ -43,6 +43,7 @@
   --accent-soft: rgba(180, 83, 9, 0.10);
   --text-on-accent: #ffffff;
   --text-on-warn: #ffffff;      /* amber 实色面上的文字（亮色 amber 深→白字） */
+  --text-on-danger: #ffffff;    /* danger-strong 实色红上的文字（两主题同值保证对比度） */
 
   /* ---- 语义色四组（Material 深版；主色只上文字/小面积）+ soft/border 变体 ---- */
   --success: #2e7d32;
@@ -154,6 +155,7 @@
   --accent-soft: rgba(255, 183, 77, 0.14);
   --text-on-accent: #1a1a1a;
   --text-on-warn: #1a1a1a;      /* 暗色 amber 亮→深字 */
+  --text-on-danger: #ffffff;
 
   /* ---- 语义色四组（Material 亮版） ---- */
   --success: #66bb6a;
