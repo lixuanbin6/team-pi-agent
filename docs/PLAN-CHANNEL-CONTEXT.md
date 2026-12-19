@@ -1,6 +1,7 @@
 # 频道会话上下文治理（PLAN-CHANNEL-CONTEXT）
 
-> 状态：**设计稿，待 owner 批准**（2026-12-19）。方向已选：方案 C「一个任务一条会话线，工具结果不进上下文」。
+> 状态：CC-5 / CC-1 / CC-1b / CC-3 已实现（分支 feature/channel-context），待合并上线；CC-2、CC-4 属第 2 步，按上线一周后的观察决定。
+> 实现计划：docs/superpowers/plans/2026-12-19-channel-context.md（第 0/1 步已在分支 feature/channel-context 实现）。
 > 定位：让企微日志机器人的上下文大小由「任务」决定，而不是由「聊了多久」决定；压缩不再依赖模型。
 > 前置：上下文压缩交接稿被当回复外发的 bug 已在分支 `fix/wecom-handoff-not-reply` 修复（提交 `7daef21`，`src/core/context-handoff.ts`），该拦截保留作为纵深防御。
 > **实施基线**：本方案的实施分支必须基于已合入 `7daef21` 的 main——交接前缀与落盘说明都是注入给模型的文本，与事故是同一条路，拦截不在场就不开工。
