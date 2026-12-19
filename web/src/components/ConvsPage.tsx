@@ -440,14 +440,14 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         })()}
       </select>
       {cur && cfg ? <>
-        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-bright)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--amber)", marginLeft: 6 }}>★ 通用</span>}</p>
+        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-1)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--warning)", marginLeft: 6 }}>★ 通用</span>}</p>
         {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
         <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div>
         <label>模型</label><p className="path">{cfg.model}</p>
         <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
         <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>切换角色：空会话原地生效；已有内容的会话会以新角色开新线</p>
       </> : cfg ? <>
-        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-bright)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--amber)", marginLeft: 6 }}>★ 通用</span>}</p>
+        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-1)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--warning)", marginLeft: 6 }}>★ 通用</span>}</p>
         {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
         <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; return <code key={nm}>{nm}</code>; })}</div>
         <label>模型</label><p className="path">{cfg.model}</p>

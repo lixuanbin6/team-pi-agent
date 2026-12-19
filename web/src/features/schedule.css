@@ -3,16 +3,16 @@
 /* 治理批次2：计划开始/完成两列合并为「计划」一列（行内只读展示「计划 开始 → 完成」），编辑收进表单 */
 .sched-table-head,.sched-meta{grid-template-columns:minmax(150px,1.5fr) minmax(84px,1fr) minmax(150px,1.6fr) minmax(78px,.9fr)}
 /* 行内只读态：负责人/计划/状态用 muted 文本，不出输入控件；状态沿用 st-* 色彩语义 */
-.sched-meta-ro .sm-cell{font-size:12px;color:var(--muted)}
+.sched-meta-ro .sm-cell{font-size:12px;color:var(--text-3)}
 .sched-meta-ro .sm-cell.st-done{color:var(--success)}
 .sched-meta-ro .sm-cell.st-doing{color:var(--warning)}
-.sched-meta-ro .sm-cell.st-block{color:var(--error)}
+.sched-meta-ro .sm-cell.st-block{color:var(--danger)}
 /* 表单按钮行：保存/取消横排（原在单列 grid 里各占一行） */
 .sched-form-actions{display:flex;gap:8px}
 /* —— 视觉紧凑化（主控截图反馈批次）—— */
 /* ③ 行内动作改横排安静链接：.plink 公共样式在 ../provider-form.css（设置中心统一加载），此处按容器定义同款兜底（与 wecom-channel-panel 同法） */
 .sched-page .row-actions{flex-direction:row;align-items:center;gap:2px;flex-shrink:0}
-.sched-page .row-actions .plink{border:0;background:transparent;color:var(--muted);font-size:12px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.sched-page .row-actions .plink{border:0;background:transparent;color:var(--text-3);font-size:12px;padding:4px 8px;cursor:pointer;white-space:nowrap}
 .sched-page .row-actions .plink:hover{color:var(--text-1)}
 .sched-page .row-actions .plink:disabled{opacity:.55;cursor:default}
 .sched-page .row-actions .danger-btn{padding:4px 10px;font-size:12px;white-space:nowrap}
@@ -27,5 +27,5 @@
 
 /* 推送目标多选 chips（定时任务表单）：点击切换选中，选中态复用 is-ok 语义色 */
 .sched-targets { display: flex; flex-wrap: wrap; gap: 6px; }
-.sched-target { border: 1px solid var(--border, #333); background: transparent; color: inherit; padding: 3px 10px; border-radius: 12px; font-size: 12px; cursor: pointer; }
-.sched-target.on { border-color: var(--accent, #4a9eff); color: var(--accent, #4a9eff); background: color-mix(in srgb, var(--accent, #4a9eff) 12%, transparent); }
+.sched-target { border: 1px solid var(--border); background: transparent; color: inherit; padding: 3px 10px; border-radius: 12px; font-size: 12px; cursor: pointer; }
+.sched-target.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }

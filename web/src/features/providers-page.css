@@ -11,5 +11,5 @@
 .card-menu-pop .plink{display:block;width:100%;font-size:12px;padding:6px 8px;border-radius:6px;text-align:left}
 .card-menu-pop .plink:hover{background:var(--overlay-1);color:var(--text-1)}
 .card-menu-pop .plink.disabled{cursor:default}
-.card-menu-pop .plink.disabled:hover{background:transparent;color:var(--faint)}
+.card-menu-pop .plink.disabled:hover{background:transparent;color:var(--text-4)}
 .card-menu-pop .danger-btn{font-size:12px;padding:6px 8px;text-align:left;border-radius:6px}

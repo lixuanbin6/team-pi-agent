@@ -5,8 +5,7 @@
    - 语义色：Material 谱系四组，各带 -soft 浅底 / -border 边框变体。
    - 光主题（默认）:root = 暖纸白 + 深琥珀 #b45309（on #f7f6f3 ≈ 4.8:1，WCAG AA）；
    - 暗色主题 :root[data-theme="dark"] = dir-2 原深盘（画布/文字与 v8-P5 同构）；
-   - 旧变量名（--text-bright/--warn/--amber/--bg-secondary…）暂保留为别名并跟随新值，
-     阶段 2 一次性淘汰（全库替换旧名→新名后删除）。
+   - 旧变量别名已全库淘汰（阶段 2 批次⓪：251 处引用替换为新名，定义已删除）。
    ============================================================ */
 
 :root {
@@ -37,10 +36,6 @@
   --text-2: #3d3b38;
   --text-3: #6e6b66;
   --text-4: #a09d97;
-  --text-bright: #1f1e1c;       /* 旧别名 → text-1 */
-  --muted: #6e6b66;             /* 旧别名 → text-3 */
-  --faint: #a09d97;             /* 旧别名 → text-4 */
-  --text-dim: #a09d97;          /* 旧别名 → text-4 */
 
   /* ---- 强调色：深琥珀（亮盘）；单强调，全页占比 <10% ---- */
   --accent: #b45309;
@@ -54,8 +49,6 @@
   --success-soft: rgba(46, 125, 50, 0.10);
   --success-border: rgba(46, 125, 50, 0.35);
   --warning: #b45309;
-  --warn: #b45309;              /* 旧别名 */
-  --amber: #b45309;             /* 旧别名 */
   --warn-soft: rgba(180, 83, 9, 0.08);
   --warn-border: rgba(180, 83, 9, 0.32);
   --info: #1e6bb8;
@@ -63,7 +56,6 @@
   --info-soft: rgba(30, 107, 184, 0.10);
   --info-border: rgba(30, 107, 184, 0.35);
   --danger: #d32f2f;
-  --error: #d32f2f;             /* 旧别名 */
   --danger-deep: #b71c1c;
   --danger-bg: rgba(211, 47, 47, 0.08);
   --danger-soft: rgba(211, 47, 47, 0.08);
@@ -117,6 +109,10 @@
   --code-terminal-bg: #0d1117;
   --code-terminal-fg: #c9d1d9;
 
+  /* ---- 布局 ---- */
+  --conv-w: 300px;              /* 对话页左栏宽（ConvPanel / chat-layout，原为幽灵变量靠 fallback） */
+  --convwc-w: 260px;            /* 会话页左栏宽（ConvsPage，同上转正） */
+
   /* ---- 动效 ---- */
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --dur: 120ms;
@@ -151,10 +147,6 @@
   --text-2: #e0e0e0;
   --text-3: #bdbdbd;
   --text-4: #969696;
-  --text-bright: #ffffff;
-  --muted: #a0a0a0;
-  --faint: #9a9a9a;
-  --text-dim: #9a9a9a;
 
   /* ---- 强调色：琥珀（dir-2 原值）；亮琥珀 → 深字保证对比度 ---- */
   --accent: #ffb74d;
@@ -168,8 +160,6 @@
   --success-soft: rgba(102, 187, 106, 0.14);
   --success-border: rgba(102, 187, 106, 0.35);
   --warning: #ffb74d;
-  --warn: #ffb74d;
-  --amber: #ffb74d;
   --warn-soft: rgba(255, 183, 77, 0.10);
   --warn-border: rgba(255, 183, 77, 0.32);
   --info: #6ba3d6;
@@ -177,7 +167,6 @@
   --info-soft: rgba(107, 163, 214, 0.14);
   --info-border: rgba(107, 163, 214, 0.35);
   --danger: #ef9a9a;            /* 浅红做文字；实色/浅底见下 */
-  --error: #ef5350;
   --danger-deep: #e06c75;
   --danger-bg: rgba(224, 108, 117, 0.14);
   --danger-soft: rgba(224, 108, 117, 0.14);
