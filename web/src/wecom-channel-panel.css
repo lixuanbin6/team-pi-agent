@@ -42,3 +42,9 @@
   .ch-row .chips{order:5;flex-basis:100%}
   .ch-name{max-width:140px}
 }
+
+/* 推送通知配置卡（UI 可配 webhook + 总开关；复用 row-card/chips/switch/primary/plink） */
+.notify-card { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.notify-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.notify-input { flex: 1; min-width: 260px; }
+.notify-hint { margin: 0; font-size: 12px; opacity: 0.6; }

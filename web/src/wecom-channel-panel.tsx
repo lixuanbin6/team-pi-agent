@@ -10,6 +10,7 @@ import { uiConfirm, uiPrompt } from "./ui";
 import type { ToastLevel } from "./lib";
 import "./wecom-channel-panel.css"; // 行卡片与弹窗私有样式（公共件复用 style.css：.row-card/.set-lamp/.chips/.switch/.danger-btn/.set-field）
 
+type NotifyCfg = { wecomWebhook: string | null; envFallback: string | null; active: string | null; pushEnabled: boolean; source: "settings" | "env" | null };
 type Ch = {
   type?: "wecom" | "mock"; name: string; botId?: string; secret?: string; secretEnv?: string;
   role: string; enabled?: boolean; masked?: boolean; secretReady?: boolean;
@@ -37,6 +38,9 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 	const [formError, setFormError] = useState(""); // 保存失败留在弹窗内提示，不弹全局 toast
 	const [saving, setSaving] = useState(false); // 保存提交中（禁用按钮防双击重复提交）
 	const [testLast, setTestLast] = useState<Record<string, { chatId: string; text: string }>>({}); // 测试发送上次输入（作为默认值）
+	const [notify, setNotify] = useState<NotifyCfg | null>(null);
+	const [hookInput, setHookInput] = useState("");
+	const [notifySaving, setNotifySaving] = useState(false);
 	const formBodyRef = useRef<HTMLDivElement>(null);
 	const formOpen = form !== null;
 	useEffect(() => { if (formOpen) formBodyRef.current?.querySelector<HTMLElement>("input:not(:disabled)")?.focus(); }, [formOpen]); // 弹窗打开聚焦第一个输入框
@@ -54,6 +58,28 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 		const timer = setInterval(refreshStatuses, 3000); // 状态灯轮询：Adapter 状态回调 → manager → 本接口
 		return () => clearInterval(timer);
 	}, []);
+
+	// 推送通知配置：UI 保存即生效（settings 优先/env 兑底），总开关关掉后定时任务不再推企微
+	const loadNotify = () => api<NotifyCfg>("/notify-config").then(setNotify).catch(() => {});
+	useEffect(() => { loadNotify(); }, []);
+	const saveNotify = async (patch: { wecomWebhook?: string; wecomPushEnabled?: boolean; clear?: boolean }) => {
+		setNotifySaving(true);
+		try {
+			await api("/notify-config", patch);
+			onError(patch.clear ? "已清除 UI 配置，回退 env 兑底" : "✓ 推送配置已保存（下个任务运行即生效，无需重启）", "info");
+			setHookInput("");
+			loadNotify();
+		} catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+		finally { setNotifySaving(false); }
+	};
+	const testNotify = async () => {
+		setNotifySaving(true);
+		try {
+			const r = await api<{ ok: boolean; err?: string }>("/notify-config/test", {});
+			onError(r.ok ? "✓ 测试消息已发送，请在企微群确认" : `✗ ${r.err ?? "发送失败"}`, r.ok ? "info" : "warn");
+		} catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+		finally { setNotifySaving(false); }
+	};
 
 	const patch = (p: Partial<Ch>) => setForm((f) => (f ? { ...f, draft: { ...f.draft, ...p } } : f));
 	const openAdd = () => { setFormError(""); setForm({ mode: "add", titleName: "", draft: { type: "wecom", name: `频道${channels.length + 1}`, botId: "", secret: "", secretEnv: "", role: Object.keys(roles)[0] ?? "analyst", enabled: true }, secretEdit: false }); };
@@ -164,6 +190,22 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 			})}
 			{!channels.length && <p className="ch-empty">还没有频道——点右上「＋ 新增频道」。</p>}
 		</div>
+		<article className="row-card notify-card">
+			<div className="chips">
+				<strong>推送通知</strong>
+				<code className={notify?.pushEnabled ? "is-ok" : "is-warn"}>{notify?.pushEnabled ? "推送已启用" : "推送已关"}</code>
+				<code title="优先级：UI 保存值 > env WECOM_WEBHOOK 兑底">来源：{notify?.source === "settings" ? "UI 配置" : notify?.source === "env" ? "env 兑底" : "未配置"}</code>
+				{notify?.active && <code title="当前生效的 webhook（脱敏）">生效：{notify.active}</code>}
+			</div>
+			<div className="notify-row">
+				<button className={notify?.pushEnabled ? "switch on" : "switch"} aria-label="推送总开关" title={notify?.pushEnabled ? "关闭：定时任务不再推企微（含失败告警），历史仍在任务面板可见" : "打开：定时巡检报告与失败告警推送到下方 webhook"} onClick={() => saveNotify({ wecomPushEnabled: !(notify?.pushEnabled !== false) })} disabled={notifySaving}><i /></button>
+				<input className="notify-input" value={hookInput} onChange={(e) => setHookInput(e.target.value)} placeholder={notify?.wecomWebhook ? `已保存：${notify.wecomWebhook}（输入新值覆盖）` : "企微群机器人 Webhook（https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…）"} />
+				<button className="primary" disabled={notifySaving || !hookInput.trim()} onClick={() => saveNotify({ wecomWebhook: hookInput.trim() })}>{notifySaving ? "处理中…" : "保存推送配置"}</button>
+				<button className="plink" disabled={notifySaving} onClick={testNotify} title="向当前生效的 webhook 发一条测试消息">测试推送</button>
+				{notify?.source === "settings" && <button className="plink" disabled={notifySaving} onClick={() => saveNotify({ clear: true })} title="删除 UI 保存值，回退到 env WECOM_WEBHOOK 兑底">清除</button>}
+			</div>
+			{notify?.envFallback && <p className="notify-hint">env 兑底：{notify.envFallback}（UI 未保存值时生效）</p>}
+		</article>
 		{form && <Modal className="channel-modal" lock title={form.mode === "add" ? "新增频道" : `编辑频道 · ${form.titleName}`} onClose={closeForm}>
 			<p className="ch-form-desc">{form.mode === "add" ? "每个机器人绑一个角色，消息按频道路由；类型选 mock 可建内存假频道联调。" : "改类型 / Bot 凭据或绑定角色；保存按 delta 重连，未变频道连接不断。"}</p>
 			<div className="ch-form-body" ref={formBodyRef}>

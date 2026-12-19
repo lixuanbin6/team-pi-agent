@@ -26,6 +26,7 @@ function stubApi(opts?: { statuses?: Record<string, any> }) {
     if (path === "/channels") return Promise.resolve({ channels: [maskedCh, envCh, { type: "mock", name: "假频道", role: "assistant", enabled: true, masked: true }] });
     if (path === "/channels/status") return Promise.resolve({ statuses: opts?.statuses ?? { "日志机器人": { status: "connected", at: "t" }, "环境变量频道": { status: "error", detail: "auth failed", at: "t" } } });
     if (path === "/roles") return Promise.resolve({ logbot: { displayName: "日志" }, assistant: { displayName: "助手" } });
+    if (path === "/notify-config") return Promise.resolve({ wecomWebhook: null, envFallback: null, active: null, pushEnabled: true, source: null });
     return Promise.resolve({ ok: true, connected: [], kept: [], disconnected: [] });
   });
 }

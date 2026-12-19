@@ -2,7 +2,8 @@
 // 纯移动自 kernel.ts；agent 能力来自 core/agent，workspace 单例来自 core/workspace
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { WF_ROOT } from "./paths";
+import { WF_ROOT, AGENT_DIR } from "./paths";
+import { resolveWecomWebhook } from "./notify";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, histFile, readHistFile, setActiveSeq, writeHist, type HistMsg } from "./history";
@@ -368,8 +369,8 @@ export async function runTask(name: string, opts: { catchUp?: boolean; plannedAt
     tasks[name] = task; saveSched(tasks);
     // F3：ExecutionRecord 追加落盘（schedule-history.jsonl 一行一记录；落盘失败只记日志不阻断）
     appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: task.lastRun.ok, catchUp: opts.catchUp === true });
-    // 企微通知——有 webhook 才发，失败不阻塞
-    const hook = process.env.WECOM_WEBHOOK;
+    // 企微通知——有 webhook 才发，失败不阻塞；目标经 notify 配置解析（settings 优先/env 兑底，总开关可关）
+    const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
     if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
     return task;
   } catch (e) {
@@ -386,7 +387,7 @@ export async function runTask(name: string, opts: { catchUp?: boolean; plannedAt
       }
       appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: false, error: msg.slice(0, 300), catchUp: opts.catchUp === true });
     } catch (se) { console.error(`[sched:${name}] 失败历史落盘失败:`, (se as Error).message); }
-    const hook = process.env.WECOM_WEBHOOK;
+    const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
     if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] 定时任务【${name}】执行失败：${msg.slice(0, 500)}` } }) }).catch(() => {});
     console.error(`[sched:${name}] 执行失败：${msg}`);
     throw e;

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-15T03:20",
-  "routeCount": 137,
+  "generatedAt": "2026-12-19T10:13",
+  "routeCount": 140,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -48,6 +48,7 @@
     "GET /memory/config",
     "GET /memory/list",
     "GET /models",
+    "GET /notify-config",
     "GET /plugins",
     "GET /projects/:ws/publish",
     "GET /projects/scan",
@@ -100,6 +101,8 @@
     "POST /memory/search",
     "POST /meta",
     "POST /meta/yxsync",
+    "POST /notify-config",
+    "POST /notify-config/test",
     "POST /pin",
     "POST /plugins/authorize",
     "POST /plugins/check-updates",

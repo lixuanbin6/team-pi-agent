@@ -14,6 +14,7 @@ import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
 import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, sanitizeMemError, type MemCfg } from "../memory";
 import { currentOperator, authPathFor } from "../core/auth";
+import { maskWebhook, readNotifyConfig, resolveWecomWebhook, sendWecomText } from "../core/notify";
 import { auditHere } from "../core/audit";
 import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accounts";
 import { emit } from "../core/bus";
@@ -303,6 +304,41 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         d.reloadSessions();
         return Response.json({ ok: true, defaultProvider: s.defaultProvider, defaultModel: s.defaultModel });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "GET /notify-config": () => {
+      const cfg = readNotifyConfig(AGENT_DIR);
+      const envHook = process.env.WECOM_WEBHOOK;
+      const active = resolveWecomWebhook(AGENT_DIR, envHook);
+      return Response.json({
+        wecomWebhook: cfg.wecomWebhook ? maskWebhook(cfg.wecomWebhook) : null,
+        envFallback: envHook ? maskWebhook(envHook) : null,
+        active: active ? maskWebhook(active) : null,
+        pushEnabled: cfg.wecomPushEnabled !== false,
+        source: cfg.wecomWebhook ? "settings" : envHook ? "env" : null,
+      });
+    },
+    "POST /notify-config": async (req) => {
+      try {
+        const { wecomWebhook, wecomPushEnabled, clear } = await req.json();
+        const file = join(AGENT_DIR, "settings.json");
+        const s = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+        if (clear === true) delete s.wecomWebhook;
+        else if (typeof wecomWebhook === "string" && wecomWebhook.trim()) {
+          const v = wecomWebhook.trim();
+          if (!/^https:\/\//.test(v)) return Response.json({ error: "webhook 必须是 https 地址" }, { status: 400 });
+          s.wecomWebhook = v;
+        }
+        if (typeof wecomPushEnabled === "boolean") s.wecomPushEnabled = wecomPushEnabled;
+        writeFileSync(file, JSON.stringify(s, null, 2));
+        auditHere("notify.update", "wecom-webhook", `set:${!!s.wecomWebhook} pushEnabled:${s.wecomPushEnabled !== false}`);
+        return Response.json({ ok: true, wecomWebhook: s.wecomWebhook ? maskWebhook(s.wecomWebhook) : null, pushEnabled: s.wecomPushEnabled !== false });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /notify-config/test": async () => {
+      const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
+      if (!hook) return Response.json({ ok: false, err: "未配置推送（UI 与 env WECOM_WEBHOOK 均无值），或总开关已关" }, { status: 400 });
+      const r = await sendWecomText(hook, "[pi-agent] 推送测试：通知链路正常，定时巡检报告将推送到本群。");
+      return Response.json(r, { status: r.ok ? 200 : 400 });
     },
     "POST /providers/discover": async (req) => {
       try {
