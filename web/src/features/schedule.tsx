@@ -22,7 +22,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const [targets, setTargets] = useState<{ id: string; name: string; enabled: boolean }[]>([]); // 推送目标（频道页维护，此处多选）
   const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[] } | null>(null);
   // F3：任务列表（含 nextRunAt）+ 最近执行记录；执行记录拉取失败静默（辅助信息，不打断主列表）
-  const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); api<{ targets: { id: string; name: string; enabled: boolean }[] }>("/notify-targets").then((d) => setTargets((d.targets ?? []).filter((t) => t.enabled))).catch(() => {}); };
+  const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); api<{ targets: { id: string; name: string; enabled: boolean }[] }>("/notify-targets").then((d) => setTargets(d.targets ?? [])).catch(() => {}); };
   useEffect(() => { refresh(); }, []);
   // 第二批任务3：开关乐观更新——点击立即变，失败回滚（以服务端为准）并 toast
   const toggle = (t: Task) => {
@@ -59,7 +59,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
       <label className="set-field"><span>状态</span><select value={form.status ?? ""} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="">未设置</option><option value="未开始">未开始</option><option value="进行中">进行中</option><option value="已完成">已完成</option><option value="已阻塞">已阻塞</option></select></label>
       <label className="set-field"><span>执行角色</span><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select></label>
       <div className="set-field"><span>推送目标<span className="set-hint" title="巡检报告与失败告警推到哪些企微群；可多选。不选 = 走全局兑底（频道页配置）">可多选；不选走全局兑底</span></span>
-        <div className="sched-targets">{targets.length ? targets.map((t) => { const on = form.notifyTargets?.includes(t.id); return <button type="button" key={t.id} className={on ? "sched-target on" : "sched-target"} onClick={() => toggleTarget(t.id)}>{t.name}{on ? " ✓" : ""}</button>; }) : <span className="set-hint">暂无推送目标——先在「频道」页新增，或留空走全局兑底</span>}</div>
+        <div className="sched-targets">{targets.length ? targets.map((t) => { const on = form.notifyTargets?.includes(t.id); const off = !t.enabled; return <button type="button" key={t.id} className={on ? "sched-target on" : off ? "sched-target sched-target-off" : "sched-target"} title={off ? "已停用：不可选；启用后任务恢复推送到它" : undefined} disabled={off} onClick={() => toggleTarget(t.id)}>{t.name}{on ? " ✓" : ""}{off ? "（已停用）" : ""}</button>; }) : <span className="set-hint">暂无推送目标——先在「频道」页新增，或留空走全局兑底</span>}</div>
       </div>
       <label className="set-field"><span>任务提示词<span className="set-hint" title="prompt：到达执行时间后交给所选角色执行的完整指令">到点交给角色执行的指令</span></span><textarea placeholder="到达执行时间后交给角色执行的指令…" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/></label>
       <div className="sched-form-actions">

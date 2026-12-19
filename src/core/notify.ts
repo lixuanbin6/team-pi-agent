@@ -81,16 +81,20 @@ export type PushDestination = { id: string; name: string; webhook: string };
 
 /**
  * 任务推送目的地解析：总开关关 → []（含失败告警一起停）；
- * 任务显式选了目标 → 取启用的匹配项（已删/停用的跳过，不报错——删除目标不应挒掉任务）；
- * 未选 → 全局兑底（settings webhook → env WECOM_WEBHOOK）。后端通知与巡检报告共用此解析。
+ * 任务显式选了目标 → 只推启用的匹配项；若选中的目标全部失效（删/停用）→ 回退全局兑底
+ * （与 UI 承诺一致：监控不静默蒸发）；未选 → 全局兑底（settings webhook → env WECOM_WEBHOOK）。
  */
 export function pushDestinationsForTask(agentDir: string, wfRoot: string, envHook: string | undefined, taskTargets?: string[]): PushDestination[] {
 	const cfg = readNotifyConfig(agentDir);
 	if (cfg.wecomPushEnabled === false) return [];
+	const globalFallback = (): PushDestination[] => {
+		const hook = cfg.wecomWebhook || envHook || "";
+		return hook ? [{ id: "global", name: "全局兑底", webhook: hook }] : [];
+	};
 	if (Array.isArray(taskTargets) && taskTargets.length) {
 		const store = loadNotifyTargets(wfRoot);
-		return store.filter((t) => t.enabled && taskTargets.includes(t.id)).map(({ id, name, webhook }) => ({ id, name, webhook }));
+		const hits = store.filter((t) => t.enabled && taskTargets.includes(t.id)).map(({ id, name, webhook }) => ({ id, name, webhook }));
+		return hits.length ? hits : globalFallback();
 	}
-	const hook = cfg.wecomWebhook || envHook || "";
-	return hook ? [{ id: "global", name: "全局兑底", webhook: hook }] : [];
+	return globalFallback();
 }

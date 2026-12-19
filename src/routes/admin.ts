@@ -353,7 +353,12 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
     },
     "GET /notify-targets": () => {
       const targets = loadNotifyTargets(WF_ROOT);
-      return Response.json({ targets: targets.map((t) => ({ ...t, webhook: maskWebhook(t.webhook) })) });
+      const sched = loadSched();
+      return Response.json({ targets: targets.map((t) => ({
+        ...t, webhook: maskWebhook(t.webhook),
+        // 引用清单：删除/停用前把影响面前置给用户（P1）
+        referencing: Object.values(sched).filter((s) => Array.isArray(s.notifyTargets) && s.notifyTargets.includes(t.id)).map((s) => s.name),
+      })) });
     },
     "POST /notify-targets": async (req) => {
       try {
@@ -369,7 +374,10 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         if (!w && !existing) return Response.json({ error: "webhook 必填" }, { status: 400 });
         const tid = existing ? existing.id : randomUUID().slice(0, 8);
         const next = { id: tid, name: n, type: "wecom-webhook" as const, webhook: w || existing!.webhook, enabled: enabled !== false };
-        saveNotifyTargets(WF_ROOT, [...targets.filter((t) => t.id !== tid), next]);
+        // 顺序稳定（P2）：编辑在原位替换，不 filter+append 重排
+        const idx = targets.findIndex((t) => t.id === tid);
+        if (idx >= 0) { const copy = [...targets]; copy[idx] = next; saveNotifyTargets(WF_ROOT, copy); }
+        else saveNotifyTargets(WF_ROOT, [...targets, next]);
         auditHere("notify.target.save", tid, `name:${n} enabled:${next.enabled} webhook:${w ? "replaced" : "unchanged"}`);
         return Response.json({ ok: true, target: { ...next, webhook: maskWebhook(next.webhook) } });
       } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }

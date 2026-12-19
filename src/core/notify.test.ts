@@ -99,3 +99,22 @@ describe("pushDestinationsForTask（总开关/任务多选/全局兑底）", () 
     expect(loadNotifyTargets(wf).map((t) => t.id)).toContain("z");
   });
 });
+
+describe("pushDestinationsForTask：显式目标全部失效 → 回退全局兑底（P0 语义修正）", () => {
+  const wf = tmpAgentDir();
+  test("选中的目标全被删/停用 → 回退 env 兑底，不静默蒸发", () => {
+    const dir = tmpAgentDir();
+    mkTargets(wf, [{ id: "a", name: "群A", type: "wecom-webhook", webhook: "https://x/a", enabled: false }]);
+    expect(pushDestinationsForTask(dir, wf, "https://qyapi.example.com/env", ["a"])).toEqual([{ id: "global", name: "全局兑底", webhook: "https://qyapi.example.com/env" }]);
+  });
+
+  test("部分命中 → 只推命中的，不叠加全局", () => {
+    const dir = tmpAgentDir();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ wecomWebhook: "https://x/global" }));
+    mkTargets(wf, [
+      { id: "a", name: "群A", type: "wecom-webhook", webhook: "https://x/a", enabled: true },
+      { id: "b", name: "群B", type: "wecom-webhook", webhook: "https://x/b", enabled: false },
+    ]);
+    expect(pushDestinationsForTask(dir, wf, "https://x/env", ["a", "b", "ghost"])).toEqual([{ id: "a", name: "群A", webhook: "https://x/a" }]);
+  });
+});

@@ -11,8 +11,8 @@ import type { ToastLevel } from "./lib";
 import "./wecom-channel-panel.css"; // 行卡片与弹窗私有样式（公共件复用 style.css：.row-card/.set-lamp/.chips/.switch/.danger-btn/.set-field）
 
 type NotifyCfg = { wecomWebhook: string | null; envFallback: string | null; active: string | null; pushEnabled: boolean; source: "settings" | "env" | null };
-type NotifyTarget = { id: string; name: string; type: string; webhook: string; enabled: boolean };
-type TargetForm = { mode: "add" | "edit"; id?: string; draft: { name: string; webhook: string; enabled: boolean } };
+type NotifyTarget = { id: string; name: string; type: string; webhook: string; enabled: boolean; referencing?: string[] };
+type TargetForm = { mode: "add" | "edit"; id?: string; currentWebhook?: string; draft: { name: string; webhook: string; enabled: boolean } };
 type Ch = {
   type?: "wecom" | "mock"; name: string; botId?: string; secret?: string; secretEnv?: string;
   role: string; enabled?: boolean; masked?: boolean; secretReady?: boolean;
@@ -75,7 +75,7 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 			.catch((e) => onError(e.message))
 			.finally(() => setNotifySaving(false));
 	};
-	const openTargetForm = (t?: NotifyTarget) => setTForm(t ? { mode: "edit", id: t.id, draft: { name: t.name, webhook: "", enabled: t.enabled } } : { mode: "add", draft: { name: "", webhook: "", enabled: true } });
+	const openTargetForm = (t?: NotifyTarget) => setTForm(t ? { mode: "edit", id: t.id, currentWebhook: t.webhook, draft: { name: t.name, webhook: "", enabled: t.enabled } } : { mode: "add", draft: { name: "", webhook: "", enabled: true } });
 	const saveTarget = async () => {
 		if (!tForm || notifySaving) return;
 		if (!tForm.draft.name.trim()) { onError("⚠ 名称必填", "warn"); return; }
@@ -95,6 +95,7 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 		finally { setNotifySaving(false); }
 	};
 	const flipTarget = (t: NotifyTarget) => {
+		if (t.enabled && t.referencing?.length && !window.confirm(`停用「${t.name}」后，引用它的任务（${t.referencing.join("、")}）将回退全局兑底推送。确认停用？`)) return;
 		setNotifySaving(true);
 		api("/notify-targets", { id: t.id, name: t.name, webhook: "", enabled: !t.enabled }) // webhook 留空 = 服务端保留原值
 			.then(() => loadNotify())
@@ -102,7 +103,8 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 			.finally(() => setNotifySaving(false));
 	};
 	const delTarget = async (t: NotifyTarget) => {
-		if (!(await uiConfirm(`删除推送目标「${t.name}」？引用它的定时任务将回退全局兑底。`, { danger: true }))) return;
+		const refs = t.referencing?.length ? `，正在被任务引用：${t.referencing.join("、")}` : "，当前无任务引用";
+		if (!(await uiConfirm(`删除推送目标「${t.name}」${refs}？删除后这些任务回退全局兑底推送。`, { danger: true }))) return;
 		try { await api("/notify-targets", { id: t.id }, { method: "DELETE" }); onError("已删除", "info"); loadNotify(); }
 		catch (e) { onError(e instanceof Error ? e.message : String(e)); }
 	};
@@ -244,7 +246,8 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 			<p className="ch-form-desc">推送目标 = 企微群机器人 webhook；定时任务表单里按目标多选，未选走全局兑底。</p>
 			<div className="ch-form-body">
 				<label className="set-field"><span>名称</span><input value={tForm.draft.name} onChange={(e) => setTForm({ ...tForm, draft: { ...tForm.draft, name: e.target.value } })} placeholder="如：HLK 巡检群" /></label>
-				<label className="set-field"><span title="编辑时留空 = 保留原值（已保存的地址不回显明文）">Webhook</span><input value={tForm.draft.webhook} onChange={(e) => setTForm({ ...tForm, draft: { ...tForm.draft, webhook: e.target.value } })} placeholder={tForm.mode === "edit" ? "留空不修改；更换时粘贴完整新地址" : "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…"} /></label>
+				<label className="set-field"><span title="编辑时留空 = 保留原值（已保存的地址不回显明文）">Webhook</span><input value={tForm.draft.webhook} onChange={(e) => setTForm({ ...tForm, draft: { ...tForm.draft, webhook: e.target.value } })} placeholder={tForm.mode === "edit" ? "留空不修改；更换时粘贴完整新地址" : "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…"} />
+					{tForm.mode === "edit" && tForm.currentWebhook && <p className="notify-hint">当前：{tForm.currentWebhook}（脱敏；留空保存即保留）</p>}</label>
 				<label className="set-field"><span>启用</span><button type="button" className={tForm.draft.enabled ? "switch on" : "switch"} aria-label="目标启用开关" onClick={() => setTForm({ ...tForm, draft: { ...tForm.draft, enabled: !tForm.draft.enabled } })}><i /></button></label>
 			</div>
 			<div className="ch-form-foot">
