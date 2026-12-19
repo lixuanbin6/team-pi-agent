@@ -55,4 +55,20 @@ describe("buildCarryOverPrefix", () => {
 		expect(buildCarryOverPrefix([m("user", "问"), m("assistant", "长".repeat(5000))])).not.toContain("长".repeat(2001));
 		expect(buildCarryOverPrefix([])).toBe("");
 	});
+	test("2026-12-19 审查 B：2001 个码点的 emoji 回答截到截断点内仍是合法字符串（不含孤代理）", () => {
+		// 首个码点用 BMP 字符把截断点（2000 个 code unit）对齐到 emoji 高代理的中间：slice(0,2000)
+		// 恰好切在一对代理之间——旧行为会产出孤代理串（发模型 API 可能被拒）。
+		const answer = `问${"😀".repeat(2000)}`; // 2001 个码点 = 4001 个 code unit
+		const out = buildCarryOverPrefix([m("user", "为何"), m("assistant", answer)]);
+		const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+		expect(lone.test(out)).toBe(false); // 整个前缀无孤代理
+		const ansStart = out.indexOf("[答] ") + "[答] ".length;
+		const a = out.slice(ansStart, out.indexOf("</previous-"));
+		expect([...a].length).toBeLessThanOrEqual(2000); // 码点数不超上限
+		expect(a.includes("😀")).toBe(true); // 保留的是完整 emoji，不是空串了事
+	});
+	test("2026-12-19 审查 B：历史形状畸形（text 缺失）不抛 TypeError，按空串处理", () => {
+		expect(() => buildCarryOverPrefix([{ at: "2026-12-19T09:00:00.000Z", role: "r", who: "assistant" } as unknown as HistMsg])).not.toThrow();
+		expect(() => buildCarryOverPrefix([m("user", ""), { at: "", role: "r", who: "user" } as unknown as HistMsg])).not.toThrow();
+	});
 });

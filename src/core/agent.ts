@@ -68,14 +68,14 @@ const sessionOperator = new Map<string, string>();
 // 看门狗：会话表/错误表/SSE 总线注入——强杀路径需 abort+dispose+error/done 终态帧+会话表摘除
 const { watchStart, watchTouch, watchStop, watchArm, watchGet, markAborted, isAborted, clearAborted, watchWaitEnter, watchWaitExit } = createWatchdog({ sessions, lastErrorOf, emit });
 // 消息队列：仅注入会话表——drainQueue 需判活（会话被看门狗击杀/已重建时剩余消息留队列+WAL，重投不丢）
-const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal } = createTicketQueue({ sessions });
+const { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, isDraining, restorePendingFromWal } = createTicketQueue({ sessions });
 
 // —— 拆出模块原导出面保留：kernel/routes/fanout/channels 经 agent 命名空间取用，调用方零改动 ——
 export { parsePlanText, planToLines } from "./plan-card";
 export type { PlanStepK } from "./plan-card";
 export { alignToolDecls, unavailableToolsNote, isGenericGlobalRole, globalRoleBoundaryNote } from "./tool-alignment";
 export { watchTouch, watchStop, watchArm, watchGet, markAborted }; // watchGet：路由测试断言看门狗已停（拉列表/无回合命令不误杀）
-export { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, restorePendingFromWal };
+export { pendingQueue, enqueueQueued, drainQueue, removeQueued, clearQueued, pauseQueue, resumeQueue, isQueuePaused, isDraining, restorePendingFromWal };
 export { toImages, saveAttachment, lastActiveAt } from "./ticket-queue";
 export type { QueuedMsg } from "./ticket-queue";
 export { yxChildCache, syncYunxiaoStatus, autoPairRelated } from "./yunxiao-sync";

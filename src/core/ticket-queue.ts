@@ -76,6 +76,9 @@ export function createTicketQueue(deps: { sessions: Map<string, AgentSession> })
   const pauseQueue = (key: string) => { pausedDrains.add(key); }; // POST /stop 调
   const resumeQueue = (key: string) => { pausedDrains.delete(key); }; // POST /queue/run 调
   const isQueuePaused = (key: string) => pausedDrains.has(key);
+  // drain 进行中（含交付间隙：shift 后、prompt/置流式前的 await 窗口）——换线忙碌判定要并入这个状态，
+  // 否则窗口内入站消息会触发 openNewLine dispose 掉 drainQueue 手里的旧 session，排队消息静默丢失（2026-12-19 审查 A）。
+  const isDraining = (key: string) => draining.has(key);
   // ---------- pending WAL：排队消息落盘（对齐 Wa pending-messages，防 kernel 重启静默丢消息）----------
   // 只覆盖「排队等待」窗口：交付（appendHist 进历史）即删——历史已有文本，不自动重发防双回复。
   // WAL 读写全部走 wal-log.ts（按会话串行 + 原子写）。此前 walAppend 用 append、walRemove 用独立的读改写，
@@ -142,6 +145,6 @@ export function createTicketQueue(deps: { sessions: Map<string, AgentSession> })
     walAppend(key, entry);
     return entry.id;
   }
-  return { pendingQueue, pauseQueue, resumeQueue, isQueuePaused, removeQueued, clearQueued, restorePendingFromWal, drainQueue, enqueueQueued };
+  return { pendingQueue, pauseQueue, resumeQueue, isQueuePaused, isDraining, removeQueued, clearQueued, restorePendingFromWal, drainQueue, enqueueQueued };
 }
 export type TicketQueue = ReturnType<typeof createTicketQueue>;

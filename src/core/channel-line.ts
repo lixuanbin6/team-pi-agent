@@ -74,6 +74,13 @@ export function estimateHistTokens(msgs: HistMsg[]): number {
  *  配对从末尾往前走：第一条 assistant 文本 = 该轮最终回答，再往前第一条 user 文本 = 该轮问题；
  *  回答与问题之间（进度播报）及其外的 system/plan 一律跳过；一组也配不出（空历史/只有没回答的问题）→ 空串。
  *  输出按时间正序，末尾留空行接本条消息。 */
+/** 码点安全截断（2026-12-19 审查 B）：按 UTF-16 code unit 截到 maxChars；若末位是高代理（emoji 等
+ *  增补平面字符恰好横跨截断点）回退一位，避免产出孤代理串（发模型 API 可能被拒）；text 缺失按空串。 */
+const sliceCodePoints = (text: string | undefined, maxChars: number): string => {
+	const cut = (text ?? "").slice(0, maxChars);
+	const last = cut.charCodeAt(cut.length - 1);
+	return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+};
 export function buildCarryOverPrefix(prevMsgs: HistMsg[], opts?: { pairs?: number; maxAnswerChars?: number }): string {
 	const maxPairs = opts?.pairs ?? 3;
 	const maxChars = opts?.maxAnswerChars ?? 2000;
@@ -83,11 +90,11 @@ export function buildCarryOverPrefix(prevMsgs: HistMsg[], opts?: { pairs?: numbe
 	while (i >= 0 && pairs.length < maxPairs) {
 		while (i >= 0 && msgs[i].who !== "assistant") i--; // system / plan / user 不当回答
 		if (i < 0) break;
-		const a = msgs[i].text.slice(0, maxChars);
+		const a = sliceCodePoints(msgs[i].text, maxChars);
 		i--;
 		while (i >= 0 && msgs[i].who !== "user") i--; // 回答与问题之间的 assistant（进度播报）跳过
 		if (i < 0) break;
-		pairs.unshift({ q: msgs[i].text.slice(0, maxChars), a }); // unshift：末尾往前配对，输出按时间正序
+		pairs.unshift({ q: sliceCodePoints(msgs[i].text, maxChars), a }); // unshift：末尾往前配对，输出按时间正序
 		i--;
 	}
 	if (!pairs.length) return "";

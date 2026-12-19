@@ -219,6 +219,49 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
       expect(maxSeqInDir(key)).toBe(1);
     } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
   }, 30_000);
+
+  test("drain 交付间隙（队列已空、isStreaming 未置位）入站不换线：isDraining 并入忙碌判定（2026-12-19 竞态修复）", async () => {
+    // 竞态窗口：drainQueue 在 await maybeCompactBeforeSend 上挂起时，队列已 shift 空、isStreaming 未置位——
+    // 旧忙碌判定三条件全不满足 → 换线 → openNewLine dispose 掉 drainQueue 手里的旧 session，排队消息静默丢失。
+    const { writeHist, setActiveSeq, curSeq } = await import("./core/history");
+    const key = "wecom:间隙频道:u-gap:assistant";
+    // 造一份时间很旧的当前线历史：若无 drain 保护，maybeRotateChannelLine 会以 ttl 换线
+    setActiveSeq(key, 1);
+    writeHist(key, 1, { msgs: [{ at: new Date(Date.now() - 2 * 3_600_000).toISOString(), role: "assistant", who: "user", text: "旧任务" }] });
+    const seqBefore = curSeq(key);
+    const never: any = { agent: { state: { isStreaming: false } }, waitForIdle: () => new Promise(() => {}), prompt: async () => {} };
+    agent.drainQueue(key, never); // 第一个 await（waitForIdle）之前就 draining.add(key)——永不 resolve 即钉住交付间隙
+    try {
+      expect(agent.isDraining(key)).toBe(true);
+      expect(channels.maybeRotateChannelLine(key)).toEqual({ rotated: false, reason: null });
+      expect(curSeq(key)).toBe(seqBefore); // 当前 seq 不变（没开新线）
+    } finally {
+      writeHist(key, 1, { msgs: [] }); // 旧历史清掉，避免 TTL 到点后被无关用例撞上
+    }
+  }, 30_000);
+
+  test("当前线历史损坏：不换线且 console.warn 一行（ENOENT 品牌新线仍静默）（2026-12-19 审查 C）", async () => {
+    const { histFile, setActiveSeq } = await import("./core/history");
+    const key = "wecom:坏档频道:u-bad:assistant";
+    setActiveSeq(key, 1);
+    writeFileSync(histFile(key, 1), "{broken json", "utf8");
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...a: unknown[]) => { warns.push(a.map(String).join(" ")); };
+    let res: { rotated: boolean; reason: string | null };
+    let resEnoent: { rotated: boolean; reason: string | null };
+    try {
+      res = channels.maybeRotateChannelLine(key); // JSON 损坏（SyntaxError，非 ENOENT）
+      const key2 = "wecom:无档频道:u-none:assistant";
+      setActiveSeq(key2, 1);
+      resEnoent = channels.maybeRotateChannelLine(key2); // 无历史文件 = 品牌新线
+    } finally { console.warn = origWarn; }
+    expect(res).toEqual({ rotated: false, reason: null }); // 损坏不换线（行为不变）
+    expect(warns.some((w) => w.includes(key) && w.includes("历史"))).toBe(true); // 但要有一行告警（含 key）
+    expect(resEnoent).toEqual({ rotated: false, reason: null });
+    expect(warns.some((w) => w.includes("无档频道"))).toBe(false); // ENOENT 保持静默
+    rmSync(histFile(key, 1), { force: true }); // 坏文件清掉
+  }, 30_000);
 });
 
 describe("B5：角色配置变更——不中止流式中的回合", () => {

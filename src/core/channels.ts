@@ -11,7 +11,7 @@ import { replyOrNotice } from "./context-handoff";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
 import { audit } from "./audit";
-import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, toImages } from "./agent";
+import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, isDraining, toImages } from "./agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeChannelSecret } from "../wecom-secret";
 import { splitReplyAndFiles } from "../wecom-file-policy";
@@ -91,14 +91,22 @@ export function openNewLine(key: string, opts?: { carryFrom?: number }): number 
   return next;
 }
 
-/** 入站时的换线判定（CC-1）：仅频道会话（wecom: 前缀，web/工单/定时任务会话不涉）；忙碌（流式中/有排队/队列暂停）不换。
- *  判定依据只认落盘的瘦历史（最后一条消息时间/条数/估算 token）——进程重启后可复现；换线后新线为空，不会被再次换出。 */
+/** 入站时的换线判定（CC-1）：仅频道会话（wecom: 前缀，web/工单/定时任务会话不涉）；忙碌（流式中/有排队/队列暂停/队列交付中）不换。
+ *  判定依据只认落盘的瘦历史（最后一条消息时间/条数/估算 token）——进程重启后可复现；换线后新线为空，不会被再次换出。
+ *  队列交付中（isDraining）必须拦：drainQueue 在 shift → await maybeCompactBeforeSend 的窗口里队列已空、
+ *  isStreaming 未置位，此窗口内换线会 openNewLine dispose 掉 drainQueue 手里正要 prompt 的旧 session——
+ *  恢复后 prompt 打在已 dispose 的对象上异常被吞，该条排队消息静默丢失（2026-12-19 审查 A）。 */
 export function maybeRotateChannelLine(key: string): { rotated: boolean; reason: "ttl" | "budget" | null } {
   if (!key.startsWith("wecom:")) return { rotated: false, reason: null }; // 非频道会话不读历史直接返回
-  if (sessions.get(key)?.agent.state.isStreaming || pendingQueue(key).length > 0 || isQueuePaused(key)) return { rotated: false, reason: null };
+  if (sessions.get(key)?.agent.state.isStreaming || pendingQueue(key).length > 0 || isQueuePaused(key) || isDraining(key)) return { rotated: false, reason: null };
   let msgs: HistMsg[];
   try { msgs = readHistFile(histFile(key, curSeq(key))).msgs; }
-  catch { return { rotated: false, reason: null }; } // 无历史文件 = 品牌新线，无换线依据
+  catch (e: any) {
+    if (e?.code === "ENOENT") return { rotated: false, reason: null }; // 无历史文件 = 品牌新线，无换线依据
+    // 损坏/权限等与 ENOENT 不同：静默吞掉会让排查无门；告警一行后仍按不换线处理（2026-12-19 审查 C）
+    console.warn(`[channel-line] ${key} 当前线历史读取失败，按不换线处理：${String(e?.message ?? e)}`);
+    return { rotated: false, reason: null };
+  }
   const reason = shouldRotateChannelLine({ lastMsgAt: lastMsgAtOf(msgs), msgCount: msgs.length, estTokens: estimateHistTokens(msgs), now: Date.now() });
   if (!reason) return { rotated: false, reason: null };
   const prev = curSeq(key);
