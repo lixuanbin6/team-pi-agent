@@ -1390,3 +1390,8 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .mono-label{font:600 var(--fs-label)/1.2 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--text-4);flex:none}
 .dot.run{background:var(--accent)}.dot.ok{background:var(--success)}.dot.err{background:var(--danger)}.dot.warn{background:var(--warning)}
+
+/* PLAN-UI-UNIFY 阶段2 · 间距工具类（4px 栅格）：替代散落的微调内联样式 */
+.mt-1{margin-top:4px}.mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}
+.mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}
+.btn-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
