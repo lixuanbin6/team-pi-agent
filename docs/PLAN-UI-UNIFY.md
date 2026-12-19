@@ -1,6 +1,6 @@
 # PLAN-UI-UNIFY · 全应用视觉统一改造（dir-2 Linear 深底琥珀）
 
-> 2026-12-19 · 状态：**一期已实施，待用户验收**（分支 feat/ui-unify-dir2_lixb，工作树 .worktrees/ui-unify-dir2_lixb；阶段 0/1/2/3-防回潮 已提交 7 个 commit，ui-guard 闸门全绿；待用户过目后收尾一期，二期未启动）
+> 2026-12-19 · 状态：**一期 + 二期全部实施完成**（分支 feat/ui-unify-dir2_lixb，独立分支不合 main；12 commits：一期 9 + 二期 3；每批 build/typecheck/vitest 217/ui-guard 全绿；待用户在 dev server 验收）
 > 决策记录：新设计语言 = dir-2「Linear 深底 + 琥珀单强调」（`design-demos/dir-2.html`）；范围 = 整个 WebUI；主题 = 保留亮暗双主题；**深度 = 全面改版，分两期**（一期换肤+视觉语言，二期核心页面按 dir-2 骨架重排）；旧变量别名与过时 fallback = 一次性清除；`design-demos/` 档案与 `src/static-ui.ts` 不动。
 > dir-2 稿性质说明：该稿是 v12 改进项的汇报长页，全应用可复用的是其**视觉语言**与**结构组件**（健康状态条/左索引+右详情/闸门卡/时间线检查项），不是照搬汇报页本身。
 
