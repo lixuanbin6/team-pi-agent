@@ -3,7 +3,7 @@
 // 用假 pi 捕获 tool_call 处理器直调；ask-gate 经 pendingAsks 表人工应答（不触发 90s 真定时器）。
 import { describe, expect, test, afterAll } from "bun:test";
 import { askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardExtension, nacosGuardForRole } from "./inline-extensions";
-import { pendingAsks } from "./ask-gate";
+import { pendingAsks, CHANNEL_ASK_DENIED_HINT, CHANNEL_ASK_STOP_HINT } from "./ask-gate";
 import { readAudit } from "./audit";
 import { listeners } from "./bus";
 import { readFileSync } from "node:fs";
@@ -73,6 +73,13 @@ describe("askGateExtension（工具级 ask 闸门）", () => {
     clearTimeout(entry.timer);
     expect(await p).toBeUndefined(); // 允许 → 不 block
     pendingAsks.delete(f.id);
+  });
+  test("频道会话：工具级放行闸不弹卡，直接拒绝并说明", async () => {
+    const ask = captureHandler(askGateExtension("wecom:测试频道:u1:assistant", new Set(["bash"])));
+    const before = pendingAsks.size;
+    const r = await ask({ toolName: "bash", input: { command: "ls" } });
+    expect(pendingAsks.size).toBe(before);
+    expect(r).toEqual({ block: true, reason: CHANNEL_ASK_DENIED_HINT });
   });
   test("用户拒绝 → block 且文案要求改文字说明、不重试", async () => {
     frames.length = 0;
@@ -195,6 +202,15 @@ describe("loopGuardExtension（防循环熔断+授权）", () => {
     await h(ev); // 白名单：不再问
     await h(ev);
     expect([...pendingAsks.values()].filter((p) => p.question.includes("连续")).length).toBe(2); // 无新卡
+  });
+
+  test("频道会话：循环守卫不弹卡，直接停止并说明", async () => {
+    const loop = captureHandler(loopGuardExtension("wecom:测试频道:u1:assistant", { limit: 2, authTimeoutMs: 60_000 }));
+    await loop({ toolName: "prodlog_search", input: { q: "same" } });
+    const before = pendingAsks.size;
+    const r = await loop({ toolName: "prodlog_search", input: { q: "same" } });
+    expect(pendingAsks.size).toBe(before);
+    expect(r).toEqual({ block: true, reason: CHANNEL_ASK_STOP_HINT });
   });
 
   test("②放弃：block 含放弃语义并写审计；同调用再发会再挂起（由用户逐轮决定）", async () => {

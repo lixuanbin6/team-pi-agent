@@ -6,7 +6,7 @@ import { describe, expect, test, afterAll, beforeEach } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId, expirePendingAsks, __resetAskRateForTest } from "./ask-gate";
+import { pendingAsks, makeAskId, createAskUserTool, pauseAsksOf, resolveAskByRecordId, expirePendingAsks, __resetAskRateForTest, CHANNEL_ASK_INLINE_HINT } from "./ask-gate";
 import { listeners, subscribe } from "./bus";
 import { DECISION_DIR } from "./paths";
 import { loadDecisionRecord, submitAnswers, setClock, serviceNow } from "./decision-store";
@@ -87,6 +87,13 @@ describe("createAskUserTool", () => {
     expect(result.isError).toBe(false);
     clearTimeout(entry!.timer); // 不等 90s 真定时器
     pendingAsks.delete(askId);
+  });
+  test("频道会话：ask_user 不建卡、不挂起，立即返回改写回复正文的提示", async () => {
+    const before = pendingAsks.size;
+    const r: any = await createAskUserTool("wecom:测试频道:u1:assistant").execute("c1", { question: "走哪个方案？" });
+    expect(pendingAsks.size).toBe(before);
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toBe(CHANNEL_ASK_INLINE_HINT);
   });
 });
 

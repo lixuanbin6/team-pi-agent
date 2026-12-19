@@ -3,7 +3,7 @@
 // 零 agent 依赖：ask 卡走 ask-gate（pendingAsks/makeAskId），SSE 走 bus，DBX 判定走 security（纯函数）——不 import agent.ts（防成环）。
 import { dbxCallBlocked, nacosCallBlocked, type DbxPolicy } from "../security";
 import { emit } from "./bus";
-import { pendingAsks, makeAskId } from "./ask-gate";
+import { pendingAsks, makeAskId, isChannelSession, CHANNEL_ASK_DENIED_HINT, CHANNEL_ASK_STOP_HINT } from "./ask-gate";
 import { audit } from "./audit";
 
 // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
@@ -11,6 +11,8 @@ export function askGateExtension(key: string, askTools: Set<string>) {
   return { name: "ask-gate", hidden: true, factory: (pi: any) => {
     pi.on("tool_call", async (event: any) => {
       if (!askTools.has(event.toolName)) return;
+      // CC-5 频道会话分流：企微里用户看不到授权卡，挂起等人应答会让会话永久 busy——直接按拒绝处理（不建卡、不进 pending 表）
+      if (isChannelSession(key)) return { block: true, reason: CHANNEL_ASK_DENIED_HINT };
       const answer = await new Promise<string>((resolve) => {
         const askId = makeAskId("askgate");
         // C2: ask 卡带上下文——工具入参截断 200 字 + 到期时间戳（UI 显示参数与倒计时，超时不静默）
@@ -110,8 +112,12 @@ export function loopGuardExtension(
       failStreak = lastKey === k ? failStreak + 1 : 1;
       lastKey = k;
       if (failStreak < limit) return;
-      audit(key, "tool.loop.block", event.toolName, `同一调用连续 ${failStreak} 次，挂起等待用户授权`);
+      // CC-5 频道会话分流：企微里用户看不到授权卡，挂起等人授权会让会话永久 busy——审计行照写（文案不写「挂起等待用户授权」）、
+      // tool-loop-blocked 事件照发不动，但不弹卡、不进 pendingAsks，直接停止本次调用（熔断计数照常累加）。
+      const channel = isChannelSession(key);
+      audit(key, "tool.loop.block", event.toolName, `同一调用连续 ${failStreak} 次，${channel ? "频道会话无法弹卡授权，已直接停止" : "挂起等待用户授权"}`);
       emit({ key, type: "tool-loop-blocked", tool: event.toolName, attempts: failStreak });
+      if (channel) return { block: true, reason: CHANNEL_ASK_STOP_HINT };
       const answer = await new Promise<string>((resolve) => {
         const askId = makeAskId("loopguard");
         const argsSummary = (() => { try { return JSON.stringify(event.input ?? event.args ?? {}).slice(0, 200); } catch { return "{}"; } })();

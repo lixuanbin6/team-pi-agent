@@ -47,6 +47,13 @@ let askSeq = 0;
 // ask 卡 id 唯一生成：ask_user 工具（前缀 ask）与 ask-gate 工具闸（前缀 askgate）共用一个计数器（原 agent.ts 内联 ++askSeq 搬迁）
 export const makeAskId = (prefix: string) => `${prefix}-${Date.now()}-${++askSeq}`;
 
+// ===== CC-5 频道会话（企微）：提问不挂起 =====
+/** 频道会话（企微）判定：会话键以 wecom: 开头。频道里用户看不到提问卡，任何挂起式提问都不等待 */
+export const isChannelSession = (key: string | undefined): boolean => Boolean(key?.startsWith("wecom:"));
+export const CHANNEL_ASK_INLINE_HINT = "当前是企微频道会话，用户看不到提问卡，本次提问不会等待回答。请把需要确认的问题直接写进回复正文并结束本轮，用户会在下一条消息里回答。";
+export const CHANNEL_ASK_DENIED_HINT = "当前是企微频道会话，无法弹卡授权工具调用，本次调用按拒绝处理。请停止该操作，把需要用户确认的内容写进回复正文。";
+export const CHANNEL_ASK_STOP_HINT = "当前是企微频道会话，无法弹卡授权。同一调用已连续失败，停止重试，向用户汇报当前进展、卡点和需要用户确认的问题。";
+
 // 决策记录创建（ask 桥，任务 5）：workspace 取决策写闸当前持有者（与锁同源；kernel 启动即以
 // getCurrentWorkspace() 领取）。任何失败（gateReady false / 落盘异常）→ undefined = 降级纯内存
 // ask：帧无 recordId、不写盘，提问流程零感知（全局约束：创建失败降级，不阻塞提问）。
@@ -130,7 +137,11 @@ export const createAskUserTool = (
       },
     },
   },
-  async execute(_id: string, params: { question: string; options?: string[] }, signal?: AbortSignal) {
+  async execute(_id: string, params: { question: string; options?: string[]; questions?: AskQuestionRec[] }, signal?: AbortSignal) {
+    // CC-5 频道会话分流（放在最前：早于占位问题校验、askId 生成、决策记录创建）——频道里用户看不到提问卡，
+    // 挂起等人应答会让企微会话永久 busy、后续消息全部排队。不建卡、不落决策记录、不进 pending 表：
+    // 直接把提示返回给模型（isError 不为真），让它把问题写进回复正文，用户在下一条消息里回答。
+    if (isChannelSession(sessionKey)) return { content: [{ type: "text", text: CHANNEL_ASK_INLINE_HINT }], details: { question: params.question ?? null, questions: params.questions ?? null } };
     const askId = makeAskId("ask");
     // 2026-12-17 事故：模型把占位词当问题发来（question:"placeholder"），弹了一张空问题的卡。
     // 拒绝占位/空问题：不建卡不落盘，isError 让模型改成真正的问题再来。
