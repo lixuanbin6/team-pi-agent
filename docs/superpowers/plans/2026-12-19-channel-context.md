@@ -398,7 +398,7 @@ test("超过阈值：只留前 2048 字节（行边界、不切坏多字节字�
   const kept = r.content[0].text;
   expect(Buffer.byteLength(kept.split("\n\n…（结果过长已截断")[0], "utf8")).toBeLessThanOrEqual(2048);
   expect(kept).toContain("全文已保存：");
-  const file = kept.match(/全文已保存：(\S+)/)![1];
+  const file = kept.match(/全文已保存：(.+?)。/)![1];
   expect(readFileSync(file, "utf8").endsWith(big)).toBe(true);
   expect(() => new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(kept, "utf8"))).not.toThrow();
 });
