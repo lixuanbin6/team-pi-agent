@@ -29,6 +29,7 @@ import { levelsFor, splitModelRef, loadStore, pickModelFromStore } from "../mode
 import { contractInjectForTicket, contractConsistencyGate, contractChangeHook, relatedSummaryOf } from "../contract";
 import { syncCompactionOverrides } from "./compaction-overrides";
 import { maybeCompactBeforeSend, recordCompactionEvent } from "./auto-compact";
+import { clearContextHandoff, isContextHandoffText, noteContextHandoff } from "./context-handoff";
 export { maybeCompactBeforeSend }; // routes/agent.ts 经 AgentDeps 注入调用（ag.maybeCompactBeforeSend）
 import { ProviderPool, parseConcurrency , acquireSlotWithLease } from "../provider-pool";
 import { memCfgOf, memSearch, memAdd, shouldRemember, renderMemoryBlock, memoryKindOf, type MemCfg, type MemHit } from "../memory";
@@ -225,6 +226,7 @@ export function disposeSessionsByPrefix(prefix: string): number {
 }
 // ponytail: prompt+终态帧必发——wecom/scheduler 等非 WebUI 路径失败只写 lastErrorOf 不发 SSE，UI busy 永挂；统一走这里
 export async function runPromptSafe(key: string, session: AgentSession, text: string, images?: unknown) {
+  clearContextHandoff(key); // 新回合：上一回合的「交接稿」标记不带进来（渠道据它把本轮的「无回复」换成提示）
   await maybeCompactBeforeSend(key, session); // 发送前 kernel 轨压缩检查
   try {
     await session.prompt(text, images as any);
@@ -499,7 +501,11 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
         const c = e.message.content;
         const text = Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "");
         if (text) {
-          lastReplyOf.set(key, text); appendHist(key, "assistant", text);
+          // 上下文压缩交接稿（见 context-handoff.ts）不是给用户的回复：不记 lastReplyOf（渠道会原样外发；留着还会被上一轮的旧回复顶替）、
+          // 不落瘦历史（否则被当上一轮答复发回模型、写进记忆），只记标记供渠道把「（无回复）」换成说得清的提示。
+          const handoff = isContextHandoffText(text);
+          if (handoff) { lastReplyOf.delete(key); noteContextHandoff(key); console.log(`[agent] ${key} 拦截上下文压缩交接稿（${text.length} 字）：不计为回复、不落历史`); }
+          else { lastReplyOf.set(key, text); appendHist(key, "assistant", text); clearContextHandoff(key); }
           // v7-O3：usage 采样（pi SDK 字段名不统一，全兼容——采样逻辑在 usage.ts sampleUsage）+ A3 按操作者归档
           const u: any = (e.message as any)?.usage;
           if (u) {
@@ -509,7 +515,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
           }
           // 计划卡（Phase 1 数据层）：工具制（set_plan/update_step）为主协议；正文 PLAN 块降级解析（仅显式 done/doing 标记）
           // → 状态机合并落盘 → 结构化 plan 帧。不再猜测推进度（advancePlanK 已删）、不再回合末强制全勾（规格反目标）
-          const parsed = parsePlanText(text);
+          const parsed = handoff ? null : parsePlanText(text); // 交接稿不是答案：不解析计划卡
           if (parsed) {
             try {
               const r = applyParsedPlan(key, parsed);
@@ -519,7 +525,7 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
           // 项目记忆写入：最后一条 user 消息带明确记忆信号才落 mem0（门禁在代码）；fire-and-forget 不阻塞回合
           // G4 写入分级：纠偏（correction）/约定（convention）标签随 metadata 落库（检索透传后注入可见）
           const mc = ((): MemCfg | null => { try { return memCfgOf(join(WF_ROOT, "memory.json"), workspaceConfigFile(t.project ?? getCurrentWorkspace())); } catch { return null; } })();
-          if (mc) {
+          if (mc && !handoff) { // 交接稿不是答案：不写记忆
             const userMsgs = loadHist(key).filter((m) => m.who === "user");
             const lastUser = userMsgs[userMsgs.length - 1]?.text ?? "";
             // PLAN-MEMORY-LIFECYCLE C：带 ticket 的工单过程性记忆默认 episodic（工单完结 30 天后可 GC，此前误落 convention）。

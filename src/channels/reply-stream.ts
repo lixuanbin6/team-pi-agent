@@ -4,6 +4,14 @@
 // 被动通道超窗/失败自动落主动 sendMessage 兑底（实现方负责，本模块只做节流编排）。
 import type { ChannelAdapter, ChannelStreamHandle, InboundMessage } from "./types";
 import { chunkByBytes, CHANNEL_TEXT_CHUNK_BYTES } from "./chunk";
+import { couldBeContextHandoff, isContextHandoffText } from "../core/context-handoff";
+
+/** assistant 消息的正文（content 为分段数组时取 text 段拼接；与 core/agent.ts 记回复的口径一致） */
+function assistantText(message: any): string {
+  const c = message?.content;
+  if (Array.isArray(c)) return c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n");
+  return typeof c === "string" ? c : "";
+}
 
 /** 流式节流窗（WaPi STREAM_THROTTLE_MS 同值）；TEAM_PI_STREAM_THROTTLE_MS 可调 */
 export const STREAM_THROTTLE_MS = Number(process.env.TEAM_PI_STREAM_THROTTLE_MS ?? 500);
@@ -75,11 +83,28 @@ export function startReplyStream(
   const handle: ChannelStreamHandle | null = start.call(adapter, msg);
   if (!handle) return null;
   let acc = "";
+  // 交接稿抑制（见 core/context-handoff.ts）：每条 assistant 消息的文本先暂存（pending），确认不是交接稿开头后才进 acc；
+  // 以区间头（m00001–m00061 …）开头的消息一直暂存到 message_end，按全文判定——是交接稿则整条丢弃，预览与终态回落都不带它。
+  let pending = "";
   let done = false;
   let sending = false;
   let stopped = false;
   let unsub: unknown;
-  try { unsub = session.subscribe((e: any) => { if (!stopped && e?.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" && e.assistantMessageEvent.delta) acc += String(e.assistantMessageEvent.delta); }); } catch { /* 订阅失败 = 无流式 */ }
+  try {
+    unsub = session.subscribe((e: any) => {
+      if (stopped) return;
+      if (e?.type === "message_start" && e.message?.role === "assistant") pending = "";
+      else if (e?.type === "message_update" && e.assistantMessageEvent?.type === "text_delta" && e.assistantMessageEvent.delta) {
+        pending += String(e.assistantMessageEvent.delta);
+        if (couldBeContextHandoff(pending)) return; // 还可能是交接稿开头：继续暂存
+        acc += pending;
+        pending = "";
+      } else if (e?.type === "message_end" && e.message?.role === "assistant" && pending) {
+        if (!isContextHandoffText(assistantText(e.message) || pending)) acc += pending; // 虚惊：按正常回复补进预览
+        pending = "";
+      }
+    });
+  } catch { /* 订阅失败 = 无流式 */ }
   // CU-3 #4：stop 分片补发的文本通道——被动优先（窗内），失败/超窗落主动 pushMessage（与 handler 的 reply 兑底同语义）
   const streamStartAt = Date.now();
   const sendChunkText = async (t: string): Promise<void> => {

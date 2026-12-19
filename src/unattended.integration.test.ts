@@ -28,6 +28,8 @@ const NL = String.fromCharCode(10);
 
 // ---------- 假模型：用户消息含 HANG 则挂起（= 正在流式），否则立刻回复 ----------
 const hangs: { release: (text: string) => void }[] = [];
+// 交接稿样本：结构照录事故外发的两份（区间头 + 消息引用 + Open objectives），内容脱敏改写
+const HANDOFF_SAMPLE = 'm00001–m00061 排查记录(已消耗)\n- User said (m00008): "队列为什么卡住"\n- Open objectives: 给出恢复建议 (m00194)';
 const fakeLLM = Bun.serve({
   hostname: "127.0.0.1", port: 0, idleTimeout: 120,
   async fetch(req) {
@@ -44,6 +46,8 @@ const fakeLLM = Bun.serve({
     const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
     const lastText = typeof lastUser?.content === "string" ? lastUser.content
       : Array.isArray(lastUser?.content) ? lastUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "";
+    // HANDOFF：模型不回答用户，而是把 billion-context 的压缩交接稿当回复写出来（2026-12-18 企微日志机器人事故）
+    if (lastText.includes("HANDOFF")) return sse(HANDOFF_SAMPLE);
     if (lastText.includes("HANG")) return new Promise<Response>((resolve) => { hangs.push({ release: (t) => resolve(sse(t)) }); });
     return sse(`回复:${lastText.slice(0, 40)}`); // 回显最后一条 user 消息：每轮回复可区分（全量拼接会被系统注入占满截断窗口，各轮回复雷同）
   },
@@ -141,6 +145,22 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     expect(all).not.toContain("回复:日志");
     expect(all).toContain("未知角色 logbot");
   });
+
+  test("模型把上下文压缩交接稿当回复输出 → 不外发、不落历史、不记为回复，渠道改发明确提示（2026-12-18 事故）", async () => {
+    const key = "wecom:交接频道:u-handoff:assistant";
+    const all = (await drive(channels.makeChannelHandler(), "帮我查 HANDOFF", "交接频道", "u-handoff")).join("|");
+    expect(all).toContain("已收到"); // 入站确认照发
+    expect(all).not.toContain("Open objectives"); // 交接稿没有外发
+    expect(all).not.toContain("m00001–m00061");
+    expect(all).toContain("没有生成回复"); // 改发说得清的提示
+    expect(agent.lastReplyOf.get(key)).toBeUndefined(); // 没被记成本轮回复
+    const assistantMsgs = loadHist(key).filter((x) => x.who === "assistant").map((x) => String(x.text));
+    expect(assistantMsgs.some((t) => t.includes("Open objectives"))).toBe(false); // 没落瘦历史
+    // 下一轮正常回复照常送达，且不会被上一轮的旧回复顶替
+    const again = (await drive(channels.makeChannelHandler(), "正常问题", "交接频道", "u-handoff")).join("|");
+    expect(again).toContain("回复:");
+    expect(again).not.toContain("没有生成回复");
+  }, 30_000);
 });
 
 describe("B5：角色配置变更——不中止流式中的回合", () => {

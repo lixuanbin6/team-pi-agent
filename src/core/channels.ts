@@ -6,6 +6,7 @@ import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
+import { replyOrNotice } from "./context-handoff";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
 import { audit } from "./audit";
@@ -98,7 +99,7 @@ function scheduleQueuedReply(key: string, session: AgentSession, reply: (p: any)
       for (let i = 0; i < 720; i++) { // 上限 ~12 分钟；队列空且回复值静止（连续两次一致）即认为 drain 结束
         try { await session.waitForIdle(); } catch { return; }
                 if (pendingQueue(key).length) { stable = 0; await sleep(1000); continue; }
-        const cur = lastReplyOf.get(key) ?? "（无回复）";
+        const cur = replyOrNotice(lastReplyOf.get(key), key);
         if (cur !== lastReply) { lastReply = cur; stable = 0; await sleep(500); continue; } // 回复在演进：交付轮还在跑
         stable++;
         if (stable >= 2) { await replyWithAttachments(reply, cur); return; }
@@ -206,7 +207,7 @@ export function makeChannelHandler(): ChannelMessageHandler {
       const stream = img ? null : startReplyStream(adapter, msg, session); // 图片消息不开启流式（终态要附文件行，降级路径更稳）
       const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
       await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
-      const full = lastReplyOf.get(key) ?? "（无回复）";
+      const full = replyOrNotice(lastReplyOf.get(key), key); // 本轮只产出上下文压缩交接稿时，不发交接稿、不发上一轮旧回复，改发提示
       if (stream) {
         // 流式：终态全文经 finish 送达（超窗/失败已内落主动通道）；此处只补发「📎文件」行，不再重复整段正文
         const { body, files } = splitReplyAndFiles(full);

@@ -172,3 +172,67 @@ describe("CU-3 #4：超上限回复分片（流式终态 stop + 后续片补发�
     expect(pushed).toHaveLength(0);
   });
 });
+
+describe("上下文压缩交接稿不进预览（2026-12-18 企微日志机器人事故）", () => {
+  // 模型把 billion-context 的压缩交接稿当回复写出来；修复前流式预览与终态累积全文都带着它
+  const HANDOFF = 'm00001–m00061 企微消息误判(已消耗)\n- User said (m00008): "另一个会话卡死"\n- Open objectives: 查明原因 (m00194)';
+  const wait = () => new Promise((r) => setTimeout(r, 650)); // 等节流循环至少跑一轮（STREAM_THROTTLE_MS=500ms）
+  function mk() {
+    const updates: string[] = [];
+    const state: { finished: string | null } = { finished: null };
+    const handle = {
+      update: async (t: string) => { updates.push(t); },
+      finish: async (t: string) => { state.finished = t; return { via: "passive" as const }; },
+    };
+    const subs: ((e: any) => void)[] = [];
+    const rs = startReplyStream({ replyStreamStart: () => handle } as any, { msgId: "m", chatId: "c1", chatKind: "direct", userId: "u", text: "", raw: null }, { subscribe: (cb: (e: any) => void) => { subs.push(cb); } });
+    return { updates, state, emit: (e: any) => subs[0](e), rs };
+  }
+  const delta = (text: string) => ({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: text } });
+  const start = () => ({ type: "message_start", message: { role: "assistant" } });
+  const end = (text: string) => ({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+
+  test("整条是交接稿：增量不进预览，message_end 判定后丢弃；finish 用终态全文", async () => {
+    const { updates, state, emit, rs } = mk();
+    emit(start());
+    emit(delta("m00001–m00061 企微消息误判(已消耗)\n"));
+    await wait();
+    expect(updates).toEqual([]); // 区间头开头：先暂存，不外发
+    emit(delta('- User said (m00008): "另一个会话卡死"\n- Open objectives: 查明原因 (m00194)'));
+    emit(end(HANDOFF));
+    await wait();
+    expect(updates).toEqual([]); // 判定为交接稿：整条丢弃
+    const via = await rs!.stop("⚠ 本轮没有生成回复");
+    expect(via.via).toBe("passive");
+    expect(state.finished).toBe("⚠ 本轮没有生成回复");
+  }, 10_000);
+
+  test("正常进度 + 交接稿：进度照常预览；终态为空时回落到累积全文，也不带交接稿", async () => {
+    const { updates, state, emit, rs } = mk();
+    emit(start());
+    emit(delta("我先查一下队列文件"));
+    await wait();
+    expect(updates.at(-1)).toBe("我先查一下队列文件"); // 普通文本立即放行
+    emit(end("我先查一下队列文件"));
+    emit(start());
+    emit(delta(HANDOFF));
+    emit(end(HANDOFF));
+    await wait();
+    await rs!.stop(""); // 本轮没有面向用户的回复
+    expect(state.finished).toBe("我先查一下队列文件");
+    expect(updates.join("|")).not.toContain("Open objectives");
+  }, 10_000);
+
+  test("以区间头开头但不是交接稿：暂存到 message_end，确认后照常进预览（不误伤）", async () => {
+    const { updates, emit, rs } = mk();
+    const text = "m00001–m00061 这段是正常的排查记录，结论是配置缺失";
+    emit(start());
+    emit(delta(text));
+    await wait();
+    expect(updates).toEqual([]); // 还不能判定：先暂存
+    emit(end(text));
+    await wait();
+    expect(updates.at(-1)).toContain(text);
+    await rs!.stop(text);
+  }, 10_000);
+});
