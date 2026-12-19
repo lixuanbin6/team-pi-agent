@@ -14,6 +14,7 @@ import { relativeAge } from "../lib";
 import { exportChatMd } from "./chat/export-md";
 import { TokenCapsules } from "./chat/TokenCapsules";
 import { dispatchSwitchRole, dispatchCandidateList, dispatchToTicketText, dispatchAnswerNote, type DispatchInfo } from "./dispatch-ui"; // G-R1 路由三态的前端纯逻辑
+import "./convs-page.css";
 
 type ConvRow = { id: string; role: string; title?: string; project?: string; pinned?: boolean; channel?: string; count: number; updatedAt: string };
 type Cur = { id: string; role: string; seq: number };
@@ -358,7 +359,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
   };
 
   return <section className="page chat-layout">
-    <aside className="conv-panel" style={{ width: "var(--convwc-w, 260px)" }}>
+    <aside className="conv-panel convs-panel">
       <div className="conv-head">
         <button className="primary" onClick={newConv}>+ 新会话</button>
         <input aria-label="搜索会话" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索会话…" />
@@ -374,7 +375,7 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
           <summary className="conv-group-head"><span className="conv-folder" aria-hidden="true"/><strong>会话 · {normalConvs.length}</strong><em>{normalConvs.some((c) => busyMap[`${c.id}:${c.role}`]) ? "运行中" : relativeAge(normalConvs[0]?.updatedAt)}</em></summary>
           <div className="conv-group-items">
             {normalConvs.map(convItem)}
-            {!shown.length && <p className="empty" style={{ padding: 12 }}>{convs.length ? "无匹配会话" : "还没有会话，点上方「+ 新会话」"}</p>}
+            {!shown.length && <p className="empty convs-empty">{convs.length ? "无匹配会话" : "还没有会话，点上方「+ 新会话」"}</p>}
           </div>
         </details>
       </div>
@@ -440,19 +441,19 @@ export function ConvsPage({ onError }: { onError: (m: string, level?: any) => vo
         })()}
       </select>
       {cur && cfg ? <>
-        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-1)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--warning)", marginLeft: 6 }}>★ 通用</span>}</p>
-        {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
+        <p className="convs-role-title mb-2"><strong className="convs-role-name">{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" className="convs-general">★ 通用</span>}</p>
+        {cfg.description && <p className="path convs-description">{cfg.description}</p>}
         <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; const ask2 = typeof t === "object" && t.ask; return <code key={nm}>{nm}{ask2 ? " ?" : ""}</code>; })}</div>
         <label>模型</label><p className="path">{cfg.model}</p>
         <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
-        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>切换角色：空会话原地生效；已有内容的会话会以新角色开新线</p>
+        <p className="kbd-hint convs-hint mt-3">切换角色：空会话原地生效；已有内容的会话会以新角色开新线</p>
       </> : cfg ? <>
-        <p style={{ margin: "0 0 8px", fontSize: 13 }}><strong style={{ color: "var(--text-1)" }}>{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" style={{ color: "var(--warning)", marginLeft: 6 }}>★ 通用</span>}</p>
-        {cfg.description && <p className="path" style={{ whiteSpace: "pre-wrap" }}>{cfg.description}</p>}
+        <p className="convs-role-title mb-2"><strong className="convs-role-name">{cfg.displayName}</strong>{cfg.general && <span title="通用对话角色" className="convs-general">★ 通用</span>}</p>
+        {cfg.description && <p className="path convs-description">{cfg.description}</p>}
         <label>工具边界</label><div className="chips">{(cfg.tools ?? []).map((t) => { const nm = typeof t === "string" ? t : t.name; return <code key={nm}>{nm}</code>; })}</div>
         <label>模型</label><p className="path">{cfg.model}</p>
         <label>模式</label><p>{cfg.readOnly ? "只读" : "可写"}</p>
-        <p className="kbd-hint" style={{ textAlign: "left", marginTop: 10 }}>「+ 新会话」将使用上方下拉选中的角色</p>
+        <p className="kbd-hint convs-hint mt-3">「+ 新会话」将使用上方下拉选中的角色</p>
       </> : <p className="path">左侧选择会话后展示角色边界</p>}
     </aside>
   </section>;

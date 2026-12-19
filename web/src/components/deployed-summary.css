@@ -1,0 +1,4 @@
+.modal.deploy-modal{max-width:620px;width:min(92vw, 620px)}
+.deploy-note{font-size:var(--fs-caption);margin-top:0}
+.deploy-note,.deploy-alias{color:var(--text-3)}
+.deploy-empty{color:var(--text-4)}
