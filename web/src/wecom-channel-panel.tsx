@@ -94,8 +94,11 @@ export function WecomChannelPanel({ onError }: { onError: (e: string, level?: To
 		catch (e) { onError(e instanceof Error ? e.message : String(e)); }
 		finally { setNotifySaving(false); }
 	};
-	const flipTarget = (t: NotifyTarget) => {
-		if (t.enabled && t.referencing?.length && !window.confirm(`停用「${t.name}」后，引用它的任务（${t.referencing.join("、")}）将回退全局兑底推送。确认停用？`)) return;
+	const flipTarget = async (t: NotifyTarget) => {
+		if (t.enabled && t.referencing?.length) {
+			// G-R1：弹窗统一走 uiConfirm；停用前把引用影响面亮出来
+			if (!(await uiConfirm(`停用「${t.name}」后，引用它的任务（${t.referencing.join("、")}）将回退全局兑底推送。确认停用？`, { danger: true }))) return;
+		}
 		setNotifySaving(true);
 		api("/notify-targets", { id: t.id, name: t.name, webhook: "", enabled: !t.enabled }) // webhook 留空 = 服务端保留原值
 			.then(() => loadNotify())
