@@ -36,10 +36,10 @@
 .conn-card .card-menu{position:relative;margin-left:auto}
 .conn-card .card-menu>summary{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;list-style:none;cursor:pointer;color:var(--text-3);font-size:13px;letter-spacing:1px;user-select:none}
 .conn-card .card-menu>summary::-webkit-details-marker{display:none}
-.conn-card .card-menu>summary:hover{background:var(--overlay-1);color:var(--text-1)}
+.conn-card .card-menu>summary:hover{background:var(--bg-hover);color:var(--text-1)}
 .conn-card .card-menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;display:flex;flex-direction:column;gap:2px;min-width:140px;padding:6px;background:var(--bg-sidebar);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-2,var(--shadow-1,0 2px 8px rgba(0,0,0,.12)))}
 .conn-card .card-menu-pop .plink{display:block;width:100%;font-size:12px;padding:6px 8px;border-radius:6px;text-align:left;border:0;background:transparent;color:var(--text-3);cursor:pointer}
-.conn-card .card-menu-pop .plink:hover{background:var(--overlay-1);color:var(--text-1)}
+.conn-card .card-menu-pop .plink:hover{background:var(--bg-hover);color:var(--text-1)}
 
 /* 连接器卡细节：开关对齐标准 22px 高（不再撑成大圆块）；路径降为 12px --text-3；状态灯并入 chips 行 */
 .conn-card .switch{width:34px;height:22px;border-radius:11px;align-self:center;flex-shrink:0}
