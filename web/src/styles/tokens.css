@@ -113,6 +113,10 @@
   --toast-error-bg: #d32f2f;
   --toast-fg: #ffffff;
 
+  /* ---- 终端风格块（ask-preview 等；刻意双主题固定深底，非主题面） ---- */
+  --code-terminal-bg: #0d1117;
+  --code-terminal-fg: #c9d1d9;
+
   /* ---- 动效 ---- */
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --dur: 120ms;

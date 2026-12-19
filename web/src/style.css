@@ -171,10 +171,12 @@ header p{font-size:12px;color:var(--text-3);margin:0}
 .ticket p{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:9px 0 2px}
 .ticket small{font-size:10.5px;color:var(--muted)}
 .artifacts-row{display:flex;gap:4px;flex-wrap:wrap;margin:8px 0 2px}
-.verdict-badge{border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--muted);font-size:12.5px;padding:2px 7px;cursor:pointer}
-.verdict-badge.pass{color:var(--success);border-color:var(--success-border)}
-.verdict-badge.fail{color:var(--error);border-color:var(--danger-border)}
-.verdict-badge.doc{color:var(--info);border-color:var(--info-border)}
+/* PLAN-UI-UNIFY 阶段1：胶囊→点状态（dir-2 语言：6px 圆点+文字，去底框） */
+.verdict-badge{border:0;background:transparent;color:var(--muted);font-size:12.5px;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.verdict-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--text-4);flex:none}
+.verdict-badge.pass{color:var(--success)}.verdict-badge.pass::before{background:var(--success)}
+.verdict-badge.fail{color:var(--danger)}.verdict-badge.fail::before{background:var(--danger)}
+.verdict-badge.doc{color:var(--info)}.verdict-badge.doc::before{background:var(--info)}
 .ticket-actions{display:flex;gap:5px;margin-top:11px}
 .ticket-actions button{font-size:11px;padding:6px 10px;border-radius:6px}
 .ticket-actions button:first-child{flex:1;background:var(--bg-hover);border-color:var(--border-strong)}
@@ -597,7 +599,8 @@ header{padding-left:14px;padding-right:14px}
 .toast.info{background:var(--toast-info-bg)}
 .toast-x{flex:0 0 auto;border:0;background:transparent;color:inherit;opacity:.6;font-size:14px;padding:0 2px;cursor:pointer}
 .toast-x:hover{opacity:1}
-.gate-badge{font-size:12px;padding:1px 7px;border-radius:8px;background:var(--warn-soft);color:var(--warning);border:1px solid var(--warn-border);white-space:nowrap}
+.gate-badge{font-size:12px;padding:0;background:transparent;border:0;color:var(--warning);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.gate-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warning);flex:none}
 .sprint-closure{font-size:11px;color:var(--muted);white-space:nowrap;padding:0 4px}
 .events-box{margin:0 0 10px;border:1px solid var(--border-light);border-radius:8px;padding:8px 10px;font-size:12px}
 .events-box summary{cursor:pointer;color:var(--muted)}
@@ -907,7 +910,7 @@ nav button.active .no{color:var(--amber)}
 .agents-gauge{margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:var(--muted);border:1px solid var(--border-light);border-radius:99px;padding:1px 8px}
 .agents-gauge.hot{color:var(--warning);border-color:var(--warning);background:var(--warn-soft)}
 /* ---- v7-O5 云效偏差 ---- */
-.gate-badge.yx-drift{color:var(--warning);border-color:var(--warn-border)}
+.gate-badge.yx-drift{color:var(--warning)}
 /* ---- v7-F7 回修 ---- */
 button.repair{color:var(--warning);border-color:var(--warn-border)}
 button.repair:hover{background:var(--warn-soft)}
@@ -942,7 +945,7 @@ details.turn-extra .message{margin:0 8px 8px}
 
 /* ---------- v11 polish：侧栏节奏/键盘焦点 + 会话页与对话页样式对齐 ---------- */
 nav button{transition:background .15s ease,color .15s ease}
-nav button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px;border-radius:8px}
+nav button:focus-visible{outline:3px solid var(--accent-soft);outline-offset:-1px;border-radius:8px}
 nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.75}
 .sidebar-collapsed nav .nav-sep{margin:6px 6px}
 .conv-head select{width:100%;font-size:11px;padding:7px 9px;background:var(--bg);border:1px solid var(--border-light);border-radius:7px;color:var(--text-2)}
@@ -1333,7 +1336,7 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .ask-q-header { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--text-3); font-size: 11px; font-weight: 500; line-height: 18px; vertical-align: 1px; }
 .ask-kbd-hint { float: right; color: var(--text-4); font-size: 11px; font-weight: 400; }
 /* 选项 preview：暗色代码块（wa 同款信息形态） */
-.ask-preview { margin: 0; padding: 8px 10px; background: #0d1117; color: #c9d1d9; border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.ask-preview { margin: 0; padding: 8px 10px; background: var(--code-terminal-bg); color: var(--code-terminal-fg); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 /* per-question 备注 */
 .ask-notes-row { display: flex; align-items: center; gap: 8px; }
 .ask-notes-label { flex: none; font-size: 11px; color: var(--text-4); }
@@ -1378,3 +1381,12 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 /* 会话行「?N」待答角标（B 期·切会话问号）：amber 提示色与未读/生成中圆点区分 */
 .ask-dot { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--amber); color: var(--text-on-warn); font-size: 10px; font-weight: 700; line-height: 15px; font-style: normal; text-decoration: none; }
+
+/* ============================================================
+   PLAN-UI-UNIFY 阶段1 · dir-2 语言工具类
+   .mono-label：等宽标签（工单号/阶段名/指标），Linear 工具感的核心节奏
+   .dot / .dot.run/.ok/.err/.warn：6px 状态点（胶囊替代形态）
+   ============================================================ */
+.mono-label{font:600 var(--fs-label)/1.2 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--text-4);flex:none}
+.dot.run{background:var(--accent)}.dot.ok{background:var(--success)}.dot.err{background:var(--danger)}.dot.warn{background:var(--warning)}
