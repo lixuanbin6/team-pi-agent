@@ -50,6 +50,7 @@ import { createPlanTools } from "./plan-tools";
 import { createProposeYunxiaoBatchTool } from "./propose-batch";
 import { createProposeGitlabMergeTool } from "./propose-gitlab-merge";
 import {askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole, loopGuardExtension } from "./inline-extensions";
+import { toolResultSpillForSession } from "./tool-result-spill"; // CC-3：频道会话工具结果落盘（过大只留前 2KB + 文件句柄，全文进 artifacts）
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
 import { maybeRetro } from "./retro";
@@ -390,6 +391,8 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
         ...(role.dbx ? [dbxGuardExtension(role.dbx)] : []),
         // NACOS 防线（G1-C）：readOnly 角色挂 nacos-guard——nacos_call 透传只放行只读白名单，写类硬拒
         ...nacosGuardForRole(role),
+        // CC-3 频道会话工具结果落盘：wecom:* 会话超过 8KB 只留前 2KB + 落盘文件句柄（Web/工单/定时任务会话不装配，行为不变）
+        ...toolResultSpillForSession(key),
       ],
     });
     await resourceLoader.reload();

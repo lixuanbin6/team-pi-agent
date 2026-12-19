@@ -17,7 +17,9 @@ export interface WalEntry { id: string; [k: string]: unknown }
 /** 文件名清洗：key 里的非 [A-Za-z0-9_-] 全部换成 _。不同 key 可能撞同一个文件名（见 agent.ts 的 pendingFileOf 同款逻辑）。 */
 // 同为「单射」清洗（保留 CJK）：pending WAL 文件名按 key 落盘，逐字折叠会让同长度中文名的会话共用一个
 // WAL 文件（restore 回灌时按条目内容里的 key 重投，跨 key 互串）。与 core/history.ts 的规则保持一致。
-export const walFileName = (key: string) => `${key.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_")}.jsonl`;
+// CC-3 导出纯清洗片段供落盘目录名复用（tool-result-spill 的 artifacts 子目录），walFileName 在其上加后缀。
+export const walKeySlug = (key: string) => key.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
+export const walFileName = (key: string) => `${walKeySlug(key)}.jsonl`;
 
 // 每个 key 的写链。链尾空闲时回收，map 不增长。
 const chains = new Map<string, Promise<void>>();
