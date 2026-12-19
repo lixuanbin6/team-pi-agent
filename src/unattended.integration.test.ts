@@ -236,6 +236,25 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     await pA;
   }, 30_000);
 
+  test("并发槽排队的位次提示会发到企微：两个任务占满槽位后，第三条消息收到「排在第 1 位」（2026-12-19 多人使用）", async () => {
+    // 注：简报原稿在释放挂起前 await 第三条 drive——等槽期间 handler 不返回，await 永不落定（实测 60s 超时死锁）；
+    // 且第三条是新会话，runRole 冷启动自身也要吃一个并发槽（key 为空不发 onQueue），不预热则排位事件轮不到主回合。
+    // 故先预热 q3 会话，并把 await 挪到释放之后；标题与断言逐字保留。
+    const h = channels.makeChannelHandler();
+    await drive(h, "预热", "排位频道", "q3");
+    const p1 = drive(h, "HANG 一", "排位频道", "q1");
+    const p2 = drive(h, "HANG 二", "排位频道", "q2");
+    await sleep(300);
+    const p3 = drive(h, "第三条", "排位频道", "q3"); // 卡在等槽，先不 await
+    await sleep(300); // 给 onQueue 位次回调留出发送窗口
+    hangs.shift()!.release("完成");
+    hangs.shift()!.release("完成");
+    const r3 = (await p3).join("|");
+    expect(r3).toContain("排在第 1 位");
+    expect(r3).toContain("回复:");
+    await Promise.all([p1, p2]);
+  }, 60_000);
+
   test("drain 交付间隙（队列已空、isStreaming 未置位）入站不换线：isDraining 并入忙碌判定（2026-12-19 竞态修复）", async () => {
     // 竞态窗口：drainQueue 在 await maybeCompactBeforeSend 上挂起时，队列已 shift 空、isStreaming 未置位——
     // 旧忙碌判定三条件全不满足 → 换线 → openNewLine dispose 掉 drainQueue 手里的旧 session，排队消息静默丢失。

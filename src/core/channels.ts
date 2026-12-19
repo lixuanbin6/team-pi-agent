@@ -11,7 +11,7 @@ import { replyOrNotice } from "./context-handoff";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
 import { audit } from "./audit";
-import { runRole, sessions, withAgentSlot, runPromptSafe, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, isDraining, toImages } from "./agent";
+import { runRole, sessions, withAgentSlot, runPromptSafe, onSlotQueue, lastReplyOf, disposeSession, disposeSessionsOfRole, watchArm, memoryReinjectPrefix, enqueueQueued, drainQueue, pendingQueue, isQueuePaused, isDraining, toImages } from "./agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { mergeChannelSecret } from "../wecom-secret";
 import { splitReplyAndFiles } from "../wecom-file-policy";
@@ -246,7 +246,18 @@ export function makeChannelHandler(): ChannelMessageHandler {
       // CU-3 #1：增量流式（500ms 节流，企微 replyStream 同 streamId 全量替换；不支持流式的渠道/消息自动降级整段回复）
       const stream = img ? null : startReplyStream(adapter, msg, session); // 图片消息不开启流式（终态要附文件行，降级路径更稳）
       const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
-      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${carry}${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
+      // 2026-12-19 多人使用：等并发槽位期间把排位发到企微会话（每轮最多一次；发送失败吞掉；finally 注销防泄漏）
+      let queueNotified = false;
+      const offSlotQueue = onSlotQueue((k, position) => {
+        if (k !== key || queueNotified) return;
+        queueNotified = true;
+        void reply(`[${cfg.name}] ⏳ 目前任务较多，你排在第 ${position} 位，马上轮到`).catch(() => {});
+      });
+      try {
+        await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${carry}${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
+      } finally {
+        offSlotQueue();
+      }
       const full = replyOrNotice(lastReplyOf.get(key), key); // 本轮只产出上下文压缩交接稿时，不发交接稿、不发上一轮旧回复，改发提示
       if (stream) {
         // 流式：终态全文经 finish 送达（超窗/失败已内落主动通道）；此处只补发「📎文件」行，不再重复整段正文

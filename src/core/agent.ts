@@ -196,10 +196,22 @@ export function disposeSessionsOfRoles(roleNames: string[], opts?: { skipStreami
 
 
 // 并发闸的真身在 src/provider-pool.ts（独立模块，被单测直接覆盖）。这里只负责把事件接到 SSE 总线上。
+/** 并发槽排队回调登记：渠道里看不到 UI 的排位，用它在会话里发位次提示。返回取消函数 */
+const slotQueueCallbacks = new Set<(key: string, position: number) => void>();
+export function onSlotQueue(cb: (key: string, position: number) => void): () => void {
+  slotQueueCallbacks.add(cb);
+  return () => { slotQueueCallbacks.delete(cb); };
+}
+// 分发处逐个 try/catch：一个回调抛错不得影响其它回调与并发池（只打日志，事件照常）
+function dispatchSlotQueue(k: string, position: number): void {
+  for (const cb of slotQueueCallbacks) {
+    try { cb(k, position); } catch (e) { console.error(`[agent] onSlotQueue 回调抛错已跳过: ${(e as Error)?.message ?? e}`); }
+  }
+}
 const pool = new ProviderPool({
   maxConcurrent: MAX_CONCURRENT,
   onStart: (k) => emit({ key: ekey(k), type: "queue-start" }),
-  onQueue: (k, position) => emit({ key: ekey(k), type: "queue", position }),
+  onQueue: (k, position) => { emit({ key: ekey(k), type: "queue", position }); dispatchSlotQueue(k, position); },
 });
 // C3 生产接线（2026-12-17）：经租约路径——fn 执行期 ALS 注入租约，ask_user 挂起让槽/
 // 回答重取真正生效（此前直连 pool.acquire，租约机制从未被生产调用）。对外签名不变。
