@@ -1,0 +1,6 @@
+.reqgroups-filter{font-size:var(--fs-caption);color:var(--text-3)}
+.reqgroups-side{margin-left:8px}
+.rg-timer .reqgroups-idle{background:var(--success)}
+.reqgroups-running{color:var(--warning)}
+.reqgroups-error{color:var(--danger)}
+.reqgroups-done{color:var(--success)}

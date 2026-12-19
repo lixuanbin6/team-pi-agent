@@ -1,0 +1,4 @@
+.roles-new{align-self:center;font-size:var(--fs-caption);color:var(--info)}
+.roles-model-row{display:flex;gap:8px}
+.roles-thinking{max-width:120px}
+.roles-tools-toggle{justify-self:start}

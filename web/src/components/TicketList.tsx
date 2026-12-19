@@ -10,6 +10,7 @@ import { Ico } from "./icons";
 import { ContractWaiverButton } from "./ContractWaiverButton";
 import { useApp } from "../state/AppContext";
 import { useTicketStore } from "../stores/ticket";
+import "./ticket-list.css";
 
 // ponytail: 云效风列表视图——表头灰底、实心状态胶囊、按阶段分组页签；单行一条、固定操作列
 export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArtifacts, showDeploy, setAlias, setSprint, setRelated, patchPlan, yxDrift, openTicketMenu, claim, me = "" }: {
@@ -118,9 +119,9 @@ export function TicketList({ tickets, busy, onChat, advance, pickerFor, showArti
           {expanded.has(t.id) && <ExpandRow key={`${t.id}:d`} t={t} tickets={tickets} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} pickerFor={pickerFor} patchPlan={patchPlan}/>}
         </div>;
       })}
-      {loadError ? <div className="empty load-failed" style={{ padding: 24 }} role="alert">加载失败：{loadError}（点右上 ⟳ 或按 R 重试）</div>
-        : !loaded ? <div className="empty tl-loading" style={{ padding: 24 }}>⟳ 加载中…</div>
-        : !rows.length && <div className="empty" style={{ padding: 24 }}>暂无工单</div>}
+      {loadError ? <div className="empty load-failed ticket-empty" role="alert">加载失败：{loadError}（点右上 ⟳ 或按 R 重试）</div>
+        : !loaded ? <div className="empty tl-loading ticket-empty">⟳ 加载中…</div>
+        : !rows.length && <div className="empty ticket-empty">暂无工单</div>}
       {!loaded && !loadError && <div className="tl-skel" aria-hidden="true">{[0, 1, 2].map((i) => <div className="sk-row" key={i}/>)}</div>}
     </div>
   </div>;
@@ -204,6 +205,7 @@ function KidRow({ k, depth }: { k: { serial: string; subject: string; status: st
         .finally(() => setLoading(false));
     }
   };
+  // 内联豁免：子项和空提示的左缩进均依赖递归深度，空提示另加 30px 对齐正文。
   return <>
     <div className={`tl-kid${depth > 0 ? " kid-nested" : ""}`} style={{ paddingLeft: depth * 16 }}>
       <button className={`kid-toggle${open ? " open" : ""}`} title={open ? "收起" : "查询子项"} onClick={toggle}>{loading ? "⟳" : "▸"}</button>
