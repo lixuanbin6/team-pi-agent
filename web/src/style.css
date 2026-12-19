@@ -1395,3 +1395,11 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .mt-1{margin-top:4px}.mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}
 .mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}
 .btn-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* PLAN-UI-UNIFY 二期批次B · 顶部健康状态条（dir-2 四盏灯：闸门/队列/SSE/定时） */
+.health-bar{display:flex;align-items:center;gap:14px;padding:9px 22px;border-bottom:1px solid var(--border-light);background:var(--bg-secondary);font-size:var(--fs-caption);color:var(--text-3)}
+.health-bar .lamp{display:flex;align-items:center;gap:6px}
+.health-bar .lamp i{width:6px;height:6px;border-radius:50%;background:var(--success);flex:none}
+.health-bar .lamp.warn i{background:var(--warning)}
+.health-bar .lamp.err i{background:var(--danger)}
+.health-bar .meta{margin-left:auto;font-family:var(--font-mono);color:var(--text-4)}
