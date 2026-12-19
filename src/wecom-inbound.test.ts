@@ -1,6 +1,14 @@
 // wecom-inbound.test.ts — CU-1 #2/#4：msgId 排重（LRU+时间窗）、聊天 id 提取、非文本提示限频（纯函数，不连企微）
 import { describe, expect, test } from "bun:test";
-import { createDeduper, createNudger, inboundChatId, inboundMsgId, type InboundBody } from "./wecom-inbound";
+import { createDeduper, createNudger, inboundChatId, inboundMsgId, inboundThreadId, type InboundBody } from "./wecom-inbound";
+
+describe("inboundThreadId：会话隔离维度（群聊按人分线）", () => {
+  test("inboundThreadId：群聊=群id@发送人，私聊=发送人，取不到返回空串", () => {
+    expect(inboundThreadId({ chattype: "group", chatid: "g1", from: { userid: "uA" } } as any)).toBe("g1@uA");
+    expect(inboundThreadId({ chattype: "single", from: { userid: "uA" } } as any)).toBe("uA");
+    expect(inboundThreadId({ chattype: "group", from: { userid: "uA" } } as any)).toBe("");
+  });
+});
 
 describe("inboundChatId：聊天维度提取（CU-1 #1 的数据源）", () => {
   test("群聊取 chatid（按群隔离）", () => {

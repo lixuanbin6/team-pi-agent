@@ -104,14 +104,14 @@ setCurrentWorkspace("demo");
 // CU-2：drive 助手改为归一消息链路——handler 消费 (adapter, msg)，回复经 Adapter.replyText/replyFile。
 // fake adapter 只暴露 handler 需要的面（config/replyText/replyFile/type/name）。
 let driveSeq = 0;
-async function drive(handler: (a: any, m: any) => Promise<void>, text: string, name = "测试频道", chatId = "u1", chatKind: "group" | "direct" = "direct"): Promise<string[]> {
+async function drive(handler: (a: any, m: any) => Promise<void>, text: string, name = "测试频道", chatId = "u1", chatKind: "group" | "direct" = "direct", userId = chatId): Promise<string[]> {
   const replies: string[] = [];
   const adapter: any = {
     config: { type: "wecom", name, role: "assistant" }, type: "wecom", name,
     replyText: async (_m: any, t: string) => { replies.push(t); },
     replyFile: async (_m: any, f: string) => { replies.push(`FILE:${f}`); },
   };
-  await handler(adapter, { msgId: `drive_${++driveSeq}`, chatId, chatKind, userId: chatId, text, raw: null });
+  await handler(adapter, { msgId: `drive_${++driveSeq}`, chatId, chatKind, userId, threadId: chatKind === "group" ? `${chatId}@${userId}` : userId, text, raw: null });
   return replies;
 }
 function editRoles(mutate: (r: any) => void): void {
@@ -218,6 +218,22 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
       expect(agent.pendingQueue(key)).toHaveLength(0);
       expect(maxSeqInDir(key)).toBe(1);
     } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
+  }, 30_000);
+
+  test("群聊按人分线：群里 A 的任务没跑完，B 的消息照常处理、不排队（2026-12-19 多人使用）", async () => {
+    const name = "多人群频道";
+    const keyA = "wecom:多人群频道:g1@uA:assistant";
+    const keyB = "wecom:多人群频道:g1@uB:assistant";
+    const pA = drive(channels.makeChannelHandler(), "HANG 慢任务", name, "g1", "group", "uA");
+    await sleep(300);
+    expect(agent.sessions.get(keyA)?.agent.state.isStreaming).toBe(true);
+    const rb = (await drive(channels.makeChannelHandler(), "B 的问题", name, "g1", "group", "uB")).join("|");
+    expect(rb).toContain("回复:");
+    expect(rb).not.toContain("已排队");
+    expect(agent.sessions.get(keyB)).toBeDefined();
+    expect(agent.sessions.get(keyB)).not.toBe(agent.sessions.get(keyA));
+    hangs.shift()!.release("A 完成");
+    await pA;
   }, 30_000);
 
   test("drain 交付间隙（队列已空、isStreaming 未置位）入站不换线：isDraining 并入忙碌判定（2026-12-19 竞态修复）", async () => {
@@ -460,7 +476,8 @@ class FakeClient {
 // 链路：FakeClient（充当 WSClient）→ WecomAdapter.connect（归一/排重/非文本提示）→ makeChannelHandler（会话映射/WAL 队列）→ 假 LLM。
 describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
   const CH = "隔离频道";
-  const keyOf = (chatId: string) => `wecom:${CH}:${chatId}:assistant`;
+  // 群聊按人分线（2026-12-19）：会话键的聊天维度 = threadId（群=chatid@发送人 userid，私聊=userid）
+  const keyOf = (threadId: string) => `wecom:${CH}:${threadId}:assistant`;
   let seq = 0;
   const frame = (chatId: string, text: string, opts?: { group?: boolean; msgid?: string }) => ({
     headers: { req_id: `req_${++seq}` },
@@ -481,29 +498,29 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     ch.onMessage((msg) => void channels.makeChannelHandler()(ch, msg));
     ch.connect();
     client.emit(frame("wr_ga", "@小助手 群A问题"));
-    await settle(() => loadHist(keyOf("wr_ga")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群A 回复");
+    await settle(() => loadHist(keyOf("wr_ga@user_wr_ga")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群A 回复");
     client.emit(frame("wr_gb", "群B问题"));
-    await settle(() => loadHist(keyOf("wr_gb")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群B 回复");
+    await settle(() => loadHist(keyOf("wr_gb@user_wr_gb")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "群B 回复");
     client.emit(frame("uc", "私聊问题", { group: false }));
     await settle(() => loadHist(keyOf("uc")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "私聊C 回复");
 
     // 三路历史互相不可见（治串味验收）
     const userTexts = (k: string) => loadHist(k).filter((m) => m.who === "user").map((m) => String(m.text)).join("|");
-    expect(userTexts(keyOf("wr_ga"))).toContain("群A问题");
-    expect(userTexts(keyOf("wr_ga"))).not.toContain("群B问题");
-    expect(userTexts(keyOf("wr_gb"))).toContain("群B问题");
-    expect(userTexts(keyOf("wr_gb"))).not.toContain("私聊问题");
+    expect(userTexts(keyOf("wr_ga@user_wr_ga"))).toContain("群A问题");
+    expect(userTexts(keyOf("wr_ga@user_wr_ga"))).not.toContain("群B问题");
+    expect(userTexts(keyOf("wr_gb@user_wr_gb"))).toContain("群B问题");
+    expect(userTexts(keyOf("wr_gb@user_wr_gb"))).not.toContain("私聊问题");
     expect(userTexts(keyOf("uc"))).toContain("私聊问题");
     expect(userTexts(keyOf("uc"))).not.toContain("群A问题");
     // 群 @提及 剥离：进会话的文本不带 @前缀
-    expect(userTexts(keyOf("wr_ga"))).not.toContain("@小助手");
+    expect(userTexts(keyOf("wr_ga@user_wr_ga"))).not.toContain("@小助手");
     // 每路独立 ticket；convs 标记群/私聊
     const st = JSON.parse(readFileSync(join(ISO, "state.json"), "utf8"));
-    expect(st.tickets["wecom:隔离频道:wr_ga"]).toBeDefined();
-    expect(st.tickets["wecom:隔离频道:wr_gb"]).toBeDefined();
+    expect(st.tickets["wecom:隔离频道:wr_ga@user_wr_ga"]).toBeDefined();
+    expect(st.tickets["wecom:隔离频道:wr_gb@user_wr_gb"]).toBeDefined();
     expect(st.tickets["wecom:隔离频道:uc"]).toBeDefined();
     const convs = JSON.parse(readFileSync(join(ISO, "convs.json"), "utf8"));
-    expect(convs["wecom:隔离频道:wr_ga"].chatKind).toBe("group");
+    expect(convs["wecom:隔离频道:wr_ga@user_wr_ga"].chatKind).toBe("group");
     expect(convs["wecom:隔离频道:uc"].chatKind).toBe("single");
     ch.disconnect();
   }, 30_000);
@@ -516,13 +533,13 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     ch.connect();
     const f = frame("wr_rd", "会被重放的消息", { msgid: "dup_msg_1" });
     client.emit(f);
-    await settle(() => loadHist(keyOf("wr_rd")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "首轮回复");
-    const histBefore = loadHist(keyOf("wr_rd")).length;
+    await settle(() => loadHist(keyOf("wr_rd@user_wr_rd")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "首轮回复");
+    const histBefore = loadHist(keyOf("wr_rd@user_wr_rd")).length;
     const replyCountBefore = client.replies.length;
     client.emit(f); // SDK 重投：同 msgid 原帧重放
     client.emit(frame("wr_rd", "会被重放的消息", { msgid: "dup_msg_1" })); // 重建同 msgid 帧再放一次
     await sleep(800);
-    expect(loadHist(keyOf("wr_rd")).length).toBe(histBefore); // 历史不变
+    expect(loadHist(keyOf("wr_rd@user_wr_rd")).length).toBe(histBefore); // 历史不变
     expect(client.replies.length).toBe(replyCountBefore);      // 不重复回复
     ch.disconnect();
   }, 30_000);
@@ -540,8 +557,8 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     });
     client.emit(imgFrame("img_1"));
     await settle(() => client.downloadCalls.length === 1, "图片下载");
-    await settle(() => loadHist(keyOf("wr_img")).some((m) => m.who === "assistant"), "图片消息首轮回复");
-    expect(loadHist(keyOf("wr_img")).some((m) => m.who === "user")).toBe(true);
+    await settle(() => loadHist(keyOf("wr_img@u_img")).some((m) => m.who === "assistant"), "图片消息首轮回复");
+    expect(loadHist(keyOf("wr_img@u_img")).some((m) => m.who === "user")).toBe(true);
     expect(client.downloadCalls[0].aeskey).toBe("aes_k");
     // 语音仍拒收：回「暂不支持」且同 chat 限频（连续只提醒一次）；另一群独立提醒
     const voiceFrame = (msgid: string, chat = "wr_voice") => ({
@@ -559,12 +576,12 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     // 无 msgid 的重投（msgid 缺失 → 内容哈希兜底排重）：同 chat 同载荷的文本帧重放，只进一次历史、只回一次
     const noId = { headers: { req_id: "req_n1" }, body: { aibotid: "bot1", chattype: "group", chatid: "wr_hash", from: { userid: "u_hash" }, create_time: 1700000000000, msgtype: "text", text: { content: "哈希兜底重放" } } };
     client.emit(noId);
-    await settle(() => loadHist(keyOf("wr_hash")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "哈希帧首轮回复");
-    const histBefore = loadHist(keyOf("wr_hash")).length;
+    await settle(() => loadHist(keyOf("wr_hash@u_hash")).some((m) => m.who === "assistant" && String(m.text).includes("回复:")), "哈希帧首轮回复");
+    const histBefore = loadHist(keyOf("wr_hash@u_hash")).length;
     const acks = client.replies.filter((r) => r.text.includes("哈希兜底重放")).length;
     client.emit(noId); // 同载荷重放（无 msgid）
     await sleep(800);
-    expect(loadHist(keyOf("wr_hash")).length).toBe(histBefore);
+    expect(loadHist(keyOf("wr_hash@u_hash")).length).toBe(histBefore);
     expect(client.replies.filter((r) => r.text.includes("哈希兜底重放")).length).toBe(acks); // 不重复回复
     ch.disconnect();
   }, 30_000);
@@ -581,12 +598,12 @@ describe("CU-1：真机隔离验证（mock WSClient 全链路）", () => {
     client.emit(frame("wr_wal", "排队消息WAL"));
     await settle(() => client.replies.some((r) => r.text.includes("已排队")), "排队 ack");
     // WAL 落盘：pending/<key>.jsonl 含该条（kernel 重启后 restorePendingFromWal 回灌的前提，机制单测见 ticket-queue.test.ts）
-    const walFile = join(ISO, "pending", walFileName(keyOf("wr_wal")));
+    const walFile = join(ISO, "pending", walFileName(keyOf("wr_wal@user_wr_wal")));
     expect(existsSync(walFile)).toBe(true);
     expect(readFileSync(walFile, "utf8")).toContain("排队消息WAL");
     hangs.shift()!.release("首轮完成");
     // 交付：历史出现该用户消息、最终回复（假 LLM 回显排队文本）经 watcher 推回聊天窗口
-    await settle(() => loadHist(keyOf("wr_wal")).some((m) => m.who === "user" && String(m.text).includes("排队消息WAL")), "排队消息进历史");
+    await settle(() => loadHist(keyOf("wr_wal@user_wr_wal")).some((m) => m.who === "user" && String(m.text).includes("排队消息WAL")), "排队消息进历史");
     await settle(() => client.replies.some((r) => r.text.includes("排队消息WAL")), "最终回复回推（含排队消息文本的回复）");
     await settle(() => !existsSync(walFile) || !readFileSync(walFile, "utf8").includes("排队消息WAL"), "WAL 已清（交付即 ack）");
     ch.disconnect();

@@ -33,6 +33,8 @@ export interface InboundMessage {
   chatKind: ChatKind;
   /** 发送者 userid */
   userId: string;
+  /** 会话隔离维度（会话键、队列、会话页分组用它）：群聊=群 chatid@发送者 userid，私聊=发送者 userid。发送目标仍用 chatId。缺省回落到 chatId */
+  threadId?: string;
   /** 归一后的文本（群聊 @提及 已由适配器剥离；非文本消息适配器自行提示，不进此模型） */
   text: string;
   /** CU-3 #3：图片消息（适配器已下载解密；data=纯 base64 无前缀，path=落盘路径，落盘失败为 null）。无图消息缺省 */

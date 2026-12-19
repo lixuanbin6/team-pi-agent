@@ -90,14 +90,14 @@ describe("进站归一：企微帧 → InboundMessage（handler 不再读 frame 
     const { client, inbound } = setup();
     client.emit(frame({ chatId: "wr_g9", text: "@小助手 帮我查下" }));
     expect(inbound.length).toBe(1);
-    expect(inbound[0]).toMatchObject({ chatId: "wr_g9", chatKind: "group", userId: "u1", text: "帮我查下" });
+    expect(inbound[0]).toMatchObject({ chatId: "wr_g9", chatKind: "group", userId: "u1", text: "帮我查下", threadId: "wr_g9@u1" });
     expect((inbound[0].raw as any).headers.req_id).toBeTruthy();
     expect(inbound[0].msgId).toBeTruthy();
   });
   test("私聊帧：chatId=发送人 userid、chatKind=direct（按人隔离的数据源）", async () => {
     const { client, inbound } = setup();
     client.emit(frame({ group: false, userid: "zhang", text: "你好" }));
-    expect(inbound[0]).toMatchObject({ chatId: "zhang", chatKind: "direct", text: "你好" });
+    expect(inbound[0]).toMatchObject({ chatId: "zhang", chatKind: "direct", text: "你好", threadId: "zhang" });
   });
   test("同 msgid 重放被排重；无 msgid 用内容哈希兜底", async () => {
     const { client, inbound } = setup();

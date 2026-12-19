@@ -5,7 +5,7 @@
 import { WSClient, generateReqId, type WsFrame } from "@wecom/aibot-node-sdk";
 import { readFileSync } from "node:fs";
 import { checkSendableFile } from "../wecom-file-policy";
-import { createDeduper, createNudger, inboundChatId, inboundMsgId, extractImage, extractMixedText, type InboundBody } from "../wecom-inbound";
+import { createDeduper, createNudger, inboundChatId, inboundMsgId, inboundThreadId, extractImage, extractMixedText, type InboundBody } from "../wecom-inbound";
 import { saveImageAttachment } from "../core/ticket-queue";
 import { PASSIVE_WINDOW_MS } from "./reply-stream";
 import type { ChannelAdapter, ChannelConfig, ChannelStatus, ChannelStreamHandle, InboundMessage } from "./types";
@@ -110,7 +110,7 @@ export class WecomAdapter implements ChannelAdapter {
         const { buffer } = await this.client.downloadFile(img.url, img.aeskey);
         const path = saveImageAttachment(buffer);
         this.lastChatId = chatId;
-        await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), text, image: { data: buffer.toString("base64"), mimeType: path ? (path.endsWith(".png") ? "image/png" : path.endsWith(".gif") ? "image/gif" : path.endsWith(".webp") ? "image/webp" : "image/jpeg") : "image/png", path }, raw: frame });
+        await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), threadId: inboundThreadId(b), text, image: { data: buffer.toString("base64"), mimeType: path ? (path.endsWith(".png") ? "image/png" : path.endsWith(".gif") ? "image/gif" : path.endsWith(".webp") ? "image/webp" : "image/jpeg") : "image/png", path }, raw: frame });
       } catch (e: any) {
         if (this.nudge.should(chatId)) void this.client.replyStream(frame, generateReqId("r"), `图片接收失败：${String(e?.message ?? e).slice(0, 120)}`, true).catch(() => {});
       }
@@ -120,7 +120,7 @@ export class WecomAdapter implements ChannelAdapter {
     if (chatKind === "group") text = text.replace(/^@\S+\s*/, "");
     if (!text.trim()) return;
     this.lastChatId = chatId; // 掉线提示的回送目标 = 最近与你对话的会话
-    await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), text, raw: frame });
+    await cb({ msgId, chatId, chatKind, userId: String(b.from?.userid ?? ""), threadId: inboundThreadId(b), text, raw: frame });
   }
 
   /** 重连成功后的掉线告知（阈值+节流见字段注释）。通知失败静默——提示本身不能变成新的故障面。 */

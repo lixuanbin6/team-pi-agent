@@ -153,6 +153,9 @@ export function makeChannelHandler(): ChannelMessageHandler {
   const cmdThrottle = createCommandThrottle(); // CU-3 #2：指令限频（实例级——delta 重建 handler 时随新实例重置）
   return async (adapter: ChannelAdapter, msg: InboundMessage) => {
     const cfg = adapter.config;
+    // 群聊按人分线（2026-12-19）：scope = threadId（群=群id@发送人，私聊=发送人，缺省回落 chatId）。
+    // 只用于会话键/指令限频/会话页分组/别名；reply()/pushMessage 的发送目标与审计 object 仍用 msg.chatId。
+    const scope = msg.threadId || msg.chatId;
     const msgAt = Date.now(); // 被动时效窗计时起点（CU-3 #1：超窗后被动通道不再尝试，直走主动兑底）
     // 回复合成：文本走被动应答通道（企微 replyStream），「📎文件:」行走文件通道（策略校验在 Adapter 内）。
     // CU-3 #1 超窗兑底：被动通道失败/超窗自动落主动 pushMessage（企微 Adapter 实现 pushMessage，无时效窗）。
@@ -174,8 +177,8 @@ export function makeChannelHandler(): ChannelMessageHandler {
       // 「日志」前缀收编为指令但保留原路由语义（logbot 角色 + 查询串），落历史照旧。
       const cmd = matchCommand(msg.text);
       if (cmd && cmd.command !== "log") {
-        if (!cmdThrottle.should(msg.chatId, cmd.command)) return; // 窗口内重复指令静默忽略（防 /new 连点重建会话）
-        const tid0 = `${adapter.type}:${adapter.name}:${msg.chatId}`;
+        if (!cmdThrottle.should(scope, cmd.command)) return; // 窗口内重复指令静默忽略（防 /new 连点重建会话）
+        const tid0 = `${adapter.type}:${adapter.name}:${scope}`;
         if (cmd.command === "help") { await reply(HELP_TEXT); return; }
         if (cmd.command === "unknown") { await reply(unknownCommandReply(cmd.arg ?? "")); return; }
         if (cmd.command === "status") {
@@ -202,9 +205,10 @@ export function makeChannelHandler(): ChannelMessageHandler {
       if (isLog ? !query : (!query && !msg.image)) { await reply("用法：日志 <报错关键字 | traceId>"); return; }
       // CU-1 #1：会话键加聊天维度——群聊按群隔离、私聊按人隔离。此前 tid 只含频道名，同频道所有群/私聊
       // 共用一个会话，跨人上下文互相可见（串味）。历史会话（旧 tid）不迁移：新映射自然开新会话。
+      // 群聊按人分线（2026-12-19）：scope 取代 chatId 作为聊天维度——群聊=群id@发送人，群内互不排队；旧按群线不迁移。
       // CU-2：前缀 = 渠道 type——wecom 时与 CU-1 的 `wecom:{频道}:{chatId}` 逐字节一致（存量会话零迁移）；
       // mock/新渠道天然隔离。chatKind（group|direct）由 Adapter 归一，与 convs 的展示口径一致。
-      const tid = `${adapter.type}:${adapter.name}:${msg.chatId}`;
+      const tid = `${adapter.type}:${adapter.name}:${scope}`;
       const key = `${tid}:${roleName}`;
       if (changedRoles.has(roleName)) {
         // 角色配置刚变更：该频道会话开新线（旧对话含过时结论，不再污染新上下文）
@@ -216,8 +220,8 @@ export function makeChannelHandler(): ChannelMessageHandler {
       }
       maybeRotateChannelLine(key); // CC-1：空闲超 TTL 或超单线预算自动换线（忙碌会话在函数内拦截不换；刚开出的空线 lastMsgAt=null 不会被再次换出）
       await runRole(tid, roleName);
-      upsertChannelConv(cfg.name, roleName, getCurrentWorkspace(), msg.chatId ? { id: msg.chatId, group: msg.chatKind === "group" } : undefined); // 会话页一等公民：频道对话写 convs.json（按频道分组，区分群/私聊）
-      { const s = loadState(); const t = s.tickets[tid]; if (t) { t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name} · ${msg.chatId}`; saveState(s); } }
+      upsertChannelConv(cfg.name, roleName, getCurrentWorkspace(), msg.chatId ? { id: scope, group: msg.chatKind === "group" } : undefined); // 会话页一等公民：频道对话写 convs.json（按频道分组，区分群/私聊；id=scope 群聊按人）
+      { const s = loadState(); const t = s.tickets[tid]; if (t) { t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name} · ${scope}`; saveState(s); } }
       // 注意：不把 t.project 改写成「当前」工作区。runRole 用 t.project ?? getCurrentWorkspace() 兜底即可；
       // 此前那行会让频道会话在多工作区下被错误地钉到最后一个活跃工作区。
       const session = sessions.get(key);

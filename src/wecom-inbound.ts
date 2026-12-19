@@ -28,6 +28,15 @@ export function inboundChatId(b: InboundBody): string {
   return typeof id === "string" && id ? id : "";
 }
 
+/** 会话隔离维度：群聊按「群内每个人」隔离（群 chatid@发送人 userid），私聊按人（userid）。取不到返回空串 */
+export function inboundThreadId(b: InboundBody): string {
+  const uid = b.from?.userid;
+  if (typeof uid !== "string" || !uid) return "";
+  if (b.chattype !== "group") return uid;
+  const gid = b.chatid;
+  return typeof gid === "string" && gid ? `${gid}@${uid}` : "";
+}
+
 /** 进站消息的排重键：优先 SDK msgid；缺失时用 hash(chatId+时间戳+内容) 兜底（重投的相同载荷会同键）。 */
 export function inboundMsgId(b: InboundBody, chatId: string): string {
   if (typeof b.msgid === "string" && b.msgid) return b.msgid;
