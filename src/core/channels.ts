@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
-import { appendHist, curSeq, setActiveSeq, writeHist } from "./history";
+import { appendHist, curSeq, histFile, readHistFile, setActiveSeq, writeHist, type HistMsg } from "./history";
+import { shouldRotateChannelLine, lastMsgAtOf, estimateHistTokens } from "./channel-line";
 import { replyOrNotice } from "./context-handoff";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
@@ -76,6 +77,35 @@ export function refreshRolesIfChanged(): { changed: string[]; added: string[]; r
 }
 /** 测试用：重置哨兵状态 */
 export function resetRoleSentinelForTest(): void { rolesRaw = null; changedRoles.clear(); }
+
+// ---------- 会话换线（CC-1）：/new 开线 + 入站自动换线 ----------
+/** 开新线（/new 与自动换线共用）：写空历史、seq+1、置为当前线；会话空闲时释放旧会话（流式中的会话切线不打断）。
+ *  carryFrom：自动换线时记上一条线的 seq（后续任务生成交接前缀用）；手动 /new、角色变更开线不设。返回新线 seq。 */
+export function openNewLine(key: string, opts?: { carryFrom?: number }): number {
+  const sess = sessions.get(key);
+  const plan = planNewLine(Boolean(sess?.agent.state.isStreaming));
+  const next = curSeq(key) + 1;
+  writeHist(key, next, { msgs: [], ...(opts?.carryFrom !== undefined ? { carryFrom: opts.carryFrom } : {}) });
+  setActiveSeq(key, next);
+  if (plan.disposeSession && sess) disposeSession(key);
+  return next;
+}
+
+/** 入站时的换线判定（CC-1）：仅频道会话（wecom: 前缀，web/工单/定时任务会话不涉）；忙碌（流式中/有排队/队列暂停）不换。
+ *  判定依据只认落盘的瘦历史（最后一条消息时间/条数/估算 token）——进程重启后可复现；换线后新线为空，不会被再次换出。 */
+export function maybeRotateChannelLine(key: string): { rotated: boolean; reason: "ttl" | "budget" | null } {
+  if (!key.startsWith("wecom:")) return { rotated: false, reason: null }; // 非频道会话不读历史直接返回
+  if (sessions.get(key)?.agent.state.isStreaming || pendingQueue(key).length > 0 || isQueuePaused(key)) return { rotated: false, reason: null };
+  let msgs: HistMsg[];
+  try { msgs = readHistFile(histFile(key, curSeq(key))).msgs; }
+  catch { return { rotated: false, reason: null }; } // 无历史文件 = 品牌新线，无换线依据
+  const reason = shouldRotateChannelLine({ lastMsgAt: lastMsgAtOf(msgs), msgCount: msgs.length, estTokens: estimateHistTokens(msgs), now: Date.now() });
+  if (!reason) return { rotated: false, reason: null };
+  const prev = curSeq(key);
+  const next = openNewLine(key, { carryFrom: prev });
+  console.log(`[channel-line] ${key} 自动换线：reason=${reason} prevSeq=${prev} newSeq=${next}`);
+  return { rotated: true, reason };
+}
 
 // ---------- 频道消息处理：启动与保存频道共用同一个处理器 ----------
 // 此前两处各写一份且已分叉：保存频道后的回调用 __global__ 会话（所有频道混在一起）、不登记频道会话、
@@ -150,13 +180,9 @@ export function makeChannelHandler(): ChannelMessageHandler {
         if (cmd.command === "new") {
           // 重置该聊天会话（对齐 POST /conversations/new 语义）：开新历史线，空闲会话销毁（下次消息重建）；流式中的会话切线不打断
           const key0 = `${tid0}:${cfg.role}`;
-          const sess0 = sessions.get(key0);
-          const plan = planNewLine(Boolean(sess0?.agent.state.isStreaming));
-          const next = curSeq(key0) + 1;
-          writeHist(key0, next, { msgs: [] });
-          setActiveSeq(key0, next);
-          if (plan.disposeSession && sess0) disposeSession(key0);
-          await reply(`【${cfg.name}】会话已重置（新对话线 seq=${next}${plan.disposeSession ? "，旧会话已释放" : "，旧回合继续跑完不中断"}）`);
+          const disposeOld = !sessions.get(key0)?.agent.state.isStreaming; // 与 openNewLine 内部判定同口径（无会话 = 空闲）
+          const next = openNewLine(key0);
+          await reply(`【${cfg.name}】会话已重置（新对话线 seq=${next}${disposeOld ? "，旧会话已释放" : "，旧回合继续跑完不中断"}）`);
           return;
         }
       }
@@ -180,6 +206,7 @@ export function makeChannelHandler(): ChannelMessageHandler {
         changedRoles.delete(roleName);
         console.log(`[wecom] ${key} 角色已更新，历史开新线 seq=${next}`);
       }
+      maybeRotateChannelLine(key); // CC-1：空闲超 TTL 或超单线预算自动换线（忙碌会话在函数内拦截不换；刚开出的空线 lastMsgAt=null 不会被再次换出）
       await runRole(tid, roleName);
       upsertChannelConv(cfg.name, roleName, getCurrentWorkspace(), msg.chatId ? { id: msg.chatId, group: msg.chatKind === "group" } : undefined); // 会话页一等公民：频道对话写 convs.json（按频道分组，区分群/私聊）
       { const s = loadState(); const t = s.tickets[tid]; if (t) { t.channel = cfg.name; if (!t.alias) t.alias = `频道 · ${cfg.name} · ${msg.chatId}`; saveState(s); } }

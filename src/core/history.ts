@@ -6,7 +6,7 @@ import { HIST_DIR, PI_SESSION_DIR } from "./paths";
 import type { Plan } from "./plan-store"; // 仅类型：避免运行时循环依赖
 
 export interface HistMsg { at: string; role: string; who: string; text: string; image?: string }
-export interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[]; plans?: Plan[] }
+export interface HistFile { title?: string; sessionFile?: string; decisions?: string[]; msgs: HistMsg[]; plans?: Plan[]; carryFrom?: number }
 
 export const readHistFile = (file: string): HistFile => {
   const raw = JSON.parse(readFileSync(file, "utf8"));

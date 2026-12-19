@@ -161,6 +161,43 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     expect(again).toContain("回复:");
     expect(again).not.toContain("没有生成回复");
   }, 30_000);
+
+  test("频道会话按任务自动换线：空闲超过 TTL → 开新线并释放旧会话；TTL 内不换（2026-12-19 CC-1）", async () => {
+    const { maxSeqInDir } = await import("./core/history");
+    const key = "wecom:换线频道:u-rot:assistant";
+    await drive(channels.makeChannelHandler(), "第一条", "换线频道", "u-rot");
+    const first = agent.sessions.get(key);
+    process.env.CHANNEL_TASK_TTL_MS = "600000";
+    try {
+      await drive(channels.makeChannelHandler(), "紧接着", "换线频道", "u-rot"); // TTL 内：不换线
+      expect(agent.sessions.get(key)).toBe(first);
+      expect(maxSeqInDir(key)).toBe(1);
+      process.env.CHANNEL_TASK_TTL_MS = "1";
+      await sleep(1100); // 超过 TTL
+      const replies = (await drive(channels.makeChannelHandler(), "隔了一会儿", "换线频道", "u-rot")).join("|");
+      expect(replies).toContain("回复:"); // 新线照常回复
+      expect(agent.sessions.get(key)).not.toBe(first); // 旧会话已释放，新线建了新会话
+      expect(maxSeqInDir(key)).toBe(2);
+    } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
+  }, 30_000);
+
+  test("机器人正忙时到达的消息不触发换线：照常排队，队列清空后仍在原线（2026-12-19 CC-1）", async () => {
+    const { maxSeqInDir } = await import("./core/history");
+    const key = "wecom:忙线频道:u-busy:assistant";
+    process.env.CHANNEL_TASK_TTL_MS = "1";
+    try {
+      const p = drive(channels.makeChannelHandler(), "HANG 慢任务", "忙线频道", "u-busy");
+      await sleep(300);
+      expect(agent.sessions.get(key)?.agent.state.isStreaming).toBe(true);
+      await drive(channels.makeChannelHandler(), "排队的那条", "忙线频道", "u-busy");
+      expect(agent.pendingQueue(key)).toHaveLength(1);
+      hangs.shift()!.release("慢任务完成");
+      await p;
+      await sleep(1500); // 等 drain 交付排队消息
+      expect(agent.pendingQueue(key)).toHaveLength(0);
+      expect(maxSeqInDir(key)).toBe(1);
+    } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
+  }, 30_000);
 });
 
 describe("B5：角色配置变更——不中止流式中的回合", () => {
