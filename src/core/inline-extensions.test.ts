@@ -208,9 +208,25 @@ describe("loopGuardExtension（防循环熔断+授权）", () => {
     const loop = captureHandler(loopGuardExtension("wecom:测试频道:u1:assistant", { limit: 2, authTimeoutMs: 60_000 }));
     await loop({ toolName: "prodlog_search", input: { q: "same" } });
     const before = pendingAsks.size;
+    frames.length = 0;
     const r = await loop({ toolName: "prodlog_search", input: { q: "same" } });
     expect(pendingAsks.size).toBe(before);
     expect(r).toEqual({ block: true, reason: CHANNEL_ASK_STOP_HINT });
+    // 裁定钉子①：审计行照写，文案不写「挂起等待用户授权」而用频道版「已直接停止」
+    expect(readAudit().some((a) => a.action === "tool.loop.block" && a.detail === "同一调用连续 2 次，频道会话无法弹卡授权，已直接停止")).toBe(true);
+    // 裁定钉子②：tool-loop-blocked 帧照发不动
+    expect(frames.some((f) => f.type === "tool-loop-blocked" && f.tool === "prodlog_search" && f.attempts === 2)).toBe(true);
+    expect(frames.some((f) => f.type === "ask")).toBe(false); // 不弹卡：无 ask 帧
+  });
+  test("Web 会话：熔断仍写审计「挂起等待用户授权」并弹卡（原文案回归钉子）", async () => {
+    const h = captureHandler(loopGuardExtension("s-loop-web-audit", { limit: 2, authTimeoutMs: 50 }));
+    const ev = { toolName: "prodlog_search", input: { q: "web-audit" } };
+    await h(ev); // streak=1 放行
+    const second = h(ev); // streak=2 熔断：写审计 + 弹卡挂起
+    const entry = [...pendingAsks.values()].filter((p) => p.question.includes("连续 2 次")).at(-1)!;
+    entry.resolve("放弃"); // 立即应答释放，不等超时
+    expect((await second as any)?.block).toBe(true);
+    expect(readAudit().some((a) => a.action === "tool.loop.block" && a.detail === "同一调用连续 2 次，挂起等待用户授权")).toBe(true);
   });
 
   test("②放弃：block 含放弃语义并写审计；同调用再发会再挂起（由用户逐轮决定）", async () => {
