@@ -225,15 +225,20 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     const keyA = "wecom:多人群频道:g1@uA:assistant";
     const keyB = "wecom:多人群频道:g1@uB:assistant";
     const pA = drive(channels.makeChannelHandler(), "HANG 慢任务", name, "g1", "group", "uA");
-    await sleep(300);
-    expect(agent.sessions.get(keyA)?.agent.state.isStreaming).toBe(true);
-    const rb = (await drive(channels.makeChannelHandler(), "B 的问题", name, "g1", "group", "uB")).join("|");
-    expect(rb).toContain("回复:");
-    expect(rb).not.toContain("已排队");
-    expect(agent.sessions.get(keyB)).toBeDefined();
-    expect(agent.sessions.get(keyB)).not.toBe(agent.sessions.get(keyA));
-    hangs.shift()!.release("A 完成");
-    await pA;
+    try {
+      await sleep(300);
+      expect(agent.sessions.get(keyA)?.agent.state.isStreaming).toBe(true);
+      const rb = (await drive(channels.makeChannelHandler(), "B 的问题", name, "g1", "group", "uB")).join("|");
+      expect(rb).toContain("回复:");
+      expect(rb).not.toContain("已排队");
+      expect(agent.sessions.get(keyB)).toBeDefined();
+      expect(agent.sessions.get(keyB)).not.toBe(agent.sessions.get(keyA));
+      hangs.shift()!.release("A 完成");
+      await pA;
+    } finally {
+      while (hangs.length > 0) hangs.shift()!.release("清理"); // 断言失败也不留残留挂起，免得污染同文件后续挂起型用例
+      await pA.catch(() => {});
+    }
   }, 30_000);
 
   test("并发槽排队的位次提示会发到企微：两个任务占满槽位后，第三条消息收到「排在第 1 位」（2026-12-19 多人使用）", async () => {
@@ -242,17 +247,27 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
     // 故先预热 q3 会话，并把 await 挪到释放之后；标题与断言逐字保留。
     const h = channels.makeChannelHandler();
     await drive(h, "预热", "排位频道", "q3");
-    const p1 = drive(h, "HANG 一", "排位频道", "q1");
-    const p2 = drive(h, "HANG 二", "排位频道", "q2");
-    await sleep(300);
-    const p3 = drive(h, "第三条", "排位频道", "q3"); // 卡在等槽，先不 await
-    await sleep(300); // 给 onQueue 位次回调留出发送窗口
-    hangs.shift()!.release("完成");
-    hangs.shift()!.release("完成");
-    const r3 = (await p3).join("|");
-    expect(r3).toContain("排在第 1 位");
-    expect(r3).toContain("回复:");
-    await Promise.all([p1, p2]);
+    // let + try 前声明：断言若在早期失败，finally 也能安全引用（不因 TDZ 再抛错盖掉原始错误）
+    let p1: Promise<string[]> | undefined;
+    let p2: Promise<string[]> | undefined;
+    let p3: Promise<string[]> | undefined;
+    try {
+      p1 = drive(h, "HANG 一", "排位频道", "q1");
+      p2 = drive(h, "HANG 二", "排位频道", "q2");
+      await sleep(300);
+      p3 = drive(h, "第三条", "排位频道", "q3"); // 卡在等槽，先不 await
+      await sleep(300); // 给 onQueue 位次回调留出发送窗口
+      hangs.shift()!.release("完成");
+      hangs.shift()!.release("完成");
+      const r3 = (await p3).join("|");
+      expect(r3).toContain("排在第 1 位");
+      expect(r3).toContain("回复:");
+      await Promise.all([p1, p2]);
+    } finally {
+      while (hangs.length > 0) hangs.shift()!.release("清理"); // 断言失败也不留残留挂起，免得污染同文件后续挂起型用例
+      const started = [p1, p2, p3].filter((p): p is Promise<string[]> => p !== undefined);
+      await Promise.all(started.map((p) => p.catch(() => {})));
+    }
   }, 60_000);
 
   test("drain 交付间隙（队列已空、isStreaming 未置位）入站不换线：isDraining 并入忙碌判定（2026-12-19 竞态修复）", async () => {
