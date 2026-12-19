@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WF_ROOT, AGENT_DIR } from "./paths";
-import { resolveWecomWebhook } from "./notify";
+import { pushDestinationsForTask, sendWecomText } from "./notify";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, histFile, readHistFile, setActiveSeq, writeHist, type HistMsg } from "./history";
@@ -369,17 +369,19 @@ export async function runTask(name: string, opts: { catchUp?: boolean; plannedAt
     tasks[name] = task; saveSched(tasks);
     // F3：ExecutionRecord 追加落盘（schedule-history.jsonl 一行一记录；落盘失败只记日志不阻断）
     appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: task.lastRun.ok, catchUp: opts.catchUp === true });
-    // 企微通知——有 webhook 才发，失败不阻塞；目标经 notify 配置解析（settings 优先/env 兑底，总开关可关）
-    const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
-    if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `【${name}】\n${reply.slice(0, 800)}` } }) }).catch(() => {});
+    // 企微通知——目的地经 notify 解析（任务选了推送目标只推那些；否则全局兑底；总开关可全关）；发送失败不阻塞
+    const dests = pushDestinationsForTask(AGENT_DIR, WF_ROOT, process.env.WECOM_WEBHOOK, task.notifyTargets);
+    for (const d of dests) void sendWecomText(d.webhook, `【${name}】\n${reply.slice(0, 800)}`);
     return task;
   } catch (e) {
     // F2-1：失败可见——历史落 ok:false + 企微告警。此前只在成功路径落 history/发通知，
     // 坏任务（模型报错/会话建立失败）静默无痕，直到人去翻内核日志才发现定时任务早已连续失败。
     const msg = ((e as Error)?.message ?? String(e)).slice(0, 800);
     const at = new Date().toISOString();
+    let failedTargets: string[] | undefined;
     try {
       const cur = loadSched(); // 重新 load：不用外层快照整包覆盖（并发改动丢字段，同 finishArtifact 的坑）
+      failedTargets = cur[name]?.notifyTargets;
       if (cur[name]) {
         cur[name].lastRun = { at, reply: `执行失败：${msg}`.slice(0, 2000), ok: false };
         cur[name].history = [{ at, ok: false, reply: `执行失败：${msg}`, ...(opts.catchUp ? { catchUp: true } : {}) }, ...(cur[name].history ?? [])].slice(0, 10);
@@ -387,8 +389,8 @@ export async function runTask(name: string, opts: { catchUp?: boolean; plannedAt
       }
       appendExecRecord({ task: name, plannedAt, startedAt: startedAt.toISOString(), endedAt: new Date().toISOString(), ok: false, error: msg.slice(0, 300), catchUp: opts.catchUp === true });
     } catch (se) { console.error(`[sched:${name}] 失败历史落盘失败:`, (se as Error).message); }
-    const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
-    if (hook) fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ msgtype: "text", text: { content: `[pi-agent] 定时任务【${name}】执行失败：${msg.slice(0, 500)}` } }) }).catch(() => {});
+    const dests = pushDestinationsForTask(AGENT_DIR, WF_ROOT, process.env.WECOM_WEBHOOK, failedTargets);
+    for (const d of dests) void sendWecomText(d.webhook, `[pi-agent] 定时任务【${name}】执行失败：${msg.slice(0, 500)}`);
     console.error(`[sched:${name}] 执行失败：${msg}`);
     throw e;
   }

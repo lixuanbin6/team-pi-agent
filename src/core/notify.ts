@@ -1,7 +1,7 @@
 // notify.ts — 定时任务企微推送配置。settings.json（UI 可配，保存即生效）优先，env WECOM_WEBHOOK 兜底。
 // 读路径：runTask 每次推送前现读（一天几次的量级，文件读开销可忽略）→ UI 改配置无需重启内核。
 // 写路径：/notify-config（admin 域）。总开关 wecomPushEnabled=false 直接短路推送（含失败告警）。
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 export type NotifyConfig = { wecomWebhook?: string; wecomPushEnabled?: boolean };
@@ -48,4 +48,49 @@ export async function sendWecomText(hook: string, content: string): Promise<{ ok
 	} catch (e) {
 		return { ok: false, err: (e as Error).message };
 	}
+}
+
+// ---- 推送目标（可管理实体）：WF_ROOT/notify-targets.json，频道面板 CRUD，定时任务按 id 多选 ----
+
+export type NotifyTarget = { id: string; name: string; type: "wecom-webhook"; webhook: string; enabled: boolean };
+
+export function notifyTargetsFile(wfRoot: string): string {
+	return join(wfRoot, "notify-targets.json");
+}
+
+export function loadNotifyTargets(wfRoot: string): NotifyTarget[] {
+	try {
+		const f = notifyTargetsFile(wfRoot);
+		if (!existsSync(f)) return [];
+		const arr = JSON.parse(readFileSync(f, "utf8"));
+		if (!Array.isArray(arr)) return [];
+		return arr.filter((t): t is NotifyTarget => !!t && typeof t.id === "string" && typeof t.webhook === "string");
+	} catch {
+		return [];
+	}
+}
+
+export function saveNotifyTargets(wfRoot: string, targets: NotifyTarget[]): void {
+	const f = notifyTargetsFile(wfRoot);
+	const tmp = f + ".tmp";
+	writeFileSync(tmp, JSON.stringify(targets, null, 2));
+	renameSync(tmp, f); // 原子写：不留半截文件（对齐 mcp-config/saveSched 模式）
+}
+
+export type PushDestination = { id: string; name: string; webhook: string };
+
+/**
+ * 任务推送目的地解析：总开关关 → []（含失败告警一起停）；
+ * 任务显式选了目标 → 取启用的匹配项（已删/停用的跳过，不报错——删除目标不应挒掉任务）；
+ * 未选 → 全局兑底（settings webhook → env WECOM_WEBHOOK）。后端通知与巡检报告共用此解析。
+ */
+export function pushDestinationsForTask(agentDir: string, wfRoot: string, envHook: string | undefined, taskTargets?: string[]): PushDestination[] {
+	const cfg = readNotifyConfig(agentDir);
+	if (cfg.wecomPushEnabled === false) return [];
+	if (Array.isArray(taskTargets) && taskTargets.length) {
+		const store = loadNotifyTargets(wfRoot);
+		return store.filter((t) => t.enabled && taskTargets.includes(t.id)).map(({ id, name, webhook }) => ({ id, name, webhook }));
+	}
+	const hook = cfg.wecomWebhook || envHook || "";
+	return hook ? [{ id: "global", name: "全局兑底", webhook: hook }] : [];
 }

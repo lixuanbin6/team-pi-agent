@@ -35,6 +35,13 @@ describe("isDue：本轮巡检该不该跑", () => {
 });
 
 describe("mergeSchedPatch：POST /schedule patch 字段保全（once/history/lastRun 不丢）", () => {
+  test("notifyTargets：数组覆盖 / 缺省沿用 prev（保护 curl 建的存量任务）", () => {
+    const prev: SchedTask = { name: "t", cron: "0 9 * * 1-5", role: "ops", prompt: "p", enabled: true, notifyTargets: ["a"] };
+    expect(mergeSchedPatch(prev, { name: "t", cron: prev.cron, role: prev.role, prompt: "p", enabled: true, notifyTargets: ["b", "c"] }).notifyTargets).toEqual(["b", "c"]);
+    expect(mergeSchedPatch(prev, { name: "t", cron: prev.cron, role: prev.role, prompt: "p", enabled: true }).notifyTargets).toEqual(["a"]);
+    expect(mergeSchedPatch(undefined, { name: "t", cron: prev.cron, role: prev.role, prompt: "p", enabled: true }).notifyTargets).toBeUndefined();
+  });
+
   const prev: SchedTask = {
     name: "retro:V39", cron: "0 0 1 1 *", role: "pi", prompt: "复盘", enabled: true, once: true,
     title: "迭代复盘", assignee: "lixb",

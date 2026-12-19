@@ -56,3 +56,46 @@ describe("maskWebhook（key 只露尾 4 位）", () => {
     expect(maskWebhook("https://example.com/very/long/path/secret-value-1234567890")).toContain("****");
   });
 });
+
+// ---- pushDestinationsForTask（任务级目的地解析）----
+import { pushDestinationsForTask, loadNotifyTargets, saveNotifyTargets, type NotifyTarget } from "./notify";
+
+const mkTargets = (dir: string, targets: NotifyTarget[]) => saveNotifyTargets(dir, targets);
+
+describe("pushDestinationsForTask（总开关/任务多选/全局兑底）", () => {
+  const wf = tmpAgentDir();
+  const hook = "https://qyapi.weixin.qq.com/hook";
+
+  test("总开关关 → 无论任务怎么选都 []", () => {
+    const dir = tmpAgentDir();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ wecomPushEnabled: false }));
+    mkTargets(wf, [{ id: "a", name: "群A", type: "wecom-webhook", webhook: hook, enabled: true }]);
+    expect(pushDestinationsForTask(dir, wf, hook, ["a"])).toEqual([]);
+  });
+
+  test("任务选了目标 → 只推启用的匹配项；已删/停用的跳过", () => {
+    const dir = tmpAgentDir();
+    mkTargets(wf, [
+      { id: "a", name: "群A", type: "wecom-webhook", webhook: "https://x/a", enabled: true },
+      { id: "b", name: "群B", type: "wecom-webhook", webhook: "https://x/b", enabled: false },
+    ]);
+    expect(pushDestinationsForTask(dir, wf, hook, ["a", "b", "ghost"])).toEqual([{ id: "a", name: "群A", webhook: "https://x/a" }]);
+    expect(loadNotifyTargets(wf).length).toBe(2);
+  });
+
+  test("任务未选 → 全局兑底（settings webhook 优先于 env）", () => {
+    const dir = tmpAgentDir();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ wecomWebhook: "https://x/global" }));
+    expect(pushDestinationsForTask(dir, wf, hook, undefined)).toEqual([{ id: "global", name: "全局兑底", webhook: "https://x/global" }]);
+    expect(pushDestinationsForTask(dir, wf, hook, [])).toEqual([{ id: "global", name: "全局兑底", webhook: "https://x/global" }]);
+  });
+
+  test("无 settings 无 env 无任务目标 → []", () => {
+    expect(pushDestinationsForTask(tmpAgentDir(), wf, undefined, undefined)).toEqual([]);
+  });
+
+  test("原子写：saveNotifyTargets 落盘可回读", () => {
+    mkTargets(wf, [{ id: "z", name: "群Z", type: "wecom-webhook", webhook: "https://x/z", enabled: true }]);
+    expect(loadNotifyTargets(wf).map((t) => t.id)).toContain("z");
+  });
+});

@@ -24,3 +24,8 @@
 .sched-page .switch{width:40px;height:22px;padding:0;border-radius:11px}
 .sched-page .switch i{top:2px;left:2px;width:16px;height:16px}
 .sched-page .switch.on i{transform:translateX(18px)}
+
+/* 推送目标多选 chips（定时任务表单）：点击切换选中，选中态复用 is-ok 语义色 */
+.sched-targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.sched-target { border: 1px solid var(--border, #333); background: transparent; color: inherit; padding: 3px 10px; border-radius: 12px; font-size: 12px; cursor: pointer; }
+.sched-target.on { border-color: var(--accent, #4a9eff); color: var(--accent, #4a9eff); background: color-mix(in srgb, var(--accent, #4a9eff) 12%, transparent); }

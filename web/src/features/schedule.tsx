@@ -19,9 +19,10 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const [formErr, setFormErr] = useState(""); // 治理批次2：后端 400 的人话错误（如 cron 深度校验）内联展示
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
   const [execs, setExecs] = useState<ExecRecord[]>([]); // F3：逐次执行记录（页面「最近执行」）
-  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string } | null>(null);
+  const [targets, setTargets] = useState<{ id: string; name: string; enabled: boolean }[]>([]); // 推送目标（频道页维护，此处多选）
+  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[] } | null>(null);
   // F3：任务列表（含 nextRunAt）+ 最近执行记录；执行记录拉取失败静默（辅助信息，不打断主列表）
-  const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); };
+  const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); api<{ targets: { id: string; name: string; enabled: boolean }[] }>("/notify-targets").then((d) => setTargets((d.targets ?? []).filter((t) => t.enabled))).catch(() => {}); };
   useEffect(() => { refresh(); }, []);
   // 第二批任务3：开关乐观更新——点击立即变，失败回滚（以服务端为准）并 toast
   const toggle = (t: Task) => {
@@ -37,8 +38,9 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const run = async (t: Task) => { setRunning(t.name); try { await api("/schedule/run", { name: t.name }); await refresh(); } catch (e: any) { onError(e.message); } finally { setRunning(""); } };
   const del = async (t: Task) => { if (await uiConfirm(`删除任务 ${t.name}？`, { danger: true })) fetch(`${base}/schedule`, { method: "DELETE", headers: { "content-type": "application/json", ...authHeaders() }, body: JSON.stringify({ name: t.name }) }).then(refresh).catch((e) => onError(e.message)); };
   // 治理批次2：后端 400 人话错误（cron 深度校验）不再只走 toast——内联展示在表单里，改完即见
-  const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", form); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
-  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true }); };
+  const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", { ...form, notifyTargets: form.notifyTargets ?? [] }); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
+  const toggleTarget = (id: string) => { if (!form) return; const on = form.notifyTargets?.includes(id); setForm({ ...form, notifyTargets: on ? (form.notifyTargets ?? []).filter((x) => x !== id) : [...(form.notifyTargets ?? []), id] }); };
+  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status, notifyTargets: t.notifyTargets ?? [] } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true, notifyTargets: [] }); };
   const togglePrompt = (name: string) => setOpenPrompt((s) => { const { [name]: _drop, ...rest } = s; return s[name] ? rest : { ...s, [name]: true }; });
   // 视觉紧凑化：统计并入页头 hint（原三大卡占半屏）；「上次成功」改语义为最近一次成功运行时间
   const list = Object.values(tasks);
@@ -56,6 +58,9 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
       <label className="set-field"><span>计划完成</span><input type="date" value={form.planEnd ?? ""} onChange={(e) => setForm({ ...form, planEnd: e.target.value })}/></label>
       <label className="set-field"><span>状态</span><select value={form.status ?? ""} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="">未设置</option><option value="未开始">未开始</option><option value="进行中">进行中</option><option value="已完成">已完成</option><option value="已阻塞">已阻塞</option></select></label>
       <label className="set-field"><span>执行角色</span><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(roles).map(([k, v]) => <option key={k} value={k}>{v.displayName}</option>)}</select></label>
+      <div className="set-field"><span>推送目标<span className="set-hint" title="巡检报告与失败告警推到哪些企微群；可多选。不选 = 走全局兑底（频道页配置）">可多选；不选走全局兑底</span></span>
+        <div className="sched-targets">{targets.length ? targets.map((t) => { const on = form.notifyTargets?.includes(t.id); return <button type="button" key={t.id} className={on ? "sched-target on" : "sched-target"} onClick={() => toggleTarget(t.id)}>{t.name}{on ? " ✓" : ""}</button>; }) : <span className="set-hint">暂无推送目标——先在「频道」页新增，或留空走全局兑底</span>}</div>
+      </div>
       <label className="set-field"><span>任务提示词<span className="set-hint" title="prompt：到达执行时间后交给所选角色执行的完整指令">到点交给角色执行的指令</span></span><textarea placeholder="到达执行时间后交给角色执行的指令…" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/></label>
       <div className="sched-form-actions">
         <button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt || saving}>{saving ? "保存中…" : "保存"}</button>
@@ -79,6 +84,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
 {t.once ? <span className="pill sched-once" title="一次性：下次巡检即执行一次，跑完自动停用">一次性</span> : <code className="sched-cron" title={t.cron}>{cronToText(t.cron) ?? t.cron}</code>}
 {/* F3：下次触发时间（禁用/once/非法 cron 时后端回 null，不显示） */}
 {t.nextRunAt && <span className="pill sched-next" title="下次触发时间">下次：{new Date(t.nextRunAt).toLocaleString()}</span>}
+{t.notifyTargets?.length ? <span className="pill sched-next" title={`推送目标：${targets.filter((x) => t.notifyTargets!.includes(x.id)).map((x) => x.name).join("、") || "（目标已删，回退全局兑底）"}`}>推送 {t.notifyTargets.length} 个目标</span> : null}
 {/* F2-1：失败可见——history 最近一条（或 lastRun）ok=false 时卡片亮 danger 提示，悬停看失败回复 */}
 {(t.history?.[0] ?? t.lastRun)?.ok === false && <span className="pill danger sched-fail" title={(t.history?.[0] ?? t.lastRun)?.reply}>上次运行失败</span>}</div>
 {/* 治理批次2（行内减噪）：行内一律只读——首格占位对齐表头任务列；负责人/状态文本 + 「计划 开始 → 完成」一行（有值才显示）；点行尾「编辑」进表单才出现日期控件等可编辑字段 */}

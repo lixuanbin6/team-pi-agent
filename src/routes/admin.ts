@@ -14,7 +14,8 @@ import { loadStore } from "../models";
 import { toStoredModels, normalizeContext } from "../provider-models";
 import { writeMemoryGlobal, writeMemoryProject, memList, memAdd, memDelete, memSearch, memoryKindOf, sanitizeMemError, type MemCfg } from "../memory";
 import { currentOperator, authPathFor } from "../core/auth";
-import { maskWebhook, readNotifyConfig, resolveWecomWebhook, sendWecomText } from "../core/notify";
+import { maskWebhook, readNotifyConfig, resolveWecomWebhook, sendWecomText, loadNotifyTargets, saveNotifyTargets } from "../core/notify";
+import { randomUUID } from "node:crypto";
 import { auditHere } from "../core/audit";
 import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accounts";
 import { emit } from "../core/bus";
@@ -175,16 +176,26 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, current: d.currentWorkspace() });
     },
     "POST /schedule": async (req) => {
-      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status, once } = await req.json();
+      const { name, cron, role, prompt, enabled = true, title, assignee, planStart, planEnd, status, once, notifyTargets } = await req.json();
       if (!ROLES[role]) return Response.json({ error: `未知角色 ${role}` }, { status: 400 });
       // F2-1：深度校验——字段数/步进 0（*/0→NaN 永不触发）/非数字/越界值/区间语法在保存入口拦住，
       // 不再落盘后静默不跑（任务从建就死、UI 还显示 enabled 挺好）
       const cronErr = validateCron(String(cron ?? ""));
       if (cronErr) return Response.json({ error: `cron 非法：${cronErr}` }, { status: 400 });
+      // 推送目标校验：传了数组必须是已知 id（防拼错 id 静默不推——机制防呆）；删目标后的悬挂 id 在推送时跳过不报错
+      let taskTargets: string[] | undefined;
+      if (notifyTargets !== undefined) {
+        if (!Array.isArray(notifyTargets) || notifyTargets.some((x) => typeof x !== "string"))
+          return Response.json({ error: "notifyTargets 必须是字符串数组" }, { status: 400 });
+        const known = new Set(loadNotifyTargets(WF_ROOT).map((t) => t.id));
+        const unknown = notifyTargets.filter((x) => !known.has(x));
+        if (unknown.length) return Response.json({ error: `未知推送目标：${unknown.join("、")}（先在频道页创建）` }, { status: 400 });
+        taskTargets = notifyTargets.slice(0, 10);
+      }
       const tasks = loadSched();
       // mergeSchedPatch：prev 字段铺底再覆盖提交值——行内编辑/表单保存不再抹掉 once/history/lastRun
       // （旧实现只回填 lastRun，once 被抹 = once 任务被编辑后变常驻任务）
-      tasks[name] = mergeSchedPatch(tasks[name], { name, cron, role, prompt, enabled, title, assignee, planStart, planEnd, status, once });
+      tasks[name] = mergeSchedPatch(tasks[name], { name, cron, role, prompt, enabled, title, assignee, planStart, planEnd, status, once, notifyTargets: taskTargets });
       saveSched(tasks);
       return Response.json(tasks[name]);
     },
@@ -338,6 +349,47 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const hook = resolveWecomWebhook(AGENT_DIR, process.env.WECOM_WEBHOOK);
       if (!hook) return Response.json({ ok: false, err: "未配置推送（UI 与 env WECOM_WEBHOOK 均无值），或总开关已关" }, { status: 400 });
       const r = await sendWecomText(hook, "[pi-agent] 推送测试：通知链路正常，定时巡检报告将推送到本群。");
+      return Response.json(r, { status: r.ok ? 200 : 400 });
+    },
+    "GET /notify-targets": () => {
+      const targets = loadNotifyTargets(WF_ROOT);
+      return Response.json({ targets: targets.map((t) => ({ ...t, webhook: maskWebhook(t.webhook) })) });
+    },
+    "POST /notify-targets": async (req) => {
+      try {
+        const { id, name, webhook, enabled } = await req.json();
+        const n = String(name ?? "").trim();
+        const w = String(webhook ?? "").trim();
+        if (!n) return Response.json({ error: "名称必填" }, { status: 400 });
+        const targets = loadNotifyTargets(WF_ROOT);
+        const existing = id ? targets.find((t) => t.id === id) : undefined;
+        if (id && !existing) return Response.json({ error: `未知推送目标 ${id}` }, { status: 404 });
+        // 编辑语义：webhook 留空 = 保留原值（列表回显是掩码值，原样回存会掩码落盘）；新建则必填
+        if (w && !/^https:\/\//.test(w)) return Response.json({ error: "webhook 必须是 https 地址" }, { status: 400 });
+        if (!w && !existing) return Response.json({ error: "webhook 必填" }, { status: 400 });
+        const tid = existing ? existing.id : randomUUID().slice(0, 8);
+        const next = { id: tid, name: n, type: "wecom-webhook" as const, webhook: w || existing!.webhook, enabled: enabled !== false };
+        saveNotifyTargets(WF_ROOT, [...targets.filter((t) => t.id !== tid), next]);
+        auditHere("notify.target.save", tid, `name:${n} enabled:${next.enabled} webhook:${w ? "replaced" : "unchanged"}`);
+        return Response.json({ ok: true, target: { ...next, webhook: maskWebhook(next.webhook) } });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "DELETE /notify-targets": async (req) => {
+      try {
+        const { id } = await req.json();
+        const targets = loadNotifyTargets(WF_ROOT);
+        const rest = targets.filter((t) => t.id !== id);
+        if (rest.length === targets.length) return Response.json({ error: `未知推送目标 ${id}` }, { status: 404 });
+        saveNotifyTargets(WF_ROOT, rest);
+        auditHere("notify.target.delete", String(id));
+        return Response.json({ ok: true });
+      } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+    },
+    "POST /notify-targets/test": async (req) => {
+      const { id } = await req.json();
+      const t = loadNotifyTargets(WF_ROOT).find((x) => x.id === id);
+      if (!t) return Response.json({ ok: false, err: `未知推送目标 ${id}` }, { status: 404 });
+      const r = await sendWecomText(t.webhook, `[pi-agent] 推送测试：目标「${t.name}」链路正常。`);
       return Response.json(r, { status: r.ok ? 200 : 400 });
     },
     "POST /providers/discover": async (req) => {

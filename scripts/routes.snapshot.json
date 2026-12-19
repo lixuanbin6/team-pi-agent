@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-19T10:13",
-  "routeCount": 140,
+  "generatedAt": "2026-12-19T12:01",
+  "routeCount": 144,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -8,6 +8,7 @@
     "DELETE /convs",
     "DELETE /mcp/servers",
     "DELETE /memory/item",
+    "DELETE /notify-targets",
     "DELETE /providers",
     "DELETE /queue",
     "DELETE /schedule",
@@ -49,6 +50,7 @@
     "GET /memory/list",
     "GET /models",
     "GET /notify-config",
+    "GET /notify-targets",
     "GET /plugins",
     "GET /projects/:ws/publish",
     "GET /projects/scan",
@@ -103,6 +105,8 @@
     "POST /meta/yxsync",
     "POST /notify-config",
     "POST /notify-config/test",
+    "POST /notify-targets",
+    "POST /notify-targets/test",
     "POST /pin",
     "POST /plugins/authorize",
     "POST /plugins/check-updates",

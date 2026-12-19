@@ -16,6 +16,7 @@ beforeEach(() => {
   apiMock.mockImplementation((path: string) => {
     if (path === "/schedule") return Promise.resolve({});
     if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
     return Promise.resolve({});
   });
   uiConfirmMock.mockReset().mockResolvedValue(false);
@@ -28,6 +29,7 @@ describe("Schedule：行内减噪——日期/负责人/状态默认只读展示
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task, assignee: "甲", planStart: "2026-06-01", planEnd: "2026-06-30", status: "进行中" } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     const { container } = render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);
@@ -48,6 +50,7 @@ describe("Schedule：行内减噪——日期/负责人/状态默认只读展示
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task, enabled: false } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);
@@ -61,6 +64,7 @@ describe("Schedule：行内减噪——日期/负责人/状态默认只读展示
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     const { container } = render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);
@@ -96,6 +100,7 @@ describe("Schedule：设置中心分区页结构对齐", () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task, lastRun: { at: "2026-06-01T09:00:00Z", reply: "ok", ok: true } } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     const { container } = render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);
@@ -118,6 +123,7 @@ describe("Schedule：设置中心分区页结构对齐", () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     const { container } = render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);
@@ -136,6 +142,7 @@ describe("Schedule：设置中心分区页结构对齐", () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/schedule") return Promise.resolve({ nightly: { ...task, prompt: "第一行\n第二行\n第三行（较长内容）" } });
       if (String(path).startsWith("/schedule/history")) return Promise.resolve([]);
+    if (path === "/notify-targets") return Promise.resolve({ targets: [] });
       return Promise.resolve({});
     });
     const { container } = render(<Schedule roles={{ ops: { name: "ops", displayName: "运维" } as any }} onError={vi.fn()}/>);

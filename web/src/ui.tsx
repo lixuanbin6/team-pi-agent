@@ -2,7 +2,7 @@
 import type { Ticket } from "./model";
 export type Role = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
-export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; nextRunAt?: string | null; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] };
+export type Task = { name: string; cron: string; role: string; prompt: string; enabled: boolean; once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[]; nextRunAt?: string | null; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] };
 // F3（任务 2.1）：逐次执行记录（GET /schedule/history 返回，页面「最近执行」展开）
 export type ExecRecord = { task: string; plannedAt: string; startedAt: string; endedAt: string; ok: boolean; error?: string; catchUp?: boolean };
 

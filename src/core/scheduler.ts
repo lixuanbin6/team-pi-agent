@@ -5,13 +5,15 @@ import { WF_ROOT, SCHED_FILE, SCHED_HIST_FILE } from "./paths";
 
 export interface SchedTask { name: string; cron: string; role: string; prompt: string; enabled: boolean;
   /** 一次性任务：忽略 cron，下一次巡检即执行，跑完自动 enabled=false。用于「某事件发生后尽快跑一次」的场景（如迭代复盘）。 */
-  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] }
+  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string;
+  /** 推送目标 id 列表（notify-targets.json 里的 id）：非空 = 只推这些目标；空/缺省 = 全局兑底（settings webhook → env） */
+  notifyTargets?: string[]; lastRun?: { at: string; reply: string; ok: boolean }; history?: { at: string; ok: boolean; reply: string; catchUp?: boolean }[] }
 export const loadSched = (): Record<string, SchedTask> =>
   existsSync(SCHED_FILE) ? JSON.parse(readFileSync(SCHED_FILE, "utf8")) : {};
 
 /** POST /schedule 的 patch 字段集：前端编辑表单/行内编辑提交的已知字段（服务端字段不在其中） */
 export interface SchedPatch { name: string; cron: string; role: string; prompt: string; enabled?: boolean;
-  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string }
+  once?: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[] }
 
 /**
  * POST /schedule 合并保存：prev 字段全量铺底，再覆盖本次提交的字段（mergeSchedPatch）。
@@ -30,6 +32,7 @@ export function mergeSchedPatch(prev: SchedTask | undefined, p: SchedPatch): Sch
     title: p.title?.trim() || undefined, assignee: p.assignee?.trim() || undefined,
     planStart: p.planStart || undefined, planEnd: p.planEnd || undefined, status: p.status || undefined,
     once: typeof p.once === "boolean" ? p.once : prev?.once,
+    notifyTargets: Array.isArray(p.notifyTargets) ? p.notifyTargets.slice(0, 10) : prev?.notifyTargets,
     history: prev?.history, lastRun: prev?.lastRun,
   };
 }
