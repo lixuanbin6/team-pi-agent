@@ -14,7 +14,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { emit } from "./bus";
 import { ekey } from "./history"; // 帧的线标识：与正文帧同口径（含 #seq）
-import { pendingAsks, makeAskId } from "./ask-gate";
+import { pendingAsks, makeAskId, isChannelSession } from "./ask-gate";
 
 const ASK_TIMEOUT_MS = 90_000; // 与 ask_user / ask-gate 同一档（90 秒无人应答即放弃）
 
@@ -29,6 +29,8 @@ export function clearPluginStatus(key: string): void { pluginStatus.delete(key);
 // confirm/select → 提问卡：与 ask_user/ask-gate 共用一张 pendingAsks 表与 ask 帧（UI 无感新增）
 // emitKey 与 key 分离：状态/事件帧必须用「带 #seq 的线标识」发出，否则会话线重开后（curSeq>1）UI 按 #N 匹配不上、帧被丢弃（2026-12-11 实测）
 function askViaCard(key: string, question: string, options: string[], emitKey = ekey(key)): Promise<string | undefined> {
+  // 频道会话（企微）分流：用户看不到提问卡，建卡挂起只会白等 90 秒——直接按未确认返回（confirm=false / select=undefined，与超时语义一致）
+  if (isChannelSession(key)) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const askId = makeAskId("plugin");
     const expiresAt = Date.now() + ASK_TIMEOUT_MS;
