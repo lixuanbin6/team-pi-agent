@@ -28,6 +28,8 @@ const NL = String.fromCharCode(10);
 
 // ---------- 假模型：用户消息含 HANG 则挂起（= 正在流式），否则立刻回复 ----------
 const hangs: { release: (text: string) => void }[] = [];
+// CC-1b：每次请求的最后一条 user 文本（验证交接前缀只在自动换线后的首条消息出现）
+const seenPrompts: string[] = [];
 // 交接稿样本：结构照录事故外发的两份（区间头 + 消息引用 + Open objectives），内容脱敏改写
 const HANDOFF_SAMPLE = 'm00001–m00061 排查记录(已消耗)\n- User said (m00008): "队列为什么卡住"\n- Open objectives: 给出恢复建议 (m00194)';
 const fakeLLM = Bun.serve({
@@ -46,6 +48,7 @@ const fakeLLM = Bun.serve({
     const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
     const lastText = typeof lastUser?.content === "string" ? lastUser.content
       : Array.isArray(lastUser?.content) ? lastUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("") : "";
+    seenPrompts.push(lastText); // 任何分流之前先记录（交接前缀验证用）
     // HANDOFF：模型不回答用户，而是把 billion-context 的压缩交接稿当回复写出来（2026-12-18 企微日志机器人事故）
     if (lastText.includes("HANDOFF")) return sse(HANDOFF_SAMPLE);
     if (lastText.includes("HANG")) return new Promise<Response>((resolve) => { hangs.push({ release: (t) => resolve(sse(t)) }); });
@@ -179,6 +182,24 @@ describe("B4：企微处理器——启动与保存共用同一实现", () => {
       expect(agent.sessions.get(key)).not.toBe(first); // 旧会话已释放，新线建了新会话
       expect(maxSeqInDir(key)).toBe(2);
     } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
+  }, 30_000);
+
+  test("自动换线后的第一条消息带交接前缀，之后不带；手动 /new 后不带（2026-12-19 CC-1b）", async () => {
+    const key = "wecom:交接频道:u-carry:assistant";
+    await drive(channels.makeChannelHandler(), "旧任务的问题", "交接频道", "u-carry");
+    process.env.CHANNEL_TASK_TTL_MS = "1";
+    try {
+      await sleep(1100);
+      await drive(channels.makeChannelHandler(), "新任务第一条", "交接频道", "u-carry");
+      const first = seenPrompts.at(-1)!;
+      expect(first).toContain("<previous-task>"); expect(first).toContain("旧任务的问题"); expect(first).toContain("回复:旧任务的问题");
+      process.env.CHANNEL_TASK_TTL_MS = "600000"; // 后续消息不要再触发换线
+      await drive(channels.makeChannelHandler(), "新任务第二条", "交接频道", "u-carry");
+      expect(seenPrompts.at(-1)).not.toContain("<previous-task>");
+    } finally { delete process.env.CHANNEL_TASK_TTL_MS; }
+    await drive(channels.makeChannelHandler(), "/new", "交接频道", "u-carry");
+    await drive(channels.makeChannelHandler(), "手动开线后第一条", "交接频道", "u-carry");
+    expect(seenPrompts.at(-1)).not.toContain("<previous-task>");
   }, 30_000);
 
   test("机器人正忙时到达的消息不触发换线：照常排队，队列清空后仍在原线（2026-12-19 CC-1）", async () => {

@@ -6,7 +6,7 @@ import { WF_ROOT } from "./paths";
 import { getCurrentWorkspace, workspaceConfigFile } from "./workspace";
 import { loadSched, saveSched, isDue, appendExecRecord, reconcileMissedTasks, type SchedTask } from "./scheduler";
 import { appendHist, curSeq, histFile, readHistFile, setActiveSeq, writeHist, type HistMsg } from "./history";
-import { shouldRotateChannelLine, lastMsgAtOf, estimateHistTokens } from "./channel-line";
+import { shouldRotateChannelLine, lastMsgAtOf, estimateHistTokens, carryOverPrefixFor } from "./channel-line";
 import { replyOrNotice } from "./context-handoff";
 import { loadState, saveState, pinWorktree } from "./tickets";
 import { upsertChannelConv } from "./conv-store";
@@ -227,13 +227,14 @@ export function makeChannelHandler(): ChannelMessageHandler {
       // CU-3 #3：图片双通道（对齐 Web 端粘贴图）：模型侧 image content + 文本附落盘路径（路径型视觉工具同图可用）
       const img = msg.image;
       const imagePathNote = img?.path ? `\n\n[附件] 图片已保存: ${img.path}` : "";
+      const carry = carryOverPrefixFor(key); // CC-1b：自动换线后的第一条消息带上一线最近问答摘录（必须在 appendHist 前取：落了 user 消息就不再带）
       const promptText = `${query || "（请分析这张图片）"}${imagePathNote}`;
       appendHist(key, "user", msg.text, msg.image ? dataUriOf(msg.image) : undefined); // 企微用户消息落瘦历史（UI /history 才能看到用户侧内容）；排队路径由 drainQueue 交付时落，不重复落
       await reply(`[${cfg.name}] 已收到，正在处理：${(msg.text || "图片").slice(0, 100)}`);
       // CU-3 #1：增量流式（500ms 节流，企微 replyStream 同 streamId 全量替换；不支持流式的渠道/消息自动降级整段回复）
       const stream = img ? null : startReplyStream(adapter, msg, session); // 图片消息不开启流式（终态要附文件行，降级路径更稳）
       const memReinject = await memoryReinjectPrefix(key); // G4：续会话/压缩后补注记忆（非 dirty 返回空串）
-      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
+      await withAgentSlot(session.agent.state.model.provider, () => { watchArm(key); return runPromptSafe(key, session, `${carry}${memReinject}${promptText}`, img ? { images: toImages(dataUriOf(img)) } : undefined); }, key); // 每轮武装：复用频道会话的轮次也有僵死兜底
       const full = replyOrNotice(lastReplyOf.get(key), key); // 本轮只产出上下文压缩交接稿时，不发交接稿、不发上一轮旧回复，改发提示
       if (stream) {
         // 流式：终态全文经 finish 送达（超窗/失败已内落主动通道）；此处只补发「📎文件」行，不再重复整段正文

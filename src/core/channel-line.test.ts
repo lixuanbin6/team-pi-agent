@@ -1,7 +1,8 @@
-// channel-line.test.ts — 频道会话换线判定纯函数单测（CC-1）
+// channel-line.test.ts — 频道会话换线判定纯函数单测（CC-1）+ 交接前缀摘录（CC-1b）
 // 用例取值与简报逐字一致：空闲超 TTL → "ttl"；消息数/估算 token 超预算 → "budget"；空线 → 不换。
 import { describe, expect, test } from "bun:test";
-import { channelLineConfig, shouldRotateChannelLine, lastMsgAtOf, estimateHistTokens } from "./channel-line";
+import { channelLineConfig, shouldRotateChannelLine, lastMsgAtOf, estimateHistTokens, buildCarryOverPrefix } from "./channel-line";
+import type { HistMsg } from "./history";
 
 describe("channelLineConfig：env 覆盖与默认值", () => {
 	test("默认：30 分钟 / 60 条 / 6 万 token；env 可覆盖", () => {
@@ -34,5 +35,24 @@ describe("lastMsgAtOf / estimateHistTokens", () => {
 	});
 	test("估算随文本增长：6000 个汉字 > 3000 token", () => {
 		expect(estimateHistTokens([{ at: "", role: "user", who: "user", text: "汉".repeat(6000) }])).toBeGreaterThan(3000);
+	});
+});
+
+describe("buildCarryOverPrefix", () => {
+	const m = (who: string, text: string, at = "2026-12-19T09:00:00.000Z"): HistMsg => ({ at, role: "r", who, text });
+	test("只取用户问题与该轮最终回答：跳过进度播报、系统注入、计划卡；最多 3 组，按时间正序", () => {
+		const out = buildCarryOverPrefix([
+			m("system", "📎 已注入工单身份"), m("user", "问题一"), m("assistant", "进度播报"), m("assistant", "最终回答一"),
+			m("user", "问题二"), m("assistant", "最终回答二"), m("user", "问题三"), m("assistant", "最终回答三"),
+			m("user", "问题四"), m("assistant", "最终回答四"),
+		]);
+		expect(out).toContain("<previous-task>");
+		expect(out.indexOf("问题二")).toBeLessThan(out.indexOf("问题三"));
+		expect(out).not.toContain("问题一"); expect(out).not.toContain("进度播报"); expect(out).not.toContain("已注入工单身份");
+		expect(out.match(/\[问\]/g)).toHaveLength(3);
+	});
+	test("回答截到 2000 字；空历史 → 空串", () => {
+		expect(buildCarryOverPrefix([m("user", "问"), m("assistant", "长".repeat(5000))])).not.toContain("长".repeat(2001));
+		expect(buildCarryOverPrefix([])).toBe("");
 	});
 });

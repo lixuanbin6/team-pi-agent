@@ -2,14 +2,16 @@
 //
 // 为什么：频道会话的线是长寿命的（同一个任务的持续对话会一直复用同一条线），何时换线不能依赖内存状态——
 // 进程重启、内核换宿后判定必须可复现，所以判定依据只认落盘的瘦历史（msgs 的落盘时间 / 条数 / 估算 token）。
-// 本模块只做纯判定，不读盘、不落盘、不发消息；频道消息处理器（后续任务）把瘦历史喂进来拿结论。
+// 本模块的换线判定只做纯判定，不读盘、不落盘、不发消息；频道消息处理器把瘦历史喂进来拿结论。
+// CC-1b 的交接前缀另有两个入口：buildCarryOverPrefix（纯函数，上一线消息由调用方喂入）、
+// carryOverPrefixFor（读盘：判定当前线是否要带前缀，要则顺手读上一线历史摘录）。
 //
 // 判定规则（比较一律用严格不等号，恰好等于不换）：
 //  - lastMsgAt 为 null（空线：首次对话、刚被 /new 或角色变更开出）→ 一律不换；
 //  - now - lastMsgAt > ttlMs → "ttl"（空闲超时，任务自然结束）；
 //  - msgCount > maxMsgs || estTokens > maxTokens → "budget"（单线预算超限，防止长任务把一条线撑爆上下文）。
 import { estimateContextTokensCjk } from "./auto-compact";
-import type { HistMsg } from "./history";
+import { readHistFile, histFile, curSeq, loadHist, type HistMsg } from "./history";
 
 /** 换线判定配置：空闲 TTL / 单线消息数上限 / 单线估算 token 上限 */
 export interface ChannelLineConfig { ttlMs: number; maxMsgs: number; maxTokens: number }
@@ -61,4 +63,50 @@ export function estimateHistTokens(msgs: HistMsg[]): number {
 			: { role: "user", content: m.text },
 	);
 	return estimateContextTokensCjk(mapped);
+}
+
+// ---------- 交接前缀（CC-1b）：自动换线后，把上一条线的最近问答原文摘给新线的模型 ----------
+// 为什么只摘最近几组问答：上一线可能有几十轮，整份带过去既超单线预算又稀释重点；接续任务只需要
+// 「刚做到哪、最新口径是什么」。进度播报（两轮之间的 assistant）、系统注入（system）、计划卡（plan）
+// 都不是结论原文，一律不取；没有回答的问题也不带（没有可接续的结论）。
+
+/** 交接前缀：从上一线消息摘最近几组问答原文（默认 3 组，问答各截开头 2000 字）。
+ *  配对从末尾往前走：第一条 assistant 文本 = 该轮最终回答，再往前第一条 user 文本 = 该轮问题；
+ *  回答与问题之间（进度播报）及其外的 system/plan 一律跳过；一组也配不出（空历史/只有没回答的问题）→ 空串。
+ *  输出按时间正序，末尾留空行接本条消息。 */
+export function buildCarryOverPrefix(prevMsgs: HistMsg[], opts?: { pairs?: number; maxAnswerChars?: number }): string {
+	const maxPairs = opts?.pairs ?? 3;
+	const maxChars = opts?.maxAnswerChars ?? 2000;
+	const msgs = prevMsgs ?? [];
+	const pairs: { q: string; a: string }[] = [];
+	let i = msgs.length - 1;
+	while (i >= 0 && pairs.length < maxPairs) {
+		while (i >= 0 && msgs[i].who !== "assistant") i--; // system / plan / user 不当回答
+		if (i < 0) break;
+		const a = msgs[i].text.slice(0, maxChars);
+		i--;
+		while (i >= 0 && msgs[i].who !== "user") i--; // 回答与问题之间的 assistant（进度播报）跳过
+		if (i < 0) break;
+		pairs.unshift({ q: msgs[i].text.slice(0, maxChars), a }); // unshift：末尾往前配对，输出按时间正序
+		i--;
+	}
+	if (!pairs.length) return "";
+	const body = pairs.flatMap((p) => [`[问] ${p.q}`, `[答] ${p.a}`]);
+	return `${[
+		"<previous-task>",
+		`以下是上一个任务（同一会话上一条对话线）的最后 ${pairs.length} 组问答原文，仅供接续理解；与本条消息无关的内容不要主动提起：`,
+		...body,
+		"</previous-task>",
+	].join("\n")}\n\n`;
+}
+
+/** 当前线是否需要交接前缀：本线由自动换线开启（carryFrom 已记）且还没有用户消息（首条消息只带一次）。
+ *  手动 /new、角色配置变更开出的线没有 carryFrom，自然不带；当前线历史读不到/读坏了 → 空串（不阻断消息）。 */
+export function carryOverPrefixFor(key: string): string {
+	let hf: { carryFrom?: number; msgs: HistMsg[] };
+	try { hf = readHistFile(histFile(key, curSeq(key))); }
+	catch { return ""; }
+	if (hf.carryFrom === undefined) return "";
+	if (hf.msgs.some((m) => m.who === "user")) return "";
+	return buildCarryOverPrefix(loadHist(key, hf.carryFrom));
 }
