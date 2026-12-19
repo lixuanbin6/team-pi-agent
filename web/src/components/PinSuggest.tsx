@@ -1,6 +1,7 @@
 // PinSuggest.tsx — FE-BE P2.3 pin 智能拆票 UI：需求描述 → LLM 建议卡（后端 1 + 前端 N）→ 人编辑确认 → 批量建票。
 // 两段协议：POST /pin {describe} → suggestOnly 建议（不建票）；POST /pin {confirm:true, suggestion} → 批量建票 +
 // related[] 星型互联指向后端契约锚。云效子项号由人工创建后回填各票 id（id 必填校验在确认前做，后端再强校验一道）。
+import "./component-inline.css";
 import { useMemo, useState } from "react";
 import { api } from "../api";
 import { useConfigStore } from "../stores/config";
@@ -65,11 +66,11 @@ export function PinSuggestModal({ onClose, onCreated, onError }: {
   return <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="modal pin-modal" role="dialog" aria-label="智能拆票">
       <div className="modal-head"><strong>智能拆票（LLM 建议 · 人工一键确认）</strong><button className="modal-x" aria-label="关闭" onClick={onClose}>×</button></div>
-      <label className="pin-describe-label"><span style={{ display: "block", fontSize: 12, color: "var(--text-3)", marginBottom: 5 }}>需求描述（云效需求正文 / 一句话概述）</span>
+      <label className="pin-describe-label"><span className="pin-description">需求描述（云效需求正文 / 一句话概述）</span>
         <textarea className="pin-describe" aria-label="需求描述" value={describe} placeholder="粘贴需求正文或概述要做什么——按需求涉及端自动拆：后端 1 张（契约锚）+ 每个前端仓 1 张"
           onChange={(e) => setDescribe(e.target.value)} />
       </label>
-      <div style={{ display: "flex", gap: 8, margin: "8px 0 4px" }}>
+      <div className="pin-actions mt-2">
         <button className="primary" disabled={busy || !describe.trim()} onClick={suggest}>{busy ? "分析中…" : sug ? "重新生成建议" : "获取拆票建议"}</button>
         {sug && <button disabled={busy} onClick={addFrontend}>+ 加一张前端票</button>}
       </div>
@@ -100,7 +101,7 @@ export function PinSuggestModal({ onClose, onCreated, onError }: {
         </div>
         {sug.reason && <p className="pin-reason">拆分理由：{sug.reason}</p>}
         {hint && <p className="pin-hint">{hint}</p>}
-        <div className="confirm-btns" style={{ marginTop: 12 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={onClose}>取消</button>
           <button className="confirm-ok" disabled={busy} onClick={confirm}>{busy ? "建票中…" : `确认建票（${(sug.backend ? 1 : 0) + sug.frontends.length} 张，互联契约锚）`}</button>
         </div>

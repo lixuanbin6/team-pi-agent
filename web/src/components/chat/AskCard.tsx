@@ -315,5 +315,6 @@ function LegacyCountdown({ expiresAt }: { expiresAt: number }) {
   }, []);
   const remain = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const pct = Math.min(100, Math.round((remain / 90) * 100));
+  // 内联豁免：进度条宽度随倒计时剩余时间变化。
   return <div className="ask-countdown"><i style={{ width: `${pct}%` }}/>剩 {remain}s 自动拒绝</div>;
 }

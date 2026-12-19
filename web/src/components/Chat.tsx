@@ -1,4 +1,5 @@
 // Chat.tsx — v8-P4 容器（ChatPage）：会话线管理/流式态/ask 卡；渲染拆 ConvPanel/MessageList/Composer/Bubble，SSE 拆 useStream
+import "./component-inline.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import { uiConfirm, uiPrompt, uiPick } from "../ui";
@@ -417,7 +418,7 @@ export function Chat({ ticket, aliasMap, initialRole = "" }: { ticket?: Ticket; 
         <code>{ticket ? (aliasMap[ticket.id] ?? ticket.id) : "未选择工单"}</code>
         {ticket && busyList.includes(ticket.id) && <span className="pill warn" title="该工单有角色正在执行（可能在别的对话/看板触发）">⟳ 执行中</span>}
         <span>{ticket ? STAGE_NAME[ticket.stage] : "历史会话"}</span>
-        {activeModel && <span role="button" title="点击修改当前模型的上下文长度（写入供应商配置）" style={{ cursor: "pointer" }} onClick={async () => {
+        {activeModel && <span role="button" title="点击修改当前模型的上下文长度（写入供应商配置）" className="action-pointer" onClick={async () => {
           if (!curModel) return;
           const prov = activeModel.split("/")[0];
           const v = await uiPrompt(`修改 ${activeModel} 上下文长度（tokens）`, String(curModel.contextWindow ?? ""));

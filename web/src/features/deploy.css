@@ -39,3 +39,5 @@
 .dep-map-row input{flex:1;min-width:0}
 .dep-remember{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;color:var(--text-1);cursor:pointer}
 .dep-remember input{margin-top:2px}
+
+.row-body.deploy-row-body{flex:1;min-width:0}

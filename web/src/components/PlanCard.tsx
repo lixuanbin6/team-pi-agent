@@ -174,6 +174,7 @@ export function PlanCard({ plan }: { plan: PlanView }) {
     : ph.key === "doing" ? '<span class="in-pill doing">进行中</span>'
     : '<span class="in-pill pending">计划</span>';
   const stTxt = (st: "done" | "doing" | "todo" | "failed") => st === "doing" ? "进行中" : st === "failed" ? "失败" : "";
+  // 内联豁免：进度条宽度随计划完成比例变化。
   return (
     <div className={planCardClassView(plan.steps, open, plan.status)} data-live="1">
       <button className="in-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

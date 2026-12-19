@@ -1,0 +1,5 @@
+.action-pointer{cursor:pointer}
+.scan-loading{padding:12px}
+input.project-base{max-width:140px}
+.pin-description{display:block;font-size:var(--fs-caption);color:var(--text-3);margin-bottom:5px}
+.pin-actions{display:flex;gap:8px;margin-bottom:4px}

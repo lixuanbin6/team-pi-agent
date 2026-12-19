@@ -1,6 +1,7 @@
 // capabilities.tsx — G-T1 能力矩阵面板（GET /capabilities 只读）。
 // 矩阵：能力 × 读写边界 × 接缝归属 × 授权角色（roles.json 反查）× 护栏说明；
 // 未注册但被授权引用的能力标「未登记」——常态化审计视角（谁没登记一眼可见）。
+import "./capabilities.css";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 
@@ -27,7 +28,7 @@ export function CapabilityMatrixModal({ onClose, onError }: { onClose: () => voi
     <div className="modal audit-modal" role="dialog" aria-label="能力矩阵">
       <div className="modal-head">
         <strong>能力矩阵（三方能力 × 边界 × 授权角色 · 只读）</strong>
-        {body && <span className="audit-status" style={{ marginLeft: 8 }}>已登记 {body.registeredCount} · 未登记 {body.unregistered.length}</span>}
+        {body && <span className="audit-status capability-count">已登记 {body.registeredCount} · 未登记 {body.unregistered.length}</span>}
         <button className="modal-x" aria-label="关闭" onClick={onClose}>×</button>
       </div>
       {loading && <p className="audit-status">⟳ 加载中…</p>}
@@ -46,7 +47,7 @@ export function CapabilityMatrixModal({ onClose, onError }: { onClose: () => voi
           </tbody>
         </table>
       </div>}
-      {!loading && body && <p className="audit-status" style={{ opacity: 0.7 }}>授权关系以 roles.json 为唯一真源；边界/护栏元数据声明于规范包 capabilities.json（基线快照 {body.generatedAt ? new Date(body.generatedAt).toLocaleString() : "—"}）</p>}
+      {!loading && body && <p className="audit-status capability-note">授权关系以 roles.json 为唯一真源；边界/护栏元数据声明于规范包 capabilities.json（基线快照 {body.generatedAt ? new Date(body.generatedAt).toLocaleString() : "—"}）</p>}
     </div>
   </div>;
 }
