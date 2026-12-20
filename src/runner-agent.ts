@@ -8,6 +8,8 @@
 //   TEAM_PI_CENTER_URL        必填——中心 kernel 地址
 //   AGENT_RUNNER_NAME         可选——runner 名（缺省 hostname 归一；非法字符折为 -）
 //   AGENT_RUNNER_NETS         可选——可达网段逗号分隔（如 10.9.0.0/16,192.168.1.0/24）
+//   AGENT_RUNNER_OPERATOR_TOKEN 可选——首次注册用的 operator token（register 端点在 operator 闸后；
+//                              复注册允许 runner token 自证，断连重连无需再配）
 //   AGENT_RUNNER_STATE_FILE   可选——身份状态文件（缺省 ~/.pi/runner-agent.json，权限 600）
 //   AGENT_RUNNER_AUTO_APPROVE 可选——=1 信任模式跳过确认卡（写类工具直接执行）
 //   AGENT_RUNNER_POLL_MS      可选——无任务轮询间隔（缺省 30000ms；与中心 intervalMs 取小者）
@@ -318,16 +320,19 @@ async function apiPost(
   return { status: res.status, json };
 }
 
-/** 注册：同名复注册由中心保证 id 不变 + token 换新（H1 语义）——代理侧无脑 POST register */
+/** 注册：同名复注册由中心保证 id 不变 + token 换新（H1 语义）——代理侧无脑 POST register；
+ * 注册端点在 operator 闸后（防公网伪造 runner 领任务回传恶意结果），首注需 operator token（env 注入，
+ * 复注册时中心允许 runner token 自证刷新能力——无 operator token 也能重连） */
 export async function registerAgent(
   doFetch: typeof fetch, centerUrl: string,
   opts: { name: string; capabilities: string[]; nets?: string[]; env?: AgentEnv },
 ): Promise<AgentIdentity> {
+  const operatorToken = String(opts.env?.AGENT_RUNNER_OPERATOR_TOKEN ?? "").trim();
   const { status, json } = await apiPost(doFetch, centerUrl, "/runner/register", {
     name: opts.name,
     capabilities: opts.capabilities,
     ...(opts.nets?.length ? { nets: opts.nets } : {}),
-  });
+  }, operatorToken || undefined);
   if (status !== 200 || !json?.runnerId || !json?.token) {
     throw new Error(`注册失败（HTTP ${status}）：${json?.error ?? "无响应体"}`);
   }
