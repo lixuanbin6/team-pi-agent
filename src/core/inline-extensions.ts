@@ -6,7 +6,7 @@ import { emit } from "./bus";
 import { pendingAsks, makeAskId, isChannelSession, CHANNEL_ASK_DENIED_HINT, CHANNEL_ASK_STOP_HINT } from "./ask-gate";
 import { audit } from "./audit";
 import { capabilityExec } from "./capabilities";
-import { onlineRunnerFor } from "./runner-hub";
+import { enqueueForRunner, onlineRunnerFor, type RemoteCallResult } from "./runner-hub";
 
 // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
 export function askGateExtension(key: string, askTools: Set<string>) {
@@ -77,23 +77,38 @@ export function nacosGuardForRole(role: { readOnly?: boolean }) {
   return role.readOnly ? [nacosGuardExtension()] : [];
 }
 
-// ===== runnerRouteGuardExtension — 模式 C H1：工具执行位置路由（云端对「本机工具」的调用从 ENOENT 打转改为结构化拒绝）=====
+// ===== runnerRouteGuardExtension — 模式 C：工具执行位置路由（H1 结构化拒绝 → H2 真实远程执行）=====
 // 触发：capabilities.json 里 exec:"runner" 的工具（本机生态：bash/read/edit/worktree/浏览器/codegraph/内网 ES/dbx/nacos）。
 //   · 无在线 runner / 无人声明该能力 → block 并告知模型「需要本机 runner，启动本机代理后重试」——模型可理解、
 //     可停止打转、可告知用户（HLKCRM-5219 的失败模式修复：不宁多循环不 ENOENT）。
-//   · 有在线 runner → v1 无下发通道（H2），占位报错「即将支持远程执行」——同样不进入真实执行。
+//   · 有在线 runner（H2）→ enqueueForRunner 入队 → await 远程结果 → block+reason 把真实结果交给模型
+//     （agent 循环原地等待，工具调用本来就是同步语义；结果文本即模型所见内容，成功/失败前缀显式标注）。
+//   · 超时/离线/队列满 → reject 被接住 → 结构化错误文案（模型可重试/可向用户说明）。
 //   · exec:"cloud"/未注册工具 → 不拦（零行为变化）。
-// 依赖注入可选（单测用假 execOf/onlineRunnerFor）；生产缺省直读 capabilities 注册表（mtime 缓存，exec 改动热生效）
-// 与 runner-hub 在线查询。注意工具名别名：会话里 bash/write 实际以 safe_bash/safe_write 在册（同 tool-alignment 口径），
-// 不归一则 safe_bash 调用绕过拦截。
+// SDK 约束记录：tool_call 拦截器只能 block+reason（pi SDK 原生机制），reason 文本以 isError 结果呈现给模型——
+//   内容真实但标记为错误态；要真正的成功态结果需换成自定义工具包装（v2 候选，当前架构下不引入）。
+// 依赖注入可选（单测用假 execOf/onlineRunnerFor/enqueueForRunner）；生产缺省直读 capabilities 注册表（mtime 缓存）
+// 与 runner-hub 在线查询/内存队列。注意工具名别名：会话里 bash/write 实际以 safe_bash/safe_write 在册（同 tool-alignment 口径），
+// 拦截前先归一（不归一则 safe_bash 调用绕过拦截）；入队用归一名（代理按归一名声明能力）。
 export interface RunnerRouteDeps {
   execOf?: (toolName: string) => "cloud" | "runner" | undefined;
   onlineRunnerFor?: (capability: string) => { name: string; id: string } | null;
+  enqueueForRunner?: (call: { tool: string; args?: unknown; timeoutMs?: number }) => Promise<RemoteCallResult>;
 }
 const runnerToolAlias = (name: string) => (name === "safe_bash" ? "bash" : name === "safe_write" ? "write" : name);
+
+/** 远程结果 → 模型可读文本（block reason 即工具结果全文；成功/失败前缀显式标注，不靠 isError 猜） */
+function formatRemoteOutcome(toolName: string, r: RemoteCallResult): string {
+  if (r.ok) {
+    const body = typeof r.result === "string" ? r.result : r.result === undefined ? "" : JSON.stringify(r.result, null, 2);
+    return `[runner 远程执行成功] 工具 ${toolName} 已在成员本机执行，结果如下：\n${body}${r.truncated ? "\n…（结果过长已截断）" : ""}`;
+  }
+  return `[runner 远程执行失败] 工具 ${toolName} 在本机执行未成功：${r.error ?? "未知错误"}。不要盲目重试同一写法——分析原因或向用户说明。`;
+}
+
 export function runnerRouteGuardExtension(key: string, deps: RunnerRouteDeps = {}) {
   return { name: "runner-route-guard", hidden: true, factory: (pi: any) => {
-    pi.on("tool_call", (event: any) => {
+    pi.on("tool_call", async (event: any) => {
       const declared = runnerToolAlias(String(event.toolName ?? ""));
       const exec = deps.execOf ? deps.execOf(declared) : capabilityExec(declared);
       if (exec !== "runner") return;
@@ -102,8 +117,20 @@ export function runnerRouteGuardExtension(key: string, deps: RunnerRouteDeps = {
         audit(key, "runner.route.block", declared, `工具 ${event.toolName}：无在线 runner 或无人声明该能力`);
         return { block: true, reason: `工具 ${event.toolName} 需要本机 runner 执行（当前无在线 runner 或无人声明该能力；启动本机代理后重试）。不要换写法反复重试——把该步骤标记为待本机执行，并向用户明确说明。` };
       }
-      audit(key, "runner.route.hold", declared, `在线 runner=${runner.name}；远程下发通道未上线`);
-      return { block: true, reason: `工具 ${event.toolName} 已有在线 runner（${runner.name}）可承接，远程执行即将支持（H2 上线）——当前版本请直接告知用户该步骤需在本机执行，不要重试。` };
+      // H2：真实入队下发（阻塞等待——工具调用同步语义，云端只等，执行卡点在代理侧）
+      const args = (event.input ?? event.args ?? {}) as Record<string, unknown>;
+      const rawTimeout = args.timeoutMs;
+      const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) ? rawTimeout : undefined;
+      audit(key, "runner.route.dispatch", declared, `在线 runner=${runner.name}；远程下发执行`);
+      try {
+        const r = await (deps.enqueueForRunner ?? enqueueForRunner)({ tool: declared, args, timeoutMs });
+        audit(key, "runner.route.result", declared, `ok=${r.ok}${r.ok ? `；truncated=${r.truncated === true}` : `；error=${(r.error ?? "").slice(0, 120)}`}`);
+        return { block: true, reason: formatRemoteOutcome(event.toolName, r) };
+      } catch (e) {
+        const err = e as Error & { code?: string };
+        audit(key, "runner.route.error", declared, `${err.code ?? "unknown"}: ${err.message?.slice(0, 160)}`);
+        return { block: true, reason: `[runner 远程执行未完成] 工具 ${event.toolName}：${err.message ?? err}。可重试一次；连续失败则停下，向用户说明（本机代理可能已离线）。` };
+      }
     });
   } };
 }

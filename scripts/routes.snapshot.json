@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-20T13:30",
-  "routeCount": 147,
+  "generatedAt": "2026-12-20T14:02",
+  "routeCount": 149,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -131,7 +131,9 @@
     "POST /roles/delete",
     "POST /roles/save",
     "POST /runner/heartbeat",
+    "POST /runner/poll",
     "POST /runner/register",
+    "POST /runner/result",
     "POST /schedule",
     "POST /schedule/run",
     "POST /schedule/toggle",

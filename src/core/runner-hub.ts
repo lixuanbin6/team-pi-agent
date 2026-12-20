@@ -1,8 +1,11 @@
-// runner-hub.ts — 模式 C H1：中心侧 runner 注册表（谁在线 / 能执行什么）
+// runner-hub.ts — 模式 C：中心侧 runner 注册表（H1）+ 远程工具调用队列（H2）
 // 架构依据：product/ARCH-HYBRID-2026-12-19.md v2（模式 C 定稿）+ docs/workflow/PLAN-HYBRID-IMPL.md。
-// 职责：runner 注册（签发 token）/ 心跳（在线判定）/ 能力清单存储与查询 / 吊销 / 脱敏列表（看板）。
-// v1 只存与展示能力清单（工具名 + 可选网段）——路由消费仅在拦截层读「在线 runner 是否声明某工具」；
-//   任务派发/远程工具下发协议属 H2，不在本模块。
+// 职责：runner 注册（签发 token）/ 心跳（在线判定）/ 能力清单存储与查询 / 吊销 / 脱敏列表（看板）；
+//   H2：待执行调用队列（enqueueForRunner 入队 → poll 分发 → result 回填 resolve，超时/离线 reject）。
+// 队列语义：进程内存存储（瞬态——重启即丢，调用方拿超时错误可重试，不落盘）；
+//   广播队列（按能力挂：任一声明该能力的在线 runner poll 均可取，单 runner 掉线不阻塞调用）；
+//   分发即租约（leased 标记 + callId 归属 runner），result 校验归属防串台；租约 runner 离线 → 惰性 sweep reject。
+// 心跳复用 poll：runner 侧无需单独 heartbeat 请求（poll 即心跳，lastSeen 在 poll 时刷新）。
 // 存储语义对齐 auth.ts（operators.json）模式：WF_ROOT/runners.json，权限 600，token 明文落盘（中心是信任根）；
 //   写入走 tmp+rename 原子替换（心跳高并发下不产生半截 JSON）。team key 在 auth.ts 同款 timing-safe 比对防计时侧信道。
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
@@ -183,9 +186,225 @@ export function onlineRunnerFor(capability: string, opts: HubOpts = {}): { name:
   return hits[0] ? { name: hits[0].name, id: hits[0].id } : null;
 }
 
+// ===== H2：远程工具调用队列（进程内存，瞬态；重启丢失 = 调用方拿超时错误，可重试） =====
+
+/** 远程调用缺省超时：普通工具 120s（bash/mvn 类长命令由调用方显式带 timeoutMs 放宽，上限 900s） */
+export const REMOTE_CALL_TIMEOUT_MS = 120_000;
+export const REMOTE_CALL_TIMEOUT_MAX_MS = 900_000;
+/** 每能力广播队列容量：超过即拒绝入队（防代理离线时云端堆积） */
+export const REMOTE_QUEUE_CAPACITY = 8;
+/** 单次 poll 分发批量上限（代理一次领走最多 N 个调用并行执行） */
+export const POLL_BATCH_LIMIT = 4;
+
+/** 远程调用回传结果（resultForRunner 的 resolve 值；ok:false 属执行失败，仍是「拿到结果」） */
+export interface RemoteCallResult {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  truncated?: boolean;
+}
+
+/** 队列层结构化拒绝：code ∈ no-runner | queue-full | timeout | offline（拦截层据此生成模型可读文案） */
+export class RemoteCallError extends Error {
+  code: "no-runner" | "queue-full" | "timeout" | "offline";
+  constructor(code: RemoteCallError["code"], message: string) {
+    super(message);
+    this.name = "RemoteCallError";
+    this.code = code;
+  }
+}
+
+export interface RemoteCallRequest {
+  /** 可选：调用方指定幂等 id；缺省 hub 生成 c-<hex> */
+  callId?: string;
+  /** 归一工具名（bash/read/…；会话别名 safe_bash 由拦截层归一后再入队） */
+  tool: string;
+  args?: unknown;
+  /** 缺省 120s；上限 900s（下限 1s 防误传 0/负数） */
+  timeoutMs?: number;
+}
+
+interface PendingCall extends RemoteCallRequest {
+  callId: string;
+  timeoutMs: number;
+  enqueuedAt: number;
+  state: "queued" | "leased";
+  leasedTo?: string;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (r: RemoteCallResult) => void;
+  reject: (e: RemoteCallError) => void;
+}
+
+const pendingCalls = new Map<string, PendingCall>();
+const capabilityQueues = new Map<string, string[]>(); // capability → FIFO callIds（只含 queued 态）
+
+/** 单测重置：清空全部内存队列（reject 在途调用，防 bun test 挂起） */
+export function __resetRunnerQueueForTest(): void {
+  for (const [callId, p] of pendingCalls) {
+    clearTimeout(p.timer);
+    p.reject(new RemoteCallError("offline", "队列已重置（测试）"));
+    void callId;
+  }
+  pendingCalls.clear();
+  capabilityQueues.clear();
+}
+
+/** callId 缺省生成（与 runner id 同款 hex 风格） */
+const genCallId = () => `c-${randomBytes(6).toString("hex")}`;
+
+/** 结算：从内存三处（pending 表/能力队列/定时器）摘除后回传调用方 */
+function detach(callId: string, p: PendingCall): void {
+  clearTimeout(p.timer);
+  pendingCalls.delete(callId);
+  const q = capabilityQueues.get(p.tool);
+  if (q) {
+    const i = q.indexOf(callId);
+    if (i >= 0) q.splice(i, 1);
+  }
+}
+
+function resolveCall(callId: string, p: PendingCall, r: RemoteCallResult): void {
+  detach(callId, p);
+  p.resolve(r);
+}
+
+function rejectCall(callId: string, p: PendingCall, code: RemoteCallError["code"], message: string): void {
+  detach(callId, p);
+  p.reject(new RemoteCallError(code, message));
+}
+
+/**
+ * 惰性 sweep：租约 runner 已离线（超 ONLINE_WINDOW 或被吊销）的在途调用 → reject offline。
+ * 在 poll（=心跳）与 enqueue 时触发——纯内存 O(n)，n≤百级无压力；无人活动时由各自超时定时器兜底。
+ */
+function sweepOfflineLeases(now: number, file: string): void {
+  if (pendingCalls.size === 0) return;
+  const store = readStore(file);
+  for (const [callId, p] of pendingCalls) {
+    if (p.state !== "leased" || !p.leasedTo) continue;
+    const r = store.runners.find((x) => x.id === p.leasedTo);
+    if (!r || !isOnline(r, now)) {
+      rejectCall(callId, p, "offline", `远程调用 ${callId}（${p.tool}）的承接 runner 已离线，调用被回收——代理恢复上线后可重试`);
+    }
+  }
+}
+
+const clampTimeout = (ms: number | undefined) =>
+  Math.min(Math.max(Math.round(ms ?? REMOTE_CALL_TIMEOUT_MS), 1_000), REMOTE_CALL_TIMEOUT_MAX_MS);
+
+/**
+ * H2 核心：入队一个待本机执行的调用，返回 Promise（resolve=result 回传 / reject=超时|离线|队列满|无 runner）。
+ * 广播语义：挂到「工具名」对应的队列，任一声明该能力的在线 runner poll 均可取——单 runner 掉线不阻塞调用。
+ * 阻塞语义对齐工具调用本身：调用方（agent 循环）await 本 Promise 直到结果或超时。
+ */
+export function enqueueForRunner(
+  call: RemoteCallRequest,
+  opts: HubOpts = {},
+): Promise<RemoteCallResult> {
+  const file = opts.file ?? runnersFile();
+  const tool = String(call.tool ?? "").trim();
+  if (!tool) return Promise.reject(new RemoteCallError("no-runner", "缺少工具名，无法入队"));
+  if (!onlineRunnerFor(tool, { file })) {
+    return Promise.reject(new RemoteCallError("no-runner", `工具 ${tool} 当前无在线 runner 承接（启动本机代理后重试）`));
+  }
+  sweepOfflineLeases(Date.now(), file);
+  const q = capabilityQueues.get(tool) ?? [];
+  if (q.length >= REMOTE_QUEUE_CAPACITY) {
+    return Promise.reject(new RemoteCallError("queue-full", `工具 ${tool} 的待执行队列已满（${REMOTE_QUEUE_CAPACITY}）——等待代理消化后重试`));
+  }
+  const callId = call.callId?.trim() || genCallId();
+  if (pendingCalls.has(callId)) {
+    return Promise.reject(new RemoteCallError("queue-full", `callId ${callId} 重复入队（在途未回传）——请换新 id 或等待回传`));
+  }
+  const timeoutMs = clampTimeout(call.timeoutMs);
+  return new Promise<RemoteCallResult>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      rejectCall(callId, p, "timeout", `远程调用 ${callId}（${tool}）超时（${Math.round(timeoutMs / 1000)}s）未回传——代理可能离线或任务卡住，可重试`);
+    }, timeoutMs);
+    timer.unref?.(); // 不阻止进程退出（kernel 常驻无感；测试进程防挂起）
+    const p: PendingCall = {
+      callId, tool, args: call.args, timeoutMs,
+      enqueuedAt: Date.now(), state: "queued",
+      timer, resolve, reject,
+    };
+    pendingCalls.set(callId, p);
+    q.push(callId);
+    capabilityQueues.set(tool, q);
+  });
+}
+
+/**
+ * poll 分发（= 心跳：lastSeen 刷新，runner 侧无需单独 heartbeat 请求）。
+ * 按「该 runner 声明的能力」从各广播队列 FIFO 取调用，单次最多 POLL_BATCH_LIMIT 个；
+ * 取到即租约（leasedTo 锁定），result 回传时校验归属。错 id/token 与 heartbeat 同口径（不泄露存在性）。
+ */
+export function pollForRunner(
+  id: string,
+  token: string,
+  opts: HubOpts = {},
+): { ok: false; error: string } | { ok: true; intervalMs: number; calls: { callId: string; tool: string; args: unknown }[] } {
+  const file = opts.file ?? runnersFile();
+  const now = opts.now ?? Date.now();
+  const store = readStore(file);
+  const hit = store.runners.find((r) => r.id === String(id ?? ""));
+  if (!hit || !tokenMatches(hit.token, String(token ?? ""))) {
+    return { ok: false, error: "runner 未注册或 token 不匹配（重新 register 换取新 token）" };
+  }
+  hit.lastSeen = now;
+  writeStore(file, store);
+  sweepOfflineLeases(now, file);
+  const calls: { callId: string; tool: string; args: unknown }[] = [];
+  for (const cap of hit.capabilities) {
+    const q = capabilityQueues.get(cap);
+    while (q?.length && calls.length < POLL_BATCH_LIMIT) {
+      const cid = q.shift()!;
+      const p = pendingCalls.get(cid);
+      if (!p || p.state !== "queued") continue; // 已超时结算/重复条目防御
+      p.state = "leased";
+      p.leasedTo = hit.id;
+      calls.push({ callId: p.callId, tool: p.tool, args: p.args });
+    }
+    if (calls.length >= POLL_BATCH_LIMIT) break;
+  }
+  return { ok: true, intervalMs: HEARTBEAT_INTERVAL_MS, calls };
+}
+
+/**
+ * result 回填：resolve 对应 enqueue 的 Promise（ok:false 也 resolve——执行失败是「拿到结果」）。
+ * 校验：callId 必须在途且租约归属该 runner（防串台/防伪造）；未知 callId → 404 口径（超时/重启丢失）。
+ */
+export function resultForRunner(
+  id: string,
+  token: string,
+  callId: string,
+  result: RemoteCallResult,
+  opts: HubOpts = {},
+): { ok: true } | { ok: false; error: string; status: 401 | 403 | 404 } {
+  const file = opts.file ?? runnersFile();
+  const now = opts.now ?? Date.now();
+  const store = readStore(file);
+  const hit = store.runners.find((r) => r.id === String(id ?? ""));
+  if (!hit || !tokenMatches(hit.token, String(token ?? ""))) {
+    return { ok: false, error: "runner 未注册或 token 不匹配（重新 register 换取新 token）", status: 401 };
+  }
+  hit.lastSeen = now; // 回传也是一次心跳（顺带续约，代理断连前最后一把刷在线）
+  writeStore(file, store);
+  const cid = String(callId ?? "").trim();
+  const p = pendingCalls.get(cid);
+  if (!p) return { ok: false, error: `未知 callId ${cid}（已超时/已回传/中心重启丢失）`, status: 404 };
+  if (p.leasedTo !== hit.id) return { ok: false, error: `callId ${cid} 不属于该 runner（租约归属校验失败）`, status: 403 };
+  resolveCall(cid, p, {
+    ok: result.ok === true,
+    ...(result.result !== undefined ? { result: result.result } : {}),
+    ...(typeof result.error === "string" ? { error: result.error } : {}),
+    ...(result.truncated === true ? { truncated: true } : {}),
+  });
+  return { ok: true };
+}
+
 // ---------- 灰度开关（同 dispatch.ts dispatchEnabled 模式）：默认关 = 全部既有部署零行为变化 ----------
-// 云端中心部署时设 TEAM_PI_RUNNER_ROUTE=1 启用「本机工具路由拦截」；本机 kernel 不开则 exec:"runner" 声明
-// 只是元数据（展示/审计可见），bash/read 等照常本地执行——本机本来就是工具生态长着的地方，不能拦自己。
+// 云端中心部署时设 TEAM_PI_RUNNER_ROUTE=1 启用「本机工具路由拦截 + 远程下发」（H2）；本机 kernel 不开则
+// exec:"runner" 声明只是元数据（展示/审计可见），bash/read 等照常本地执行——本机本来就是工具生态长着的地方，不能拦自己。
 export function runnerRouteEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return ["1", "true", "on", "yes"].includes(String(env.TEAM_PI_RUNNER_ROUTE ?? "").trim().toLowerCase());
 }
