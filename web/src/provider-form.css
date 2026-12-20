@@ -27,7 +27,7 @@
 .model-list>p{margin:9px 2px;color:var(--text-3);font-size:12px}
 .model-row{display:flex;align-items:center;justify-content:space-between;background:var(--overlay-1);border:1px solid var(--border);border-radius:6px;padding:7px 9px}
 .model-row code{font-size:12px;color:var(--text-2)}
-.model-row button{width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--faint)}
+.model-row button{width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--text-4)}
 /* 卡片信息行与弹窗同一字阶：元信息 12px --text-3，URL/Provider 等宽 12px（code 等宽字体来自 style.css 全局） */
 .provider-head>div{display:flex;gap:6px;align-items:center}
 .prov-row{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -46,22 +46,22 @@
 .provider-head .pill.ok { margin-left: 6px; }
 .ctx-chip.is-default { border-color: var(--success-border); }
 .ctx-chip.is-default i { font-style: normal; color: var(--success); font-size: 9px; margin-left: 2px; }
-.chip-star { border: 0; background: transparent; color: var(--faint, #888); font-size: 10px; padding: 0 2px; cursor: pointer; }
-.chip-star:hover { color: var(--amber); }
+.chip-star { border: 0; background: transparent; color: var(--text-4); font-size: 10px; padding: 0 2px; cursor: pointer; }
+.chip-star:hover { color: var(--warning); }
 
 /* Hermes Studio 同款供应商卡片：信息行/默认下拉/链接区/默认高亮 */
 .provider-card.is-default { border-color: var(--warn-border); }
 .pill.default-pill { background: var(--warn-soft); color: var(--warning); }
 .prov-rows { display: grid; gap: 8px; margin: 10px 0; }
 .default-model-select { flex: 1; max-width: 200px; padding: 5px 8px; font-size: 12px; border-radius: 6px; margin-left: auto; }
-.provider-links { border-top: 1px solid var(--border-light, #2e2e2e); padding-top: 8px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 2px; align-items: center; }
-.plink { border: 0; background: transparent; color: var(--muted, #a0a0a0); font-size: 11px; padding: 3px 6px; cursor: pointer; }
+.provider-links { border-top: 1px solid var(--border-light); padding-top: 8px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 2px; align-items: center; }
+.plink { border: 0; background: transparent; color: var(--text-3); font-size: 11px; padding: 3px 6px; cursor: pointer; }
 .plink:hover { color: var(--text-1); }
-.plink.disabled { cursor: default; color: var(--faint, #777); }
+.plink.disabled { cursor: default; color: var(--text-4); }
 /* 删除：安静行内操作（hover 显，对齐 .frow .del 语言）；触屏与键盘可达 */
-.plink.del { color: var(--danger-deep, #e06e75); opacity: 0; }
+.plink.del { color: var(--danger-deep); opacity: 0; }
 .provider-card:hover .plink.del, .plink.del:focus-visible { opacity: 1; }
-.plink.del:hover { color: var(--danger, #e5484d); }
+.plink.del:hover { color: var(--danger); }
 @media (max-width: 700px) { .plink.del { opacity: 1; } }
 .chips code.is-default { border-color: var(--warn-border); color: var(--warning); }
 .chips code .default-tag { font-style: normal; font-size: 9px; color: var(--warning); margin-left: 3px; }
@@ -71,14 +71,14 @@
 
 /* 未配置目录折叠区：pi 注册表写入的无密钥条目收纳在页尾，不进主卡片流 */
 .provider-extra{max-width:1100px;margin-top:18px;border:1px solid var(--border-light);border-radius:10px;background:var(--bg-card)}
-.provider-extra>summary{cursor:pointer;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;font-size:12px;color:var(--muted);list-style:none}
+.provider-extra>summary{cursor:pointer;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;font-size:12px;color:var(--text-3);list-style:none}
 .provider-extra>summary::-webkit-details-marker{display:none}
-.provider-extra>summary::before{content:"▸";color:var(--faint);font-size:11px;transition:transform .12s}
+.provider-extra>summary::before{content:"▸";color:var(--text-4);font-size:11px;transition:transform .12s}
 .provider-extra[open]>summary::before{transform:rotate(90deg)}
 .provider-extra>summary strong{color:var(--text-3);font-weight:500;font-variant-numeric:tabular-nums}
-.provider-extra>summary em{font-style:normal;font-size:11px;color:var(--faint);flex:1;min-width:160px}
+.provider-extra>summary em{font-style:normal;font-size:11px;color:var(--text-4);flex:1;min-width:160px}
 .provider-extra>summary .plink.del{opacity:1} /* 汇总行常显清理入口，避免藏在卡片 hover 里 */
 .provider-extra>summary .plink.del:hover{color:var(--danger)}
 .provider-extra-names{display:flex;flex-wrap:wrap;gap:5px;padding:4px 14px 13px;border-top:1px dashed var(--border-light)}
-.provider-extra-names code{font-size:11px;padding:3px 8px;border:1px solid var(--border-light);border-radius:5px;background:var(--bg-secondary);color:var(--faint)}
+.provider-extra-names code{font-size:11px;padding:3px 8px;border:1px solid var(--border-light);border-radius:5px;background:var(--bg-secondary);color:var(--text-4)}
 .provider-extra-names code:hover{color:var(--text-3);border-color:var(--border)}

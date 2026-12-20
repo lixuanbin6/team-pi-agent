@@ -152,7 +152,7 @@ export function DeployConfigPanel({ onError }: { onError: OnErr }) {
     {!loaded ? <p className="dep-loading">加载中…</p> : <>
       <div className="list">
         <article className="row-card dep-card">
-          <div className="row-body" style={{ flex: 1, minWidth: 0 }}>
+          <div className="row-body deploy-row-body">
             <div className="plug-head">
               <strong>{V1_CONN}</strong>
               <span className="pill" title={`适配器：${adapter}${conn ? "（已保存）" : "（首次保存将创建）"}`}>{adapter}</span>
@@ -188,7 +188,7 @@ export function DeployConfigPanel({ onError }: { onError: OnErr }) {
           </div>
         </article>
         <article className="row-card dep-card">
-          <div className="row-body" style={{ flex: 1, minWidth: 0 }}>
+          <div className="row-body deploy-row-body">
             <div className="plug-head">
               <strong>业务环境</strong>
               <span className="set-hint" title="id 是 deployed 闸门选择与项目 publish.envParams 翻译表的键；label 是界面显示名">id 唯一且非空；label 给人看（如「测试环境」）</span>
@@ -286,7 +286,7 @@ export function FirstPublishGuide({ ticketId, config, onResolve, onClose }: {
         </label>
         {targetErr && <p className="pin-error" role="alert">{targetErr}</p>}
       </div>
-      <div className="confirm-btns" style={{ marginTop: 10 }}>
+      <div className="confirm-btns mt-3">
         <button className="confirm-cancel" onClick={() => { onResolve(null); onClose(); }}>取消</button>
         <button className="confirm-ok" disabled={!canConfirm} title={remember ? `连接 ${connName} · job ${target.trim() || "…"}${env ? ` · 环境 ${env}` : ""}：确认后落盘发布目标并立即触发` : "只通过 deployed 闸门，不触发发布"} onClick={confirm}>
           {remember ? "确认发布并记住" : "仅通过闸门（不发布）"}

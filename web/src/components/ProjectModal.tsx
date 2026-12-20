@@ -1,4 +1,5 @@
 // ProjectModal.tsx — P1-b 新建项目弹层（React 声明式，替代 openProjModal 的 innerHTML 拼接——目录名可携带 HTML，原实现是 XSS 面）
+import "./component-inline.css";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Modal } from "./Modal";
@@ -32,10 +33,10 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
   };
 
   return <Modal title="新建项目" onClose={onClose} lock>
-    {!scan ? <p style={{ padding: 12 }}>加载中…</p> : <>
+    {!scan ? <p className="scan-loading">加载中…</p> : <>
       <div className="proj-remote">
         <input placeholder="git 远程地址（填了走 repo 托管模式，自动 clone）" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)}/>
-        <input placeholder="基线分支（默认 main）" style={{ maxWidth: 140 }} value={base} onChange={(e) => setBase(e.target.value)}/>
+        <input placeholder="基线分支（默认 main）" className="project-base" value={base} onChange={(e) => setBase(e.target.value)}/>
       </div>
       <div className="crumbs">或选本机目录：{scan.parent !== scan.root && <a role="button" onClick={() => { setCur(scan.parent); load(scan.parent); }}>← 上级</a>}<code>{scan.root}</code></div>
       <div className="dir-list">

@@ -160,8 +160,8 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
         })}
       </div>
     </div>}
-    {updates && <div className="row-card" style={{ marginBottom: 12, display: "block" }}>
-      <strong style={{ fontSize: 13 }}>升级检测结果（只提醒不自动升）</strong>
+    {updates && <div className="row-card plug-updates">
+      <strong>升级检测结果（只提醒不自动升）</strong>
       {updates.map((u) => <div className="upd-row" key={u.name}>
         <code>{u.name}</code>
         {u.updateAvailable
@@ -203,7 +203,7 @@ function PluginsSection({ onError, reloadTick }: { onError: (m: string, level?: 
                   : <span className="plug-role-tag none" title="新工具默认不授权任何角色——授权后模型才可见">未授权任何角色</span>}
               {(p.tools?.length ?? 0) === 0 && <span className="plug-role-tag ui-only" title="插件未声明任何工具：授权角色无实际作用（无工具可进白名单）">界面型插件（无工具）</span>}
             </div>
-            <button className="ws-add" style={{ marginTop: 6 }} aria-expanded={!!expanded[p.name]} onClick={() => setExpanded((e) => ({ ...e, [p.name]: !e[p.name] }))}>
+            <button className="ws-add mt-2" aria-expanded={!!expanded[p.name]} onClick={() => setExpanded((e) => ({ ...e, [p.name]: !e[p.name] }))}>
               {expanded[p.name] ? "收起工具清单" : `工具清单（${p.tools?.length ?? 0}）`}
             </button>
             {expanded[p.name] && <ul className="plug-tools">{(p.tools ?? []).map((t) => <li key={t}><code>{t}</code>{(p.sensitiveTools ?? []).includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>}
@@ -277,21 +277,21 @@ function InstallPluginModal({ roles, onClose, onDone, onError, preset }: { roles
       {!installed ? <>
         <label className="set-field">
           <span>插件来源</span>
-          <input className="pin-describe" style={{ minHeight: 0 }} aria-label="插件来源" title="npm:pkg@ver | git:url | path:本地目录；裸 npm spec 亦可" placeholder="如 npm:@team/pi-plugin-jira@1.2.0 或 git:https://github.com/team/pi-plugin.git"
+          <input className="pin-describe plug-pin-describe" aria-label="插件来源" title="npm:pkg@ver | git:url | path:本地目录；裸 npm spec 亦可" placeholder="如 npm:@team/pi-plugin-jira@1.2.0 或 git:https://github.com/team/pi-plugin.git"
             value={source} onChange={(e) => setSource(e.target.value)} />
         </label>
         <div className="plug-scope-row" role="radiogroup" aria-label="安装作用域">
-          <span style={{ fontSize: 12, color: "var(--text-3)" }}>登记作用域</span>
+          <span className="plug-note">登记作用域</span>
           <label><input type="radio" name="plug-scope" checked={scope === "all"} onChange={() => setScope("all")} />全部工作区（跨区工单可用）</label>
           <label><input type="radio" name="plug-scope" checked={scope === "workspace"} onChange={() => setScope("workspace")} />仅当前工作区</label>
         </div>
         {error && <p className="pin-error" role="alert">{error}</p>}
-        <div className="confirm-btns" style={{ marginTop: 10 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={onClose}>取消</button>
           <button className="confirm-ok" disabled={busy || !source.trim()} onClick={install}>{busy ? "安装中…" : "安装并预览"}</button>
         </div>
       </> : <>
-        <div className="plug-head" style={{ margin: "4px 0 6px" }}>
+        <div className="plug-head">
           <strong>{installed.name}</strong>
           {installed.version && <span className="pill">v{installed.version}</span>}
           <span className="pill">{installed.channel}</span>
@@ -301,18 +301,18 @@ function InstallPluginModal({ roles, onClose, onDone, onError, preset }: { roles
         </div>
         {compat && <p className="plug-compat-detail" title={compat.detail}>兼容比对：{compatShort(compat)}</p>}
         <code className="plug-src">{installed.source} → {installed.entry}</code>
-        <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>声明工具清单（{installed.tools?.length ?? 0}）</div>
-        <ul className="plug-tools" style={{ columns: 2 }}>{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code>{sensitiveTools.includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>
+        <div className="plug-section-title">声明工具清单（{installed.tools?.length ?? 0}）</div>
+        <ul className="plug-tools">{(installed.tools ?? []).map((t) => <li key={t}><code>{t}</code>{sensitiveTools.includes(t) && <span className="plug-tool-ask" title="敏感面命中：授权后默认逐次确认（{name,ask:true}）">调用需确认</span>}</li>)}</ul>
         {sensitive.length > 0 && <div className="plug-sens"><strong>敏感权限面（供应链风险预览）</strong><ul className="plug-sens">{sensitive.map((s) => <li key={s}>{s}</li>)}</ul></div>}
         {note && <p className="plug-note">{note}</p>}
         {preset && <p className="plug-note curated-hint">精选推荐授权：{preset.suggestRoles.length ? preset.suggestRoles.join("、") : "无工具或按需，无需授权"}{preset.suggestRoles.some((r) => roles.includes(r)) ? "（已预勾可用角色）" : ""}</p>}
-        <div className="plug-section-title" style={{ margin: "10px 0 4px" }}>授权角色（默认不授权任何角色——勾选后模型才可见这些工具{sensitiveTools.length ? "；敏感工具授权后默认逐次确认" : ""}）</div>
+        <div className="plug-section-title">授权角色（默认不授权任何角色——勾选后模型才可见这些工具{sensitiveTools.length ? "；敏感工具授权后默认逐次确认" : ""}）</div>
         <div className="plug-check-row">
           {roles.map((r) => <label key={r}><input type="checkbox" checked={!!picked[r]} onChange={(e) => setPicked((p) => ({ ...p, [r]: e.target.checked }))} />{r}{(installed.effectiveRoles ?? []).includes(r) ? " ✓" : ""}</label>)}
-          {!roles.length && <span style={{ fontSize: 12, color: "var(--text-4)" }}>角色清单不可用（可稍后在插件行「授权角色」补）</span>}
+          {!roles.length && <span className="plug-hint">角色清单不可用（可稍后在插件行「授权角色」补）</span>}
         </div>
         {error && <p className="pin-error" role="alert">{error}</p>}
-        <div className="confirm-btns" style={{ marginTop: 10 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={onDone}>跳过授权，稍后再说</button>
           <button className="confirm-ok" disabled={authBusy} onClick={authorize}>{authBusy ? "授权中…" : "按勾选授权并完成"}</button>
         </div>
@@ -340,18 +340,18 @@ function AuthorizeModal({ plugin, roles, onClose, onDone, onError }: { plugin: P
     finally { setBusy(false); }
   };
   return <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="modal" role="dialog" aria-label={`授权角色 ${plugin.name}`} style={{ maxWidth: 480, width: "min(92vw,480px)" }}>
-      <div className="modal-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+    <div className="modal plug-roles-modal plug-modal" role="dialog" aria-label={`授权角色 ${plugin.name}`}>
+      <div className="modal-head">
         <strong>授权角色 · {plugin.name}</strong>
         <button className="modal-x" aria-label="关闭" onClick={onClose}>×</button>
       </div>
-      <p style={{ fontSize: 12, color: "var(--text-3)", margin: "0 0 8px" }}>权限进代码：插件工具默认对模型不可见，勾选角色后合入该角色 tools 白名单（新会话生效，活跃会话标脏重建）。</p>
+      <p className="plug-note">权限进代码：插件工具默认对模型不可见，勾选角色后合入该角色 tools 白名单（新会话生效，活跃会话标脏重建）。</p>
       <div className="plug-check-row">
         {roles.map((r) => <label key={r}><input type="checkbox" checked={!!picked[r]} onChange={(e) => setPicked((p) => ({ ...p, [r]: e.target.checked }))} />{r}{(plugin.effectiveRoles ?? []).includes(r) ? " ✓" : ""}</label>)}
-        {!roles.length && <span style={{ fontSize: 12, color: "var(--text-4)" }}>角色清单不可用</span>}
+        {!roles.length && <span className="plug-hint">角色清单不可用</span>}
       </div>
       {error && <p className="pin-error" role="alert">{error}</p>}
-      <div className="confirm-btns" style={{ marginTop: 10 }}>
+      <div className="confirm-btns mt-3">
         <button className="confirm-cancel" onClick={onClose}>取消</button>
         <button className="confirm-ok" disabled={busy} onClick={save}>{busy ? "保存中…" : "保存授权"}</button>
       </div>
@@ -496,7 +496,7 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
           <label><span>HTTP MCP testUrl（远程 server；探测工具清单用）</span><input aria-label="testUrl" value={form.testUrl} onChange={(e) => patchForm({ testUrl: e.target.value })} placeholder="https://mcp.example.com/mcp" /></label>
           <label><span>凭据环境变量名（探测/调用时作为 Authorization 头取值）</span><input aria-label="env 变量名" value={form.env} onChange={(e) => patchForm({ env: e.target.value })} placeholder="如 YUNXIAO_TOKEN" /></label>
           <div>
-            <span style={{ display: "block", fontSize: 12, color: "var(--text-3)", marginBottom: 4 }}>凭据键值（脱敏回显 ***xxx 原样提交=不改；authorization 键可自定义头）</span>
+            <span className="field-hint">凭据键值（脱敏回显 ***xxx 原样提交=不改；authorization 键可自定义头）</span>
             {form.envValues.map((kv, i) => <div className="mcp-kv" key={i}>
               <input aria-label={`凭据键 ${i + 1}`} value={kv.k} placeholder="KEY" onChange={(e) => patchForm({ envValues: form.envValues.map((x, k) => (k === i ? { ...x, k: e.target.value } : x)) })} />
               <input aria-label={`凭据值 ${i + 1}`} value={kv.v} placeholder="***尾4（留空/原样=不改）" onChange={(e) => patchForm({ envValues: form.envValues.map((x, k) => (k === i ? { ...x, v: e.target.value } : x)) })} />
@@ -505,16 +505,16 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
             <button className="mcp-kv-add" onClick={() => patchForm({ envValues: [...form.envValues, { k: "", v: "" }] })}>+ 加一条凭据</button>
           </div>
           <div>
-            <span style={{ display: "block", fontSize: 12, color: "var(--text-3)", marginBottom: 4 }}>生效角色（不勾 = 全部角色生效；勾选后仅这些角色的会话装配此连接器）</span>
+            <span className="field-hint">生效角色（不勾 = 全部角色生效；勾选后仅这些角色的会话装配此连接器）</span>
             {/* PC-3（4.9）：复用插件授权的 plug-check-row 多选交互；编辑时回显当前限制 */}
             <div className="plug-check-row" role="group" aria-label="生效角色">
               {roleList.map((r) => <label key={r}><input type="checkbox" checked={form.roles.includes(r)} onChange={(e) => patchForm({ roles: e.target.checked ? [...form.roles, r] : form.roles.filter((x) => x !== r) })} />{r}</label>)}
-              {!roleList.length && <span style={{ fontSize: 12, color: "var(--text-4)" }}>角色清单不可用（留空 = 全部角色）</span>}
+              {!roleList.length && <span className="plug-hint">角色清单不可用（留空 = 全部角色）</span>}
             </div>
           </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}><input type="checkbox" checked={form.enabled} onChange={(e) => patchForm({ enabled: e.target.checked })} /><span style={{ margin: 0 }}>保存后立即启用</span></label>
+          <label className="plug-enable-label"><input type="checkbox" checked={form.enabled} onChange={(e) => patchForm({ enabled: e.target.checked })} /><span>保存后立即启用</span></label>
         </div>
-        <div className="confirm-btns" style={{ marginTop: 10 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={() => setForm(null)}>取消</button>
           <button className="confirm-ok" disabled={saving || !form.name.trim() || (!form.path.trim() && !form.testUrl.trim())} onClick={save}>{saving ? "保存中…" : "保存"}</button>
         </div>
@@ -523,10 +523,10 @@ function ConnectorsSection({ onError, reloadTick }: { onError: (m: string, level
     {toolsView && <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setToolsView(null); }}>
       <div className="modal tools-modal" role="dialog" aria-label={`工具预览 ${toolsView.name}`}>
         <div className="modal-head"><strong>工具预览 · {toolsView.name}</strong><button className="modal-x" aria-label="关闭" onClick={() => setToolsView(null)}>×</button></div>
-        <p style={{ fontSize: 12, color: toolsView.ok ? "var(--success)" : "var(--danger)", margin: "0 0 8px" }}>{toolsView.ok ? "✓" : "✕"} {toolsView.message}</p>
+        <p className={toolsView.ok ? "plug-note plug-note-ok" : "plug-note plug-note-err"}>{toolsView.ok ? "✓" : "✕"} {toolsView.message}</p>
         {toolsView.tools?.length ? <ul className="tools-list">{toolsView.tools.map((t) => <li key={t.name}><code>{t.name}</code>{t.description && <em>{t.description}</em>}</li>)}</ul>
-          : <p style={{ fontSize: 12, color: "var(--text-3)" }}>{toolsView.ok ? "该 server 未声明工具" : "本地扩展（path）无 tools/list 通道——工具清单看会话工具表或插件安装确认卡"}</p>}
-        <div className="confirm-btns" style={{ marginTop: 10 }}><button className="confirm-ok" onClick={() => setToolsView(null)}>关闭</button></div>
+          : <p className="plug-note">{toolsView.ok ? "该 server 未声明工具" : "本地扩展（path）无 tools/list 通道——工具清单看会话工具表或插件安装确认卡"}</p>}
+        <div className="confirm-btns mt-3"><button className="confirm-ok" onClick={() => setToolsView(null)}>关闭</button></div>
       </div>
     </div>}
   </section>;
@@ -583,7 +583,7 @@ function ApiTestCard({ onError }: { onError: (e: string) => void }) {
   };
   const runTest = async () => { setTesting(true); setSteps(null); try { const r = await api<{ ok: boolean; steps: { step: string; ok: boolean; message: string }[] }>("/apitest/test", {}); setSteps(r.steps); } catch (e: any) { onError(e.message); } finally { setTesting(false); } };
   const F = (k: keyof ApiTestCfg, label: string, ph: string) => <label>{label}<input value={(draft[k] as string) ?? ""} placeholder={ph} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))}/></label>;
-  return <div className="row-card" style={{marginBottom:14}}>
+  return <div className="row-card mb-3">
     <div className="row-body">
       <div><strong>接口测试（api-test）</strong>
         {!cfg ? <span className="pill warn">未配置</span> : credReady ? <span className="pill ok">凭据就绪</span> : <span className="pill warn">缺 {(cfg.userEnv ?? "USER_ENV")}/{(cfg.passEnv ?? "PASS_ENV")}</span>}
@@ -600,8 +600,8 @@ function ApiTestCard({ onError }: { onError: (e: string) => void }) {
         {F("extraBody", "额外登录参数(JSON)", '{"key":"value"}')}
         {F("tokenField", "token字段路径", "data.token")}
         {F("probePath", "探活只读接口（可选）", "/api/xxx/detail")}
-        <div style={{display:"flex",gap:8}}><button className="primary" onClick={save} disabled={saving}>{saving ? "保存中…" : "保存"}</button><button onClick={() => setEditing(false)}>取消</button></div>
-      </div> : <div style={{display:"flex",gap:8,marginTop:8}}>
+        <div className="btn-row"><button className="primary" onClick={save} disabled={saving}>{saving ? "保存中…" : "保存"}</button><button onClick={() => setEditing(false)}>取消</button></div>
+      </div> : <div className="btn-row mt-2">
         <button onClick={() => { setDraft(cfg ?? {}); setEditing(true); }}>{cfg ? "编辑配置" : "去配置"}</button>
         {cfg && <button onClick={runTest} disabled={testing}>{testing ? "测试中…" : "测试登录"}</button>}
       </div>}

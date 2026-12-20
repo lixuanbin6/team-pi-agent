@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UI 统一改版 Demo · dir-2 琥珀 · wa-pi 工作流/对话/设置</title>
+<style>
+/* ============================================================
+   统一改版 Demo — dir-2「Linear 深底琥珀」语言 × wa-pi 真实页面结构
+   只做呈现层示意：数据为示意值，交互仅 tab/主题/选中态切换。
+   令牌命名与 web/src/styles/tokens.css 对齐（一期重写目标）。
+   ============================================================ */
+:root {
+  color-scheme: dark;
+  /* 画布/卡/线 —— dir-2 原值 */
+  --bg: #1a1a1a; --bg-grad: #161616; --bg-card: #252525; --bg-secondary: #202020;
+  --bg-sidebar: #161616; --bg-hover: #333333; --bg-input: #2a2a2a; --code-bg: #1e1e1e;
+  --border: #3a3a3a; --border-light: #333333; --border-strong: #4a4a4a;
+  --text-1: #f5f5f5; --text-2: #e0e0e0; --text-3: #bdbdbd; --text-4: #969696;
+  /* 单强调：琥珀，只给「需要人动手」 */
+  --accent: #ffb74d; --accent-hover: #ffc970; --accent-soft: rgba(255,183,77,.12); --text-on-accent: #1a1a1a;
+  /* 语义色：Material 谱系 */
+  --success: #66bb6a; --success-soft: rgba(102,187,106,.12);
+  --warning: #ffb74d; --warn-soft: rgba(255,183,77,.08);
+  --info: #6ba3d6; --info-soft: rgba(107,163,214,.12);
+  --danger: #ef5350; --danger-soft: rgba(239,83,80,.14);
+  --msg-bg: #292929; --msg-mine: #2e2a23;
+  --scrim: rgba(0,0,0,.45);
+  /* 字体/字阶/圆角/动效 */
+  --font-ui: "IBM Plex Sans","Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --font-mono: "IBM Plex Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --fs-caption: 12px; --fs-label: 11px; --fs-body: 13.5px; --fs-title: 15.5px; --fs-display: 20px; --fs-display-2: 26px;
+  --radius: 8px; --radius-lg: 12px; --radius-pill: 999px;
+  --shadow-2: 0 2px 6px rgba(0,0,0,.05), 0 10px 28px rgba(0,0,0,.08);
+  --dur: 120ms; --ease: cubic-bezier(.4,0,.2,1);
+}
+html[data-theme="light"] {
+  color-scheme: light;
+  /* 亮盘 = 新调校：暖纸白 + 深琥珀（AA 4.8:1） */
+  --bg: #f7f6f3; --bg-grad: #f2f1ed; --bg-card: #ffffff; --bg-secondary: #f2f1ed;
+  --bg-sidebar: #f2f1ed; --bg-hover: #e9e7e2; --bg-input: #ffffff; --code-bg: #f2f1ed;
+  --border: #e2e0da; --border-light: #eae8e3; --border-strong: #cfccc4;
+  --text-1: #1f1e1c; --text-2: #3d3b38; --text-3: #6e6b66; --text-4: #a09d97;
+  --accent: #b45309; --accent-hover: #92400e; --accent-soft: rgba(180,83,9,.10); --text-on-accent: #ffffff;
+  --success: #2e7d32; --success-soft: rgba(46,125,50,.10);
+  --warning: #b45309; --warn-soft: rgba(180,83,9,.08);
+  --info: #1e6bb8; --info-soft: rgba(30,107,184,.10);
+  --danger: #d32f2f; --danger-soft: rgba(211,47,47,.10);
+  --msg-bg: #f2f1ed; --msg-mine: #f5efe4;
+  --shadow-2: 0 2px 6px rgba(31,30,28,.05), 0 10px 28px rgba(31,30,28,.07);
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 1080px; background: linear-gradient(180deg, var(--bg), var(--bg-grad)); color: var(--text-2); font: var(--fs-body)/1.55 var(--font-ui); font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); }
+.kicker { font: 600 var(--fs-label)/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+button { font: inherit; color: var(--text-2); background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 12px; cursor: pointer; transition: all var(--dur) var(--ease); }
+button:hover { background: var(--bg-hover); color: var(--text-1); }
+input, textarea, select { font: inherit; color: var(--text-2); background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; outline: none; }
+input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* ===== 壳：健康状态条 + 左导航 + 主区 ===== */
+.shell { display: grid; grid-template-rows: 44px 1fr; height: 100vh; }
+.bar { display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid var(--border-light); background: var(--bg-secondary); }
+.bar .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--text-1); }
+.bar .brand .logo { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: var(--accent); color: var(--text-on-accent); font-size: 13px; }
+.bar .lamp { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--text-3); }
+.bar .lamp i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+.bar .lamp.warn i { background: var(--warning); }
+.bar .lamp.err i { background: var(--danger); }
+.bar .meta { margin-left: auto; font: var(--fs-caption) var(--font-mono); color: var(--text-4); }
+.theme-toggle { padding: 4px 10px; font-size: var(--fs-caption); }
+.main { display: grid; grid-template-columns: 208px 1fr; min-height: 0; }
+aside { border-right: 1px solid var(--border-light); background: var(--bg-sidebar); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+.nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius); color: var(--text-3); cursor: pointer; transition: all var(--dur) var(--ease); font-size: var(--fs-body); }
+.nav-item:hover { background: var(--bg-hover); color: var(--text-1); }
+.nav-item.on { background: var(--bg-card); color: var(--text-1); }
+.nav-item .no { font: 600 var(--fs-label) var(--font-mono); color: var(--text-4); }
+.nav-item.on .no { color: var(--accent); }
+.nav-item .desc { display: block; font-size: var(--fs-caption); color: var(--text-4); margin-top: 1px; }
+.nav-sep { height: 1px; background: var(--border-light); margin: 8px 4px; }
+.stage-note { margin-top: auto; padding: 10px 12px; font-size: var(--fs-caption); color: var(--text-4); border-top: 1px solid var(--border-light); }
+.viewport { min-width: 0; overflow: auto; padding: 18px 22px 28px; }
+.page { display: none; }
+.page.on { display: block; }
+
+/* ===== 工作流页：左索引 + 右详情 ===== */
+.board { display: grid; grid-template-columns: 300px minmax(0,1fr); gap: 18px; align-items: start; }
+.idx .grp { display: flex; align-items: baseline; gap: 8px; padding: 12px 12px 6px; }
+.idx .grp b { font: 600 var(--fs-label) var(--font-mono); letter-spacing: .06em; color: var(--text-3); }
+.idx .grp span { font-size: var(--fs-caption); color: var(--text-4); }
+.row { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; border-radius: var(--radius); cursor: pointer; transition: background var(--dur) var(--ease); }
+.row:hover { background: var(--bg-hover); }
+.row.on { background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--border); }
+.row i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); flex: none; }
+.row i.run { background: var(--accent); }
+.row i.ok { background: var(--success); }
+.row i.err { background: var(--danger); }
+.row code { font: var(--fs-caption) var(--font-mono); color: var(--text-1); }
+.row .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.row .age { font-size: var(--fs-caption); color: var(--text-4); }
+.detail { display: flex; flex-direction: column; gap: 14px; }
+.sec-k { display: flex; align-items: center; gap: 10px; }
+.sec-k .n { font: 600 var(--fs-label) var(--font-mono); color: var(--text-4); }
+.sec-k b { font-size: var(--fs-title); color: var(--text-1); font-weight: 700; }
+.sec-k .ev { margin-left: auto; font: var(--fs-label) var(--font-mono); color: var(--text-4); }
+.card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-lg); box-shadow: var(--shadow-2); overflow: hidden; }
+.card .h { display: flex; align-items: baseline; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-light); }
+.card .h b { color: var(--text-1); font-size: var(--fs-body); }
+.card .h span { font-size: var(--fs-caption); color: var(--text-4); }
+.card .h .mono { margin-left: auto; }
+.chk { display: grid; grid-template-columns: 20px 1fr; gap: 4px 10px; padding: 10px 16px; border-bottom: 1px dashed var(--border-light); }
+.chk:last-of-type { border-bottom: 0; }
+.chk .s { font-size: 13px; line-height: 20px; }
+.chk.ok .s { color: var(--success); }
+.chk.wn .s { color: var(--warning); }
+.chk.er .s { color: var(--danger); }
+.chk .t { color: var(--text-1); font-size: var(--fs-body); }
+.chk .d { grid-column: 2; font-size: var(--fs-caption); color: var(--text-4); }
+.act { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border-light); background: var(--bg-secondary); }
+.act .pri { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); font-weight: 600; }
+.act .pri:hover { background: var(--accent-hover); }
+.steps { display: flex; gap: 4px; padding: 10px 12px; }
+.steps div { flex: 1; text-align: center; font: var(--fs-caption) var(--font-mono); color: var(--text-4); padding: 7px 0; border-radius: var(--radius); border: 1px dashed var(--border-light); }
+.steps div.on { color: var(--text-on-accent); background: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
+.steps div.done { color: var(--text-2); border-style: solid; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.path { padding: 12px 16px; font-size: var(--fs-caption); line-height: 2; color: var(--text-3); }
+.path b { color: var(--text-1); font-family: var(--font-mono); font-weight: 500; margin-right: 6px; }
+.path .g { color: var(--success); }
+.path .x { color: var(--danger); text-decoration: line-through; }
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+th { text-align: left; font: 600 var(--fs-label) var(--font-mono); letter-spacing: .06em; color: var(--text-4); padding: 9px 16px; border-bottom: 1px solid var(--border-light); }
+td { padding: 9px 16px; border-bottom: 1px solid var(--border-light); color: var(--text-3); vertical-align: top; }
+td.ev { font-family: var(--font-mono); color: var(--text-4); }
+td b { color: var(--text-1); }
+tr.hi td:first-child { color: var(--warning); font-family: var(--font-mono); }
+.event-row { display: flex; gap: 10px; padding: 8px 16px; border-bottom: 1px dashed var(--border-light); font-size: var(--fs-caption); }
+.event-row:last-child { border-bottom: 0; }
+.event-row code { font-size: var(--fs-label); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--info-soft); color: var(--info); }
+.event-row em { margin-left: auto; color: var(--text-4); font-style: normal; }
+
+/* ===== 对话页 ===== */
+.chat { display: grid; grid-template-rows: 1fr auto; height: calc(100vh - 44px - 46px); }
+.msgs { overflow: auto; padding: 4px 4px 16px; display: flex; flex-direction: column; gap: 14px; max-width: 860px; }
+.bubble { max-width: 72%; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: var(--msg-bg); font-size: var(--fs-body); }
+.bubble.mine { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: var(--msg-mine); }
+.bubble .who { display: block; font: 600 var(--fs-label) var(--font-mono); letter-spacing: .06em; color: var(--text-4); margin-bottom: 4px; }
+.bubble code { font-family: var(--font-mono); font-size: var(--fs-caption); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+.tool-line { display: flex; gap: 8px; align-items: center; font: var(--fs-caption) var(--font-mono); color: var(--text-4); padding: 2px 0; }
+.tool-line .ok { color: var(--success); }
+.composer { display: flex; gap: 10px; align-items: flex-end; padding: 12px 0 0; border-top: 1px solid var(--border-light); }
+.composer textarea { flex: 1; resize: none; height: 64px; }
+.composer .send { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); font-weight: 600; padding: 10px 18px; }
+.composer .send:hover { background: var(--accent-hover); }
+.chat-side { float: right; width: 220px; margin-left: 18px; }
+
+/* ===== 设置页 ===== */
+.settings { display: grid; grid-template-columns: 190px minmax(0,1fr); gap: 20px; align-items: start; }
+.set-nav { display: flex; flex-direction: column; gap: 1px; }
+.set-nav .it { padding: 7px 12px; border-radius: var(--radius); color: var(--text-3); cursor: pointer; font-size: var(--fs-caption); }
+.set-nav .it:hover { background: var(--bg-hover); color: var(--text-1); }
+.set-nav .it.on { background: var(--bg-card); color: var(--text-1); }
+.form-row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px dashed var(--border-light); font-size: var(--fs-caption); }
+.form-row:last-child { border-bottom: 0; }
+.form-row label { width: 120px; flex: none; color: var(--text-3); }
+.form-row input { flex: 1; }
+.form-row .hint { color: var(--text-4); }
+.switch { position: relative; width: 34px; height: 20px; border-radius: var(--radius-pill); background: var(--border-strong); cursor: pointer; transition: background var(--dur) var(--ease); flex: none; }
+.switch.on { background: var(--accent); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left var(--dur) var(--ease); }
+.switch.on::after { left: 16px; }
+
+/* ===== 设计说明抽屉 ===== */
+.notes-btn { position: fixed; right: 18px; bottom: 18px; z-index: 9; border-radius: var(--radius-pill); padding: 8px 16px; background: var(--bg-card); box-shadow: var(--shadow-2); font-size: var(--fs-caption); }
+.notes { position: fixed; right: 18px; bottom: 60px; z-index: 9; width: 380px; max-height: 70vh; overflow: auto; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-2); padding: 16px 18px; font-size: var(--fs-caption); color: var(--text-3); display: none; }
+.notes.open { display: block; }
+.notes h4 { margin: 12px 0 4px; color: var(--text-1); font-size: var(--fs-body); }
+.notes h4:first-child { margin-top: 0; }
+.notes li { margin: 3px 0; }
+.notes b { color: var(--warning); }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ① 顶部健康状态条：四盏灯 = 闸门 / 队列 / 连接 / 定时 -->
+  <div class="bar">
+    <div class="brand"><span class="logo">π</span>Team Pi</div>
+    <span class="lamp warn"><i></i>闸门 · 1 待确认</span>
+    <span class="lamp"><i></i>队列 · 空</span>
+    <span class="lamp"><i></i>SSE · 已连接</span>
+    <span class="lamp"><i></i>定时 · 3 启用</span>
+    <span class="meta">9800 · 本机 · 2026-12-19</span>
+    <button class="theme-toggle" onclick="toggleTheme()">☀ 亮色</button>
+  </div>
+
+  <div class="main">
+    <aside>
+      <div class="nav-item on" data-page="board" onclick="go('board')"><span class="no">01</span><span>工作流<span class="desc">工单是主角，角色是阶段执行器</span></span></div>
+      <div class="nav-item" data-page="chat" onclick="go('chat')"><span class="no">02</span><span>对话<span class="desc">会话钉定工单与 worktree</span></span></div>
+      <div class="nav-item" data-page="convs" onclick="go('convs')"><span class="no">03</span><span>会话<span class="desc">独立对话（示意，同对话页形态）</span></span></div>
+      <div class="nav-sep"></div>
+      <div class="nav-item" data-page="settings" onclick="go('settings')"><span class="no">04</span><span>设置<span class="desc">插件 · MCP · 供应商 …</span></span></div>
+      <div class="stage-note">Demo 仅示意呈现层<br>数据为静态样例</div>
+    </aside>
+
+    <div class="viewport">
+
+      <!-- ===== 页面 A · 工作流（二期重排核心）：左索引 + 右详情 ===== -->
+      <section class="page on" id="page-board">
+        <div class="board">
+          <div class="idx">
+            <div class="grp"><b>DEVELOPING</b><span>· 2</span></div>
+            <div class="row on" onclick="sel(this)"><i class="run"></i><code>HLKCRM-4381</code><span class="ttl">缺陷：发送无响应</span><span class="age">42m</span></div>
+            <div class="row" onclick="sel(this)"><i></i><code>HLKCRM-4390</code><span class="ttl">需求：批量导入客户</span><span class="age">3h</span></div>
+            <div class="grp"><b>DONE</b><span>· 1</span></div>
+            <div class="row" onclick="sel(this)"><i class="err"></i><code>HLKCRM-4377</code><span class="ttl">审查闸门放行待复核</span><span class="age">6m</span></div>
+            <div class="grp"><b>TESTING</b><span>· 1</span></div>
+            <div class="row" onclick="sel(this)"><i class="ok"></i><code>HLKMD5-52</code><span class="ttl">发布：v2.4.0 回归</span><span class="age">1d</span></div>
+          </div>
+
+          <div class="detail">
+            <div>
+              <div class="sec-k"><span class="n">01</span><b>闸门卡 · HLKCRM-4377</b><span class="ev">B1 · 已复核</span></div>
+              <div style="height:8px"></div>
+              <div class="card">
+                <div class="h"><b>审查闸门</b><span>正在等谁：没人——闸门本该拦，没拦</span><span class="mono">done → cased</span></div>
+                <div class="chk er"><div class="s">✕</div><div class="t">审查无效：verdict 为空，已放行</div><div class="d">execStage 取到上一轮旧回复；prompt 前不清 lastReplyOf</div></div>
+                <div class="chk wn"><div class="s">▲</div><div class="t">排队 WAL 3 条待投递</div><div class="d">pending/HLKCRM-4381_developer.jsonl · 读-改-写未串行</div></div>
+                <div class="chk ok"><div class="s">●</div><div class="t">看门狗：工具中 · 预算 20 分钟</div><div class="d">inTool=true · 工具结束后不会切回 2 分钟</div></div>
+                <div class="act"><button class="pri">回退到 developing</button><button>查看回合</button></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="sec-k"><span class="n">02</span><b>修复前后</b><span class="ev">advance 只拦 FAIL</span></div>
+              <div style="height:8px"></div>
+              <div class="two">
+                <div class="card"><div class="h"><b>修复前</b></div><div class="path"><b>13:41</b>developer 提交审查<br><b>13:58</b>reviewer 无 VERDICT<br><b>13:58</b><span class="x">旧回复残留 → verdict = undefined</span><br><b>13:58</b><span class="x">done → cased 放行</span></div></div>
+                <div class="card"><div class="h"><b>修复后</b></div><div class="path"><b>13:41</b>developer 提交审查<br><b>13:58</b>reviewer 无 VERDICT<br><b>13:58</b><span class="g">prompt 前清旧回复 → verdict = FAIL</span><br><b>13:58</b><span class="g">done 停住</span></div></div>
+              </div>
+              <div style="height:8px"></div>
+              <div class="steps"><div class="done">01 picked</div><div class="done">02 confirmed</div><div class="done">03 developing</div><div class="on">04 done</div><div>05 cased</div><div>06 testing</div><div>07 deployed</div></div>
+            </div>
+
+            <div>
+              <div class="sec-k"><span class="n">03</span><b>交付安全清单</b><span class="ev">A1 A2 实测 · A3 代码确认</span></div>
+              <div style="height:8px"></div>
+              <div class="card"><table>
+                <tr><th>项</th><th>问题</th><th>证据</th><th>验收</th></tr>
+                <tr class="hi"><td>A1</td><td>68 个提交未推送</td><td class="ev">origin/main 停在 11-01 bebb581</td><td>origin/main == HEAD</td></tr>
+                <tr><td>A2</td><td>监听 :: 全接口无鉴权</td><td class="ev">192.168.10.46:9800/agents → 200</td><td>非回环连接被拒</td></tr>
+                <tr><td>A3</td><td>凭路径取走任意 docs/*.md</td><td class="ev">无 realpath 校验</td><td>穿越/软链用例被拒</td></tr>
+              </table></div>
+            </div>
+
+            <div>
+              <div class="sec-k"><span class="n">04</span><b>事件时间线</b><span class="ev">最近 4 条</span></div>
+              <div style="height:8px"></div>
+              <div class="card">
+                <div class="event-row"><code>tool</code><span>mvn test · 21 个用例</span><em>2 分钟前</em></div>
+                <div class="event-row"><code>model</code><span>glm/glm-5.3-flash · 1.2k→340 tok</span><em>4 分钟前</em></div>
+                <div class="event-row"><code>gate</code><span>审查闸门放行 · verdict 为空</span><em>6 分钟前</em></div>
+                <div class="event-row"><code>error</code><span>流静默 20:31 才判死</span><em>26 分钟前</em></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 页面 B · 对话（一期换肤 + 密度对齐） ===== -->
+      <section class="page" id="page-chat">
+        <div class="chat">
+          <div class="msgs">
+            <div class="chat-side card"><div class="h"><b>上下文</b><span class="mono">HLKCRM-4381</span></div><div class="path">worktree <b>wt/4381-fix</b><br>角色 <b>developer</b><br>阶段 <b>03 developing</b></div></div>
+            <div class="bubble mine"><span class="who">LI</span>发送客户消息后前端没反应，帮我查一下 <code>service-customer</code> 的消息链路</div>
+            <div class="bubble"><span class="who">DEVELOPER</span>收到。先复现：<div class="tool-line"><span class="ok">●</span>grep "sendMsg" src/services — 3 处命中</div><div class="tool-line"><span class="ok">●</span>read CustomerService.java:120</div>定位到 <code>replyWithAttachments</code> 兜底段：纯字符串匹配、无 realpath，异常被空 catch 吞掉。修复方案见下方 diff，已补 2 个用例。</div>
+            <div class="bubble mine"><span class="who">LI</span>可以，提交审查吧</div>
+            <div class="bubble"><span class="who">REVIEWER</span>verdict = <code>PASS</code>。两个非阻塞建议已写进备注：①空 catch 建议统一接 request id；②兜底匹配建议改白名单。</div>
+          </div>
+          <div class="composer">
+            <textarea placeholder="回复 developer…（Enter 发送 / Shift+Enter 换行）"></textarea>
+            <button class="send">发送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 页面 C · 会话（同对话页形态，示意入口） ===== -->
+      <section class="page" id="page-convs">
+        <div class="card" style="max-width:560px"><div class="h"><b>独立会话</b><span>不关联工单的多话题会话（v11）</span></div><div class="path">形态与「对话」页一致：同气泡 / 同 composer / 同密度规格。<br>差异仅在数据源与会话列表入口。</div></div>
+      </section>
+
+      <!-- ===== 页面 D · 设置（换肤继承 + 密度对齐，布局不动） ===== -->
+      <section class="page" id="page-settings">
+        <div class="settings">
+          <div class="set-nav">
+            <div class="it on">插件</div><div class="it">MCP</div><div class="it">智能体工作区</div><div class="it">发布配置</div><div class="it">供应商</div><div class="it">技能</div><div class="it">角色</div><div class="it">频道</div><div class="it">记忆</div><div class="it">知识库</div><div class="it">定时任务</div>
+          </div>
+          <div>
+            <div class="sec-k"><span class="n">01</span><b>插件 · 供应链闸门</b><span class="ev">3 已装 · 1 可升级</span></div>
+            <div style="height:10px"></div>
+            <div class="card">
+              <div class="form-row"><label style="width:auto;flex:1"><b style="color:var(--text-1)">@team/pi-plugin-jira</b><span class="hint"> · 工单同步 · 已授权 developer/reviewer</span></label><span class="hint mono">v1.2.0</span><button class="pri" style="padding:4px 10px;font-size:12px">升级 1.2.1</button></div>
+              <div class="form-row"><label style="width:auto;flex:1"><b style="color:var(--text-1)">pi-plugin-git</b><span class="hint"> · 提交/推送闸门</span></label><span class="hint mono">v0.9.3</span><button style="padding:4px 10px;font-size:12px">设置</button></div>
+              <div class="form-row"><label style="width:auto;flex:1"><b style="color:var(--text-1)">pi-plugin-report</b><span class="hint"> · 周报生成</span></label><span class="hint mono">v2.1.0</span><button style="padding:4px 10px;font-size:12px">设置</button></div>
+            </div>
+            <div style="height:14px"></div>
+            <div class="sec-k"><span class="n">02</span><b>安装新插件</b><span class="ev">供应链闸门 · 只提醒不自动升</span></div>
+            <div style="height:10px"></div>
+            <div class="card">
+              <div class="form-row"><label>来源</label><input placeholder="npm:@team/pi-plugin-xxx@1.0.0 或 git:url 或 path:本地目录"></div>
+              <div class="form-row"><label>登记作用域</label><input placeholder="__global__ 或项目 key"><span class="hint">角色授权在安装后逐个勾选</span></div>
+              <div class="form-row"><label>自动升级检测</label><div class="switch on"></div><span class="hint">每周检查一次，仅提醒</span></div>
+              <div class="act"><button class="pri">安装</button><button>取消</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<button class="notes-btn" onclick="document.querySelector('.notes').classList.toggle('open')">设计说明</button>
+<div class="notes">
+  <h4>为什么是「左索引 + 右详情」</h4>
+  现在工作流页是卡片流，工单一多「谁在等我」要滚动找。dir-2 骨架把工单压成 44px 索引行（状态点+工单号+耗时），选中后在右栏集中看详情——「先扫全队，再深查一单」。功能与七阶段逻辑不变，只改呈现。
+  <h4>为什么顶部要健康状态条</h4>
+  dir-2 spec 的产品主角是三件事：闸门守住没 / 消息丢没 / 无人值守正不正常。四盏灯让这些「不看不知道」的信号变成「一抬眼就在」。缺后端数据的灯只做占位，不假装在线。
+  <h4>为什么琥珀只有一个</h4>
+  现在绿色强调色用得广，重点互相稀释。单强调原则：琥珀只给「需要人动手」的元素（回退确认、升级按钮、发送）；hover、链接、次按钮一律中性灰——界面安静了，「等确认」自然跳出来。
+  <h4>为什么状态是圆点不是胶囊</h4>
+  6px 圆点 + 文字比彩色胶囊安静、扫读更快；✕/▲/● 三态符号给了「确证感」（Terminal 语言），比颜色单通道更耐色弱场景。
+  <h4>密度与字体</h4>
+  正文 13.5px / 行高 1.55，列表行 44px，标签一律 IBM Plex Mono + letter-spacing .06em（工单号/阶段名/指标），Linear 的「工具感」主要来自等宽标签的节奏。
+  <h4>亮色盘说明</h4>
+  dir-2 稿只有暗盘；亮盘为新调校：暖纸白底 + 深琥珀 #b45309（对比度 4.8:1，达 WCAG AA）。右上角可切换对比。
+</div>
+
+<script>
+function go(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('on'));
+  document.getElementById('page-' + id).classList.add('on');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('on', n.dataset.page === id));
+}
+function sel(el) {
+  el.parentElement.querySelectorAll('.row').forEach(r => r.classList.remove('on'));
+  el.classList.add('on');
+}
+function toggleTheme() {
+  const html = document.documentElement;
+  const dark = html.dataset.theme === 'dark';
+  html.dataset.theme = dark ? 'light' : 'dark';
+  document.querySelector('.theme-toggle').textContent = dark ? '☾ 暗色' : '☀ 亮色';
+}
+</script>
+</body>
+</html>

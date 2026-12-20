@@ -6,10 +6,10 @@
 .provider-card .card-menu{position:relative;margin-left:auto}
 .provider-card .card-menu>summary{display:grid;place-items:center;width:26px;height:26px;border-radius:6px;list-style:none;cursor:pointer;color:var(--text-3);font-size:13px;letter-spacing:1px;user-select:none}
 .provider-card .card-menu>summary::-webkit-details-marker{display:none}
-.provider-card .card-menu>summary:hover{background:var(--overlay-1);color:var(--text-1)}
+.provider-card .card-menu>summary:hover{background:var(--bg-hover);color:var(--text-1)}
 .card-menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;display:flex;flex-direction:column;gap:2px;min-width:160px;padding:6px;background:var(--bg-sidebar);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-2)}
 .card-menu-pop .plink{display:block;width:100%;font-size:12px;padding:6px 8px;border-radius:6px;text-align:left}
-.card-menu-pop .plink:hover{background:var(--overlay-1);color:var(--text-1)}
+.card-menu-pop .plink:hover{background:var(--bg-hover);color:var(--text-1)}
 .card-menu-pop .plink.disabled{cursor:default}
-.card-menu-pop .plink.disabled:hover{background:transparent;color:var(--faint)}
+.card-menu-pop .plink.disabled:hover{background:transparent;color:var(--text-4)}
 .card-menu-pop .danger-btn{font-size:12px;padding:6px 8px;text-align:left;border-radius:6px}

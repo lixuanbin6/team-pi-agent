@@ -181,6 +181,9 @@ export default function App() {
     } catch (e: any) { onError(e.message); }
   };
   const ticket = state.tickets[selected];
+  // PLAN-UI-UNIFY 二期批次B：健康状态条灯组数据——闸门待确认数 / 智能体排队 / SSE 连接 / 定时（暂无轻量接口，占位灯）
+  const gateWaiting = useMemo(() => Object.values(state.tickets).filter((t) => t.pendingGate).length, [state.tickets]);
+  const queueWaiters = agents?.waiters ?? 0;
   const aliasMap = useMemo(() => Object.fromEntries(Object.values(state.tickets).filter((x) => x.alias).map((x) => [x.id, x.alias!])), [state]);
   // v8-P3：AppContext 仍是唯一 useApp() 出口——内部值来自四店 + toasts，签名不变
   // A1：401 后整页换成登录卡（其余 UI 不渲染，避免带错误身份误操作）
@@ -196,6 +199,14 @@ export default function App() {
       <div className="side-foot"><span className="live"/> Kernel <code>:{window.location.port || 9800}</code>{agents && <span className={`agents-gauge${agents.slots.used >= agents.slots.max && agents.slots.max > 0 ? " hot" : ""}`} title={`v7-O4 并发 ${agents.slots.used}/${agents.slots.max}${agents.waiters ? ` · 排队 ${agents.waiters}` : ""}`}>A {agents.slots.used}/{agents.slots.max}{agents.waiters ? ` · Q${agents.waiters}` : ""}</span>}</div>
     </aside>
     <main className={(tab === "chat" || tab === "convs") ? "chat-mode" : undefined}>
+      {/* PLAN-UI-UNIFY 二期批次B：dir-2 顶部健康状态条——「闸门守住没 / 队列堵没堵 / 链路通不通 / 定时正常否」一抬眼就在 */}
+      <div className="health-bar" role="status">
+        <span className={`lamp${gateWaiting ? " warn" : ""}`} title={gateWaiting ? `${gateWaiting} 张工单的人工闸门待确认（工作流页琥珀点行）` : "无等待中的人工闸门"}><i aria-hidden="true"/>闸门 · {gateWaiting ? `${gateWaiting} 待确认` : "无阻塞"}</span>
+        <span className={`lamp${queueWaiters ? " warn" : ""}`} title={queueWaiters ? `${queueWaiters} 个智能体任务排队中（并发已满）` : "智能体并发有空位"}><i aria-hidden="true"/>队列 · {queueWaiters ? `${queueWaiters} 排队` : "空"}</span>
+        <span className={`lamp${sseDown ? " err" : ""}`} title={sseDown ? "与 kernel 的实时连接中断，正在重连（期间界面不更新）" : "实时推送连接正常"}><i aria-hidden="true"/>SSE · {sseDown ? "重连中" : "已连接"}</span>
+        <span className="lamp" title="定时任务健康概览待后端轻量接口，暂到「设置 · 定时任务」查看"><i aria-hidden="true"/>定时 · 见设置</span>
+        <span className="meta">{window.location.port || 9800} · 本机</span>
+      </div>
       <header>
         <div><h1>{NAV.find((n) => n.id === tab)?.label}</h1><p>{tab === "settings" ? (() => { const s = SETTINGS_SECTIONS.find((x) => x.id === settingsSec); return s ? `${s.label} · ${s.desc}` : ""; })() : NAV.find((n) => n.id === tab)?.desc}</p></div>
         <div className="header-right">

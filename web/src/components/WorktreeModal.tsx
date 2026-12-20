@@ -1,4 +1,5 @@
 // WorktreeModal.tsx — P1-b 工作树目录选择弹层（React 声明式，替代 Board wtModal 的 innerHTML 拼接；选中即回调 apply）
+import "./component-inline.css";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Modal } from "./Modal";
@@ -17,7 +18,7 @@ export function WorktreeModal({ title, apply, onClose, onError }: { title: strin
   useEffect(() => { load(undefined); }, []);
 
   return <Modal title={title} onClose={onClose}>
-    {!scan ? <p style={{ padding: 12 }}>加载中…</p> : <>
+    {!scan ? <p className="scan-loading">加载中…</p> : <>
       <div className="crumbs">{scan.parent !== scan.root && <a role="button" onClick={() => { setCur(scan.parent); load(scan.parent); }}>← 上级</a>}<code>{scan.root}</code></div>
       <div className="dir-list">
         {scan.dirs.map((x) => <button key={x.name} className={x.git ? "has-git" : ""} onClick={() => { setCur(`${scan.root}/${x.name}`); }}>{x.git ? "⎇" : "▸"} {x.name}{x.git ? <em>git</em> : ""}</button>)}

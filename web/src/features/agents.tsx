@@ -172,7 +172,7 @@ function CreateModal({ onClose, onDone, onError, onSwitched }: {
       <div className="modal-head"><strong>新建智能体工作区</strong><button className="modal-x" aria-label="关闭" onClick={onClose}>×</button></div>
       {created ? <>
         <p className="pin-note">工作区 <b>{created}</b> 已创建（pi-workflows/agents/{created}/，未自动切换）。</p>
-        <div className="confirm-btns" style={{ marginTop: 10 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={() => onDone(`工作区 ${created} 已创建`)}>完成</button>
           <button className="confirm-ok" onClick={switchTo}>切换过去</button>
         </div>
@@ -198,7 +198,7 @@ function CreateModal({ onClose, onDone, onError, onSwitched }: {
           </div>
         </div>
         {error && <p className="pin-error" role="alert">{error}</p>}
-        <div className="confirm-btns" style={{ marginTop: 10 }}>
+        <div className="confirm-btns mt-3">
           <button className="confirm-cancel" onClick={onClose}>取消</button>
           <button className="confirm-ok" disabled={busy || !!nameErr || !name.trim()} onClick={create}>{busy ? "创建中…" : "创建"}</button>
         </div>
@@ -227,7 +227,7 @@ function ForceDeleteModal({ name, busy, onClose, onConfirm }: {
         <input aria-label="输入工作区名以确认" value={text} autoFocus onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
       </div>
-      <div className="confirm-btns" style={{ marginTop: 10 }}>
+      <div className="confirm-btns mt-3">
         <button className="confirm-cancel" onClick={onClose}>取消</button>
         <button className="confirm-ok danger" disabled={!ok || working} onClick={go}>{working ? "删除中…" : "强制删除"}</button>
       </div>
@@ -328,7 +328,7 @@ function FileBrowserModal({ ws, onClose, onError }: { ws: string; onClose: () =>
             <strong>保存冲突：文件已被其他修改更新（本页不提供覆盖）</strong>
             <p className="ws-diff">差异概要：新增 {conflict.diff?.added ?? 0} 行 / 删除 {conflict.diff?.removed ?? 0} 行</p>
             {typeof conflict.current === "string" && <pre aria-label="服务端当前内容">{conflict.current}</pre>}
-            <div className="ws-editor-tools" style={{ marginTop: 8 }}>
+            <div className="ws-editor-tools mt-2">
               <button onClick={reload} aria-label="重新加载服务端内容">重新加载</button>
               <span className="ws-none">重新加载会以服务端现文覆盖编辑框，再手动合入你的修改</span>
             </div>

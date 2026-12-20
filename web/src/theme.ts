@@ -11,6 +11,8 @@ export function applyTheme(t: Theme): void {
   if (t === "dark") root.dataset.theme = "dark";
   else delete root.dataset.theme;
   root.style.colorScheme = t;
+  // PLAN-UI-UNIFY 阶段1：浏览器框 theme-color 跟随主题（亮 #f7f6f3 / 暗 #1a1a1a）
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#1a1a1a" : "#f7f6f3");
 }
 
 export const initTheme = (): Theme => { const t = getTheme(); applyTheme(t); return t; };

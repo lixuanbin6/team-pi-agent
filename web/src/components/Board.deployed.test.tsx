@@ -40,6 +40,8 @@ beforeEach(() => {
   apiMock.mockReset();
   uiConfirmMock.mockReset().mockResolvedValue(true);
   uiPickMock.mockReset().mockResolvedValue("test");
+  // PLAN-UI-UNIFY 二期批次A：默认视图改为 focus 后，本套测试沿用原 list 视图环境（TicketList 的 advance 按钮无「⏎」后缀，看板视图带后缀会破坏 name 精确匹配）
+  localStorage.setItem("pi:board-view", "list");
 });
 
 describe("Board deployed 闸门（PLAN-DEPLOY-CONFIG-UI 阶段 2）", () => {

@@ -1,0 +1,7 @@
+.convs-panel{width:var(--convwc-w, 260px)}
+.empty.convs-empty{padding:12px}
+.convs-role-title{margin-top:0;font-size:var(--fs-body)}
+.convs-role-name{color:var(--text-1)}
+.convs-general{color:var(--warning);margin-left:8px}
+.convs-description{white-space:pre-wrap}
+.convs-hint{text-align:left}

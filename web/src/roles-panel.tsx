@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { uiConfirm, type ModelGroup } from "./ui";
+import { Modal } from "./components/Modal"; // PLAN-UI-UNIFY 三期：新增/编辑统一弹窗（lock 防丢输入）
 import type { ToastLevel } from "./lib";
+import "./roles-panel.css";
 
 type RoleCfg = { displayName: string; description?: string; general?: boolean; tools: (string | { name: string; ask?: boolean })[]; cwd: string; readOnly: boolean; model: string; systemPrompt?: string; bashDenylist?: string[] };
 
@@ -25,10 +27,10 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 	const [draft, setDraft] = useState<RoleCfg | null>(null);
 	const [toolsOpen, setToolsOpen] = useState(false); // 工具 chip 清单（30+）默认折叠
 	const thinking = draft?.model.split(":")[1] ?? "high";
-	const pick = (k: string) => { setName(k); setDraft({ ...roles[k] }); };
+	const pick = (k: string) => { setName(k); setDraft({ ...roles[k] }); }; // 选角色即打开编辑弹窗（draft 非空 = 弹窗开）
 	const save = async () => {
 		if (!name || !draft) return;
-		try { await api("/roles/save", { name, role: draft }); onError(`角色 ${name} 已保存（即时生效）`, "info"); onRefresh(); }
+		try { await api("/roles/save", { name, role: draft }); onError(`角色 ${name} 已保存（即时生效）`, "info"); onRefresh(); setDraft(null); } // PLAN-UI-UNIFY 三期：保存成功关弹窗
 		catch (e: any) { onError(e.message); }
 	};
 	const del = async () => {
@@ -66,21 +68,22 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 				<option value="">选择角色…</option>
 				{Object.keys(roles).map((k) => <option key={k} value={k}>{k} · {roles[k].displayName}</option>)}
 			</select>
-			{!roles[name] && name && <em style={{ alignSelf: "center", fontSize: 12, color: "var(--info)" }}>新建：{name}</em>}
+			{!roles[name] && name && <em className="roles-new">新建：{name}</em>}
 			{name && roles[name] && <button title="复制当前角色配置" onClick={() => { const nn = `${name}-copy`; setName(nn); setDraft({ ...roles[name] }); }}>+副本</button>}
 			{name && roles[name] && draft && <button className="danger-btn" title="正在使用该角色的工单将回退默认角色" onClick={del}>删除角色</button>}
 		</div>
-		{draft && <div className="role-form">
+		{draft && <Modal lock title={roles[name] ? `编辑角色 · ${roles[name].displayName || name}` : `新建角色 · ${name || "my-role"}`} onClose={() => setDraft(null)}>
+		<div className="role-form">
 			<label>角色 key（英文）<input value={name} onChange={(e) => setName(e.target.value.trim())} disabled={roles[name] && !draft} /></label>
 			<label>显示名<input value={draft.displayName} onChange={(e) => setDraft({ ...draft, displayName: e.target.value })} /></label>
 			<label>职责描述（对话页提示用）<input value={draft.description ?? ""} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="一句话职责，如：负责架构设计与关键代码交付" /></label>
 			<label>模型与思考级别
-				<div style={{ display: "flex", gap: 8 }}>
+				<div className="roles-model-row">
 					<select value={(draft.model.split(":")[0] ?? "")} onChange={(e) => setDraft({ ...draft, model: `${e.target.value}:${thinking}` })}>
 						{groups.flatMap((g) => g.models.map((m) => <option key={`${g.provider}/${m.id}`} value={`${g.provider}/${m.id}`}>{g.provider} · {m.name}</option>))}
 						{!groups.some((g) => g.models.some((m) => `${g.provider}/${m.id}` === draft.model.split(":")[0])) && <option value={draft.model.split(":")[0]}>{draft.model.split(":")[0] || "（当前）"}</option>}
 					</select>
-					<select value={thinking} onChange={(e) => setDraft({ ...draft, model: `${draft.model.split(":")[0]}:${e.target.value}` })} style={{ maxWidth: 120 }}>
+					<select value={thinking} onChange={(e) => setDraft({ ...draft, model: `${draft.model.split(":")[0]}:${e.target.value}` })} className="roles-thinking">
 						{["off", "low", "medium", "high"].map((lv) => <option key={lv} value={lv}>{lv}</option>)}
 					</select>
 				</div>
@@ -92,10 +95,14 @@ export function RolesPanel({ roles, onError, onRefresh }: { roles: Record<string
 				<span>工具边界</span>
 				<span className="set-hint" title="点选启停；再点一次 = 每次调用前需确认（ask：调用前弹卡确认）">点选启停；再点一次 = 每次调用前需确认</span>
 			</div>
-			<button className="ws-add" style={{ justifySelf: "start" }} aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)}>{toolsOpen ? "收起工具清单" : `已选 ${draft.tools.length} 个 · 展开`}</button>
+			<button className="ws-add roles-tools-toggle" aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)}>{toolsOpen ? "收起工具清单" : `已选 ${draft.tools.length} 个 · 展开`}</button>
 			{toolsOpen && <div className="tool-chips">{[...new Set([...TOOL_PRESETS, ...draft.tools.map((x) => typeof x === "string" ? x : x.name)])].map((t) => { const st = toolState(t); return <button key={t} className={`tool-chip${st !== "off" ? " on" : ""}${st === "ask" ? " ask" : ""}`} title={st === "ask" ? "每次调用前弹卡确认" : st === "on" ? "已启用（点击改为需确认）" : "未启用"} onClick={() => cycleTool(t)}>{t}{st === "ask" && <em>?</em>}</button>; })}</div>}
 			<label>systemPrompt<textarea rows={8} value={draft.systemPrompt ?? ""} onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })} /></label>
-			<button className="primary" title="保存即热生效：正在运行的会话不受影响，新会话使用新配置" onClick={save}>保存</button>
-		</div>}
+			<div className="confirm-btns">
+				<button onClick={() => setDraft(null)}>取消</button>
+				<button className="primary" title="保存即热生效：正在运行的会话不受影响，新会话使用新配置" onClick={save}>保存</button>
+			</div>
+		</div>
+		</Modal>}
 	</section>;
 }

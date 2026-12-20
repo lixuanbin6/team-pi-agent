@@ -1,5 +1,6 @@
 // v8-P4 ConvPanel：会话线侧栏（分组/未读/置顶/回收站/拖宽）——原 Chat.tsx 返回 JSX 迁出
 // B 期·切会话问号：会话行「?N」待答角标（跨会话可见哪里在等你拍板）
+import "./chat-inline.css";
 import { relativeAge } from "../../lib";
 import { usePendingAskCounts } from "./usePendingAskCounts";
 import type { Conv } from "../../ui";
@@ -29,14 +30,14 @@ export interface ConvPanelProps {
 
 export function ConvPanel(p: ConvPanelProps) {
   const askCounts = usePendingAskCounts();
-  return <aside className="conv-panel" style={{ width: "var(--conv-w,300px)" }}>
+  return <aside className="conv-panel conv-resizable">
     <div className="conv-head">
       <button className="primary" onClick={p.newConversation}>+ 新对话</button>
       <input aria-label="搜索会话" value={p.query} onChange={(e) => p.setQuery(e.target.value)} placeholder="搜索会话…"/>
     </div>
     <div className="conv-list">
-      {!p.convsReady && !p.convGroups.length ? <p className="empty" style={{ padding: 12 }}>加载中…</p>
-        : !p.convGroups.length ? <p className="empty" style={{ padding: 12 }}>暂无会话，点上方「+ 新对话」</p>
+      {!p.convsReady && !p.convGroups.length ? <p className="empty conv-empty">加载中…</p>
+        : !p.convGroups.length ? <p className="empty conv-empty">暂无会话，点上方「+ 新对话」</p>
         : p.convGroups.map((grp, gi) => <details className="conv-group" key={grp.id} open={gi === 0 || grp.items.some((c) => p.ticket?.id === c.id && p.role === c.role && p.curSeq === c.seq)}>
           <summary className="conv-group-head">
             <span className="conv-folder" aria-hidden="true"/>
