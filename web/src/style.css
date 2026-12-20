@@ -1405,3 +1405,9 @@ nav .nav-sep{height:1px;margin:6px 10px;background:var(--border-light);opacity:.
 .health-bar .meta{margin-left:auto;font-family:var(--font-mono);color:var(--text-4)}
 
 /* PLAN-UI-UNIFY 二期批次C · 密度语言统一：hover 一律「只提亮背景」（--bg-hover），弃用半透明 overlay 叠加 */
+
+/* PLAN-UI-UNIFY 三期 · 统一弹窗表单：弹窗内表单容器去卡片壳（弹窗自带壳），字段排布沿用 set-field */
+.modal .sched-form, .modal .role-form { background: none; border: 0; padding: 2px 0 0; margin: 0; max-width: none; }
+.create-ticket-form { display: grid; gap: 12px; min-width: 400px; }
+.create-ticket-form .btn-row input { flex: 1; min-width: 0; }
+@media (max-width: 640px) { .create-ticket-form { min-width: 0; } }

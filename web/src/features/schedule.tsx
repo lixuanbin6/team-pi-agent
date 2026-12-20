@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, base, authHeaders } from "../api";
 import type { ExecRecord, Role, Task } from "../ui";
 import { uiConfirm, } from "../ui";
+import { Modal } from "../components/Modal"; // PLAN-UI-UNIFY 三期：新增/编辑统一弹窗（lock 防丢输入）
 import { cronToText } from "./cron-text";
 import "./schedule.css"; // 设置中心分区页私有样式（公共骨架见 style.css「设置中心分区页公共样式」）
 
@@ -20,7 +21,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const [toggling, setToggling] = useState<Record<string, true>>({}); // 第二批任务3：开关请求进行中（防连点）
   const [execs, setExecs] = useState<ExecRecord[]>([]); // F3：逐次执行记录（页面「最近执行」）
   const [targets, setTargets] = useState<{ id: string; name: string; enabled: boolean }[]>([]); // 推送目标（频道页维护，此处多选）
-  const [form, setForm] = useState<{ name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[] } | null>(null);
+  const [form, setForm] = useState<{ mode?: "add" | "edit"; name: string; cron: string; role: string; prompt: string; enabled: boolean; title?: string; assignee?: string; planStart?: string; planEnd?: string; status?: string; notifyTargets?: string[] } | null>(null);
   // F3：任务列表（含 nextRunAt）+ 最近执行记录；执行记录拉取失败静默（辅助信息，不打断主列表）
   const refresh = () => { api<Record<string, Task>>("/schedule").then(setTasks).catch((e) => onError(e.message)); api<ExecRecord[]>("/schedule/history?limit=50").then(setExecs).catch(() => {}); api<{ targets: { id: string; name: string; enabled: boolean }[] }>("/notify-targets").then((d) => setTargets(d.targets ?? [])).catch(() => {}); };
   useEffect(() => { refresh(); }, []);
@@ -40,7 +41,7 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   // 治理批次2：后端 400 人话错误（cron 深度校验）不再只走 toast——内联展示在表单里，改完即见
   const save = async () => { if (!form || saving) return; setSaving(true); setFormErr(""); try { await api("/schedule", { ...form, notifyTargets: form.notifyTargets ?? [] }); setForm(null); refresh(); } catch (e: any) { setFormErr(e.message); } finally { setSaving(false); } };
   const toggleTarget = (id: string) => { if (!form) return; const on = form.notifyTargets?.includes(id); setForm({ ...form, notifyTargets: on ? (form.notifyTargets ?? []).filter((x) => x !== id) : [...(form.notifyTargets ?? []), id] }); };
-  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status, notifyTargets: t.notifyTargets ?? [] } : { name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true, notifyTargets: [] }); };
+  const openForm = (t: Task | null) => { setFormErr(""); setForm(t ? { mode: "edit", name: t.name, cron: t.cron, role: t.role, prompt: t.prompt, enabled: t.enabled, title: t.title, assignee: t.assignee, planStart: t.planStart, planEnd: t.planEnd, status: t.status, notifyTargets: t.notifyTargets ?? [] } : { mode: "add", name: "", cron: "*/30 * * * *", role: "ops", prompt: "", enabled: true, notifyTargets: [] }); };
   const togglePrompt = (name: string) => setOpenPrompt((s) => { const { [name]: _drop, ...rest } = s; return s[name] ? rest : { ...s, [name]: true }; });
   // 视觉紧凑化：统计并入页头 hint（原三大卡占半屏）；「上次成功」改语义为最近一次成功运行时间
   const list = Object.values(tasks);
@@ -48,7 +49,13 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
   const lastOkAt = list.filter((t) => t.lastRun?.ok).map((t) => new Date(t.lastRun!.at).getTime()).sort((a, b) => b - a)[0];
   const statHint = `${list.length} 个任务 · ${enabledCount} 启用中${lastOkAt ? ` · 上次成功：${new Date(lastOkAt).toLocaleString()}` : ""}`;
   return <section className="page sched-page">
-    {form ? <div className="sched-form">
+    <header className="set-head">
+      <strong>定时任务</strong>
+      <span className="set-hint" title="按 cron 计划自动执行；「上次成功」= 最近一次成功运行时间">{statHint}</span>
+      <div className="set-head-actions"><button className="primary" onClick={() => openForm(null)}>+ 新建任务</button></div>
+    </header>
+    {form && <Modal lock title={form.mode === "edit" ? `编辑定时任务 · ${form.name}` : "新增定时任务"} onClose={() => setForm(null)}>
+      <div className="sched-form">
       {/* set-field：label 上置（原只有 placeholder，字段含义靠猜）；技术细节（cron 写法/prompt 含义）进 title 不占版面 */}
       <label className="set-field"><span>任务名</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}/></label>
       <label className="set-field"><span>标题（可选）</span><input value={form.title ?? ""} onChange={(e) => setForm({ ...form, title: e.target.value })}/></label>
@@ -62,17 +69,13 @@ export function Schedule({ roles, onError }: { roles: Record<string, Role>; onEr
         <div className="sched-targets">{targets.length ? targets.map((t) => { const on = form.notifyTargets?.includes(t.id); const off = !t.enabled; return <button type="button" key={t.id} className={on ? "sched-target on" : off ? "sched-target sched-target-off" : "sched-target"} title={off ? "已停用：不可选；启用后任务恢复推送到它" : undefined} disabled={off} onClick={() => toggleTarget(t.id)}>{t.name}{on ? " ✓" : ""}{off ? "（已停用）" : ""}</button>; }) : <span className="set-hint">暂无推送目标——先在「频道」页新增，或留空走全局兑底</span>}</div>
       </div>
       <label className="set-field"><span>任务提示词<span className="set-hint" title="prompt：到达执行时间后交给所选角色执行的完整指令">到点交给角色执行的指令</span></span><textarea placeholder="到达执行时间后交给角色执行的指令…" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}/></label>
-      <div className="sched-form-actions">
-        <button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt || saving}>{saving ? "保存中…" : "保存"}</button>
+      <div className="confirm-btns">
         <button onClick={() => setForm(null)}>取消</button>
+        <button className="primary" onClick={save} disabled={!form.name || !form.cron || !form.prompt || saving}>{saving ? "保存中…" : "保存"}</button>
       </div>
       {formErr && <p className="form-err" role="alert">{formErr}</p>}
-    </div>
-    : <header className="set-head">
-      <strong>定时任务</strong>
-      <span className="set-hint" title="按 cron 计划自动执行；「上次成功」= 最近一次成功运行时间">{statHint}</span>
-      <div className="set-head-actions"><button className="primary" onClick={() => openForm(null)}>+ 新建任务</button></div>
-    </header>}
+      </div>
+    </Modal>}
 {!Object.keys(tasks).length && <div className="set-empty">
   <i aria-hidden="true">⏰</i>
   <strong>还没有定时任务</strong>

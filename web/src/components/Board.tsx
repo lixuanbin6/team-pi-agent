@@ -12,6 +12,7 @@ import { StageTrack } from "./StageTrack";
 import { ReqGroups } from "./ReqGroups";
 import { Ico } from "./icons";
 import { WorktreeModal } from "./WorktreeModal";
+import { Modal } from "./Modal"; // PLAN-UI-UNIFY 三期：新建工单统一弹窗
 import { PinSuggestModal } from "./PinSuggest";
 import { DeployedSummaryModal } from "./DeployedSummary";
 import { ContractWaiverButton } from "./ContractWaiverButton";
@@ -41,7 +42,8 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   // U3 ⌘K 命令面板「新建工单」：切到看板后自动聚焦编号输入框，动线零停顿
   const idInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const focus = () => { setView("focus"); setTimeout(() => idInputRef.current?.focus(), 50); };
+    // PLAN-UI-UNIFY 三期：新建工单弹窗化——CmdK/快捷键动线改为打开弹窗（弹窗内 autoFocus 自动聚焦编号框）
+    const focus = () => { setCreateOpen(true); };
     window.addEventListener("pi:focus-create", focus);
     return () => window.removeEventListener("pi:focus-create", focus);
   }, []);
@@ -54,7 +56,8 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
   const [relsum, setRelsum] = useState<{ id: string; summary: RelatedSummary[] } | null>(null);
   // PLAN-DEPLOY-CONFIG-UI 阶段 2：首次发布引导弹窗（promise 化：onResolve 回填 advance 载荷，取消/关闭 = null）
   const [deployGuide, setDeployGuide] = useState<{ ticketId: string; config: DeployCfgView; resolve: (r: { publish?: PublishBlock; environment?: string } | null) => void } | null>(null);
-  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, kind, scale }); setId(""); setWorktree(""); setKind("requirement"); setScale("full"); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
+  const create = async () => { try { await api("/pin", { id, worktree: worktree || undefined, project, kind, scale }); setId(""); setWorktree(""); setKind("requirement"); setScale("full"); setCreateOpen(false); await onRefresh(); onSelect(id); } catch (e: any) { onError(e.message); } };
+  const [createOpen, setCreateOpen] = useState(false); // PLAN-UI-UNIFY 三期：新建工单弹窗开关
   // 新建工单：worktree 目录浏览器（P1-b 声明式 WorktreeModal，替代 innerHTML 拼接）
   const [wtPick, setWtPick] = useState<{ title: string; apply: (p: string) => void } | null>(null);
   const picker = () => setWtPick({ title: "选择工作树目录", apply: setWorktree });
@@ -274,7 +277,17 @@ export function Board({ onChat }: { onChat: (id: string, chatRole?: string) => v
       for (const t of Object.values(scope)) { if (t.id.startsWith("sched:")) continue; const p = /-fe$|front|web/i.test(t.project ?? "") ? "前端" : "后端"; byProj[p] ??= { done: 0, total: 0 }; if (t.stage === "deployed") byProj[p]!.done++; byProj[p]!.total++; }
       const txt = Object.entries(byProj).map(([p, v]) => `${p} ${v.done}/${v.total}`).join(" · ");
       return txt || "无工单";
-    })()}</span><input ref={idInputRef} aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000"/><select aria-label="工单类型" value={kind} onChange={(e) => setKind(e.target.value as "requirement" | "risk" | "bug")} className="think-select" title="工单类型：需求=完整流程（分析→开发→审查→回归）；缺陷修复=快车道（跳过方案分析，直达修复→审查→回归，各阶段用缺陷修复指令）；风险排查=诊断定性→修复复查。仅建票时可选"><option value="requirement">需求</option><option value="bug">缺陷修复</option><option value="risk">风险排查</option></select><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} className="think-select" title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button><input aria-label="worktree路径（留空用项目 repo）" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="primary" disabled={!id} onClick={create}>+ 新建工单</button><button className="ws-add" title="FE-BE P2.3 智能拆票：粘贴需求描述 → LLM 建议拆票（后端 1 + 前端 N）→ 人工确认批量建票并互联契约锚" onClick={() => setPinOpen(true)}>⚡ 智能拆票</button><select aria-label="视图切换" value={view} onChange={(e) => { const next = e.target.value as "focus" | "list" | "board" | "req"; setView(next); localStorage.setItem("pi:board-view", next); }} className="think-select" title="焦点=左索引+右详情（dir-2，默认）；列表=云效风工单表；看板=七阶段卡片；需求组=按 related[] 聚合的后端锚+前端成员进度网格"><option value="focus">焦点</option><option value="list">列表</option><option value="board">看板</option><option value="req">需求组</option></select></div>
+    })()}</span><button className="primary" onClick={() => setCreateOpen(true)}>+ 新建工单</button><button className="ws-add" title="FE-BE P2.3 智能拆票：粘贴需求描述 → LLM 建议拆票（后端 1 + 前端 N）→ 人工确认批量建票并互联契约锚" onClick={() => setPinOpen(true)}>⚡ 智能拆票</button><select aria-label="视图切换" value={view} onChange={(e) => { const next = e.target.value as "focus" | "list" | "board" | "req"; setView(next); localStorage.setItem("pi:board-view", next); }} className="think-select" title="焦点=左索引+右详情（dir-2，默认）；列表=云效风工单表；看板=七阶段卡片；需求组=按 related[] 聚合的后端锚+前端成员进度网格"><option value="focus">焦点</option><option value="list">列表</option><option value="board">看板</option><option value="req">需求组</option></select></div>
+    {/* PLAN-UI-UNIFY 三期：新建工单统一弹窗（lock 防丢输入；Enter 提交；CmdK 动线经 pi:focus-create 打开） */}
+    {createOpen && <Modal lock title="新建工单" onClose={() => setCreateOpen(false)} className="create-ticket-modal">
+      <div className="create-ticket-form">
+        <label className="set-field"><span>工单编号</span><input ref={idInputRef} autoFocus aria-label="工单编号" value={id} onChange={(e) => setId(e.target.value)} placeholder="HLKCRM-0000" onKeyDown={(e) => { if (e.key === "Enter" && id) create(); }}/></label>
+        <label className="set-field"><span>工单类型</span><select aria-label="工单类型" value={kind} onChange={(e) => setKind(e.target.value as "requirement" | "risk" | "bug")} title="工单类型：需求=完整流程（分析→开发→审查→回归）；缺陷修复=快车道（跳过方案分析，直达修复→审查→回归，各阶段用缺陷修复指令）；风险排查=诊断定性→修复复查。仅建票时可选"><option value="requirement">需求</option><option value="bug">缺陷修复</option><option value="risk">风险排查</option></select></label>
+        <label className="set-field"><span>工单规模</span><select aria-label="工单规模" value={scale} onChange={(e) => setScale(e.target.value as "light" | "full")} title="G3 工单规模分档：light=轻量流程（确认范围后直接开发，不建云效任务/设计要点单文件/免腾讯文档）；full=完整流程（云效任务清单先确认再创建 + 00-04 分册设计文档 + 腾讯文档 Case），默认 full"><option value="full">完整流程</option><option value="light">轻量</option></select></label>
+        <label className="set-field"><span>worktree（留空 = 当前项目 repo）</span><div className="btn-row"><input aria-label="worktree路径" value={worktree} onChange={(e) => setWorktree(e.target.value)} placeholder="留空 = 当前项目 repo"/><button className="ws-add" title="浏览本机目录选 worktree" onClick={picker}><Ico name="wt"/></button></div></label>
+        <div className="confirm-btns"><button onClick={() => setCreateOpen(false)}>取消</button><button className="primary" disabled={!id} onClick={create}>创建</button></div>
+      </div>
+    </Modal>}
     {view === "req" ? <ReqGroups tickets={Object.values(visible)} busy={busy} onChat={onChat}/> : view === "list" ? <TicketList tickets={visible} busy={busy} onChat={onChat} advance={advance} pickerFor={pickerFor} showArtifacts={showArtifacts} showDeploy={showDeploy} setAlias={setAlias} setSprint={setSprint} setRelated={setRelated} patchPlan={patchPlan} yxDrift={yxDrift} openTicketMenu={openTicketMenu} claim={claim} me={me}/> : view === "focus" ? <FocusView tickets={Object.values(visible)} busy={busy} selected={selected} onSelect={onSelect} onChat={onChat} advance={advance} showArtifacts={showArtifacts} showDeploy={showDeploy}/> : <div className="board">{STAGES.map((stage) => <div className="column" key={stage}>
       <div className="column-head"><span className={`dot ${stage}`}/><strong>{STAGE_NAME[stage]}</strong><em>{groups[stage].length}</em></div>
       {groups[stage].map((t) => { const action = stageAction(t.stage, (t as any).kind); const isBusy = busy.includes(t.id); const ticketArts = Object.fromEntries(Object.entries(t.artifacts ?? {}).map(([k, v]: [string, any]) => [k, v])); return <article className={selected === t.id ? "ticket selected" : "ticket"} key={t.id} onClick={() => onSelect(t.id)} onContextMenu={(e) => { e.preventDefault(); openTicketMenu(t); }}>
