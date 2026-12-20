@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadCapabilities, loadProjectAliases, resetCapabilitiesCache, capabilityMeta } from "./core/capabilities";
+import { loadCapabilities, loadProjectAliases, resetCapabilitiesCache, capabilityMeta, capabilityExec, runnerDeclaredTools } from "./core/capabilities";
 import { capabilitiesRoutes } from "./routes/capabilities";
 
 const DIR = join(import.meta.dir, ".ekko-tmp", "caps-test");
@@ -75,5 +75,57 @@ describe("GET /capabilities 能力矩阵路由", () => {
     expect(Array.isArray(r2.capabilities)).toBe(true);
     // unregistered = roles.json 引用但未注册的能力（审计视角）；bun test 夹具 roles 无 tools 时为空数组，不作为断言依据
     expect(Array.isArray(r2.unregistered)).toBe(true);
+  });
+});
+
+describe("exec 字段（模式 C H1：工具执行位置声明）", () => {
+  test("exec:\"runner\" / \"cloud\" 正常解析；条目缺省 exec → undefined（消费侧按 cloud 兼容）", () => {
+    writeFileSync(FILE, JSON.stringify({
+      bash: { boundary: "side-effect", exec: "runner" },
+      yunxiao_call: { boundary: "read", exec: "cloud" },
+      mem0_search: { boundary: "read" }, // 老格式：无 exec 字段，零改动兼容
+    }));
+    const reg = loadCapabilities(FILE)!;
+    expect(reg.bash.exec).toBe("runner");
+    expect(reg.yunxiao_call.exec).toBe("cloud");
+    expect(reg.mem0_search.exec).toBeUndefined();
+    // 消费口径：未注册/未声明一律 cloud
+    expect(capabilityExec("bash", reg)).toBe("runner");
+    expect(capabilityExec("mem0_search", reg)).toBe("cloud");
+    expect(capabilityExec("totally_unknown", reg)).toBe("cloud");
+    expect(capabilityExec("totally_unknown", null)).toBe("cloud");
+  });
+
+  test("exec 非法值（如 \"local\"）→ 整条丢弃并告警（同 boundary 口径）", () => {
+    writeFileSync(FILE, JSON.stringify({
+      bash: { boundary: "side-effect", exec: "local" },
+      read: { boundary: "read" },
+    }));
+    const reg = loadCapabilities(FILE)!;
+    expect(reg.bash).toBeUndefined();
+    expect(reg.read).toBeDefined();
+  });
+
+  test("exec 大小写归一（\"RUNNER\" → runner）；runnerDeclaredTools 返回声明清单（排序）", () => {
+    writeFileSync(FILE, JSON.stringify({
+      bash: { boundary: "side-effect", exec: "RUNNER" },
+      read: { boundary: "read", exec: "runner" },
+      grep: { boundary: "read" },
+    }));
+    const reg = loadCapabilities(FILE)!;
+    expect(reg.bash.exec).toBe("runner");
+    expect(runnerDeclaredTools(reg)).toEqual(["bash", "read"]);
+    expect(runnerDeclaredTools(null)).toEqual([]);
+  });
+
+  test("GET /capabilities 矩阵透出 exec（未声明条目 = \"cloud\"）", async () => {
+    const res = await (capabilitiesRoutes({ registry: () => ({
+      bash: { boundary: "side-effect", exec: "runner" },
+      zai_call: { boundary: "read" },
+    }) })["GET /capabilities"](new Request("http://localhost/capabilities")) as Response).json();
+    const bash = res.capabilities.find((c: any) => c.name === "bash");
+    const zai = res.capabilities.find((c: any) => c.name === "zai_call");
+    expect(bash?.exec).toBe("runner");
+    expect(zai?.exec).toBe("cloud");
   });
 });

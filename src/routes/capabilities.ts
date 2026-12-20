@@ -34,6 +34,7 @@ export const capabilitiesRoutes = (d: CapabilitiesRouteDeps = {}): RouteTable =>
         name,
         registered: Boolean(meta),
         boundary: meta?.boundary ?? null,
+        exec: meta?.exec ?? "cloud", // 模式 C H1：执行位置（未声明 = cloud，向后兼容）
         seam: meta?.seam ?? null,
         guard: meta?.guard ?? null,
         note: meta?.note ?? null,

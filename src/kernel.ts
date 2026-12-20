@@ -36,6 +36,7 @@ import { convsRoutes } from "./routes/convs";
 import { decisionsRoutes } from "./routes/decisions"; // 统一决策阶段二·任务 4：决策 REST API
 import { authRoutes } from "./routes/auth";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
+import { runnerRoutes } from "./routes/runner"; // 模式 C H1：runner 注册/心跳/清单
 import { withRouteParam } from "./routes/types";
 import { checkPluginUpdates, type PluginUpdateInfo } from "./core/plugins";
 
@@ -188,6 +189,8 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...decisionsRoutes(),
     ...authRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
+    // 模式 C H1：runner 注册表（中心知道谁在线/能执行什么；远程下发属 H2）
+    ...runnerRoutes(),
     // G7 动态参数路由：GET /mcp/servers/:name/tools（路由表是精确键，参数在 fetch 里解析后经 WeakMap 传递）
     "GET /mcp/servers/:name/tools": mcpServerToolsRoute({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
 };

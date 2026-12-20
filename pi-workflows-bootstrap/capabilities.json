@@ -10,42 +10,50 @@
   "read": {
     "boundary": "read",
     "seam": "",
-    "guard": "文件读取（worktree/产物内）"
+    "guard": "文件读取（worktree/产物内）",
+    "exec": "runner"
   },
   "grep": {
     "boundary": "read",
     "seam": "",
-    "guard": "内容搜索"
+    "guard": "内容搜索",
+    "exec": "runner"
   },
   "ls": {
     "boundary": "read",
     "seam": "",
-    "guard": "目录列表"
+    "guard": "目录列表",
+    "exec": "runner"
   },
   "find": {
     "boundary": "read",
     "seam": "",
-    "guard": "文件查找"
+    "guard": "文件查找",
+    "exec": "runner"
   },
   "edit": {
     "boundary": "write",
     "seam": "",
-    "guard": "文件编辑（写角色，阶段门控）"
+    "guard": "文件编辑（写角色，阶段门控）",
+    "exec": "runner"
   },
   "write": {
     "boundary": "write",
     "seam": "",
-    "guard": "文件写入（写角色，阶段门控）"
+    "guard": "文件写入（写角色，阶段门控）",
+    "exec": "runner"
   },
   "bash": {
     "boundary": "side-effect",
     "seam": "",
-    "guard": "进程级 safe_bash 白名单拦截；写角色仅 developing 阶段可召唤"
+    "guard": "进程级 safe_bash 白名单拦截；写角色仅 developing 阶段可召唤",
+    "exec": "runner"
   },
   "codegraph_explore": {
     "boundary": "read",
     "seam": "codegraph",
-    "guard": "代码图只读探索"
+    "guard": "代码图只读探索",
+    "exec": "runner"
   },
   "mem0_search": {
     "boundary": "read",
@@ -55,87 +63,104 @@
   "dbx_describe_table": {
     "boundary": "read",
     "seam": "dbx",
-    "guard": "dbxGuard 扩展拦截"
+    "guard": "dbxGuard 扩展拦截",
+    "exec": "runner"
   },
   "dbx_execute_query": {
     "boundary": "read",
     "seam": "dbx",
-    "guard": "只允许 SELECT/EXPLAIN；dbxGuard 拦截"
+    "guard": "只允许 SELECT/EXPLAIN；dbxGuard 拦截",
+    "exec": "runner"
   },
   "dbx_list_connections": {
     "boundary": "read",
     "seam": "dbx",
-    "guard": "连接清单（脱敏）"
+    "guard": "连接清单（脱敏）",
+    "exec": "runner"
   },
   "dbx_list_tables": {
     "boundary": "read",
     "seam": "dbx",
-    "guard": "表清单"
+    "guard": "表清单",
+    "exec": "runner"
   },
   "prodlog_aggregate": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_list_indices": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_nginx_slow_requests": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_nginx_slow_to_trace": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_nginx_stats": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_search": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "prodlog_search_trace": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（白名单索引）"
+    "guard": "ES 只读查询（白名单索引）",
+    "exec": "runner"
   },
   "testlog_aggregate": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（测试日志白名单索引）"
+    "guard": "ES 只读查询（测试日志白名单索引）",
+    "exec": "runner"
   },
   "testlog_list_indices": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（测试日志白名单索引）"
+    "guard": "ES 只读查询（测试日志白名单索引）",
+    "exec": "runner"
   },
   "testlog_search": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（测试日志白名单索引）"
+    "guard": "ES 只读查询（测试日志白名单索引）",
+    "exec": "runner"
   },
   "testlog_search_trace": {
     "boundary": "read",
     "seam": "es",
-    "guard": "ES 只读查询（测试日志白名单索引）"
+    "guard": "ES 只读查询（测试日志白名单索引）",
+    "exec": "runner"
   },
   "nacos_call": {
     "boundary": "read",
     "seam": "nacos",
-    "guard": "nacosGuard 白名单拦截（读配置）"
+    "guard": "nacosGuard 白名单拦截（读配置）",
+    "exec": "runner"
   },
   "nacos_list": {
     "boundary": "read",
     "seam": "nacos",
-    "guard": "nacosGuard 白名单拦截（清单）"
+    "guard": "nacosGuard 白名单拦截（清单）",
+    "exec": "runner"
   },
   "yunxiao_call": {
     "boundary": "read",
@@ -160,17 +185,20 @@
   "browser_open": {
     "boundary": "read",
     "seam": "browser",
-    "guard": "打开被测页面"
+    "guard": "打开被测页面",
+    "exec": "runner"
   },
   "browser_snapshot": {
     "boundary": "read",
     "seam": "browser",
-    "guard": "页面快照（只读）"
+    "guard": "页面快照（只读）",
+    "exec": "runner"
   },
   "browser_click": {
     "boundary": "write",
     "seam": "browser",
-    "guard": "页面交互（测试环境验证）"
+    "guard": "页面交互（测试环境验证）",
+    "exec": "runner"
   },
   "api_call": {
     "boundary": "write",
