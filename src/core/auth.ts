@@ -108,6 +108,7 @@ export function isExemptPath(pathname: string, method: string): boolean {
   if (pathname === "/runner/heartbeat" && method === "POST") return true; // 模式 C H1：runner 自证身份，不过 operator 闸
   // 模式 C H2：poll 分发/result 回填同口径——runner token 自证（route 内校验 id+token+租约归属）
   if (pathname === "/runner/poll" && method === "POST") return true;
+  if (pathname === "/runner/register" && method === "POST") return true; // 模式 C H1：runner 首次注册（公开语义，配 rate limit；route 内校验 name 合法性）
   if (pathname === "/runner/result" && method === "POST") return true;
   return false;
 }
