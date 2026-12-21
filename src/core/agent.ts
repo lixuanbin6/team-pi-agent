@@ -49,7 +49,9 @@ import { createAskUserTool, pauseAsksOf } from "./ask-gate";
 import { createPlanTools } from "./plan-tools";
 import { createProposeYunxiaoBatchTool } from "./propose-batch";
 import { createProposeGitlabMergeTool } from "./propose-gitlab-merge";
-import {askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole, loopGuardExtension } from "./inline-extensions";
+import {askGateExtension, readDedupExtension, dbxGuardExtension, nacosGuardForRole, loopGuardExtension, runnerRouteGuardExtension } from "./inline-extensions";
+import { runnerRouteEnabled } from "./runner-hub"; // 模式 C H1：本机工具路由拦截灰度开关（默认关）
+import { enqueueDispatch, dispatchAutoEnabled } from "./dispatcher"; // 模式 C H4：中心派发器（工单进 developing 自动入队，默认关）
 import { toolResultSpillForSession } from "./tool-result-spill"; // CC-3：频道会话工具结果落盘（过大只留前 2KB + 文件句柄，全文进 artifacts）
 import { bindSessionExtensions } from "./extension-ui"; // PC-1：扩展绑定（session_start/notify/setStatus/confirm→提问卡）——SDK 升级需回归（闸门 scripts/run-integration.sh ext-bind）
 import { recordPluginLoadOutcome } from "./plugins"; // PC-2 #1：插件加载失败可见（连败 3 次自动停用）——接入点在 resourceLoader.reload() 后
@@ -403,6 +405,9 @@ async function runRoleInner(ticketId: string, roleName: string, opts?: { thinkin
         ...(role.dbx ? [dbxGuardExtension(role.dbx)] : []),
         // NACOS 防线（G1-C）：readOnly 角色挂 nacos-guard——nacos_call 透传只放行只读白名单，写类硬拒
         ...nacosGuardForRole(role),
+        // 模式 C H1：本机工具路由拦截——TEAM_PI_RUNNER_ROUTE=1 才挂（云端中心开；本机 kernel 不开则零行为变化，
+        // exec:"runner" 工具在本机本来就能跑，不能拦自己）。挂上后 exec:"runner" 工具无在线 runner → 结构化拒绝（替代 ENOENT 打转）
+        ...(runnerRouteEnabled() ? [runnerRouteGuardExtension(key)] : []),
         // CC-3 频道会话工具结果落盘：wecom:* 会话超过 8KB 只留前 2KB + 落盘文件句柄（Web/工单/定时任务会话不装配，行为不变）
         ...toolResultSpillForSession(key),
       ],
@@ -972,6 +977,13 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
     if (tk.worktree && pathResolve(tk.worktree) === pathResolve(sharedRepo)) {
       // 自调用固定走 127.0.0.1：内核默认只绑回环，不依赖 localhost 的解析结果（也不受 TEAM_PI_BIND 影响）
       try { await fetch(`http://127.0.0.1:${PORT}/worktree`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }); } catch {}
+    }
+    // 模式 C H4：工单进 developing 且派发自动入队开（TEAM_PI_DISPATCH_ENABLED + TEAM_PI_DISPATCH_AUTO 双闸）→ 自动入队。
+    // 同票同阶段已有在途派发会抛 locked——回炉 developing 属预期场景，静默吞掉（已有在途 = 无需重复入队）；
+    // 其余失败只告警不阻断推进（派发是旁路增强，不能卡住工单状态机）。
+    if (dispatchAutoEnabled()) {
+      try { const task = enqueueDispatch(id, { stage: "developing" }); console.log(`[dispatch] ${id} developing 已自动入队（${task.id}）`); }
+      catch (e) { if ((e as { code?: string })?.code !== "locked") console.warn(`[dispatch] ${id} 自动入队失败（不阻断）:`, (e as Error)?.message); }
     }
   }
   const s5 = loadState();

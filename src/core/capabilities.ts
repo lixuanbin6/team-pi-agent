@@ -3,9 +3,12 @@
 // 归属层：capabilities.json 与 workflow.json / roles.json 同目录（$WF_ROOT，规范包层），不进代码。
 //   团队换环境 = 换规范包里的这份文件，不重新编译 kernel。
 // 单源原则：roles.json 仍是「角色→能力授权」的唯一真源（本文件不复制授权关系）；
-//   capabilities.json 只声明**能力元数据**：读写边界（boundary）/ 接缝归属（seam）/ 护栏说明（guard）/ 备注。
+//   capabilities.json 只声明**能力元数据**：读写边界（boundary）/ 执行位置（exec，模式 C H1）/ 接缝归属（seam）/ 护栏说明（guard）/ 备注。
+//   exec 是条目级可选字段："cloud"（缺省，向后兼容）| "runner"——声明该工具需要本机 runner 执行；
+//   云端 kernel 按此拦截（无在线 runner → 结构化拒绝，替代 ENOENT 打转，见 inline-extensions runnerRouteGuard）。
 //   两者按键名 join——管理面（GET /capabilities）负责拼出「能力×边界×授权角色×护栏」矩阵。
-// kernel 只消费元数据做展示与审计标注，不做新的拦截逻辑（拦截仍由既有 safe_bash / guard 负责）。
+// kernel 消费元数据做展示与审计标注；拦截仍由既有 safe_bash / guard 负责——唯一例外是 exec:"runner"
+//   的路由拦截（inline-extensions runnerRouteGuard）：灰度开关 TEAM_PI_RUNNER_ROUTE=1 才挂，默认不生效。
 //
 // ---------- schema 示例（JSON） ----------
 // {
@@ -27,8 +30,12 @@ import { WF_ROOT } from "./paths";
 
 export type CapabilityBoundary = "read" | "write" | "side-effect";
 
+// 模式 C H1：工具执行位置声明——cloud（云端执行，缺省，向后兼容）| runner（需本机 runner，路由拦截见 inline-extensions runnerRouteGuard）
+export type CapabilityExec = "cloud" | "runner";
+
 export interface CapabilityMeta {
   boundary: CapabilityBoundary;
+  exec?: CapabilityExec;
   seam?: string;
   guard?: string;
   note?: string;
@@ -39,6 +46,7 @@ export type CapabilityRegistry = Record<string, CapabilityMeta>;
 const cache = new Map<string, { mtimeMs: number; cfg: CapabilityRegistry | null }>();
 
 const BOUNDARIES: CapabilityBoundary[] = ["read", "write", "side-effect"];
+const EXECS: CapabilityExec[] = ["cloud", "runner"];
 
 function parse(raw: unknown): CapabilityRegistry | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -50,14 +58,18 @@ function parse(raw: unknown): CapabilityRegistry | null {
     const o = v as Record<string, unknown>;
     const boundary = String(o.boundary ?? "").toLowerCase() as CapabilityBoundary;
     if (!BOUNDARIES.includes(boundary)) { warned++; continue; } // boundary 必填且合法，否则该条丢弃
+    // exec 可选：缺省 = cloud（向后兼容，老 capabilities.json 零改动）；写了就必须是 cloud|runner，非法整条丢弃
+    const execRaw = o.exec !== undefined ? String(o.exec).toLowerCase() : undefined;
+    if (execRaw !== undefined && !EXECS.includes(execRaw as CapabilityExec)) { warned++; continue; }
     out[k.trim()] = {
       boundary,
+      exec: execRaw as CapabilityExec | undefined,
       seam: o.seam ? String(o.seam) : undefined,
       guard: o.guard ? String(o.guard) : undefined,
       note: o.note ? String(o.note) : undefined,
     };
   }
-  if (warned > 0) console.error(`[capabilities] ${warned} 条能力元数据不合法被丢弃（boundary 必须是 read|write|side-effect）`);
+  if (warned > 0) console.error(`[capabilities] ${warned} 条能力元数据不合法被丢弃（boundary 必须是 read|write|side-effect；exec 必须是 cloud|runner）`);
   return out;
 }
 
@@ -108,4 +120,14 @@ function joinSafe(a: string, b: string): string { return a.endsWith("/") ? a + b
 /** 单个能力的注册查询（未注册 → undefined） */
 export function capabilityMeta(name: string, reg: CapabilityRegistry | null = loadCapabilities()): CapabilityMeta | undefined {
   return reg?.[name];
+}
+
+/** 单个能力的执行位置（未注册/未声明 → "cloud"；模式 C 路由拦截以此为准） */
+export function capabilityExec(name: string, reg: CapabilityRegistry | null = loadCapabilities()): CapabilityExec {
+  return reg?.[name]?.exec ?? "cloud";
+}
+
+/** 声明为 exec:"runner" 的工具名清单（H1 展示/测试用；路由消费走 capabilityExec 单点查询） */
+export function runnerDeclaredTools(reg: CapabilityRegistry | null = loadCapabilities()): string[] {
+  return Object.entries(reg ?? {}).filter(([, m]) => m.exec === "runner").map(([k]) => k).sort();
 }

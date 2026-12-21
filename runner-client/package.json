@@ -1,0 +1,14 @@
+{
+  "name": "team-pi-runner-client",
+  "version": "0.1.0",
+  "description": "team-pi-agent 云端 kernel 的本机工具代理（瘦客户端，零依赖）——注册到中心、领任务、本机执行（read/grep/find/ls/edit/write/bash + 本地确认卡）、回报结果",
+  "module": "agent.ts",
+  "type": "module",
+  "scripts": {
+    "start": "bun run agent.ts",
+    "test": "bun test agent.test.ts"
+  },
+  "engines": { "bun": ">=1.1" },
+  "dependencies": {},
+  "devDependencies": {}
+}

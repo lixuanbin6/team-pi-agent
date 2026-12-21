@@ -36,6 +36,9 @@ import { convsRoutes } from "./routes/convs";
 import { decisionsRoutes } from "./routes/decisions"; // 统一决策阶段二·任务 4：决策 REST API
 import { authRoutes } from "./routes/auth";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
+import { runnerRoutes } from "./routes/runner"; // 模式 C H1：runner 注册/心跳/清单
+import { dispatcherRoutes } from "./routes/dispatcher"; // 模式 C H4：中心任务派发器（手动推单/队列看板/过期重派）
+import { startDispatchLoop, dispatchPushEnabled } from "./core/dispatcher"; // H4：派发循环（灰度默认关）
 import { withRouteParam } from "./routes/types";
 import { checkPluginUpdates, type PluginUpdateInfo } from "./core/plugins";
 
@@ -188,6 +191,10 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...decisionsRoutes(),
     ...authRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
+    // 模式 C H1：runner 注册表（中心知道谁在线/能执行什么；远程下发属 H2）
+    ...runnerRoutes(),
+    // 模式 C H4：中心任务派发器（把待执行工单主动推给在线 Runner；operator 闸，非豁免路径）
+    ...dispatcherRoutes(),
     // G7 动态参数路由：GET /mcp/servers/:name/tools（路由表是精确键，参数在 fetch 里解析后经 WeakMap 传递）
     "GET /mcp/servers/:name/tools": mcpServerToolsRoute({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
 };
@@ -313,5 +320,10 @@ if (import.meta.main) {
   startPluginUpdateWatch();
   startAgentsBackupWatch(); // 每日快照：首轮延迟 30s（不阻塞启动）；指纹未变跳过，同 startPluginUpdateWatch 模式
   startMemoryGcWatch(); // 每日记忆 GC：首轮延迟 30s；首版只报告不删（干跑防误杀），TEAM_PI_MEMORY_GC_APPLY=1 才真删（备份先行）
+  // 模式 C H4：任务派发器（灰度 TEAM_PI_DISPATCH_ENABLED 默认关——关则不拉循环，零开销零行为变化）
+  if (dispatchPushEnabled()) {
+    startDispatchLoop();
+    console.log(`[dispatch] 任务派发器已启用——派发循环已启动（间隔 ${process.env.DISPATCH_INTERVAL_MS ?? 2000}ms；工单进 developing 自动入队需另开 TEAM_PI_DISPATCH_AUTO=1）`);
+  }
 }
 

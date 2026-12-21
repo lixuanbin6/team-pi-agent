@@ -100,10 +100,18 @@ export function authPathFor(operator: string | null | undefined): string {
 // ---------- A1：HTTP 鉴权闸（kernel fetch 前置；纯函数可单测） ----------
 export type GateResult = { pass: true; operator: string } | { pass: false; response: Response };
 
-/** 免鉴权面：静态 UI（登录页在其中）、登录接口本身。其余一律要 token（鉴权 on 时）。 */
+/** 免鉴权面：静态 UI（登录页在其中）、登录接口本身、runner 自证路径（携带的是 runner token 而非 operator token——
+ *  route 内按 runner-hub 自校验 id+token；豁免仅此三条，register/runners 仍走 operator 闸）。其余一律要 token（鉴权 on 时）。 */
 export function isExemptPath(pathname: string, method: string): boolean {
   if (pathname === "/" || pathname.startsWith("/ui")) return true;
   if (pathname === "/auth/login" && method === "POST") return true;
+  if (pathname === "/runner/heartbeat" && method === "POST") return true; // 模式 C H1：runner 自证身份，不过 operator 闸
+  // 模式 C H2：poll 分发/result 回填同口径——runner token 自证（route 内校验 id+token+租约归属）
+  if (pathname === "/runner/poll" && method === "POST") return true;
+  if (pathname === "/runner/register" && method === "POST") return true; // 模式 C H1：runner 首次注册（公开语义，配 rate limit；route 内校验 name 合法性）
+  if (pathname === "/runner/result" && method === "POST") return true;
+  if (pathname.startsWith("/runner/download/") && method === "GET") return true; // 公开分发：代理源码（无凭据，代码本身公开）
+  if (pathname === "/runner/setup.sh" && method === "GET") return true; // 公开分发：一键安装+常驻脚本（token 由使用者作为参数传入，脚本本身无凭据）
   return false;
 }
 
