@@ -252,6 +252,12 @@ if (import.meta.main) {
           const named = routes["POST /commands/:name"];
           if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(c[1])); }
         }
+        // C-2 动态参数路由：GET /client/download/:file（桌面客户端安装包分发；文件名白名单在 route 内）
+        const cf = /^\/client\/download\/([^/]+)$/.exec(url.pathname);
+        if (cf && req.method === "GET") {
+          const named = routes["GET /client/download/:file"];
+          if (named) { h = named; pathReq = withRouteParam(req, "file", decodeURIComponent(cf[1])); }
+        }
         // G-1 动态参数路由：GET /deploy/:ticketId（单票最近发布状态；/deploy/config 是精确键，已在上方命中）
         const dp = /^\/deploy\/([^/]+)$/.exec(url.pathname);
         if (dp && req.method === "GET") {

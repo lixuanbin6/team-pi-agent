@@ -1,0 +1,10 @@
+{
+  "version": "0.2.0",
+  "publishedAt": "2026-12-21",
+  "notes": "桌面客户端首发功能版：本机执行器+原生确认卡+托盘常驻+目录浏览+开机自启",
+  "files": {
+    "darwin-arm64": "pi-desk-0.2.0-darwin-arm64.dmg",
+    "darwin-x64": "pi-desk-0.2.0-darwin-arm64.dmg",
+    "win-x64": "pi-desk-0.2.0-darwin-arm64.dmg"
+  }
+}
