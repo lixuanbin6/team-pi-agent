@@ -30,3 +30,4 @@ usage-*.json
 desktop/node_modules/
 desktop/dist/
 desktop/release/
+dist/client/*.dmg
