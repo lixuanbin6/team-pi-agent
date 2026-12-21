@@ -181,10 +181,17 @@ const bashTimeoutMs = (args: Record<string, unknown>) => {
 };
 
 /** read 只读工具：全文件文本读入（256KB 截断；二进制不回传内容只报大小） */
+/** ~ 展开：字面 ~ 与 ~/ 前缀 → 成员 HOME（云端 kernel 不能替成员展开——它的 HOME 是服务器的；ls/read/grep/find/write/edit 统一入口） */
+export function expandTilde(p: string): string {
+  if (p === "~") return homedir();
+  if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+  return p;
+}
+
 function toolRead(args: Record<string, unknown>): ExecOutcome {
   const path = str(args.path);
   if (!path) return { ok: false, error: "read 需要参数 path" };
-  const abs = resolvePath(path);
+  const abs = resolvePath(expandTilde(path));
   let st;
   try { st = statSync(abs); } catch {
     return { ok: false, error: `文件不存在或不可访问：${abs}` };
@@ -200,7 +207,7 @@ function toolRead(args: Record<string, unknown>): ExecOutcome {
 
 /** ls 只读工具：目录条目列表（类型标记 + 名字；缺省当前目录） */
 function toolLs(args: Record<string, unknown>): ExecOutcome {
-  const dir = resolvePath(str(args.path) ?? ".");
+  const dir = resolvePath(expandTilde(str(args.path) ?? "."));
   try {
     const dirents = readdirSync(dir, { withFileTypes: true });
     const lines = dirents.map((d) => `${d.isDirectory() ? "d" : d.isSymbolicLink() ? "l" : "-"} ${d.name}`);
@@ -215,7 +222,7 @@ function toolLs(args: Record<string, unknown>): ExecOutcome {
 function toolGrep(args: Record<string, unknown>): ExecOutcome {
   const pattern = str(args.pattern);
   if (!pattern) return { ok: false, error: "grep 需要参数 pattern" };
-  const path = resolvePath(str(args.path) ?? ".");
+  const path = resolvePath(expandTilde(str(args.path) ?? "."));
   const flags = [
     "-rn",
     ...(args.ignoreCase ? ["-i"] : []),
@@ -234,7 +241,7 @@ function toolGrep(args: Record<string, unknown>): ExecOutcome {
 function toolFind(args: Record<string, unknown>): ExecOutcome {
   const glob = str(args.glob);
   if (!glob) return { ok: false, error: "find 需要参数 glob（如 *.ts）" };
-  const path = resolvePath(str(args.path) ?? ".");
+  const path = resolvePath(expandTilde(str(args.path) ?? "."));
   const r = spawnSync("find", [path, "-name", glob], { timeout: 30_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, killSignal: "SIGTERM" });
   if (r.status !== 0 && r.status !== null) return { ok: false, error: `find 失败（exit ${r.status}）：${(r.stderr ?? "").slice(0, 500)}` };
   const { text, truncated } = truncateOutput(r.stdout ?? "");
@@ -269,7 +276,7 @@ async function toolWrite(args: Record<string, unknown>, env: AgentEnv): Promise<
   if (!path) return { ok: false, error: "write 需要参数 path" };
   const content = str(args.content) ?? "";
   if (!(await confirmExecution("write", { ...args, content }, env))) return { ok: false, error: "用户拒绝执行" };
-  const abs = resolvePath(path);
+  const abs = resolvePath(expandTilde(path));
   try {
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
@@ -287,7 +294,7 @@ async function toolEdit(args: Record<string, unknown>, env: AgentEnv): Promise<E
   if (!path || oldText === undefined || newText === undefined) {
     return { ok: false, error: "edit 需要参数 path/oldText/newText" };
   }
-  const abs = resolvePath(path);
+  const abs = resolvePath(expandTilde(path));
   let content: string;
   try { content = readFileSync(abs, "utf8"); } catch {
     return { ok: false, error: `文件不存在或不可读：${abs}` };

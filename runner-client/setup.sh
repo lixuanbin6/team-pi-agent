@@ -39,6 +39,10 @@ if [ "$(uname -s)" = "Darwin" ]; then
 <plist version="1.0"><dict>
   <key>Label</key><string>net.meiguanjia.pi-runner</string>
   <key>ProgramArguments</key><array><string>$BUN_BIN</string><string>$HOME/.pi-runner/agent.ts</string></array>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:$HOME/.bun/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>$HOME</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$HOME/.pi-runner/agent.log</string>
