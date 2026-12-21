@@ -10,7 +10,7 @@ import {
   probeCapabilities, truncateOutput, executeTool, registerAgent, runAgent,
   centerUrlFrom, runnerNameFrom, netsFrom, pollIntervalFrom, autoApproveFrom, stateFileFrom, loadState, saveState,
   type AgentEnv,
-} from "./runner-agent";
+} from "./agent";
 
 let DIR: string;
 let STATE_FILE: string;

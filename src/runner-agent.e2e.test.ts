@@ -40,7 +40,7 @@ const childEnv = (name: string, over: Record<string, string>) => ({
 });
 const children: ChildProcess[] = [];
 const spawnAgent = (name: string, over: Record<string, string> = {}) => {
-  const child = spawn(process.execPath, [join(import.meta.dir, "runner-agent.ts")], {
+  const child = spawn(process.execPath, [join(import.meta.dir, "../runner-client/agent.ts")], {
     env: childEnv(name, over),
     stdio: ["ignore", "pipe", "pipe"],
   });
