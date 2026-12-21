@@ -146,3 +146,28 @@ describe("GET /runners（看板）", () => {
     for (const r of body.list) expect(r.token).toBeUndefined();
   });
 });
+
+// ── 公开分发端点（换机自助接入）──
+describe("GET /runner/download/agent.ts + /runner/install.sh", () => {
+  const routes = runnerRoutes();
+
+  test("download/agent.ts → 200 text/plain，内容含 spawnSync（真实源码头）", async () => {
+    const r = await routes["GET /runner/download/agent.ts"](new Request("http://localhost/runner/download/agent.ts")) as Response;
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/plain");
+    const body = await r.text();
+    expect(body).toContain("spawnSync");
+    expect(body.length).toBeGreaterThan(1000);
+  });
+
+  test("install.sh → 200 shellscript，注入请求方 host 为 center，含三条 env 启动指引", async () => {
+    const r = await routes["GET /runner/install.sh"](new Request("http://10.0.0.5:9800/runner/install.sh")) as Response;
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("shellscript");
+    const body = await r.text();
+    expect(body).toContain(":-http://10.0.0.5:9800}"); // center 注入（env 可覆盖）
+    expect(body).toContain("$CENTER/runner/download/agent.ts");
+    expect(body).toContain("AGENT_RUNNER_OPERATOR_TOKEN");
+    expect(body).toContain("start.sh");
+  });
+});
