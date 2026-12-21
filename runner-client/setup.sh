@@ -42,6 +42,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   <key>EnvironmentVariables</key><dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:$HOME/.bun/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>HOME</key><string>$HOME</string>
+    <key>AGENT_RUNNER_POLL_MS</key><string>5000</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

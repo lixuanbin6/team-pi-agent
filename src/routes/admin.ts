@@ -165,7 +165,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const runner = listRunners().find((r) => r.id === String(runnerId));
       if (!runner || !runner.online) return Response.json({ error: "runner 不在线" }, { status: 400 });
       const dir = String(path ?? "").trim() || "~"; // 缺省成员本机 HOME
-      const r = await enqueueForRunner({ tool: "ls", args: { path: dir }, pinnedRunnerId: String(runnerId), timeoutMs: 15_000 });
+      // 超时须覆盖代理 poll 周期（缺省 30s；setup.sh plist 设 5s）——否则入队后等不到领取即超时
+      // RemoteCallError 是 reject 路径（throw），必须 try/catch 转 502，否则裸 500
+      let r;
+      try {
+        r = await enqueueForRunner({ tool: "ls", args: { path: dir }, pinnedRunnerId: String(runnerId), timeoutMs: 35_000 });
+      } catch (e) {
+        return Response.json({ error: (e as Error)?.message ?? "runner 无响应" }, { status: 502 });
+      }
       if (!r.ok) return Response.json({ error: r.error }, { status: 502 });
       const entries = String(r.result ?? "").split("\n")
         .map((l) => l.trim()).filter(Boolean)
