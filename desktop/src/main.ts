@@ -1,0 +1,201 @@
+// main.ts — Pi Desk 主进程：单实例锁 → 托盘 → 配置缺失走向导窗 → agent-core 生命周期 → 原生确认卡
+import { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, shell } from "electron";
+import * as path from "node:path";
+import * as fs from "node:fs";
+import { runAgent, setConfirmHook } from "../../runner-client/agent";
+
+const HERE = __dirname;
+const CONFIG_FILE = () => {
+  const legacy = path.join(process.env.HOME ?? "", ".pi-runner", "config.json"); // setup.sh 装过的迁移来源
+  const mine = path.join(app.getPath("userData"), "config.json");
+  try {
+    if (!fs.existsSync(mine) && fs.existsSync(legacy)) fs.copyFileSync(legacy, mine);
+  } catch { /* 迁移失败不阻断 */ }
+  return mine;
+};
+const readConfig = (): { TEAM_PI_CENTER_URL?: string; AGENT_RUNNER_NAME?: string; AGENT_RUNNER_OPERATOR_TOKEN?: string; AGENT_RUNNER_POLL_MS?: string } | null => {
+  try { return JSON.parse(fs.readFileSync(CONFIG_FILE(), "utf8")); } catch { return null; }
+};
+const writeConfig = (cfg: Record<string, string>) => {
+  fs.mkdirSync(path.dirname(CONFIG_FILE()), { recursive: true });
+  fs.writeFileSync(CONFIG_FILE(), JSON.stringify(cfg, null, 2));
+  try { fs.chmodSync(CONFIG_FILE(), 0o600); } catch { /* chmod 失败不阻断 */ }
+};
+
+let tray: Tray | null = null;
+let win: BrowserWindow | null = null;
+let agentRunning = false;
+let agentStatus: "offline" | "online" | "error" = "offline";
+let stopAgent = () => {};
+let autoStart = false; // C-3：开机自启（托盘菜单可切换）
+
+const sendState = () => {
+  const cfg = readConfig();
+  win?.webContents.send("desk:state", {
+    configured: Boolean(cfg?.TEAM_PI_CENTER_URL && cfg?.AGENT_RUNNER_OPERATOR_TOKEN),
+    status: agentStatus,
+    center: cfg?.TEAM_PI_CENTER_URL ?? "",
+    name: cfg?.AGENT_RUNNER_NAME ?? "",
+  });
+};
+
+const setStatus = (s: typeof agentStatus) => { agentStatus = s; sendState(); updateTray(); };
+
+// ---------- C-2 升级检查：中心 manifest 比对本地版本，有新版 dialog 提示 + 下载 ----------
+async function checkUpdate() {
+  const cfg = readConfig();
+  if (!cfg?.TEAM_PI_CENTER_URL) return;
+  try {
+    const res = await fetch(`${cfg.TEAM_PI_CENTER_URL}/client/manifest`);
+    if (!res.ok) return;
+    const m = await res.json() as { version: string; notes?: string; files?: Record<string, string> };
+    const platform = process.platform === "darwin" ? (process.arch === "arm64" ? "darwin-arm64" : "darwin-x64") : "win-x64";
+    const file = m.files?.[platform];
+    if (!file || m.version <= app.getVersion()) return;
+    const r = await dialog.showMessageBox({
+      type: "info",
+      buttons: ["下载新版本", "稍后再说"],
+      defaultId: 0,
+      title: "Pi Desk 有新版本",
+      message: `新版本 v${m.version} 可用（当前 v${app.getVersion()}）`,
+      detail: m.notes ?? "含稳定性与功能更新。",
+    });
+    if (r.response === 0 && file) {
+      const url = `${cfg.TEAM_PI_CENTER_URL}/client/download/${file}`;
+      const dest = path.join(app.getPath("downloads"), file);
+      const buf = Buffer.from(await (await fetch(url)).arrayBuffer());
+      fs.writeFileSync(dest, buf);
+      shell.openPath(path.dirname(dest));
+      dialog.showMessageBox({ type: "info", buttons: ["好"], message: `新版本已下载到：${dest}`, detail: "打开 dmg 拖入应用程序目录替换即可完成升级。" });
+    }
+  } catch { /* 升级检查失败静默（中心不可达/未发布版） */ }
+}
+
+// ---------- 原生确认卡（替代终端 y/n——写类工具放行/拒绝） ----------
+setConfirmHook(async (tool, args, summary) => {
+  const parent = win && !win.isDestroyed() ? win : undefined;
+  const r = await dialog.showMessageBox(parent as BrowserWindow, {
+    type: "question",
+    buttons: ["放行", "拒绝"],
+    defaultId: 1, // 安全默认：回车=拒绝
+    cancelId: 1,
+    title: "本机执行确认",
+    message: `允许执行 ${tool}？`,
+    detail: summary,
+  });
+  const allow = r.response === 0;
+  fs.appendFileSync(path.join(app.getPath("userData"), "audit.log"),
+    `${new Date().toISOString()} ${tool} ${allow ? "ALLOW" : "DENY"} ${summary}\n`);
+  return allow;
+});
+
+// ---------- agent 生命周期 ----------
+const startAgent = () => {
+  const cfg = readConfig();
+  if (!cfg?.TEAM_PI_CENTER_URL || !cfg?.AGENT_RUNNER_OPERATOR_TOKEN) return false;
+  if (agentRunning) return true;
+  agentRunning = true;
+  setStatus("offline");
+  const env = { ...process.env, ...cfg } as NodeJS.ProcessEnv;
+  void runAgent({
+    env,
+    shouldStop: () => !agentRunning,
+    // poll 间隔由 env（AGENT_RUNNER_POLL_MS）控制；setup.sh 装过的 config 可能带——桌面交互场景同 5s
+  }).catch((e) => {
+    console.error("[pi-desk] agent 退出：", (e as Error)?.message ?? e);
+    setStatus("error");
+  });
+  // runAgent 本身不回报在线态——靠 poll 成功与否推断：首个成功 poll 由日志/心跳体现，这里以启动即 online 简化（C-2 精化）
+  setTimeout(() => { if (agentRunning) setStatus("online"); }, 4000);
+  return true;
+};
+const stopAgentFn = () => { agentRunning = false; stopAgent(); setStatus("offline"); };
+stopAgent = () => {}; // shouldStop 轮询式退出，无强制句柄——占位保持接口
+
+const restartAgent = () => { stopAgentFn(); setTimeout(() => startAgent(), 300); };
+
+// ---------- 托盘 ----------
+const updateTray = () => {
+  const dot = agentStatus === "online" ? "🟢" : agentStatus === "error" ? "🔴" : "🟡";
+  tray?.setToolTip(`Pi Desk（${agentStatus === "online" ? "在线" : agentStatus === "error" ? "出错" : "连接中"}）`);
+};
+
+const makeTray = () => {
+  // 无图标资源时用空 image + title 兜底（C-3 换正式 Template 图标）
+  tray = new Tray(nativeImage.createEmpty());
+  autoStart = app.getLoginItemSettings().openAtLogin;
+  const menu = Menu.buildFromTemplate([
+    { label: `${dot()} Pi Desk`, enabled: false },
+    { label: "打开看板", click: () => { const c = readConfig(); if (c?.TEAM_PI_CENTER_URL) shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/"); } },
+    { label: "显示窗口", click: () => { makeWin(); } },
+    { type: "separator" },
+    { label: "开机自启", type: "checkbox", checked: autoStart, click: (mi) => {
+      app.setLoginItemSettings({ openAtLogin: mi.checked });
+      autoStart = mi.checked;
+    } },
+    { type: "separator" },
+    { label: "检查更新", click: () => void checkUpdate() },
+    { label: "退出", click: () => { agentRunning = false; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+};
+const dot = () => agentStatus === "online" ? "🟢 在线" : agentStatus === "error" ? "🔴 出错" : "🟡 连接中";
+
+// ---------- 窗口（向导 + 状态页同窗两态） ----------
+const makeWin = () => {
+  if (win && !win.isDestroyed()) { win.show(); return; }
+  win = new BrowserWindow({
+    width: 520, height: 620,
+    title: "Pi Desk",
+    webPreferences: { preload: path.join(HERE, "preload.js"), contextIsolation: true, nodeIntegration: false },
+  });
+  win.loadFile(path.join(HERE, "renderer", "index.html"));
+  win.on("close", (e) => { // 关窗=最小到托盘（常驻语义）；托盘菜单退出才真退
+    if ((app as unknown as { quitting?: boolean }).quitting) return;
+    e.preventDefault(); win?.hide();
+  });
+};
+
+// ---------- IPC ----------
+ipcMain.handle("desk:getState", () => {
+  const cfg = readConfig();
+  return {
+    configured: Boolean(cfg?.TEAM_PI_CENTER_URL && cfg?.AGENT_RUNNER_OPERATOR_TOKEN),
+    status: agentStatus,
+    center: cfg?.TEAM_PI_CENTER_URL ?? "",
+    name: cfg?.AGENT_RUNNER_NAME ?? "",
+  };
+});
+ipcMain.handle("desk:connect", (_e, cfg: { center: string; token: string; name?: string }) => {
+  const prev = readConfig() ?? {};
+  writeConfig({
+    TEAM_PI_CENTER_URL: cfg.center.trim().replace(/\/+$/, ""),
+    AGENT_RUNNER_OPERATOR_TOKEN: cfg.token.trim(),
+    AGENT_RUNNER_NAME: (cfg.name ?? "").trim() || prev.AGENT_RUNNER_NAME || "my-runner",
+    AGENT_RUNNER_POLL_MS: prev.AGENT_RUNNER_POLL_MS ?? "5000",
+  });
+  restartAgent();
+  sendState();
+  return { ok: true };
+});
+ipcMain.handle("desk:openBoard", () => {
+  const c = readConfig();
+  if (c?.TEAM_PI_CENTER_URL) require("electron").shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/");
+});
+
+// ---------- 生命周期 ----------
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) { app.quit(); } else {
+  app.on("second-instance", () => { makeWin(); });
+  app.whenReady().then(() => {
+    makeTray();
+    const started = startAgent(); // 有配置即常驻启动
+    makeWin(); // 无配置时是向导；有配置时是状态页（可最小化）
+    if (started) win.hide(); // 已配置：安静常驻，托盘说话
+    void checkUpdate(); // C-2：启动时检查升级（静默，仅新版弹窗）
+    setInterval(checkUpdate, 6 * 60 * 60 * 1000); // 每 6h 再查一次
+    app.on("activate", () => makeWin());
+  });
+  app.on("before-quit", () => { (app as unknown as { quitting?: boolean }).quitting = true; agentRunning = false; });
+  app.on("window-all-closed", () => { /* 常驻语义：不退出 */ });
+}

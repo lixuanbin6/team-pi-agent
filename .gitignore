@@ -27,3 +27,6 @@ audit.log
 usage-*.json
 .worktrees/
 .superpowers/
+desktop/node_modules/
+desktop/dist/
+desktop/release/

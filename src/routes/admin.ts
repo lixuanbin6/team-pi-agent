@@ -177,8 +177,9 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       const entries = String(r.result ?? "").split("\n")
         .map((l) => l.trim()).filter(Boolean)
         .map((l) => ({ dir: l.startsWith("d "), name: l.replace(/^[dl-]\s+/, "") }));
-      const base = dir === "~" ? homedir() : dir.replace(/^~(?=\/|$)/, homedir());
-      return Response.json({ ok: true, path: base, entries });
+      // path 原样回显（不做 homedir 替换——kernel 的 HOME 是服务器 /root 不是成员的；
+      // "~" 与 "~/x" 前缀由 runner 侧 expandTilde 展开，UI 下钻拼接 ~/ 前缀即可）
+      return Response.json({ ok: true, path: dir, entries });
     },
     "POST /projects/create": async (req) => {
       const { name, repo, path, baseBranch, runnerId, localPath, description } = await req.json();

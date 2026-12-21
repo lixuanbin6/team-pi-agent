@@ -151,10 +151,25 @@ function describeCall(tool: string, args: Record<string, unknown>): string {
   }
 }
 
+/** 确认卡注入点：桌面壳用原生 dialog 替换终端 readline（setConfirmHook 注入）；终端版缺省不变。
+ *  hook 存在时优先走 hook（串行链照常，避免多卡穿插）；AUTO_APPROVE=1 仍优先于一切。 */
+export type ConfirmFn = (tool: string, args: Record<string, unknown>, summary: string) => Promise<boolean>;
+let confirmHook: ConfirmFn | null = null;
+
+export function setConfirmHook(fn: ConfirmFn | null): void {
+  confirmHook = fn;
+}
+
 /** 终端 y/n 确认。stdin 不可交互（管道/ignore/EOF）→ 拒绝（安全默认）；AUTO_APPROVE=1 信任模式跳过 */
 export async function confirmExecution(tool: string, args: Record<string, unknown>, env: AgentEnv = process.env): Promise<boolean> {
   if (autoApproveFrom(env)) return true;
-  const question = `[runner 确认卡] ${tool}：${describeCall(tool, args)}\n放行？(y/N) `;
+  const summary = describeCall(tool, args);
+  if (confirmHook) {
+    const run = confirmChain.then(() => confirmHook!(tool, args, summary));
+    confirmChain = run.catch(() => undefined);
+    return run;
+  }
+  const question = `[runner 确认卡] ${tool}：${summary}\n放行？(y/N) `;
   const run = confirmChain.then(async () => {
     if (!process.stdin.isTTY) return false;
     const rl = createInterface({ input: process.stdin, output: process.stdout });

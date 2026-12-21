@@ -117,4 +117,29 @@ export const runnerRoutes = (d: RunnerRouteDeps = {}): RouteTable => ({
       return Response.json({ error: "setup.sh 源文件缺失（kernel 部署不完整）" }, { status: 500 });
     }
   },
+
+  // ── 桌面客户端（Pi Desk）升级链路：版本清单 + 包下载 ──
+  // manifest 由发布流程落盘 dist/client/manifest.json（版本号+各平台包名+更新说明），包文件同目录。
+  // C-2：客户端启动时拉 manifest 比对 version，有新版提示去下载。
+  "GET /client/manifest": () => {
+    try {
+      const m = readFileSync(pathResolve(import.meta.dir, "../../dist/client/manifest.json"), "utf8");
+      return new Response(m, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    } catch {
+      return Response.json({ error: "尚未发布任何客户端版本" }, { status: 404 });
+    }
+  },
+
+  "GET /client/download/:file": (req: Request) => {
+    const file = new URL(req.url).pathname.split("/").pop() ?? "";
+    if (!/^[A-Za-z0-9._-]+$/.test(file) || file.includes("..")) return Response.json({ error: "非法文件名" }, { status: 400 });
+    try {
+      const bin = readFileSync(pathResolve(import.meta.dir, "../../dist/client", file));
+      return new Response(new Uint8Array(bin), {
+        headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${file}"` },
+      });
+    } catch {
+      return Response.json({ error: "文件不存在" }, { status: 404 });
+    }
+  },
 });

@@ -112,6 +112,8 @@ export function isExemptPath(pathname: string, method: string): boolean {
   if (pathname === "/runner/result" && method === "POST") return true;
   if (pathname.startsWith("/runner/download/") && method === "GET") return true; // 公开分发：代理源码（无凭据，代码本身公开）
   if (pathname === "/runner/setup.sh" && method === "GET") return true; // 公开分发：一键安装+常驻脚本（token 由使用者作为参数传入，脚本本身无凭据）
+  if (pathname === "/client/manifest" && method === "GET") return true; // 公开分发：桌面客户端版本清单（无凭据）
+  if (pathname.startsWith("/client/download/") && method === "GET") return true; // 公开分发：桌面客户端安装包（无凭据；文件名白名单校验在 route 内）
   return false;
 }
 

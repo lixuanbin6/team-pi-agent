@@ -1,0 +1,20 @@
+{
+  "name": "pi-desk",
+  "productName": "Pi Desk",
+  "version": "0.1.0",
+  "description": "team-pi-agent 成员客户端——本机执行器 + 确认卡 + 托盘常驻",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --mac dmg",
+    "dist:all": "npm run build && electron-builder --mac dmg --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2"
+  }
+}

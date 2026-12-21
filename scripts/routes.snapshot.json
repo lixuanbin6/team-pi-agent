@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-21T11:43",
-  "routeCount": 154,
+  "generatedAt": "2026-12-21T14:20",
+  "routeCount": 157,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -27,6 +27,8 @@
     "GET /capabilities",
     "GET /channels",
     "GET /channels/status",
+    "GET /client/download/:file",
+    "GET /client/manifest",
     "GET /commands",
     "GET /context",
     "GET /conversations",
@@ -121,6 +123,7 @@
     "POST /plugins/promote",
     "POST /plugins/uninstall",
     "POST /plugins/upgrade",
+    "POST /projects/browse",
     "POST /projects/create",
     "POST /projects/delete",
     "POST /prompt",
