@@ -4,7 +4,7 @@ import { describe, expect, test, afterEach } from "bun:test";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  registerRunner, heartbeatRunner, listRunners, revokeRunner, onlineRunnerFor,
+  registerRunner, heartbeatRunner, listRunners, revokeRunner, onlineRunnerFor, runnerOnlineById,
   runnerRouteEnabled, HEARTBEAT_INTERVAL_MS, ONLINE_WINDOW_MS,
   enqueueForRunner, pollForRunner, resultForRunner, __resetRunnerQueueForTest, remoteCallStatus,
 } from "./runner-hub";
@@ -158,5 +158,57 @@ describe("remoteCallStatus（H4 派发器租约观测）", () => {
     expect(remoteCallStatus("c-rcs")).toBeNull();
     expect(remoteCallStatus("c-unknown")).toBeNull();
     await p; // 已 resolve
+  });
+});
+
+describe("钉定入队（pinnedRunnerId——项目归属路由，模式 C 本机模式）", () => {
+  test("钉定到在线且声明能力的 runner：只有它能领，其他在线 runner poll 跳过（放回 FIFO）", async () => {
+    const a = registerRunner("pin-a", ["bash"], { file: FILE, now: T0 });
+    const b = registerRunner("pin-b", ["bash"], { file: FILE, now: T0 + 1 });
+    const p = enqueueForRunner({ callId: "c-pin", tool: "bash", args: { command: "ls" }, pinnedRunnerId: a.runnerId }, { file: FILE, now: T0 + 2 });
+    p.catch(() => {});
+    // b poll：钉定给 a 的调用不可领（放回队列首，FIFO 不变）
+    const pb = pollForRunner(b.runnerId, b.token, { file: FILE, now: T0 + 2 });
+    expect(pb.ok && pb.calls.length === 0).toBe(true);
+    expect(remoteCallStatus("c-pin")).toEqual({ state: "queued" });
+    // a poll：领走
+    const pa = pollForRunner(a.runnerId, a.token, { file: FILE, now: T0 + 3 });
+    expect(pa.ok && pa.calls[0]?.callId).toBe("c-pin");
+    resultForRunner(a.runnerId, a.token, "c-pin", { ok: true, result: "done" }, { file: FILE });
+    await p;
+  });
+
+  test("钉定 runner 离线/未注册 → 入队即拒绝（no-runner）；未声明能力同口径", () => {
+    const a = registerRunner("pin-off", ["bash"], { file: FILE, now: T0 });
+    // 离线（超 90s 窗口）
+    expect(enqueueForRunner({ tool: "bash", pinnedRunnerId: a.runnerId }, { file: FILE, now: T0 + 200_000 }))
+      .rejects.toThrow(/离线或未注册/);
+    // 未声明能力
+    expect(enqueueForRunner({ tool: "read", pinnedRunnerId: a.runnerId }, { file: FILE, now: T0 + 1 }))
+      .rejects.toThrow(/未声明能力 read/);
+    // 未知 id
+    expect(enqueueForRunner({ tool: "bash", pinnedRunnerId: "r-ghost" }, { file: FILE }))
+      .rejects.toThrow(/离线或未注册/);
+  });
+
+  test("钉定 runner 在入队后掉线：queued 态也被惰性 sweep 回收（不用等 timeout）", async () => {
+    const a = registerRunner("pin-drop", ["bash"], { file: FILE, now: T0 });
+    const b = registerRunner("pin-drop-b", ["bash"], { file: FILE, now: T0 + 1 });
+    const p = enqueueForRunner({ callId: "c-drop", tool: "bash", args: {}, pinnedRunnerId: a.runnerId }, { file: FILE, now: T0 + 2 });
+    p.catch(() => {});
+    // b poll 触发惰性 sweep（时钟已超 a 的 90s 在线窗口）：c-drop 被回收
+    pollForRunner(b.runnerId, b.token, { file: FILE, now: T0 + 200_000 });
+    await expect(p).rejects.toThrow(/钉定的 runner.*已离线，调用被回收/);
+    expect(remoteCallStatus("c-drop")).toBeNull();
+  });
+
+  test("runnerOnlineById（路由守卫消费点）：在线派生 + 能力清单；未知 id → null；不回 token", () => {
+    const a = registerRunner("pin-lookup", ["bash", "read"], { file: FILE, now: T0 });
+    const st = runnerOnlineById(a.runnerId, { file: FILE, now: T0 + 1 });
+    expect(st?.online).toBe(true);
+    expect(st?.name).toBe("pin-lookup");
+    expect(st?.capabilities).toEqual(["bash", "read"]);
+    expect((st as any)?.token).toBeUndefined();
+    expect(runnerOnlineById("r-ghost", { file: FILE })).toBeNull();
   });
 });

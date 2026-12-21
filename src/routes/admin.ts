@@ -19,6 +19,8 @@ import { randomUUID } from "node:crypto";
 import { auditHere } from "../core/audit";
 import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accounts";
 import { emit } from "../core/bus";
+import { registerProject, localWorkspaceCreateCommand } from "../core/projects-registry";
+import { enqueueForRunner, listRunners } from "../core/runner-hub";
 import { knowledgeIndexFile, contentHash, diffSummary, safeInsideBase } from "./meta";
 import type { RouteTable } from "./types";
 
@@ -155,9 +157,38 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, removedDir: !isPathMode });
     },
     "POST /projects/create": async (req) => {
-      const { name, repo, path, baseBranch } = await req.json();
+      const { name, repo, path, baseBranch, runnerId, localPath, description } = await req.json();
       if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
       if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
+      if (runnerId) {
+        // ── 模式 C 本机模式（第三形态）：云端零文件操作——不 mkdir 不 clone，只登记元数据；──
+        //   项目文件留在成员本机，workspace.json 由 runner 在本地创建，执行时按 project 归属路由到该 runner。
+        const rid = String(runnerId);
+        const runner = listRunners().find((r) => r.id === rid);
+        if (!runner || !runner.online) return Response.json({ error: `runner ${rid} 不在线或未注册（先在本机启动代理）` }, { status: 400 });
+        const reg = registerProject(String(name), rid, {
+          ...(description ? { description: String(description) } : {}),
+          ...(localPath ? { localPath: String(localPath) } : {}),
+        });
+        if (!reg.ok) return Response.json({ error: reg.error }, { status: reg.status });
+        auditHere("project.runner.register", String(name), `runner=${runner.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
+        // H2 通知创建：mkdir + workspace.json 钉定下发到该 runner（确认卡照常——用户本机确认后才真正建目录）。
+        //   失败不回滚登记：元数据（注册表）是事实源，本机创建可重试/可手动——响应里如实带回 localCreate 结果。
+        let localCreate: { ok: boolean; error?: string } = { ok: true };
+        try {
+          const r = await enqueueForRunner({
+            tool: "bash",
+            args: { command: localWorkspaceCreateCommand(String(name), localPath ? String(localPath) : undefined) },
+            pinnedRunnerId: rid,
+            timeoutMs: 300_000, // 确认卡等人：5min（比缺省 120s 宽；用户正在建项目，会盯着本机确认）
+          });
+          if (!r.ok) localCreate = { ok: false, error: r.error };
+        } catch (e) {
+          localCreate = { ok: false, error: (e as Error)?.message ?? String(e) };
+        }
+        if (!localCreate.ok) auditHere("project.runner.localcreate.fail", String(name), (localCreate.error ?? "").slice(0, 160));
+        return Response.json({ ok: true, name, runner: rid, note: "项目文件由 runner 在本机管理", localCreate });
+      }
       const dir = join(WF_ROOT, "projects", name);
       mkdirSync(dir, { recursive: true });
       const cfgFile = join(dir, "workspace.json");

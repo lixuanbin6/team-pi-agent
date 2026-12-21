@@ -6,7 +6,9 @@ import { emit } from "./bus";
 import { pendingAsks, makeAskId, isChannelSession, CHANNEL_ASK_DENIED_HINT, CHANNEL_ASK_STOP_HINT } from "./ask-gate";
 import { audit } from "./audit";
 import { capabilityExec } from "./capabilities";
-import { enqueueForRunner, onlineRunnerFor, type RemoteCallResult } from "./runner-hub";
+import { enqueueForRunner, onlineRunnerFor, runnerOnlineById, type RemoteCallResult } from "./runner-hub";
+import { getProjectRunner } from "./projects-registry";
+import { loadState } from "./tickets";
 
 // ponytail: 工具级 ask 闸门（借鉴 Managed Agents permission_policy: always_ask）——tools 里 {name, ask:true} 的工具调用前弹 ask_user 卡
 export function askGateExtension(key: string, askTools: Set<string>) {
@@ -93,9 +95,33 @@ export function nacosGuardForRole(role: { readOnly?: boolean }) {
 export interface RunnerRouteDeps {
   execOf?: (toolName: string) => "cloud" | "runner" | undefined;
   onlineRunnerFor?: (capability: string) => { name: string; id: string } | null;
-  enqueueForRunner?: (call: { tool: string; args?: unknown; timeoutMs?: number }) => Promise<RemoteCallResult>;
+  enqueueForRunner?: (call: { tool: string; args?: unknown; timeoutMs?: number; pinnedRunnerId?: string }) => Promise<RemoteCallResult>;
+  /**
+   * 会话 key → 工单 project（模式 C 本机模式路由：默认读 state.json tickets[key 前缀].project）。
+   * 单测注入替身；频道会话（wecom:*）与全局对话查不到 project → 返回 undefined。
+   */
+  projectOf?: (key: string) => string | undefined;
+  /** project → 注册表归属（默认读 projects-registry.json）；未登记 → undefined */
+  runnerForProject?: (project: string) => { runnerId: string; runnerName?: string } | undefined;
+  /** 按 id 查 runner 在线状态（默认 runnerOnlineById 直读 runners.json） */
+  pinnedRunnerOnline?: (runnerId: string) => { online: boolean; capabilities: string[]; name?: string } | null;
 }
 const runnerToolAlias = (name: string) => (name === "safe_bash" ? "bash" : name === "safe_write" ? "write" : name);
+
+/** 本机生态工具集（与 runner-agent CORE_CAPABILITIES 同源口径）：项目归属 runner 后无需逐个 exec 声明即路由 */
+const LOCAL_ROUTE_TOOLS = new Set(["bash", "read", "grep", "find", "ls", "edit", "write"]);
+
+/** 生产缺省：工单 project 从 state.json 查（key 形如 "TKT-1:dev"，前缀是工单 id） */
+const defaultProjectOf = (key: string): string | undefined => {
+  const id = String(key ?? "").split(":")[0];
+  if (!id) return undefined;
+  try { return loadState().tickets[id]?.project; } catch { return undefined; }
+};
+/** 生产缺省：项目归属从 projects-registry.json 查 */
+const defaultRunnerForProject = (project: string) => {
+  const p = getProjectRunner(project);
+  return p ? { runnerId: p.runnerId } : undefined;
+};
 
 /** 远程结果 → 模型可读文本（block reason 即工具结果全文；成功/失败前缀显式标注，不靠 isError 猜） */
 function formatRemoteOutcome(toolName: string, r: RemoteCallResult): string {
@@ -111,16 +137,47 @@ export function runnerRouteGuardExtension(key: string, deps: RunnerRouteDeps = {
     pi.on("tool_call", async (event: any) => {
       const declared = runnerToolAlias(String(event.toolName ?? ""));
       const exec = deps.execOf ? deps.execOf(declared) : capabilityExec(declared);
-      if (exec !== "runner") return;
+      const isLocalTool = LOCAL_ROUTE_TOOLS.has(declared);
+      if (exec !== "runner" && !isLocalTool) return; // 云端工具/未注册工具 → 不拦（零行为变化）
+      // 模式 C 本机模式：工单 project 登记了 runner 归属 → 该 runner 是「本项目的执行节点」。
+      //   本机生态工具（bash/read/…）无需逐个 exec:"runner" 声明——云端没有项目文件，本地执行必然失败；
+      //   project 未登记归属 → 本机工具照常云端执行（既有项目零行为变化）。
+      const projectOf = deps.projectOf ?? defaultProjectOf;
+      const project = projectOf(key);
+      const pinned = project ? (deps.runnerForProject ?? defaultRunnerForProject)(project) : undefined;
+      if (exec !== "runner" && !(pinned && isLocalTool)) return;
+      const args = (event.input ?? event.args ?? {}) as Record<string, unknown>;
+      const rawTimeout = args.timeoutMs;
+      const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) ? rawTimeout : undefined;
+      // 归属路由优先：执行节点钉定为项目登记的 runner（不按能力广播——多 runner 在线时不能串机执行）
+      if (pinned) {
+        const st = deps.pinnedRunnerOnline ? deps.pinnedRunnerOnline(pinned.runnerId) : runnerOnlineById(pinned.runnerId);
+        if (!st || !st.online) {
+          audit(key, "runner.route.block", declared, `项目 ${project} 归属 runner=${pinned.runnerId} 当前离线`);
+          return { block: true, reason: `项目 ${project} 登记在本机模式（执行节点 runner=${pinned.runnerId}），但该 runner 当前离线或未注册——启动对应本机代理后重试。不要换写法反复重试，向用户说明即可。` };
+        }
+        if (!st.capabilities.includes(declared)) {
+          audit(key, "runner.route.block", declared, `项目 ${project} 归属 runner=${pinned.runnerId} 未声明能力 ${declared}`);
+          return { block: true, reason: `工具 ${event.toolName} 需要本机 runner 执行，但项目 ${project} 归属的 runner（${pinned.runnerId}）能力清单不含 ${declared}（代理未声明该工具）。不要换写法反复重试，向用户说明即可。` };
+        }
+        audit(key, "runner.route.dispatch", declared, `项目归属路由 project=${project} → runner=${st.name ?? pinned.runnerId}；远程下发执行`);
+        try {
+          const r = await (deps.enqueueForRunner ?? enqueueForRunner)({ tool: declared, args, timeoutMs, pinnedRunnerId: pinned.runnerId });
+          audit(key, "runner.route.result", declared, `ok=${r.ok}${r.ok ? `；truncated=${r.truncated === true}` : `；error=${(r.error ?? "").slice(0, 120)}`}`);
+          return { block: true, reason: formatRemoteOutcome(event.toolName, r) };
+        } catch (e) {
+          const err = e as Error & { code?: string };
+          audit(key, "runner.route.error", declared, `${err.code ?? "unknown"}: ${err.message?.slice(0, 160)}`);
+          return { block: true, reason: `[runner 远程执行未完成] 工具 ${event.toolName}：${err.message ?? err}。可重试一次；连续失败则停下，向用户说明（本机代理可能已离线）。` };
+        }
+      }
+      // 既有广播路由：无在线 runner / 无人声明该能力 → block 并告知模型「需要本机 runner，启动本机代理后重试」
       const runner = deps.onlineRunnerFor ? deps.onlineRunnerFor(declared) : onlineRunnerFor(declared);
       if (!runner) {
         audit(key, "runner.route.block", declared, `工具 ${event.toolName}：无在线 runner 或无人声明该能力`);
         return { block: true, reason: `工具 ${event.toolName} 需要本机 runner 执行（当前无在线 runner 或无人声明该能力；启动本机代理后重试）。不要换写法反复重试——把该步骤标记为待本机执行，并向用户明确说明。` };
       }
       // H2：真实入队下发（阻塞等待——工具调用同步语义，云端只等，执行卡点在代理侧）
-      const args = (event.input ?? event.args ?? {}) as Record<string, unknown>;
-      const rawTimeout = args.timeoutMs;
-      const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) ? rawTimeout : undefined;
       audit(key, "runner.route.dispatch", declared, `在线 runner=${runner.name}；远程下发执行`);
       try {
         const r = await (deps.enqueueForRunner ?? enqueueForRunner)({ tool: declared, args, timeoutMs });

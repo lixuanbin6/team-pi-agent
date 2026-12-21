@@ -3,7 +3,7 @@
 //           有在线 runner → H2 真实入队（enqueueForRunner await 远程结果 → block+reason 交给模型）；
 //           超时/离线/队列满 → 结构化错误文案；exec:"cloud"/未注册 → 放行。deps 注入假判定，不读真实文件。
 import { describe, expect, test } from "bun:test";
-import { runnerRouteGuardExtension } from "./inline-extensions";
+import { runnerRouteGuardExtension, type RunnerRouteDeps } from "./inline-extensions";
 import { readAudit } from "./audit";
 import { AUDIT_FILE } from "./audit";
 import { existsSync, readFileSync } from "node:fs";
@@ -132,5 +132,84 @@ describe("runnerRouteGuardExtension（工具执行位置路由）", () => {
       ]),
     );
     void auditLinesBefore; void auditFileExisted; // 增量断言口径：readAudit 只看尾部 50 条，无需精确基线
+  });
+});
+
+// ===== 项目归属路由（模式 C 本机模式）：工单 project 登记了 runner → bash/read 等本机生态工具 =====
+// 无需逐个 exec:"runner" 声明即路由到该 runner（「本项目的执行节点」，云端没有项目文件，本地执行必然失败）；
+// 云端工具不受影响；project 未登记 → 本机工具照常云端执行（既有项目零行为变化）；无在线 runner 维持结构化拒绝。
+describe("runnerRouteGuardExtension（项目归属路由：本机模式项目）", () => {
+  const projDeps = (over: Partial<RunnerRouteDeps> = {}): RunnerRouteDeps => ({
+    execOf: () => undefined, // 未声明 exec:"runner"——归属路由不依赖能力声明
+    projectOf: () => "hybrid-demo",
+    runnerForProject: () => ({ runnerId: "r-pin9" }),
+    pinnedRunnerOnline: () => ({ online: true, capabilities: ["bash", "read", "grep"], name: "lixb-macmini" }),
+    ...over,
+  });
+
+  test("本机工具（bash/read）自动路由：入队带 pinnedRunnerId，结果交模型（无需 exec 声明）", async () => {
+    const dispatches: { tool: string; pinnedRunnerId?: string }[] = [];
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps({
+      enqueueForRunner: async (call) => { dispatches.push(call); return { ok: true, result: "on-member-machine" }; },
+    })));
+    const bash = await h({ toolName: "bash", input: { command: "ls" } }) as any;
+    expect(bash?.block).toBe(true);
+    expect(bash.reason).toContain("远程执行成功");
+    expect(bash.reason).toContain("on-member-machine");
+    expect(dispatches[0]).toMatchObject({ tool: "bash", pinnedRunnerId: "r-pin9", args: { command: "ls" } });
+    await h({ toolName: "read", input: { path: "a.ts" } });
+    expect(dispatches[1]).toMatchObject({ tool: "read", pinnedRunnerId: "r-pin9" });
+  });
+
+  test("云端工具不受归属路由影响：tencent_docs_read 照常本地执行（不拦）", async () => {
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps()));
+    expect(await h({ toolName: "tencent_docs_read", input: { url: "https://x" } })).toBeUndefined();
+    expect(await h({ toolName: "ask_user", input: {} })).toBeUndefined();
+  });
+
+  test("归属 runner 离线 → 结构化拒绝（点名项目与 runner，不广播给他人）", async () => {
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps({
+      pinnedRunnerOnline: () => ({ online: false, capabilities: ["bash"] }),
+    })));
+    const blocked = await h({ toolName: "bash", input: { command: "ls" } }) as any;
+    expect(blocked?.block).toBe(true);
+    expect(blocked.reason).toContain("hybrid-demo");
+    expect(blocked.reason).toContain("r-pin9");
+    expect(blocked.reason).toContain("离线或未注册");
+  });
+
+  test("归属 runner 未声明该能力 → 结构化拒绝（poll 领不走，入队干等无意义）", async () => {
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps({
+      pinnedRunnerOnline: () => ({ online: true, capabilities: ["read"] }),
+    })));
+    const blocked = await h({ toolName: "bash", input: {} }) as any;
+    expect(blocked?.block).toBe(true);
+    expect(blocked.reason).toContain("能力清单不含 bash");
+  });
+
+  test("project 未登记归属 → 本机工具照常云端执行（既有项目零行为变化）；exec 声明仍走广播", async () => {
+    const dispatches: unknown[] = [];
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps({
+      runnerForProject: () => undefined, // 项目没登记
+      execOf: (name) => (name === "browser_open" ? "runner" as const : undefined), // 既有声明工具照旧
+      onlineRunnerFor: () => ({ name: "lixb-mbp", id: "r-bc1" }),
+      enqueueForRunner: async (call) => { dispatches.push(call); return { ok: true, result: "x" }; },
+    })));
+    expect(await h({ toolName: "bash", input: { command: "ls" } })).toBeUndefined(); // 云端本地执行，不拦
+    const blocked = await h({ toolName: "browser_open", input: {} }) as any; // exec:"runner" 声明照走广播路由
+    expect(blocked?.block).toBe(true);
+    expect(dispatches[0]).toMatchObject({ tool: "browser_open" });
+    expect((dispatches[0] as any).pinnedRunnerId).toBeUndefined();
+  });
+
+  test("safe_bash 别名归一后钉定入队：能力清单按归一名校验，报错文案保留原始名", async () => {
+    const dispatches: { tool: string; pinnedRunnerId?: string }[] = [];
+    const h = captureHandler(runnerRouteGuardExtension("TKT-PR:dev", projDeps({
+      enqueueForRunner: async (call) => { dispatches.push(call); return { ok: true, result: "ok" }; },
+    })));
+    const blocked = await h({ toolName: "safe_bash", input: { command: "ls" } }) as any;
+    expect(blocked?.block).toBe(true);
+    expect(blocked.reason).toContain("safe_bash");
+    expect(dispatches[0]).toMatchObject({ tool: "bash", pinnedRunnerId: "r-pin9" });
   });
 });

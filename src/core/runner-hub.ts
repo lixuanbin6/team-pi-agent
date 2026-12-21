@@ -222,6 +222,12 @@ export interface RemoteCallRequest {
   args?: unknown;
   /** 缺省 120s；上限 900s（下限 1s 防误传 0/负数） */
   timeoutMs?: number;
+  /**
+   * 可选：钉定承接 runner（模式 C 项目归属路由——「本项目的执行节点」）。
+   * 入队校验：该 runner 必须在线且声明该能力（否则结构化拒绝，不进队列干等超时）；
+   * poll 时只有该 runner 可领（其他 runner 跳过并放回队列，FIFO 不变）。
+   */
+  pinnedRunnerId?: string;
 }
 
 interface PendingCall extends RemoteCallRequest {
@@ -281,10 +287,19 @@ function sweepOfflineLeases(now: number, file: string): void {
   if (pendingCalls.size === 0) return;
   const store = readStore(file);
   for (const [callId, p] of pendingCalls) {
-    if (p.state !== "leased" || !p.leasedTo) continue;
-    const r = store.runners.find((x) => x.id === p.leasedTo);
-    if (!r || !isOnline(r, now)) {
-      rejectCall(callId, p, "offline", `远程调用 ${callId}（${p.tool}）的承接 runner 已离线，调用被回收——代理恢复上线后可重试`);
+    if (p.state === "leased" && p.leasedTo) {
+      const r = store.runners.find((x) => x.id === p.leasedTo);
+      if (!r || !isOnline(r, now)) {
+        rejectCall(callId, p, "offline", `远程调用 ${callId}（${p.tool}）的承接 runner 已离线，调用被回收——代理恢复上线后可重试`);
+      }
+      continue;
+    }
+    // 钉定调用的 queued 态也 sweep：归属 runner 已离线 → 立即回收（不等到 timeout 才告知模型）
+    if (p.state === "queued" && p.pinnedRunnerId) {
+      const r = store.runners.find((x) => x.id === p.pinnedRunnerId);
+      if (!r || !isOnline(r, now)) {
+        rejectCall(callId, p, "offline", `远程调用 ${callId}（${p.tool}）钉定的 runner（${p.pinnedRunnerId}）已离线，调用被回收——代理恢复上线后可重试`);
+      }
     }
   }
 }
@@ -304,7 +319,19 @@ export function enqueueForRunner(
   const file = opts.file ?? runnersFile();
   const tool = String(call.tool ?? "").trim();
   if (!tool) return Promise.reject(new RemoteCallError("no-runner", "缺少工具名，无法入队"));
-  if (!onlineRunnerFor(tool, { file })) {
+  const pinnedId = String(call.pinnedRunnerId ?? "").trim();
+  if (pinnedId) {
+    // 钉定语义：承接节点固定为该 runner（项目归属路由）。入队即校验在线 + 声明能力——
+    // 否则结构化拒绝（不进队列干等 timeout；能力未声明意味着 poll 永远领不走）。
+    const r = readStore(file).runners.find((x) => x.id === pinnedId);
+    const now = opts.now ?? Date.now();
+    if (!r || !isOnline(r, now)) {
+      return Promise.reject(new RemoteCallError("no-runner", `钉定的 runner（${pinnedId}）当前离线或未注册——启动对应本机代理后重试`));
+    }
+    if (!r.capabilities.includes(tool)) {
+      return Promise.reject(new RemoteCallError("no-runner", `钉定的 runner（${pinnedId}）未声明能力 ${tool}（代理能力清单不含该工具）`));
+    }
+  } else if (!onlineRunnerFor(tool, { file })) {
     return Promise.reject(new RemoteCallError("no-runner", `工具 ${tool} 当前无在线 runner 承接（启动本机代理后重试）`));
   }
   sweepOfflineLeases(Date.now(), file);
@@ -324,6 +351,7 @@ export function enqueueForRunner(
     timer.unref?.(); // 不阻止进程退出（kernel 常驻无感；测试进程防挂起）
     const p: PendingCall = {
       callId, tool, args: call.args, timeoutMs,
+      ...(pinnedId ? { pinnedRunnerId: pinnedId } : {}),
       enqueuedAt: Date.now(), state: "queued",
       timer, resolve, reject,
     };
@@ -360,6 +388,10 @@ export function pollForRunner(
       const cid = q.shift()!;
       const p = pendingCalls.get(cid);
       if (!p || p.state !== "queued") continue; // 已超时结算/重复条目防御
+      if (p.pinnedRunnerId && p.pinnedRunnerId !== hit.id) {
+        q.unshift(cid); // 钉定给他人的调用：放回队首（FIFO 不变），本 runner 不可领
+        break;
+      }
       p.state = "leased";
       p.leasedTo = hit.id;
       calls.push({ callId: p.callId, tool: p.tool, args: p.args });
@@ -410,6 +442,20 @@ export function remoteCallStatus(callId: string): { state: "queued" | "leased"; 
   const p = pendingCalls.get(String(callId ?? "").trim());
   if (!p) return null;
   return p.state === "leased" && p.leasedTo ? { state: "leased", leasedTo: p.leasedTo } : { state: "queued" };
+}
+
+/**
+ * 按 id 查 runner 在线状态（模式 C 项目归属路由消费点：guard 用它做钉定前置校验）。
+ * 未知 id → null；返回不含 token（脱敏口径同 listRunners）。
+ */
+export function runnerOnlineById(
+  id: string,
+  opts: HubOpts = {},
+): { id: string; name: string; capabilities: string[]; online: boolean } | null {
+  const file = opts.file ?? runnersFile();
+  const now = opts.now ?? Date.now();
+  const r = readStore(file).runners.find((x) => x.id === String(id ?? ""));
+  return r ? { id: r.id, name: r.name, capabilities: [...r.capabilities], online: isOnline(r, now) } : null;
 }
 
 // ---------- 灰度开关（同 dispatch.ts dispatchEnabled 模式）：默认关 = 全部既有部署零行为变化 ----------
