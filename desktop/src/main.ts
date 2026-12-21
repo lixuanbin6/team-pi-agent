@@ -61,12 +61,30 @@ async function checkUpdate() {
       detail: m.notes ?? "含稳定性与功能更新。",
     });
     if (r.response === 0 && file) {
+      // 一键自升级：下载 dmg → 挂载 → 替换 /Applications → 清 quarantine → 提示重启
+      // （客户端经 fetch+fs 下载的文件不带 quarantine；替换后主动清一次防传播——彻底消灭「已损坏，无法打开」）
       const url = `${cfg.TEAM_PI_CENTER_URL}/client/download/${file}`;
-      const dest = path.join(app.getPath("downloads"), file);
+      const dmgPath = path.join(app.getPath("downloads"), file);
       const buf = Buffer.from(await (await fetch(url)).arrayBuffer());
-      fs.writeFileSync(dest, buf);
-      shell.openPath(path.dirname(dest));
-      dialog.showMessageBox({ type: "info", buttons: ["好"], message: `新版本已下载到：${dest}`, detail: "打开 dmg 拖入应用程序目录替换即可完成升级。" });
+      fs.writeFileSync(dmgPath, buf);
+      const { execSync } = require("node:child_process");
+      const appPath = "/Applications/Pi Desk.app";
+      const mnt = "/tmp/pi-desk-upgrade";
+      let replaced = false;
+      try {
+        execSync(`hdiutil detach ${mnt} -quiet 2>/dev/null; rm -rf ${mnt} && mkdir -p ${mnt} && hdiutil attach "${dmgPath}" -nobrowse -mountpoint ${mnt} -quiet`);
+        execSync(`rm -rf "${appPath}" && cp -R "${mnt}/Pi Desk.app" "${appPath}" && hdiutil detach ${mnt} -quiet`);
+        execSync(`xattr -dr com.apple.quarantine "${appPath}" 2>/dev/null || true`);
+        replaced = fs.existsSync(path.join(appPath, "Contents", "Info.plist"));
+      } catch (e) {
+        // 自动替换失败（权限/挂载）：退回手动路径——打开下载目录让用户自己拖
+        shell.openPath(path.dirname(dmgPath));
+        dialog.showMessageBox({ type: "info", buttons: ["好"], message: `新版本已下载到：${dmgPath}`, detail: `自动替换未完成（${(e as Error).message.slice(0, 80)}）——打开 dmg 拖入应用程序目录即可。` });
+      }
+      if (replaced) {
+        const rr = await dialog.showMessageBox({ type: "info", buttons: ["立即重启", "稍后"], defaultId: 0, title: "升级完成", message: `已升级到 v${m.version}`, detail: "重启 Pi Desk 后生效。" });
+        if (rr.response === 0) { agentRunning = false; app.relaunch(); app.quit(); }
+      }
     }
   } catch { /* 升级检查失败静默（中心不可达/未发布版） */ }
 }

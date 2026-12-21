@@ -1,10 +1,10 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publishedAt": "2026-12-21",
-  "notes": "桌面客户端首发功能版：本机执行器+原生确认卡+托盘常驻+目录浏览+开机自启",
+  "notes": "一键自升级（下载后自动替换安装+清隔离标记，消灭「已损坏」）；目录浏览修复；开机自启开关",
   "files": {
-    "darwin-arm64": "pi-desk-0.2.0-darwin-arm64.dmg",
-    "darwin-x64": "pi-desk-0.2.0-darwin-arm64.dmg",
-    "win-x64": "pi-desk-0.2.0-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.2.1-darwin-arm64.dmg",
+    "darwin-x64": "pi-desk-0.2.1-darwin-arm64.dmg",
+    "win-x64": "pi-desk-0.2.1-darwin-arm64.dmg"
   }
 }
