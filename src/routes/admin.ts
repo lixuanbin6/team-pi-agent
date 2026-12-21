@@ -21,6 +21,9 @@ import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accou
 import { emit } from "../core/bus";
 import { registerProject, localWorkspaceCreateCommand } from "../core/projects-registry";
 import { enqueueForRunner, listRunners } from "../core/runner-hub";
+// 本机模式目录浏览：经 runner 的 ls（只读不弹确认卡）中转——浏览器安全模型禁止网页直读客户端 FS，
+// 「选本机已有项目」的唯一正解是让看板经中心下发 ls 到成员代理，列表回染成可点选路径。
+import { homedir } from "node:os";
 import { knowledgeIndexFile, contentHash, diffSummary, safeInsideBase } from "./meta";
 import type { RouteTable } from "./types";
 
@@ -155,6 +158,20 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         d.reloadSessions();
       }
       return Response.json({ ok: true, removedDir: !isPathMode });
+    },
+    "POST /projects/browse": async (req) => {
+      const { runnerId, path } = await req.json();
+      if (!runnerId) return Response.json({ error: "runnerId 必填" }, { status: 400 });
+      const runner = listRunners().find((r) => r.id === String(runnerId));
+      if (!runner || !runner.online) return Response.json({ error: "runner 不在线" }, { status: 400 });
+      const dir = String(path ?? "").trim() || "~"; // 缺省成员本机 HOME
+      const r = await enqueueForRunner({ tool: "ls", args: { path: dir }, pinnedRunnerId: String(runnerId), timeoutMs: 15_000 });
+      if (!r.ok) return Response.json({ error: r.error }, { status: 502 });
+      const entries = String(r.result ?? "").split("\n")
+        .map((l) => l.trim()).filter(Boolean)
+        .map((l) => ({ dir: l.startsWith("d "), name: l.replace(/^[dl-]\s+/, "") }));
+      const base = dir === "~" ? homedir() : dir.replace(/^~(?=\/|$)/, homedir());
+      return Response.json({ ok: true, path: base, entries });
     },
     "POST /projects/create": async (req) => {
       const { name, repo, path, baseBranch, runnerId, localPath, description } = await req.json();

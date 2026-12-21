@@ -22,6 +22,17 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
   const [runners, setRunners] = useState<RunnerItem[]>([]); // 仅在线 runner
   const [runnerId, setRunnerId] = useState("");
   const [localPath, setLocalPath] = useState("");
+  // 本机目录浏览（经 runner ls 中转）：browse 状态 = {path, entries}
+  const [browse, setBrowse] = useState<{ path: string; entries: { dir: boolean; name: string }[] } | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+
+  const browseLocal = (dir?: string) => {
+    if (!runnerId) return onError("先选一个在线 Runner");
+    setBrowsing(true);
+    api<{ path: string; entries: { dir: boolean; name: string }[] }>("/projects/browse", { runnerId, path: dir })
+      .then((d) => { setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false); })
+      .catch((e: any) => { onError(e.message); setBrowsing(false); });
+  };
 
   const load = (dir?: string) => {
     api<Scan>(`/projects/scan${dir ? `?root=${encodeURIComponent(dir)}` : ""}`)
@@ -76,11 +87,21 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
     </div>
     {mode === "local" ? <>
       <div className="proj-local">
-        <select value={runnerId} onChange={(e) => setRunnerId(e.target.value)}>
+        <select value={runnerId} onChange={(e) => { setRunnerId(e.target.value); setBrowse(null); }}>
           {!runners.length && <option value="">（无在线 Runner——先在本机启动代理）</option>}
           {runners.map((r) => <option key={r.id} value={r.id}>{r.name}（{r.capabilities.length} 项能力）</option>)}
         </select>
-        <input placeholder="本机目录（留空 = 本机 ~/pi-projects/<项目名>）" value={localPath} onChange={(e) => setLocalPath(e.target.value)}/>
+        <div className="proj-browse-bar">
+          <input placeholder="本机目录（留空 = 本机 ~/pi-projects/<项目名>）" value={localPath} onChange={(e) => setLocalPath(e.target.value)}/>
+          <button className="proj-browse-btn" title="浏览本机目录（经你的 Runner 只读列举）" onClick={() => browseLocal(browse?.path)} disabled={browsing || !runnerId}>{browsing ? "…" : "浏览"}</button>
+        </div>
+        {browse && <>
+          <div className="crumbs"><a role="button" onClick={() => browseLocal(browse.path.replace(/\/[^/]+$/, "") || "~")}>← 上级</a><code>{browse.path}</code></div>
+          <div className="dir-list">
+            {browse.entries.filter((e) => e.dir && !e.name.startsWith(".")).map((e) => <button key={e.name} onClick={() => { const next = `${browse.path.replace(/\/$/, "")}/${e.name}`; setLocalPath(next); browseLocal(next); }}>▸ {e.name}</button>)}
+            {!browse.entries.some((e) => e.dir && !e.name.startsWith(".")) && <p className="empty-dir">无子目录（可直接用当前路径）</p>}
+          </div>
+        </>}
         <p className="proj-local-hint">云端只登记项目元数据，文件留在本机；执行时工具调用将路由到该 Runner，本机确认卡照常弹出。</p>
       </div>
       <div className="modal-foot">

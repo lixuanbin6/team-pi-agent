@@ -1,0 +1,5 @@
+
+/* 本机模式目录浏览（经 runner ls 中转） */
+.proj-browse-bar { display: flex; gap: 6px; align-items: center; }
+.proj-browse-bar input { flex: 1; }
+.proj-browse-btn { white-space: nowrap; padding: 6px 12px; }
