@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-20T14:02",
-  "routeCount": 149,
+  "generatedAt": "2026-12-21T01:38",
+  "routeCount": 152,
   "routes": [
     "DELETE /agents/files",
     "DELETE /agents/workspaces",
@@ -36,6 +36,7 @@
     "GET /deploy/:ticketId",
     "GET /deploy/config",
     "GET /deploy/jobs",
+    "GET /dispatch/queue",
     "GET /events",
     "GET /fanout",
     "GET /history",
@@ -95,6 +96,8 @@
     "POST /decisions/:id/cancel",
     "POST /decisions/:id/run",
     "POST /deploy/test-connection",
+    "POST /dispatch/enqueue",
+    "POST /dispatch/requeue",
     "POST /fanout",
     "POST /mcp/reload",
     "POST /mcp/servers",

@@ -402,6 +402,16 @@ export function resultForRunner(
   return { ok: true };
 }
 
+/**
+ * H4 派发器消费点：在途调用的租约快照（只读；未知/已结算 callId → null）。
+ * dispatchTick 用它判定 dispatched→running 与实际持有者（leasedTo → runner 名）。
+ */
+export function remoteCallStatus(callId: string): { state: "queued" | "leased"; leasedTo?: string } | null {
+  const p = pendingCalls.get(String(callId ?? "").trim());
+  if (!p) return null;
+  return p.state === "leased" && p.leasedTo ? { state: "leased", leasedTo: p.leasedTo } : { state: "queued" };
+}
+
 // ---------- 灰度开关（同 dispatch.ts dispatchEnabled 模式）：默认关 = 全部既有部署零行为变化 ----------
 // 云端中心部署时设 TEAM_PI_RUNNER_ROUTE=1 启用「本机工具路由拦截 + 远程下发」（H2）；本机 kernel 不开则
 // exec:"runner" 声明只是元数据（展示/审计可见），bash/read 等照常本地执行——本机本来就是工具生态长着的地方，不能拦自己。

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   registerRunner, heartbeatRunner, listRunners, revokeRunner, onlineRunnerFor,
   runnerRouteEnabled, HEARTBEAT_INTERVAL_MS, ONLINE_WINDOW_MS,
+  enqueueForRunner, pollForRunner, resultForRunner, __resetRunnerQueueForTest, remoteCallStatus,
 } from "./runner-hub";
 
 const DIR = join(import.meta.dir, ".ekko-tmp", "runner-hub-test");
@@ -142,5 +143,20 @@ describe("runnerRouteEnabled（灰度开关，同 dispatchEnabled 模式）", ()
     expect(runnerRouteEnabled({ TEAM_PI_RUNNER_ROUTE: "true" })).toBe(true);
     expect(runnerRouteEnabled({ TEAM_PI_RUNNER_ROUTE: " yes " })).toBe(true);
     expect(runnerRouteEnabled({ TEAM_PI_RUNNER_ROUTE: "0" })).toBe(false);
+  });
+});
+
+describe("remoteCallStatus（H4 派发器租约观测）", () => {
+  test("queued → poll 后 leased+leasedTo；结算/未知 → null", async () => {
+    const { runnerId, token } = registerRunner("rcs-runner", ["bash"], { file: FILE });
+    const p = enqueueForRunner({ callId: "c-rcs", tool: "bash", args: {} }, { file: FILE });
+    p.catch(() => {}); // 防御：中途断言失败时不留 unhandled rejection
+    expect(remoteCallStatus("c-rcs")).toEqual({ state: "queued" });
+    pollForRunner(runnerId, token, { file: FILE }); // 领取即租约
+    expect(remoteCallStatus("c-rcs")).toEqual({ state: "leased", leasedTo: runnerId });
+    resultForRunner(runnerId, token, "c-rcs", { ok: true }, { file: FILE }); // 结算 → 摘除
+    expect(remoteCallStatus("c-rcs")).toBeNull();
+    expect(remoteCallStatus("c-unknown")).toBeNull();
+    await p; // 已 resolve
   });
 });
