@@ -436,7 +436,8 @@ export async function runAgent(deps: AgentDeps = {}): Promise<void> {
   while (!deps.shouldStop?.()) {
     let res: { status: number; json: any };
     try {
-      res = await apiPost(doFetch, centerUrl, "/runner/poll", { runnerId: identity.runnerId }, identity.token);
+      // poll 心跳携带当前能力清单——升级/装新工具后能力变化，中心自动跟上（身份复用不重注册也能同步）
+      res = await apiPost(doFetch, centerUrl, "/runner/poll", { runnerId: identity.runnerId, capabilities }, identity.token);
     } catch (e) {
       console.error(`[runner-agent] 中心不可达：${(e as Error)?.message ?? e}；${Math.round(backoff / 1000)}s 后重试`);
       await sleep(backoff);

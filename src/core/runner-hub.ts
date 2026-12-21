@@ -48,7 +48,9 @@ interface StoredRunner {
 
 interface RunnerStore { runners: StoredRunner[] }
 
-export interface HubOpts { file?: string; now?: number }
+export interface HubOpts {
+  /** poll 心跳携带的当前能力清单——与注册时 diff，变化即更新（身份复用不重注册也能跟上升级） */
+  capabilities?: string[]; file?: string; now?: number }
 
 // ---------- 存取（每次读写直读文件：心跳 30s×N 台的量级远不需要缓存；简单正确优先） ----------
 function readStore(file: string): RunnerStore {
@@ -379,6 +381,12 @@ export function pollForRunner(
     return { ok: false, error: "runner 未注册或 token 不匹配（重新 register 换取新 token）" };
   }
   hit.lastSeen = now;
+  // 心跳同步能力：客户端升级/装新工具后 capabilities 变化——身份复用（不重 register）时中心数据也能跟上。
+  // diff 才写盘（每 30s 全量写无谓 IO）；队列按旧 capability 建的桶保留不动（能力移除后新任务自然路由不到）。
+  const caps = Array.isArray(opts.capabilities) ? opts.capabilities.map(String) : null;
+  if (caps && (caps.length !== hit.capabilities.length || caps.some((c, i) => c !== hit.capabilities[i]))) {
+    hit.capabilities = caps;
+  }
   writeStore(file, store);
   sweepOfflineLeases(now, file);
   const calls: { callId: string; tool: string; args: unknown }[] = [];

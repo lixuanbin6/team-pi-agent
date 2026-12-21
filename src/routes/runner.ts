@@ -62,7 +62,9 @@ export const runnerRoutes = (d: RunnerRouteDeps = {}): RouteTable => ({
   "POST /runner/poll": async (req: Request) => {
     const body = await readBody(req);
     const f = d.poll ?? pollForRunner;
-    const res = f(String(body.runnerId ?? ""), bearerToken(req));
+    const res = f(String(body.runnerId ?? ""), bearerToken(req), {
+      capabilities: Array.isArray(body.capabilities) ? body.capabilities.map(String) : undefined,
+    });
     return res.ok ? Response.json(res) : Response.json(res, { status: 401 });
   },
 

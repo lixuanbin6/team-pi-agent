@@ -108,12 +108,20 @@ setConfirmHook(async (tool, args, summary) => {
 });
 
 // ---------- agent 生命周期 ----------
+const configuredNow = () => {
+  const c = readConfig();
+  return Boolean(c?.TEAM_PI_CENTER_URL && c?.AGENT_RUNNER_OPERATOR_TOKEN);
+};
+
 const startAgent = () => {
   const cfg = readConfig();
   if (!cfg?.TEAM_PI_CENTER_URL || !cfg?.AGENT_RUNNER_OPERATOR_TOKEN) return false;
   if (agentRunning) return true;
   agentRunning = true;
   setStatus("offline");
+  // GUI 启动的 process.env.PATH 是 launchd 缺省（无 homebrew）——主进程全局补全：
+  // 能力探测（spawnSync which）与工具执行（grep/find/git 子进程）全部继承此 PATH
+  process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:${process.env.HOME}/.bun/bin:${process.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`;
   const env = { ...process.env, ...cfg } as NodeJS.ProcessEnv;
   void runAgent({
     env,
@@ -162,12 +170,31 @@ const dot = () => agentStatus === "online" ? "🟢 在线" : agentStatus === "er
 // ---------- 窗口（向导 + 状态页同窗两态） ----------
 const makeWin = () => {
   if (win && !win.isDestroyed()) { win.show(); return; }
+  const cfg = readConfig();
+  const configured = Boolean(cfg?.TEAM_PI_CENTER_URL && cfg?.AGENT_RUNNER_OPERATOR_TOKEN);
   win = new BrowserWindow({
-    width: 520, height: 620,
+    width: 1440, height: 900, // 完整工作界面（看板是主舞台）
     title: "Pi Desk",
     webPreferences: { preload: path.join(HERE, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
-  win.loadFile(path.join(HERE, "renderer", "index.html"));
+  if (configured && cfg?.TEAM_PI_CENTER_URL) {
+    // 客户端即产品：主窗 = 完整看板（内嵌 WebView），token 预注入 localStorage 免登录——打开即用，不再开浏览器网址
+    const board = cfg.TEAM_PI_CENTER_URL + "/ui/";
+    win.loadURL(board).then(() => {
+      if (!win || win.isDestroyed()) return;
+      return win.webContents.executeJavaScript(
+        `localStorage.setItem("pi:auth-token", ${JSON.stringify(cfg!.AGENT_RUNNER_OPERATOR_TOKEN)});` +
+        `localStorage.setItem("pi:auth-name", ${JSON.stringify(cfg!.AGENT_RUNNER_NAME ?? "desk")});` +
+        `location.reload();`
+      );
+    }).catch(() => { /* 中心不可达时看板自带 401 页/重试 */ });
+    win.webContents.on("did-fail-load", () => {
+      // 中心不可达：落回本地设置页（向导/状态），可重配中心地址
+      win?.loadFile(path.join(HERE, "renderer", "index.html"));
+    });
+  } else {
+    win.loadFile(path.join(HERE, "renderer", "index.html")); // 未配置：向导
+  }
   win.on("close", (e) => { // 关窗=最小到托盘（常驻语义）；托盘菜单退出才真退
     if ((app as unknown as { quitting?: boolean }).quitting) return;
     e.preventDefault(); win?.hide();
@@ -209,7 +236,7 @@ if (!gotLock) { app.quit(); } else {
     makeTray();
     const started = startAgent(); // 有配置即常驻启动
     makeWin(); // 无配置时是向导；有配置时是状态页（可最小化）
-    if (started) win.hide(); // 已配置：安静常驻，托盘说话
+    if (started && configuredNow()) win.show(); // 已配置：主窗=完整看板，打开即用
     void checkUpdate(); // C-2：启动时检查升级（静默，仅新版弹窗）
     setInterval(checkUpdate, 6 * 60 * 60 * 1000); // 每 6h 再查一次
     app.on("activate", () => makeWin());
