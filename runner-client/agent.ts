@@ -70,6 +70,24 @@ export const autoApproveFrom = (env: AgentEnv) =>
 export const stateFileFrom = (env: AgentEnv) =>
   String(env.AGENT_RUNNER_STATE_FILE ?? "").trim() || join(homedir(), ".pi", "runner-agent.json");
 
+// ---------- config.json（setup.sh 落盘的凭据；env 优先，config 补缺——「一条命令安装后免配启动」） ----------
+// 文件：~/.pi-runner/config.json（600），键与 env 同名：TEAM_PI_CENTER_URL / AGENT_RUNNER_NAME / AGENT_RUNNER_OPERATOR_TOKEN 等
+export const DEFAULT_CONFIG_FILE = join(homedir(), ".pi-runner", "config.json");
+
+export function loadConfigInto(env: AgentEnv = process.env, file: string = DEFAULT_CONFIG_FILE): void {
+  try {
+    if (!existsSync(file)) return;
+    const cfg = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(cfg ?? {})) {
+      if (typeof v !== "string" || !v.trim()) continue;
+      const key = k.toUpperCase();
+      if (!String(env[key] ?? "").trim()) env[key] = v.trim(); // env 已显式设置的优先，不覆盖
+    }
+  } catch {
+    // 配置损坏/不可读：静默忽略——走 env 缺省路径，缺必需项时启动报错兜底
+  }
+}
+
 export function loadState(env: AgentEnv = process.env): AgentState | null {
   const file = stateFileFrom(env);
   if (!existsSync(file)) return null;
@@ -436,6 +454,7 @@ export interface AgentDeps {
 
 // ---------- main（bun src/runner-agent.ts 直跑入口；import 该文件做测试不会触发） ----------
 async function main(): Promise<void> {
+  loadConfigInto(); // config.json 补 env 缺省（setup.sh 一键安装后免配启动）
   let stopping = false;
   let force = false;
   process.on("SIGINT", () => {

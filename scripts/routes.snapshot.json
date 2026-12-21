@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T11:18",
+  "generatedAt": "2026-12-21T11:43",
   "routeCount": 154,
   "routes": [
     "DELETE /agents/files",
@@ -62,7 +62,7 @@
     "GET /queue",
     "GET /roles",
     "GET /runner/download/agent.ts",
-    "GET /runner/install.sh",
+    "GET /runner/setup.sh",
     "GET /runners",
     "GET /schedule",
     "GET /schedule/history",

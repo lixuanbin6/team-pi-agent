@@ -111,7 +111,7 @@ export function isExemptPath(pathname: string, method: string): boolean {
   if (pathname === "/runner/register" && method === "POST") return true; // 模式 C H1：runner 首次注册（公开语义，配 rate limit；route 内校验 name 合法性）
   if (pathname === "/runner/result" && method === "POST") return true;
   if (pathname.startsWith("/runner/download/") && method === "GET") return true; // 公开分发：代理源码（无凭据，代码本身公开）
-  if (pathname === "/runner/install.sh" && method === "GET") return true; // 公开分发：一键安装脚本（无凭据；token 由使用者在启动时 export）
+  if (pathname === "/runner/setup.sh" && method === "GET") return true; // 公开分发：一键安装+常驻脚本（token 由使用者作为参数传入，脚本本身无凭据）
   return false;
 }
 

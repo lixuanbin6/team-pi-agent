@@ -148,7 +148,7 @@ describe("GET /runners（看板）", () => {
 });
 
 // ── 公开分发端点（换机自助接入）──
-describe("GET /runner/download/agent.ts + /runner/install.sh", () => {
+describe("GET /runner/download/agent.ts + /runner/setup.sh", () => {
   const routes = runnerRoutes();
 
   test("download/agent.ts → 200 text/plain，内容含 spawnSync（真实源码头）", async () => {
@@ -160,14 +160,27 @@ describe("GET /runner/download/agent.ts + /runner/install.sh", () => {
     expect(body.length).toBeGreaterThan(1000);
   });
 
-  test("install.sh → 200 shellscript，注入请求方 host 为 center，含三条 env 启动指引", async () => {
-    const r = await routes["GET /runner/install.sh"](new Request("http://10.0.0.5:9800/runner/install.sh")) as Response;
+  test("setup.sh → 200 shellscript，注入请求方 host 为 center，含启动指引与下载路径", async () => {
+    const r = await routes["GET /runner/setup.sh"](new Request("http://10.0.0.5:9800/runner/setup.sh")) as Response;
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toContain("shellscript");
     const body = await r.text();
-    expect(body).toContain(":-http://10.0.0.5:9800}"); // center 注入（env 可覆盖）
+    expect(body).toContain("CENTER=\"http://10.0.0.5:9800\"");
     expect(body).toContain("$CENTER/runner/download/agent.ts");
-    expect(body).toContain("AGENT_RUNNER_OPERATOR_TOKEN");
-    expect(body).toContain("start.sh");
+    expect(body).toContain("TOKEN");
+  });
+});
+
+describe("GET /runner/setup.sh（一条命令一条龙）", () => {
+  const routes = runnerRoutes();
+
+  test("setup.sh → 200 shellscript，center 注入 + LaunchAgent/systemd 常驻 + config.json 写入", async () => {
+    const r = await routes["GET /runner/setup.sh"](new Request("http://10.0.0.5:9800/runner/setup.sh")) as Response;
+    expect(r.status).toBe(200);
+    const body = await r.text();
+    expect(body).toContain("net.meiguanjia.pi-runner.plist"); // macOS LaunchAgent
+    expect(body).toContain("systemctl --user enable --now pi-runner"); // Linux systemd
+    expect(body).toContain("config.json"); // 免配启动的凭据落盘
+    expect(body).toContain("launchctl load");
   });
 });
