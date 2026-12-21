@@ -57,15 +57,16 @@ describe("POST /runner/heartbeat", () => {
     expect((await r3.json()).error).toContain("未注册或 token 不匹配");
   });
 
-  test("kernel 闸豁免口径：heartbeat/poll/result POST 免 operator 鉴权（runner token 自证），register/runners 不免", () => {
+  test("kernel 闸豁免口径：register/heartbeat/poll/result POST 免 operator 鉴权（runner token 自证），runners 清单不免", () => {
+    expect(isExemptPath("/runner/register", "POST")).toBe(true); // 模式 C H2：首次注册公开语义（route 内校验 name 合法性），配 rate limit
+    expect(isExemptPath("/runner/register", "GET")).toBe(false);
     expect(isExemptPath("/runner/heartbeat", "POST")).toBe(true);
     expect(isExemptPath("/runner/heartbeat", "GET")).toBe(false);
     expect(isExemptPath("/runner/poll", "POST")).toBe(true); // 模式 C H2：poll 即心跳，同口径豁免
     expect(isExemptPath("/runner/poll", "GET")).toBe(false);
     expect(isExemptPath("/runner/result", "POST")).toBe(true); // 模式 C H2：回填同口径豁免
     expect(isExemptPath("/runner/result", "GET")).toBe(false);
-    expect(isExemptPath("/runner/register", "POST")).toBe(false); // operator Bearer 同权（全局闸）
-    expect(isExemptPath("/runners", "GET")).toBe(false);
+    expect(isExemptPath("/runners", "GET")).toBe(false); // 看板清单仍走 operator 闸
   });
 });
 
