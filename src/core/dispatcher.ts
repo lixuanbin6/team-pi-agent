@@ -292,7 +292,11 @@ export function dispatchTick(deps: DispatchDeps = {}): { pushed: number; leased:
     for (const t of [...tasks.values()]
       .filter((x) => x.state === "pending")
       .sort((a, b) => a.createdAt - b.createdAt)) {
-      const hit = online.find((r) => t.labels.every((l) => r.capabilities.includes(l)));
+      // D-5：task-package 标签特判——任务包是「agent 循环任务」，任意在线 runner 可承接
+      // （本机工具全量内置；模型调用走成员个人 key，不依赖 runner 声明的静态能力清单）
+      const hit = t.labels.includes("task-package")
+        ? online.find((r) => t.labels.filter((l) => l !== "task-package").every((l) => r.capabilities.includes(l)))
+        : online.find((r) => t.labels.every((l) => r.capabilities.includes(l)));
       if (!hit) continue; // 无匹配挂起：保持 pending，等 runner 上线/声明能力
       pushTask(t, hit, deps);
       pushed++;
