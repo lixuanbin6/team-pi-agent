@@ -39,14 +39,30 @@ export async function runLocalTask(input: {
 
   let rounds = 0;
   for (; rounds < MAX_ROUNDS; rounds++) {
-    const res = await fetch(`${API_BASE}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
-      body: JSON.stringify({ model: input.model ?? "glm-4.7-flash", messages, tools: TOOLS }),
-    });
-    if (!res.ok) {
-      const t = await res.text();
-      return { ok: false, summary: `模型调用失败（${res.status}）：${t.slice(0, 200)}`, rounds };
+    // 模型调用重试：智谱 1305 时段性过载是常态（本机/云端 alike）——指数退避重试覆盖分钟级窗口，
+    // 不重试则任务必失败（「不卡流程」的底线：暂时性故障重试，确定性故障立即失败）。
+    let res: Response | null = null;
+    let resText = "";
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0) {
+        const wait = 20_000 * attempt;
+        say(`模型过载/网络异常，${wait / 1000}s 后第 ${attempt + 1}/6 次重试…`);
+        await new Promise((r) => setTimeout(r, wait));
+      }
+      let r: Response;
+      try {
+        r = await fetch(`${API_BASE}/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
+          body: JSON.stringify({ model: input.model ?? "glm-4.7-flash", messages, tools: TOOLS }),
+        });
+      } catch (e) { resText = `网络异常：${(e as Error).message}`; continue; } // 网络瞬断也重试
+      if (r.ok) { res = r; break; }
+      resText = await r.text();
+      if (![429, 500, 502, 503].includes(r.status) && !resText.includes("1305")) break; // 确定性失败（4xx 等）不重试
+    }
+    if (!res) {
+      return { ok: false, summary: `模型持续过载/失败：${resText.slice(0, 200)}`, rounds };
     }
     const data = (await res.json()) as any;
     const msg = data.choices?.[0]?.message;

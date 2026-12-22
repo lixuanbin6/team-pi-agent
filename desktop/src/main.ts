@@ -274,9 +274,15 @@ ipcMain.handle("desk:openBoard", () => {
 const MODEL_KEY_FILE = () => path.join(app.getPath("userData"), "model-key.enc");
 function readModelKey(): string | null {
   try {
-    if (!fs.existsSync(MODEL_KEY_FILE())) return null;
-    const dec = require("electron").safeStorage.decryptString(Buffer.from(fs.readFileSync(MODEL_KEY_FILE(), "utf8"), "base64"));
-    return dec.toString("utf8");
+    if (fs.existsSync(MODEL_KEY_FILE())) {
+      const dec = require("electron").safeStorage.decryptString(Buffer.from(fs.readFileSync(MODEL_KEY_FILE(), "utf8"), "base64"));
+      return dec.toString("utf8");
+    }
+  } catch { /* 解密失败走兜底 */ }
+  // 兜底：本机已有的智谱凭据（~/.pi/agent/auth.json zai.key）——零配置开箱即用（key 本来就在本机）
+  try {
+    const auth = JSON.parse(fs.readFileSync(path.join(process.env.HOME ?? "", ".pi", "agent", "auth.json"), "utf8")) as { zai?: { key?: string } };
+    return auth.zai?.key ?? null;
   } catch { return null; }
 }
 function writeModelKey(key: string): void {
