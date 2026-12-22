@@ -110,6 +110,9 @@ export type GateResult = { pass: true; operator: string } | { pass: false; respo
 export function isExemptPath(pathname: string, method: string): boolean {
   if (pathname === "/" || pathname.startsWith("/ui")) return true;
   if (pathname === "/auth/login" && method === "POST") return true;
+  if (pathname === "/auth/register" && method === "POST") return true; // 邀请码注册（凭邀请码本身准入；bootstrap 态另有首管理员引导）
+  if (pathname === "/auth/bootstrap" && method === "POST") return true; // 首管理员引导（有用户后 route 内 404 关闭）
+  if (pathname === "/auth/state" && method === "GET") return true; // 登录页探测（是否有用户/当前操作者），无敏感面
   if (pathname === "/runner/heartbeat" && method === "POST") return true; // 模式 C H1：runner 自证身份，不过 operator 闸
   // 模式 C H2：poll 分发/result 回填同口径——runner token 自证（route 内校验 id+token+租约归属）
   if (pathname === "/runner/poll" && method === "POST") return true;

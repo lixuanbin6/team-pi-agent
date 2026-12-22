@@ -4,8 +4,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  bootstrapFirstAdmin, countAdmins, createInvite, createUser, getSession, getDb, hasAnyUser,
-  listInvites, listUsers, redeemInvite, resolveToken, revokeSession, setDb, setUserDisabled, setUserRole, verifyPassword, type Session,
+  bootstrapFirstAdmin, countAdmins, createInvite, createUser, getDb, hasAnyUser,
+  listInvites, listUsers, redeemInvite, resolveToken, revokeSession, setDb, setUserDisabled, setUserRole, verifyPassword
 } from "./user-store";
 
 let tmp: string;
