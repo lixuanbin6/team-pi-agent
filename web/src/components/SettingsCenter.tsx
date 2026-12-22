@@ -3,6 +3,7 @@
 // 仅在 settings 语境下剥掉自带 .page 的外层 padding（见 style.css .settings-body .page）
 import { SETTINGS_SECTIONS, type SettingsSection } from "../nav";
 import { Schedule, MemoryPanel, KnowledgePanel, McpPanel, PluginsPanel, Providers, SkillsPanel, AgentsWsPanel, DeployConfigPanel } from "../panels";
+import { TeamSecretsPanel } from "../features/team-secrets";
 import { RolesPanel } from "../roles-panel";
 import { WecomChannelPanel } from "../wecom-channel-panel";
 import type { Role } from "../ui";
@@ -34,6 +35,7 @@ export function SettingsCenter({
         ))}
       </nav>
       <div className="settings-body" role="region" aria-label={meta.label}>
+        {section === "team-secrets" && <TeamSecretsPanel onError={onError} />}
         {section === "plugins" && <PluginsPanel onError={onError} />}
         {section === "mcp" && <McpPanel onError={onError} />}
         {section === "agents" && <AgentsWsPanel onError={onError} />}

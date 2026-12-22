@@ -18,6 +18,7 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { maskUserTail } from "./mask";
+import { resolveJenkinsCreds } from "../secret-resolver";
 import { registerDeployAdapter, type DeployAdapter, type DeployRequest, type DeployHandle, type DeployStatus } from "./adapter";
 
 const DEFAULT_CONF_FILE = "~/.config/jenkins-dev.conf"; // 与 jenkins-publish skill 共用同一份凭据（git 外，chmod 600）
@@ -162,11 +163,17 @@ export function resolveCreds(opts: {
   let file: Record<string, string> = {};
   try { file = parseCredConf((opts.readFile ?? ((p: string) => readFileSync(p, "utf8")))(confPath)); }
   catch { /* 凭据文件缺失 → 只靠环境变量（不抛错：缺哪个由 missing 如实报出） */ }
-  // 解析顺序：注入（单测）→ options 显式 url → 环境变量 → 凭据文件（env 名优先，其次同名小写键）
+  // 解析顺序：注入（单测）→ options 显式 url → 凭据保险箱（D-2 团队设置）→ 环境变量 → 凭据文件
+  // （secrets 失败/未配置时静默落到 env——迁移期双轨，删除 env 路径要等保险箱验收后）
+  let jenkinsSecrets: { url: string | null; user: string | null; token: string | null } = { url: null, user: null, token: null };
+  try {
+    const s = resolveJenkinsCreds();
+    jenkinsSecrets = { url: s.url, user: s.user, token: s.token };
+  } catch { /* 保险箱未就绪（无用户库）→ 走 env */ }
   const creds: JenkinsCreds = {
-    url: str(opts.override?.url) || str(o.url) || str(process.env[urlEnv]) || str(file[urlEnv]) || str(file.url),
-    user: str(opts.override?.user) || str(process.env[userEnv]) || str(file[userEnv]) || str(file.user),
-    token: str(opts.override?.token) || str(process.env[tokenEnv]) || str(file[tokenEnv]) || str(file.token),
+    url: str(opts.override?.url) || str(o.url) || jenkinsSecrets.url || str(process.env[urlEnv]) || str(file[urlEnv]) || str(file.url),
+    user: str(opts.override?.user) || str(process.env[userEnv]) || jenkinsSecrets.user || str(file[userEnv]) || str(file.user),
+    token: str(opts.override?.token) || str(process.env[tokenEnv]) || jenkinsSecrets.token || str(file[tokenEnv]) || str(file.token),
   };
   const missing = [creds.url ? "" : "url", creds.user ? "" : "user", creds.token ? "" : "token"].filter(Boolean);
   const source = str(opts.override?.token) ? "注入" : str(process.env[tokenEnv]) ? `环境变量 ${tokenEnv}` : str(o.credFile) || confPath;

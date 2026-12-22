@@ -3,6 +3,7 @@
 // push / 建 MR / 自动合并只发生在用户批准后的内核执行器（gitlab-exec.ts）——本文件没有任何写通道。
 // 降级语义（与 ask_user 不同）：提案失败以 isError 返回给 agent，不静默降级。
 import { spawnSync } from "node:child_process";
+import { resolveGitlabCfg } from "./secret-resolver";
 import { emit } from "./bus";
 import { audit } from "./audit";
 import { makeAskId } from "./ask-gate";
@@ -32,7 +33,10 @@ const defaultIo = (sessionKey: string): GitlabMergeIo => ({
 
 const MAX_FILES = 100;
 const MAX_COMMITS = 20;
-const GITLAB_HOST = "git.meiguanjia.net";
+// D-2：host 团队设置化（与 gitlab.ts 同源）
+function gitlabHost(): string {
+  try { return resolveGitlabCfg()?.host || "git.meiguanjia.net"; } catch { return "git.meiguanjia.net"; }
+}
 
 export function createProposeGitlabMergeTool(sessionKey: string, cwd: string, io: GitlabMergeIo = defaultIo(sessionKey)) {
   const g = (args: string[]) => io.runGit(cwd, args);
@@ -67,7 +71,7 @@ export function createProposeGitlabMergeTool(sessionKey: string, cwd: string, io
       // ⑤ 仓库归属：origin 必须指向公司 GitLab（越界防线：GitHub/共享 repo 会话不得提案）
       const remote = g(["remote", "get-url", "origin"]);
       if (!remote.ok) return reject(`读取 origin remote 失败：${remote.stdout.trim()}`);
-      if (!resolveProjectPath(remote.stdout.trim())) return reject(`origin（${remote.stdout.trim()}）不指向公司 GitLab（${GITLAB_HOST}）——本工具只服务公司 GitLab 业务仓库`);
+      if (!resolveProjectPath(remote.stdout.trim())) return reject(`origin（${remote.stdout.trim()}）不指向公司 GitLab（${gitlabHost()}）——本工具只服务公司 GitLab 业务仓库`);
       // 路径解析不可靠（本实例 remote URL 带 /gitlab/ 前缀而真实项目路径没有）——冻结 basename，执行器按搜索解析数字 id
       const repoBasename = repoBasenameFromRemote(remote.stdout.trim());
       if (!repoBasename) return reject(`从 origin 无法解析仓库名：${remote.stdout.trim()}`);

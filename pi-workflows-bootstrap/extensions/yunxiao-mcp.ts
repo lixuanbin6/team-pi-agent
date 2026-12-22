@@ -97,6 +97,13 @@ class StdioMcp {
 
 export default function yunxiaoMcp(pi: ExtensionAPI) {
 	// 兼容两种注入名：官方 YUNXIAO_ACCESS_TOKEN 或团队 .env 的 YUNXIAO_TOKEN
+	// D-2 凭据保险箱：kernel 经 globalThis 桥注入团队设置值（secrets 优先，.env 兜底）
+	type SecretBridge = { getYunxiaoToken: () => string | null };
+	const bridge = (globalThis as Record<symbol, Record<string, unknown>>)[Symbol.for("__team_pi_secret_bridge__")] as SecretBridge | null;
+	if (bridge?.getYunxiaoToken && !process.env.YUNXIAO_ACCESS_TOKEN) {
+		const t = bridge.getYunxiaoToken();
+		if (t) process.env.YUNXIAO_ACCESS_TOKEN = t;
+	}
 	if (!process.env.YUNXIAO_ACCESS_TOKEN && process.env.YUNXIAO_TOKEN) {
 		process.env.YUNXIAO_ACCESS_TOKEN = process.env.YUNXIAO_TOKEN;
 	}

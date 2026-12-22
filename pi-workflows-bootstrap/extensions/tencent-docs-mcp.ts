@@ -26,7 +26,11 @@ type McpClient = {
 };
 
 function getToken(): string | undefined {
-	const token = process.env.TENCENT_DOCS_TOKEN?.trim();
+	// D-2 凭据保险箱：kernel 经 globalThis 桥注入团队设置值（secrets 优先，.env 兜底）
+	type SecretBridge = { getTencentDocsToken: () => string | null };
+	const bridge = (globalThis as Record<symbol, Record<string, unknown>>)[Symbol.for("__team_pi_secret_bridge__")] as SecretBridge | null;
+	const fromBridge = bridge?.getTencentDocsToken?.() ?? null;
+	const token = (fromBridge ?? process.env.TENCENT_DOCS_TOKEN ?? "").trim();
 	if (!token) return undefined;
 	return /^Bearer\s+/i.test(token) ? token : `Bearer ${token}`;
 }

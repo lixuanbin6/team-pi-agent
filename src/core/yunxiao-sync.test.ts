@@ -18,7 +18,7 @@ describe("syncYunxiaoStatus 守卫", () => {
   test("云效编号但未配置 YUNXIAO_ACCESS_TOKEN → 明确报缺失（不静默）", async () => {
     const r = await syncYunxiaoStatus("HLKCRM-123", "进行中");
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("YUNXIAO_ACCESS_TOKEN");
+    expect(r.message).toContain("token 未配置"); // D-2：团队设置化后文案指向 UI 入口
   });
 });
 

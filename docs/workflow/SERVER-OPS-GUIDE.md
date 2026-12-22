@@ -36,7 +36,7 @@
 | 记忆合并备份 | 同目录 `*-merge-*.jsonl` |
 | 服务器密钥对（WireGuard） | `/etc/wireguard/cloude_private.key` / `cloude_public.key`（**公钥**：`8Ij3N/QkomVQACPJ7+8wF57VKeqZRN0US/qr1QNA8ys=`，待 Server 端加 peer 后启用） |
 
-**访问**：浏览器 `http://8.135.68.145:9800/ui/` + Bearer Token `3101e2056a141b1492a83d3e15c87a558272723b5c7767ef`（用户名 lixb）。
+**访问**：浏览器 `http://8.135.68.145:9800/ui/` + 用户名密码登录（D-1 用户层；历史 token 兼容见 operators.json 迁移——凭据不入文档）。
 
 ---
 

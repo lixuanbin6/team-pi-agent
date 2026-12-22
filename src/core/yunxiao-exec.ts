@@ -28,6 +28,7 @@ import { checkActionAllowed } from "./decision-authz";
 import { guardedWrite } from "./decision-gate";
 import { WF_ROOT } from "./paths";
 import { resolveYunxiaoConfig, resolveYunxiaoStatusId } from "../yunxiao-team";
+import { resolveYunxiaoTeamCfg } from "./secret-resolver";
 import { YunxiaoMcpClient, } from "./yunxiao-mcp-client";
 
 // ---------- SpaceConfig（执行器按记录工作区解析；测试直接构造传纯函数）----------
@@ -80,9 +81,10 @@ export function buildCreatePayload(item: DecisionItem, cfg: SpaceConfig): Record
     description: str(p.description),
     formatType: "MARKDOWN",
     workitemTypeId: cfg.taskTypeId,
-    assignedTo: str(p.assignedTo) || str(cfg.defaultAssignee) || process.env.YUNXIAO_DEFAULT_ASSIGNEE || "68ec74a419f260d93e7bbe2f",
+    // D-2：默认经办人/任务类型字段团队设置化（resolveYunxiaoTeamCfg → DB team scope；FALLBACK 现值兜底）
+    assignedTo: str(p.assignedTo) || str(cfg.defaultAssignee) || process.env.YUNXIAO_DEFAULT_ASSIGNEE || resolveYunxiaoTeamCfg().defaultAssignee,
     ...(str(p.parentWorkItemId) ? { parentId: str(p.parentWorkItemId) } : {}),
-    customFieldValues: cfg.defaultCustomFields ?? { "e9fba0c0f74301ff43352b1ce5": "开发任务", "priority": "0153d2b926b781207ce1ffb0b8" },
+    customFieldValues: cfg.defaultCustomFields ?? (resolveYunxiaoTeamCfg().taskCustomFields as Record<string, string> | undefined) ?? { "e9fba0c0f74301ff43352b1ce5": "开发任务", "priority": "0153d2b926b781207ce1ffb0b8" },
   };
 }
 

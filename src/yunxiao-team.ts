@@ -9,6 +9,7 @@
 // 不能删，只能集中。
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveYunxiaoTeamCfg } from "./core/secret-resolver";
 
 export interface YunxiaoTeamDefaults {
   orgId: string;
@@ -21,7 +22,9 @@ export interface YunxiaoTeamDefaults {
   defaultAssignee: string;
 }
 
-export const YUNXIAO_TEAM: YunxiaoTeamDefaults = {
+// D-2 团队设置化：原硬编码值退役为 FALLBACK 兜底（DB team scope kind=yunxiao 未配置时保持旧行为零变化）。
+// 正式配置走「团队设置」UI（secrets 表），代码不再持有真实团队值。
+const YUNXIAO_TEAM_FALLBACK: YunxiaoTeamDefaults = {
   orgId: "68b533edefefeec54ed622b6",
   spaceId: "f9464a01e909d4da2a63b54e5d",
   // 云效空间实测（2026-12-16）：状态 id 100010 的 displayName 是「处理中」；「进行中」保留为历史别名（前端下拉在用）
@@ -29,6 +32,22 @@ export const YUNXIAO_TEAM: YunxiaoTeamDefaults = {
   ticketIdPattern: /^HLKCRM-\d+$/,
   defaultAssignee: "68ec74a419f260d93e7bbe2f",
 };
+
+/** 团队云效事实（动态）：DB 团队设置 → 兜底常量。每次调用现读（配置改后即时生效，无缓存失效问题）。 */
+export function getYunxiaoTeamDefaults(): YunxiaoTeamDefaults {
+  try {
+    const c = resolveYunxiaoTeamCfg();
+    return {
+      orgId: c.orgId, spaceId: c.spaceId, statusIds: c.statusIds, defaultAssignee: c.defaultAssignee,
+      ticketIdPattern: new RegExp(`^${c.ticketPrefix}-\\d+$`),
+    };
+  } catch { // DB 未就绪（极端：单测内存库无 secrets 表）→ 兜底
+    return YUNXIAO_TEAM_FALLBACK;
+  }
+}
+
+/** 兼容导出（旧调用点静态引用）：⚠️ 模块加载期快照——运行时请改用 getYunxiaoTeamDefaults() */
+export const YUNXIAO_TEAM: YunxiaoTeamDefaults = YUNXIAO_TEAM_FALLBACK;
 
 /** 云效状态名/identifier → identifier。未知名称返回 null（调用方 fail-closed：绝不把裸中文名发给云效）。
  *  已是 identifier（纯数字或长 hex）原样返回。 */

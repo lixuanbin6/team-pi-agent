@@ -36,6 +36,8 @@ import { convsRoutes } from "./routes/convs";
 import { decisionsRoutes } from "./routes/decisions"; // 统一决策阶段二·任务 4：决策 REST API
 import { authRoutes } from "./routes/auth";
 import { adminUserRoutes } from "./routes/admin-users";
+import { installSecretBridge } from "./core/secret-resolver";
+import { secretRoutes } from "./routes/admin-secrets";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
 import { runnerRoutes } from "./routes/runner"; // 模式 C H1：runner 注册/心跳/清单
 import { dispatcherRoutes } from "./routes/dispatcher"; // 模式 C H4：中心任务派发器（手动推单/队列看板/过期重派）
@@ -190,7 +192,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...convsRoutes(),
     ...channelsRoutes(),
     ...decisionsRoutes(),
-    ...authRoutes(), ...adminUserRoutes(),
+    ...authRoutes(), ...adminUserRoutes(), ...secretRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
     // 模式 C H1：runner 注册表（中心知道谁在线/能执行什么；远程下发属 H2）
     ...runnerRoutes(),
@@ -323,6 +325,7 @@ if (import.meta.main) {
   // 统一决策阶段二·任务 3：kernel 以服务身份领取决策写闸（重启凭死 pid 领取遗留锁）
   const gateRes = initDecisionGate(getCurrentWorkspace());
   if (!gateRes.ok) console.warn(`[decision] 决策写闸未就绪（${gateRes.reason}）：决策写 API 将 503，只读不受限`);
+  installSecretBridge(); // D-2：凭据保险箱桥——jiti extensions（云效/腾讯文档）经此读团队设置
   agent.restorePendingFromWal(); // v11：排队消息 WAL 回灌（kernel 重启不丢插话）
   // v11 M2：空闲会话回收（默认 10min，AGENT_IDLE_REAP_MS 可调；每分钟扫一次）
   setInterval(() => { try { const reaped = agent.reapIdleSessions(); if (reaped.length) console.log(`[reap] 空闲会话回收 ${reaped.join("、")}`); } catch { } }, 60_000);

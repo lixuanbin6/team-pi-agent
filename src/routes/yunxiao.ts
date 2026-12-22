@@ -23,7 +23,8 @@ export const yunxiaoRoutes = (d: YunxiaoDeps): RouteTable => ({
   const searchUrl = yunxiaoSearchUrl(yx.spaceId, serial);
   const cached = d.yxChildCache.get(serial);
   if (cached && Date.now() - cached.at < 5 * 60_000) return Response.json({ items: cached.items, searchUrl });
-  const tok = process.env.YUNXIAO_ACCESS_TOKEN ?? "";
+  const { resolveYunxiaoToken } = await import("../core/secret-resolver");
+  const tok = resolveYunxiaoToken() ?? "";
   const space = yx.spaceId;
   const H = { "x-yunxiao-token": tok, "content-type": "application/json" };
   const base = yunxiaoApiBase(yx.orgId);

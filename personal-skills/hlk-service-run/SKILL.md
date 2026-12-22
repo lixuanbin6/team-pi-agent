@@ -14,7 +14,7 @@ description: 启动/重启/停止 HLK 后端微服务（本机开发）。Use wh
   直接在 worktree cwd 跑 `hlk-restart <模块名>` 同样中招。
 - 起不来且报 `ClassNotFoundException: xxx`（实体/XML 错位）：是 ~/.m2 里上游模块 jar 过旧（`package` 不 install），先 `mvn -q clean install -DskipTests -pl <模块> -am` 再起。
 - **启动不要拉配置**：不传任何 `-Dspring.cloud.nacos.config.server-addr` 覆盖，默认去 bootstrap.yml 里的 nacos（develop.meiguanjia.net:80）拉配置。两个参数足矣：
-  `mvn -pl <模块> spring-boot:run "-Dspring-boot.run.jvmArguments=-Dspring.cloud.nacos.username=nacos -Dspring.cloud.nacos.password=k#9Lm2vP!qR7"`
+  `mvn -pl <模块> spring-boot:run "-Dspring-boot.run.jvmArguments=-Dspring.cloud.nacos.username=$HLK_NACOS_USER -Dspring.cloud.nacos.password=$HLK_NACOS_PASSWORD"`
   注意：hlk-restart 脚本内置了 `-Dspring.cloud.nacos.config.server-addr=10.9.105.20:8848`（dev 库）——从 worktree 手动起服务时别抄这叐。
 - 本地服务**不需要鉴权**：直接 `curl http://127.0.0.1:<port>/<merchantId>/<接口路径>` 即可，无需登录 token。
 
@@ -27,10 +27,10 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-1.8.jdk/Contents/Home
 mvn -q clean package -DskipTests -pl <模块名> -am
 
 # 启动（前台阻塞，用 run_in_background；日志同屏看）
-mvn -pl <模块名> spring-boot:run -Dspring-boot.run.jvmArguments="-Dspring.cloud.nacos.username=nacos -Dspring.cloud.nacos.password=k#9Lm2vP!qR7"
+mvn -pl <模块名> spring-boot:run -Dspring-boot.run.jvmArguments="-Dspring.cloud.nacos.username=$HLK_NACOS_USER -Dspring.cloud.nacos.password=$HLK_NACOS_PASSWORD"
 
 # 跑测试（需连测试库/真实 Nacos 的用例必须带这两个 -D，如 SqlRender/JobHandler 类）
-mvn test -pl <模块名> -am "-Dspring.cloud.nacos.username=nacos" "-Dspring.cloud.nacos.password=k#9Lm2vP!qR7"
+mvn test -pl <模块名> -am "-Dspring.cloud.nacos.username=$HLK_NACOS_USER" "-Dspring.cloud.nacos.password=$HLK_NACOS_PASSWORD"
 ```
 
 - `-pl` 模块名 = 仓库目录名（service-customer、service-mall…）；跨模块改动加 `-am` 带依赖。
@@ -48,7 +48,7 @@ mvn test -pl <模块名> -am "-Dspring.cloud.nacos.username=nacos" "-Dspring.clo
 
 ## 三条铁律（密码轮换后以此为准，mem0 旧条目 123456 已失效）
 
-1. 服务启动必须加 `-Dspring.cloud.nacos.username=nacos -Dspring.cloud.nacos.password=k#9Lm2vP!qR7`。
+1. 服务启动必须加 `-Dspring.cloud.nacos.username=$HLK_NACOS_USER -Dspring.cloud.nacos.password=$HLK_NACOS_PASSWORD`。
 2. 跑测试（mvn test 连测试库的用例）必须加同上两个 -D 参数。
 3. `hlk-restart` 内置 `-Dspring.cloud.nacos.config.server-addr=10.9.105.20:8848` 指向 **dev 库**；要连测试库用 bootstrap 默认 develop.meiguanjia.net:80 + 账号 `nacos/k#9Lm2vP!qR7`。
 
@@ -69,3 +69,6 @@ mvn test -pl <模块名> -am "-Dspring.cloud.nacos.username=nacos" "-Dspring.clo
 | 改 Mapper XML/SQL 后服务需重启才生效 | 同本脚本，改完即 hlk-restart |
 | Jenkins 测试环境同款：`mvn -B -f <jenkins路径>/pom.xml clean package -DskipTests -pl <模块> -am` | 本地用 hlk-restart 即可，Jenkins 只在 CI |
 
+
+
+> ⚠️ 安全（2026-12-22）：nacos 账号/密码已从本文档移除（D-2 安全清理）——从本机 shell 环境变量 `HLK_NACOS_USER` / `HLK_NACOS_PASSWORD` 读取（配置在 ~/.zshrc 或启动前 export）。

@@ -3,9 +3,14 @@
 // 5xx/网络异常/响应不可解析 = transport（结果未知→verify，绝不自动重发——防重批重复建 MR）。
 // 凭据来自 process.env（load-env 已注入 GITLAB_BASE_URL/GITLAB_TOKEN）；fetchFn 可注入供测试。
 
+import { resolveGitlabCfg } from "./secret-resolver";
+
 export interface GitlabCfg { base: string; token: string; fetchFn?: typeof fetch }
 
 export function gitlabCfgFromEnv(): GitlabCfg | null {
+  // D-2 双轨：团队设置（secrets）优先 → env 兜底（迁移期兼容）
+  const cfg = resolveGitlabCfg();
+  if (cfg) return { base: cfg.base, token: cfg.token };
   const base = process.env.GITLAB_BASE_URL?.replace(/\/+$/, "");
   const token = process.env.GITLAB_TOKEN;
   if (!base || !token) return null;
@@ -13,17 +18,21 @@ export function gitlabCfgFromEnv(): GitlabCfg | null {
 }
 
 // git remote URL → GitLab projectPath（group/repo）；非公司 host → null（越界防线：GitHub/共享 repo 会话不得提案）
-const GITLAB_HOST = "git.meiguanjia.net";
+// D-2：host 团队设置化（原硬编码退役为缺省兜底）
+const GITLAB_HOST_FALLBACK = "git.meiguanjia.net";
+function gitlabHost(): string {
+  try { return resolveGitlabCfg()?.host || GITLAB_HOST_FALLBACK; } catch { return GITLAB_HOST_FALLBACK; }
+}
 export function resolveProjectPath(remoteUrl: string): string | null {
   const s = String(remoteUrl ?? "").trim().replace(/\.git$/, "");
   if (!s) return null;
   try {
     const u = new URL(s);
-    if (u.hostname !== GITLAB_HOST) return null;
+    if (u.hostname !== gitlabHost()) return null;
     const path = u.pathname.replace(/^\//, "");
     return path || null;
   } catch {
-    const m = new RegExp(`^git@${GITLAB_HOST.replace(/\./g, "\\.")}:(.+)$`).exec(s);
+    const m = new RegExp(`^git@${gitlabHost().replace(/\./g, "\\.")}:(.+)$`).exec(s);
     return m ? m[1] : null;
   }
 }

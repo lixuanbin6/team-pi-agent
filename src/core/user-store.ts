@@ -93,6 +93,17 @@ export function getDb(): Database {
       user_id TEXT NOT NULL,
       label TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS secrets (
+      scope TEXT NOT NULL,
+      owner_id TEXT,
+      project TEXT,
+      kind TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value_enc TEXT NOT NULL,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (scope, kind, key, owner_id, project)
+    );
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   `);
   migrateOperatorsJson();
