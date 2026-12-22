@@ -184,6 +184,7 @@ const makeTray = () => {
     { type: "separator" },
     { label: "运行本地任务…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-task"); } },
     { label: "我的模型 Key…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-model"); } },
+    { label: "关于与下载", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-about"); } },
     { label: "检查更新", click: () => void checkUpdate() },
     { label: "退出", click: () => { agentRunning = false; app.quit(); } },
   ]);
@@ -270,6 +271,19 @@ ipcMain.handle("desk:connect", async (_e, cfg: { center: string; name?: string; 
 ipcMain.handle("desk:openBoard", () => {
   const c = readConfig();
   if (c?.TEAM_PI_CENTER_URL) shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/");
+});
+
+// ---------- D-4 关于/下载更新页 IPC ----------
+ipcMain.handle("desk:getVersion", () => ({ version: app.getVersion(), platform: process.platform, arch: process.arch }));
+ipcMain.handle("desk:checkUpdate", async () => { await checkUpdate(); return { triggered: true }; });
+ipcMain.handle("desk:getManifest", async () => {
+  const c = readConfig();
+  if (!c?.TEAM_PI_CENTER_URL) return { error: "未配置中心地址" };
+  try {
+    const res = await fetch(`${c.TEAM_PI_CENTER_URL}/client/manifest`);
+    if (!res.ok) return { error: `中心无发布版本（${res.status}）` };
+    return await res.json();
+  } catch (e) { return { error: (e as Error).message }; }
 });
 
 // ---------- D-5 我的模型 Key（safeStorage 加密存 userData）+ 本地任务循环 ----------

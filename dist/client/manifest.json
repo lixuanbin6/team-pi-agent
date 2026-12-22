@@ -1,8 +1,8 @@
 {
-  "version": "0.5.8",
-  "publishedAt": "2026-12-22",
-  "notes": "跨平台支持启动：mac Apple Silicon（arm64）正式包；Intel(x64)/Windows 构建接入 CI 中（下一版）；含本地优先看板+流程编排+本地 agent 循环",
+  "version": "0.6.0",
+  "publishedAt": "2026-12-23",
+  "notes": "马主题图标 + 关于与下载更新页（版本/检查更新/全平台安装包下载中心）+ 本地优先看板 + 流程编排器 + 本地 agent 循环",
   "files": {
-    "darwin-arm64": "pi-desk-0.5.8-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.0-darwin-arm64.dmg"
   }
 }

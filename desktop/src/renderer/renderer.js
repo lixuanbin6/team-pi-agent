@@ -66,3 +66,43 @@ $("btnReconfig").addEventListener("click", () => {
 
 window.desk.onState(render);
 window.desk.getState().then(render);
+
+// ---------- 关于/下载更新页 ----------
+const PLAT_LABEL = { "darwin-arm64": "macOS · Apple Silicon", "darwin-x64": "macOS · Intel", "win-x64": "Windows · x64", "win-arm64": "Windows · ARM" };
+$("btnCheck").addEventListener("click", async () => {
+  $("btnCheck").disabled = true; $("btnCheck").textContent = "检查中…";
+  await window.desk.checkUpdate();
+  $("btnCheck").disabled = false; $("btnCheck").textContent = "检查更新";
+  loadManifest();
+});
+$("btnAboutBack").addEventListener("click", () => { $("aboutPage").classList.add("hidden"); $("statusPage").classList.remove("hidden"); });
+async function loadManifest() {
+  const v = await window.desk.getVersion();
+  $("abVer").textContent = "v" + v.version;
+  $("abPlatform").textContent = `${v.platform} · ${v.arch}`;
+  try {
+    const m = await window.desk.getManifest();
+    if (m.error) { $("abLatest").textContent = m.error; return; }
+    $("abLatest").textContent = "v" + m.version + (m.version > v.version ? "（有新版）" : "（已是最新）");
+    const key = `${v.platform}-${v.arch}`.replace("win32", "win");
+    const rows = Object.entries(m.files ?? {}).map(([k, f]) => {
+      const isMine = k === key;
+      return `<div class="dl-row"><span>${PLAT_LABEL[k] ?? k}${isMine ? "（本机）" : ""}</span><a href="#" data-url="${m.center}/client/download/${f}">下载</a></div>`;
+    }).join("");
+    $("dlRows").innerHTML = rows;
+    $("dlRows").querySelectorAll("a").forEach((a) => a.addEventListener("click", async (e) => {
+      e.preventDefault();
+      a.textContent = "下载中…";
+      // 下载到「下载」目录（主进程 fetch 直写，无浏览器 quarantine 问题）
+      await fetch(a.dataset.url).then(async (r) => {
+        const buf = Buffer.from(await r.arrayBuffer());
+        // renderer 无 fs——经主进程写：走 desk:downloadFile
+        await window.desk.downloadFile(a.dataset.url);
+        a.textContent = "已下载 ✓";
+      });
+    }));
+  } catch (e) { $("abLatest").textContent = "清单获取失败"; }
+}
+window.desk.onUiCommand?.((cmd) => {
+  if (cmd === "open-about") { $("statusPage").classList.add("hidden"); $("wizard").classList.add("hidden"); $("taskPage").classList.add("hidden"); $("modelPage").classList.add("hidden"); $("aboutPage").classList.remove("hidden"); loadManifest(); }
+});

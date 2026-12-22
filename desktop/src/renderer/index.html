@@ -26,6 +26,13 @@
 .switch-links a { color: #d9a441; text-decoration: none; }
 .task-out { background: #1e1e22; border-radius: 8px; padding: 10px; font-size: 11px; max-height: 260px; overflow: auto; white-space: pre-wrap; color: #9ac; margin-top: 10px; }
 textarea#taskInst { width: 100%; border: 1px solid #333; border-radius: 8px; background: #1e1e22; color: #e8e6e3; padding: 8px; }
+.about-hero { display: flex; gap: 14px; align-items: center; margin-bottom: 16px; }
+.about-logo { width: 64px; height: 64px; border-radius: 14px; background: #1e1e22; border: 2px solid #d9a441; color: #d9a441; font-size: 38px; display: flex; align-items: center; justify-content: center; }
+.dl-list { margin-top: 14px; background: #1e1e22; border-radius: 10px; padding: 12px; }
+.dl-hint { font-size: 11px; color: #8a8886; margin: 4px 0 8px; }
+.dl-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #2a2a2e; font-size: 12px; }
+.dl-row:last-child { border-bottom: none; }
+.dl-row a { color: #d9a441; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -63,6 +70,25 @@ textarea#taskInst { width: 100%; border: 1px solid #333; border-radius: 8px; bac
     <button class="primary" id="btnSaveKey">保存</button>
     <p class="err" id="merr"></p>
     <button id="btnModelBack" class="primary" style="margin-top:10px">返回</button>
+  </div>
+
+  <div id="aboutPage" class="hidden">
+    <div class="about-hero">
+      <div class="about-logo">马</div>
+      <div><h1>Pi Desk</h1><p class="sub">团队开发智能体客户端 · 本地执行器</p></div>
+    </div>
+    <div class="status-card">
+      <div class="row"><span class="k">当前版本</span><span id="abVer">—</span></div>
+      <div class="row"><span class="k">系统</span><span id="abPlatform">—</span></div>
+      <div class="row"><span class="k">最新版本</span><span id="abLatest">—</span></div>
+    </div>
+    <button class="primary" id="btnCheck" style="margin-top:12px">检查更新</button>
+    <div class="dl-list">
+      <strong>全部平台安装包</strong>
+      <p class="dl-hint">换电脑 / 其他系统：下载对应安装包，登录同一账号即可恢复。</p>
+      <div id="dlRows"></div>
+    </div>
+    <button id="btnAboutBack" class="primary" style="margin-top:10px">返回</button>
   </div>
 
   <div id="statusPage" class="hidden">
