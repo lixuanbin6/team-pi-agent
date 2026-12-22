@@ -397,7 +397,15 @@ async function handleCall(
   const args = (call.args && typeof call.args === "object" ? call.args : {}) as Record<string, unknown>;
   let outcome: ExecOutcome;
   try {
-    outcome = await executeTool(call.tool, args, { env });
+    if (call.tool === "taskPackage" && deps.onTaskPackage) {
+      // D-5：任务包（工单开发回合）→ 本地 agent 循环（Pi Desk 注入——个人 key 直连模型+本机工具）
+      const r = await deps.onTaskPackage(args);
+      outcome = r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error };
+    } else if (call.tool === "taskPackage") {
+      outcome = { ok: false, error: "该代理不支持任务包（终端版无本地循环）——请用 Pi Desk 客户端或改派 bash" };
+    } else {
+      outcome = await executeTool(call.tool, args, { env });
+    }
   } catch (e) {
     outcome = { ok: false, error: `代理执行异常：${(e as Error)?.message ?? e}` };
   }
@@ -479,6 +487,9 @@ export interface AgentDeps {
   sleepImpl?: (ms: number) => Promise<void>;
   /** 每轮循环开头检查；单测/优雅退出用 true 终止循环 */
   shouldStop?: () => boolean;
+  /** D-5 任务包处理（Pi Desk 注入：本地 agent 循环——个人 key 直连模型+本机工具）。
+   *  返回 ExecOutcome 形状（ok/result/error）；未注入 → 报「不支持任务包」（终端版安全默认）。 */
+  onTaskPackage?: (args: Record<string, unknown>) => Promise<{ ok: boolean; result?: string; error?: string }>;
 }
 
 // ---------- main（bun src/runner-agent.ts 直跑入口；import 该文件做测试不会触发） ----------

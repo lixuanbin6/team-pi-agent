@@ -131,6 +131,21 @@ const startAgent = () => {
   void runAgent({
     env,
     shouldStop: () => !agentRunning,
+    // D-5 第二步：任务包（工单 developing 自动下发）→ 本地 agent 循环（个人 key 直连模型+本机工具）
+    onTaskPackage: async (args) => {
+      const apiKey = readModelKey();
+      if (!apiKey) return { ok: false, error: "未配置我的模型 Key（菜单栏 → 我的模型 Key）" };
+      const instruction = String(args.instruction ?? `工单 ${args.ticketId} 进入 ${args.stage}`);
+      const result = await runLocalTask({
+        apiKey,
+        model: env.MODEL_NAME,
+        instruction: `工单 ${args.ticketId}（${args.stage}）：${instruction}`,
+        worktree: typeof args.worktree === "string" ? args.worktree : undefined,
+        onProgress: (m) => sendToRenderer("task:progress", m),
+      });
+      sendToRenderer("task:done", result);
+      return { ok: result.ok, result: result.summary, error: result.ok ? undefined : result.summary };
+    },
     // poll 间隔由 env（AGENT_RUNNER_POLL_MS）控制；setup.sh 装过的 config 可能带——桌面交互场景同 5s
   }).catch((e) => {
     console.error("[pi-desk] agent 退出：", (e as Error)?.message ?? e);

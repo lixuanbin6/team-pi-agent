@@ -22,7 +22,7 @@ const TOOLS = [
 export interface LocalTaskResult { ok: boolean; summary: string; rounds: number }
 
 export async function runLocalTask(input: {
-  apiKey: string; instruction: string; worktree?: string;
+  apiKey: string; instruction: string; worktree?: string; model?: string;
   onProgress?: (msg: string) => void;
 }): Promise<LocalTaskResult> {
   const say = input.onProgress ?? (() => {});
@@ -42,7 +42,7 @@ export async function runLocalTask(input: {
     const res = await fetch(`${API_BASE}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
-      body: JSON.stringify({ model: "glm-4.7-flash", messages, tools: TOOLS }),
+      body: JSON.stringify({ model: input.model ?? "glm-4.7-flash", messages, tools: TOOLS }),
     });
     if (!res.ok) {
       const t = await res.text();

@@ -12,6 +12,9 @@
 //   （默认关，advance 进 developing 时的自动入队单独控）。注意：不与 G-R1 对话路由的 DISPATCH_ENABLED 共用
 //   ——两个功能独立灰度，避免「开对话路由连带把工单推向 runner」的误开面。
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { WF_ROOT } from "./paths";
 import {
   enqueueForRunner, listRunners, remoteCallStatus, runnersFile,
   type RemoteCallError, type RemoteCallResult,
@@ -218,12 +221,19 @@ export interface DispatchDeps {
 
 /** 派发载荷：工单执行指令（中心说「做什么」，客户端自治「怎么执行」） */
 function dispatchArgs(t: DispatchTask): Record<string, unknown> {
+  // D-5 任务包：带 worktree（本机模式项目的 worktree 在成员本机——客户端本地循环用）
+  let worktree: string | undefined;
+  try {
+    const s = JSON.parse(readFileSync(join(WF_ROOT, "state.json"), "utf8")) as { tickets?: Record<string, { worktree?: string }> };
+    worktree = s.tickets?.[t.ticketId]?.worktree;
+  } catch { /* state 读不到就不带（客户端按指令自行定位） */ }
   return {
     kind: "ticket-dispatch",
     ticketId: t.ticketId,
     stage: t.stage,
     labels: [...t.labels],
     instruction: t.instruction,
+    ...(worktree ? { worktree } : {}),
     ...(t.command ? { command: t.command } : {}),
   };
 }
@@ -240,7 +250,14 @@ function pushTask(t: DispatchTask, runner: { id: string; name: string }, deps: D
   t.matched = runner.name;
   t.holder = runner.name; // 先记匹配目标；下一拍租约观测校正为实际承接者
   t.updatedAt = now();
-  enqueue({ callId, tool: t.labels[0]!, timeoutMs, args: dispatchArgs(t) }, { file })
+  // D-5：labels 含 task-package → 派发任务包（agent 循环任务）而非单命令；
+  // 任务包 args 携带工单上下文（客户端本地循环用：个人 key 直连模型+本机工具，完成后回传摘要）。
+  const isTaskPackage = t.labels.includes("task-package");
+  const tool = isTaskPackage ? "taskPackage" : t.labels[0]!;
+  const args = isTaskPackage
+    ? { ticketId: t.ticketId, stage: t.stage, instruction: t.instruction, ...(dispatchArgs(t).worktree ? { worktree: dispatchArgs(t).worktree } : {}) }
+    : dispatchArgs(t);
+  enqueue({ callId, tool, timeoutMs, args }, { file })
     .then((r) => settle(t, r, now()))
     .catch((e) => reclaim(t, e, env, now()));
 }
