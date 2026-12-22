@@ -31,7 +31,7 @@ export const RESULT_MAX_BYTES = 256 * 1024;
 export const BASH_TIMEOUT_DEFAULT_MS = 120_000;
 export const BASH_TIMEOUT_MAX_MS = 900_000;
 /** 固定核心能力：代理自身实现（executeTool 有执行体），必声明；写类走确认卡 */
-export const CORE_CAPABILITIES: string[] = ["read", "grep", "find", "ls", "edit", "write", "bash"];
+export const CORE_CAPABILITIES: string[] = ["read", "grep", "find", "ls", "edit", "write", "bash", "task-package"];
 /** 可选上报能力：which 探测本机真有的才声明（v1 只声明不实现执行体——网关型工具 v2 接入执行） */
 export const PROBE_BINARIES: string[] = ["codegraph", "npx", "node", "java", "mvn", "git"];
 const CONNECT_BACKOFF_BASE_MS = 2_000;

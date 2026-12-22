@@ -253,7 +253,7 @@ function pushTask(t: DispatchTask, runner: { id: string; name: string }, deps: D
   // D-5：labels 含 task-package → 派发任务包（agent 循环任务）而非单命令；
   // 任务包 args 携带工单上下文（客户端本地循环用：个人 key 直连模型+本机工具，完成后回传摘要）。
   const isTaskPackage = t.labels.includes("task-package");
-  const tool = isTaskPackage ? "taskPackage" : t.labels[0]!;
+  const tool = t.labels[0]!; // task-package 已声明为 runner 正式能力（poll 按 capability 队列领取）
   const args = isTaskPackage
     ? { ticketId: t.ticketId, stage: t.stage, instruction: t.instruction, ...(dispatchArgs(t).worktree ? { worktree: dispatchArgs(t).worktree } : {}) }
     : dispatchArgs(t);
