@@ -3,6 +3,7 @@ import { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, shell } f
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { runAgent, setConfirmHook } from "../../runner-client/agent";
+import { startLocalServer, type LocalServerHandle } from "./local-server";
 
 const HERE = __dirname;
 const CONFIG_FILE = () => {
@@ -28,6 +29,8 @@ let agentRunning = false;
 let agentStatus: "offline" | "online" | "error" = "offline";
 let stopAgent = () => {};
 let autoStart = false; // C-3：开机自启（托盘菜单可切换）
+let localServer: LocalServerHandle | null = null;
+let localPort = 0;
 
 const sendState = () => {
   const cfg = readConfig();
@@ -235,6 +238,18 @@ if (!gotLock) { app.quit(); } else {
   app.whenReady().then(() => {
     makeTray();
     const started = startAgent(); // 有配置即常驻启动
+    // D-4 本地优先：起 127.0.0.1 同构镜像（缓存读 0ms + 写转发 + SSE 透传），主窗加载本地看板
+    const c0 = readConfig();
+    if (c0?.TEAM_PI_CENTER_URL) {
+      try {
+        localServer = startLocalServer({
+          centerUrl: c0.TEAM_PI_CENTER_URL, token: c0.AGENT_RUNNER_OPERATOR_TOKEN ?? "",
+          uiDir: path.join(HERE, "ui"),
+          onLog: (m) => console.log(m),
+        });
+        localPort = localServer.port;
+      } catch (e) { console.error("[pi-desk] 本地服务启动失败", e); }
+    }
     makeWin(); // 无配置时是向导；有配置时是状态页（可最小化）
     if (started && configuredNow()) win.show(); // 已配置：主窗=完整看板，打开即用
     void checkUpdate(); // C-2：启动时检查升级（静默，仅新版弹窗）

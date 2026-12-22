@@ -122,13 +122,15 @@ export class ProviderPool {
     this.leases.set(lease.id, lease);
     const tryStartOrEnqueue = () => {
       if (lease.state !== "queued" && lease.state !== "reacquiring") return;
-      console.log("[dbg tryStart]", JSON.stringify({ state: lease.state, inFlightOf: this.inFlightOf(provider), max: this.max, maxType: typeof this.max }));
+      console.log("[dbg tryStart]", JSON.stringify({ state: lease.state, inFlightOf: this.inFlightOf(provider), max: this.max, maxType: typeof this.max, provider, hasResolve: Boolean(lease.startedResolve) }));
       if (this.inFlightOf(provider) < this.max) {
+        console.log("[dbg tryStart] → 取槽成功，置 held");
         this.inFlight.set(provider, this.inFlightOf(provider) + 1);
         lease.state = "held";
-        if (lease.key && this.onStart) this.onStart(lease.key);
-        lease.startedResolve?.();
+        try { if (lease.key && this.onStart) this.onStart(lease.key); } catch (e) { console.error("[dbg onStart 抛错]", (e as Error).message); }
+        try { lease.startedResolve?.(); } catch (e) { console.error("[dbg startedResolve 抛错]", (e as Error).message); }
         lease.reacquireResolve?.(); // C3：resume 在槽位重取到手时 resolve（无槽则保持挂起至容量）
+        console.log("[dbg tryStart] held 完整走完");
       } else {
         const waiter: PoolWaiter = { provider, key: lease.key, run: () => tryStartOrEnqueue() };
         lease.waiter = waiter;

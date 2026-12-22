@@ -32,5 +32,7 @@ Promise.all([
   }),
 ]).then(() => {
   fs.cpSync(path.join(here, "src/renderer"), path.join(here, "dist/renderer"), { recursive: true });
+  // D-4 本地优先：看板产物打进 app（本地 server 静态源 = 主仓库 dist/ui 最新构建）
+  fs.cpSync(path.join(repo, "dist/ui"), path.join(here, "dist/ui"), { recursive: true });
   console.log("build ok");
 });
