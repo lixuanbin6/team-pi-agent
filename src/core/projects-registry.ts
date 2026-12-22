@@ -91,10 +91,8 @@ export function registerProject(
   }
   const rid = String(runnerId ?? "").trim();
   if (!rid) return { ok: false, error: "runnerId 必填（本机模式项目必须归属一个 runner）", status: 400 };
-  const root = opts.projectsRoot ?? join(WF_ROOT, "projects");
-  if (existsSync(join(root, nm))) {
-    return { ok: false, error: `项目 ${nm} 已存在（云端 projects/ 目录同名——本机模式项目名不能与既有工作区冲突）`, status: 409 };
-  }
+  // D-2 边界修复：不再校验云端 projects/ 目录同名——本机模式项目的数据在成员本机，
+  // 云端目录属于云端模式项目，两者并存合法（职责边界：中心只管自己的登记表，不越界管本机文件系统）。
   const file = opts.file ?? projectsRegistryFile();
   const store = readStore(file);
   if (store[nm]) {

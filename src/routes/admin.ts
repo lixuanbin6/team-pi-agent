@@ -190,13 +190,16 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         //   项目文件留在成员本机，workspace.json 由 runner 在本地创建，执行时按 project 归属路由到该 runner。
         const rid = String(runnerId);
         const runner = listRunners().find((r) => r.id === rid);
-        if (!runner || !runner.online) return Response.json({ error: `runner ${rid} 不在线或未注册（先在本机启动代理）` }, { status: 400 });
+        // D-2 边界修复：登记是账本操作。skipLocalCreate（客户端已在本机建好目录）时不再要求
+        // runner 当下在线——执行时路由 guard 自然按在线状态路由，登记不需要「人此刻在场」。
+        if (skipLocalCreate && !runner) return Response.json({ error: `runner ${rid} 未注册过（先在客户端连接一次）` }, { status: 400 });
+        if (!skipLocalCreate && (!runner || !runner.online)) return Response.json({ error: `runner ${rid} 不在线或未注册（先在本机启动代理）` }, { status: 400 });
         const reg = registerProject(String(name), rid, {
           ...(description ? { description: String(description) } : {}),
           ...(localPath ? { localPath: String(localPath) } : {}),
         });
         if (!reg.ok) return Response.json({ error: reg.error }, { status: reg.status });
-        auditHere("project.runner.register", String(name), `runner=${runner.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
+        auditHere("project.runner.register", String(name), `runner=${runner?.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
         // H2 通知创建：mkdir + workspace.json 钉定下发到该 runner（确认卡照常——用户本机确认后才真正建目录）。
         //   失败不回滚登记：元数据（注册表）是事实源，本机创建可重试/可手动——响应里如实带回 localCreate 结果。
         let localCreate: { ok: boolean; error?: string } = { ok: true };

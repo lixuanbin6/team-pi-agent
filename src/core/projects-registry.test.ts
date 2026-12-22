@@ -37,11 +37,13 @@ describe("registerProject（登记）", () => {
     expect((dup as any).error).toContain("r-abc12345");
   });
 
-  test("projects/ 同名目录冲突 → 409（两形态互斥）", () => {
+  test("D-2 边界修复：云端 projects/ 有同名目录不再阻止本机模式登记（两形态并存合法）", () => {
     mkdirSync(join(PROJECTS_ROOT, "cloud-proj", "repo"), { recursive: true });
     const r = registerProject("cloud-proj", "r-abc12345", opts());
-    expect(r).toMatchObject({ ok: false, status: 409 });
-    expect((r as any).error).toContain("projects/");
+    expect(r).toMatchObject({ ok: true }); // 本机模式数据在成员本机，云端目录属于云端模式——互不相干
+    // 但 registry 内同名仍互斥（同一登记表唯一）
+    const dup = registerProject("cloud-proj", "r-abc12345", opts());
+    expect(dup).toMatchObject({ ok: false, status: 409 });
   });
 
   test("名称校验：空名/非法字符/非法 runnerId → 400", () => {
