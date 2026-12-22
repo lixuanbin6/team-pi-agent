@@ -1,10 +1,8 @@
 {
-  "version": "0.5.7",
+  "version": "0.5.8",
   "publishedAt": "2026-12-22",
-  "notes": "全批次完成：本地优先看板（0ms）+流程编排器+团队凭据 UI+本地 agent 循环（个人 key 直连+过载重试）+工单 developing 自动触发本地循环",
+  "notes": "跨平台支持启动：mac Apple Silicon（arm64）正式包；Intel(x64)/Windows 构建接入 CI 中（下一版）；含本地优先看板+流程编排+本地 agent 循环",
   "files": {
-    "darwin-arm64": "pi-desk-0.5.7-darwin-arm64.dmg",
-    "darwin-x64": "pi-desk-0.5.7-darwin-arm64.dmg",
-    "win-x64": "pi-desk-0.5.7-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.5.8-darwin-arm64.dmg"
   }
 }

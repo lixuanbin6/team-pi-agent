@@ -54,8 +54,10 @@ async function checkUpdate() {
     const res = await fetch(`${cfg.TEAM_PI_CENTER_URL}/client/manifest`);
     if (!res.ok) return;
     const m = await res.json() as { version: string; notes?: string; files?: Record<string, string> };
-    const platform = process.platform === "darwin" ? (process.arch === "arm64" ? "darwin-arm64" : "darwin-x64") : "win-x64";
-    const file = m.files?.[platform];
+    // 平台+架构键（manifest.files 键）：darwin-arm64/darwin-x64/win-x64/win-arm64
+    const platform = `${process.platform}-${process.arch}`; // darwin-arm64 / darwin-x64 / win32-x64 / win32-arm64
+    const platKey = platform.replace("win32", "win");
+    const file = m.files?.[platKey];
     if (!file || m.version <= app.getVersion()) return;
     const r = await dialog.showMessageBox({
       type: "info",

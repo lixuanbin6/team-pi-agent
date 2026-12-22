@@ -1,4 +1,5 @@
-# electron-builder 配置——Pi Desk 桌面客户端打包（macOS dmg 优先；win nsis C-2）
+# electron-builder 配置 — Pi Desk 桌面客户端（跨平台多架构）
+# 平台矩阵：mac dmg（arm64/x64）· win nsis（x64/arm64）；自动升级：中心 manifest 按 platform-arch 分发（见 local-server/main 的 checkUpdate）
 appId: net.meiguanjia.pi-desk
 productName: Pi Desk
 directories:
@@ -7,6 +8,9 @@ directories:
 files:
   - dist/**/*
   - package.json
+asar: true
+asarUnpack:
+  - "dist/ui/**"      # 本地 server 用 node:fs 直读静态看板（asar 内路径 fs 读不到，必须 unpack）
 mac:
   target:
     - target: dmg
@@ -15,6 +19,9 @@ mac:
   identity: null # 未签名（内部分发）；正式期购证书后填 "Developer ID Application: ..."
   darkModeSupport: true
 win:
-  target: nsis
+  target:
+    - target: nsis
+      arch: [x64, arm64]
 nsis:
   oneClick: true
+  perMachine: false
