@@ -50,7 +50,7 @@ mvn test -pl <模块名> -am "-Dspring.cloud.nacos.username=$HLK_NACOS_USER" "-D
 
 1. 服务启动必须加 `-Dspring.cloud.nacos.username=$HLK_NACOS_USER -Dspring.cloud.nacos.password=$HLK_NACOS_PASSWORD`。
 2. 跑测试（mvn test 连测试库的用例）必须加同上两个 -D 参数。
-3. `hlk-restart` 内置 `-Dspring.cloud.nacos.config.server-addr=10.9.105.20:8848` 指向 **dev 库**；要连测试库用 bootstrap 默认 develop.meiguanjia.net:80 + 账号 `nacos/k#9Lm2vP!qR7`。
+3. `hlk-restart` 内置 `-Dspring.cloud.nacos.config.server-addr=10.9.105.20:8848` 指向 **dev 库**；要连测试库用 bootstrap 默认 develop.meiguanjia.net:80 + 账号见环境变量 $HLK_NACOS_USER/$HLK_NACOS_PASSWORD（D-2 安全清理，原明文已移除）。
 
 ## 注意
 
