@@ -677,9 +677,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
     },
     "POST /workspaces/select": async (req) => {
       const { name } = await req.json();
-      if (!existsSync(join(WF_ROOT, "projects", name)) && !existsSync(join(WF_ROOT, "agents", name))) return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
-      d.setCurrentWorkspace(name);
-      writeFileSync(WS_CURRENT_FILE, `${name}\n`);
+      // D-2 边界：本机模式项目（projects-registry 登记）也是合法工作区——数据在成员本机，
+      // 云端无目录但工单/路由归属都在登记表。目录、agents、登记表三处任一命中即可选。
+      const { getRegistered } = require("../core/projects-registry") as { getRegistered: (n: string) => { name: string } | null };
+      if (!existsSync(join(WF_ROOT, "projects", String(name))) && !existsSync(join(WF_ROOT, "agents", String(name))) && !getRegistered(String(name))) {
+        return Response.json({ error: `未知工作区 ${name}` }, { status: 404 });
+      }
+      d.setCurrentWorkspace(String(name));
+      writeFileSync(WS_CURRENT_FILE, `${String(name)}\n`);
       d.reloadSessions();
       return Response.json({ current: d.currentWorkspace() });
     },

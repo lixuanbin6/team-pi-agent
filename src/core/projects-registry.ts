@@ -118,6 +118,10 @@ export function getProjectRunner(name: string, opts: RegistryOpts = {}): Registe
 }
 
 /** 看板用列表：registeredAt 新→旧；join runners.json 出 runnerName/runnerOnline（在线判定同 hub 90s 窗口） */
+export function getRegistered(name: string): RegisteredProject | null {
+  return readStore(projectsRegistryFile())[String(name ?? "")] ?? null;
+}
+
 export function listRegistered(opts: RegistryOpts & { runnersFile?: string } = {}): (RegisteredProject & { runnerName?: string; runnerOnline: boolean })[] {
   const file = opts.file ?? projectsRegistryFile();
   const runners = new Map(listRunners({ ...(opts.runnersFile ? { file: opts.runnersFile } : {}), ...(opts.now !== undefined ? { now: opts.now } : {}) }).map((r) => [r.id, r]));
