@@ -1,8 +1,8 @@
 {
-  "version": "0.6.1",
+  "version": "0.6.2",
   "publishedAt": "2026-12-23",
-  "notes": "🐴 马主题图标 + 关于与下载更新页（版本/检查更新/全平台下载中心）+ 本地优先看板 + 流程编排器 + 本地 agent 循环",
+  "notes": "本机模式项目完整支持：项目列表可见/可选中/工具调用路由本机执行；马主题图标；关于与下载中心",
   "files": {
-    "darwin-arm64": "pi-desk-0.6.1-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.2-darwin-arm64.dmg"
   }
 }
