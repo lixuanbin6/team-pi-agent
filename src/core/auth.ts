@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { WF_ROOT, AGENT_DIR, AUTH_FILE } from "./paths";
-import { resolveToken, verifyPassword } from "./user-store";
+import { hasAnyUser, resolveToken, verifyPassword } from "./user-store";
 import { sharedOperatorStore } from "./call-context"; // A2 遗留：store 挂 globalThis，云效写扩展（jiti 独立实例）经桥共享，见 call-context.ts
 
 export const OPERATORS_FILE = join(WF_ROOT, "operators.json");
@@ -47,7 +47,10 @@ function tokenMatches(a: string, b: string): boolean {
  */
 export function authMode(): "off" | "bootstrap" | "on" {
   if (process.env.TEAM_PI_AUTH === "off") return "off";
-  return loadOperators().length ? "on" : "bootstrap";
+  // D-1：用户层（SQLite）有用户 = on；operators.json 迁移后已归档，不能再作为唯一判定
+  if (loadOperators().length) return "on";
+  if (hasAnyUser()) return "on";
+  return "bootstrap";
 }
 
 export interface OperatorContext { operator: string | null }

@@ -35,6 +35,7 @@ import { fanoutRoutes } from "./routes/fanout";
 import { convsRoutes } from "./routes/convs";
 import { decisionsRoutes } from "./routes/decisions"; // 统一决策阶段二·任务 4：决策 REST API
 import { authRoutes } from "./routes/auth";
+import { adminUserRoutes } from "./routes/admin-users";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
 import { runnerRoutes } from "./routes/runner"; // 模式 C H1：runner 注册/心跳/清单
 import { dispatcherRoutes } from "./routes/dispatcher"; // 模式 C H4：中心任务派发器（手动推单/队列看板/过期重派）
@@ -189,7 +190,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...convsRoutes(),
     ...channelsRoutes(),
     ...decisionsRoutes(),
-    ...authRoutes(),
+    ...authRoutes(), ...adminUserRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
     // 模式 C H1：runner 注册表（中心知道谁在线/能执行什么；远程下发属 H2）
     ...runnerRoutes(),
@@ -251,6 +252,12 @@ if (import.meta.main) {
         if (c && req.method === "POST") {
           const named = routes["POST /commands/:name"];
           if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(c[1])); }
+        }
+        // D-1 动态参数路由：POST /admin/users/:name/{role,disable,password}（成员管理；admin 校验在 route 内）
+        const au = /^\/admin\/users\/([^/]+)\/(role|disable|password)$/.exec(url.pathname);
+        if (au && req.method === "POST") {
+          const named = routes[`POST /admin/users/:name/${au[2]}`];
+          if (named) { h = named; pathReq = withRouteParam(req, "name", decodeURIComponent(au[1])); }
         }
         // C-2 动态参数路由：GET /client/download/:file（桌面客户端安装包分发；文件名白名单在 route 内）
         const cf = /^\/client\/download\/([^/]+)$/.exec(url.pathname);
