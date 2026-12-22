@@ -7,9 +7,10 @@ export type Tab = "board" | "chat" | "convs" | "settings";
 // 插件从 MCP 页拆出独立成菜单（owner：「把插件增加个菜单独立出来」）；#/plugins 直达插件页，#/mcp 保留只显连接器。
 // PLAN-AGENTS-WS 阶段 2：agents 分区（#/agents 直达）——agents/ 目录产品化管理（创建/删除/文件编辑）。
 // PLAN-DEPLOY-CONFIG-UI 阶段 2：deploy 分区（#/deploy 直达）——发布连接/环境配置 + deployed 首次发布引导。
-export type SettingsSection = "team-secrets" | "schedule" | "plugins" | "mcp" | "agents" | "deploy" | "memory" | "knowledge" | "providers" | "skills" | "roles" | "wecom";
+export type SettingsSection = "workflow" | "team-secrets" | "schedule" | "plugins" | "mcp" | "agents" | "deploy" | "memory" | "knowledge" | "providers" | "skills" | "roles" | "wecom";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; desc: string }[] = [
+  { id: "workflow", label: "流程编排", desc: "工单流程：阶段/角色/闸门/流转图可视化编辑（锚点阶段不可删）" },
   { id: "team-secrets", label: "团队凭据", desc: "云效/GitLab/Jenkins/腾讯文档/企微/团队模型 Key——加密存中心，admin 管理；个人凭据（我的模型 Key 等）同页" },
   { id: "plugins", label: "插件", desc: "插件动态区：供应链闸门安装 / 角色授权 / 升级检测" },
   { id: "mcp", label: "MCP", desc: "MCP 连接器：项目级 extension 接入与凭据" },
@@ -31,5 +32,5 @@ export const NAV: { id: Tab; no: string; label: string; desc: string }[] = [
   { id: "board", no: "01", label: "工作流", desc: "工单是主角，角色是阶段执行器" },
   { id: "chat", no: "02", label: "对话", desc: "会话钉定工单与 worktree" },
   { id: "convs", no: "03", label: "会话", desc: "独立对话：不关联工单的多话题会话（v11）" },
-  { id: "settings", no: "04", label: "设置", desc: "团队凭据 · 插件 · MCP · 智能体工作区 · 发布配置 · 供应商 · 技能 · 角色 · 频道 · 记忆 · 知识库 · 定时任务" },
+  { id: "settings", no: "04", label: "设置", desc: "流程编排 · 团队凭据 · 插件 · MCP · 智能体工作区 · 发布配置 · 供应商 · 技能 · 角色 · 频道 · 记忆 · 知识库 · 定时任务" },
 ];

@@ -22,6 +22,10 @@
   .actions button { flex: 1; padding: 9px; border: 1px solid #333; border-radius: 8px; background: transparent; color: #e8e6e3; cursor: pointer; }
   .hidden { display: none; }
   .err { color: #e05d5d; font-size: 12px; margin-top: 8px; min-height: 16px; }
+.switch-links { font-size: 12px; margin-top: 10px; }
+.switch-links a { color: #d9a441; text-decoration: none; }
+.task-out { background: #1e1e22; border-radius: 8px; padding: 10px; font-size: 11px; max-height: 260px; overflow: auto; white-space: pre-wrap; color: #9ac; margin-top: 10px; }
+textarea#taskInst { width: 100%; border: 1px solid #333; border-radius: 8px; background: #1e1e22; color: #e8e6e3; padding: 8px; }
 </style>
 </head>
 <body>
@@ -29,11 +33,36 @@
   <p class="sub">team-pi-agent 成员客户端——本机执行器 · 确认卡 · 托盘常驻</p>
 
   <div id="wizard">
-    <div class="field"><label>中心地址</label><input id="center" placeholder="http://8.135.68.145:9800"/></div>
-    <div class="field"><label>你的 token（向管理员索取）</label><input id="token" type="password" placeholder="粘贴 operator token"/></div>
-    <div class="field"><label>本机名字（看板上显示）</label><input id="name" placeholder="留空自动取机器名"/></div>
-    <button class="primary" id="btnConnect">连接</button>
+    <div class="field"><label>中心地址</label><input id="center" placeholder="http://8.135.68.145:9800" value="http://8.135.68.145:9800"/></div>
+    <div class="field"><label>用户名</label><input id="name" placeholder="如：lixb（向管理员索取账号或邀请码）"/></div>
+    <div class="field"><label>密码</label><input id="password" type="password" placeholder="团队成员密码"/></div>
+    <div class="field hidden" id="f-invite"><label>邀请码（首次注册用）</label><input id="invite" placeholder="10 位邀请码"/></div>
+    <div class="field hidden" id="f-token"><label>Token（兼容迁移期）</label><input id="token" type="password" placeholder="粘贴访问令牌"/></div>
+    <button class="primary" id="btnConnect">登录并连接</button>
+    <p class="switch-links">
+      <a href="#" id="lnk-invite">邀请码注册</a> ·
+      <a href="#" id="lnk-token">用 token 登录</a>
+    </p>
     <p class="err" id="err"></p>
+  </div>
+
+  <div id="taskPage" class="hidden">
+    <h1>本地任务</h1>
+    <p class="sub">用你的 GLM Key 在本机跑开发任务（直连智谱，不经中心）</p>
+    <div class="field"><label>任务指令</label><textarea id="taskInst" rows="4" placeholder="如：在工作区列出所有 TODO 注释并汇总"></textarea></div>
+    <div class="field"><label>工作目录（留空 = 家目录）</label><input id="taskCwd" placeholder="如 ~/workspace/team-pi-agent"/></div>
+    <button class="primary" id="btnRunTask">运行</button>
+    <pre id="taskOut" class="task-out"></pre>
+    <button id="btnTaskBack" class="primary" style="margin-top:10px">返回状态页</button>
+  </div>
+
+  <div id="modelPage" class="hidden">
+    <h1>我的模型 Key</h1>
+    <p class="sub">存本机加密（safeStorage），直连智谱；中心不经手。</p>
+    <div class="field"><label>GLM API Key</label><input id="modelKey" type="password" placeholder="粘贴你的智谱 API Key"/></div>
+    <button class="primary" id="btnSaveKey">保存</button>
+    <p class="err" id="merr"></p>
+    <button id="btnModelBack" class="primary" style="margin-top:10px">返回</button>
   </div>
 
   <div id="statusPage" class="hidden">

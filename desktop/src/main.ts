@@ -4,6 +4,8 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { runAgent, setConfirmHook } from "../../runner-client/agent";
 import { startLocalServer, type LocalServerHandle } from "./local-server";
+import { runLocalTask } from "./agent-loop";
+import { existsSync, readFileSync as rfs, mkdirSync as mkd } from "node:fs";
 
 const HERE = __dirname;
 const CONFIG_FILE = () => {
@@ -163,6 +165,8 @@ const makeTray = () => {
       autoStart = mi.checked;
     } },
     { type: "separator" },
+    { label: "运行本地任务…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-task"); } },
+    { label: "我的模型 Key…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-model"); } },
     { label: "检查更新", click: () => void checkUpdate() },
     { label: "退出", click: () => { agentRunning = false; app.quit(); } },
   ]);
@@ -214,12 +218,32 @@ ipcMain.handle("desk:getState", () => {
     name: cfg?.AGENT_RUNNER_NAME ?? "",
   };
 });
-ipcMain.handle("desk:connect", (_e, cfg: { center: string; token: string; name?: string }) => {
+// D-4 登录接用户层：密码模式先经中心 /auth/login 换会话 token（30 天）再写配置；
+// token 模式（兼容迁移期：老 operator token / 已有会话 token 直填）原样写。
+ipcMain.handle("desk:connect", async (_e, cfg: { center: string; name?: string; password?: string; token?: string }) => {
+  const center = cfg.center.trim().replace(/\/+$/, "");
+  const name = (cfg.name ?? "").trim() || "my-runner";
+  let token = (cfg.token ?? "").trim();
+  if (!token && cfg.password) {
+    // 密码 → 会话 token（中心 /auth/login）
+    try {
+      const res = await fetch(`${center}/auth/login`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: cfg.name?.trim() || undefined, password: cfg.password }),
+      });
+      const body = (await res.json()) as { name?: string; token?: string; error?: string };
+      if (!res.ok || !body.token) return { ok: false, error: body.error ?? `登录失败（${res.status}）` };
+      token = body.token;
+    } catch (e) {
+      return { ok: false, error: `无法连接中心：${(e as Error).message}` };
+    }
+  }
+  if (!token) return { ok: false, error: "缺少凭据（密码或 token）" };
   const prev = readConfig() ?? {};
   writeConfig({
-    TEAM_PI_CENTER_URL: cfg.center.trim().replace(/\/+$/, ""),
-    AGENT_RUNNER_OPERATOR_TOKEN: cfg.token.trim(),
-    AGENT_RUNNER_NAME: (cfg.name ?? "").trim() || prev.AGENT_RUNNER_NAME || "my-runner",
+    TEAM_PI_CENTER_URL: center,
+    AGENT_RUNNER_OPERATOR_TOKEN: token,
+    AGENT_RUNNER_NAME: name,
     AGENT_RUNNER_POLL_MS: prev.AGENT_RUNNER_POLL_MS ?? "5000",
   });
   restartAgent();
@@ -228,8 +252,38 @@ ipcMain.handle("desk:connect", (_e, cfg: { center: string; token: string; name?:
 });
 ipcMain.handle("desk:openBoard", () => {
   const c = readConfig();
-  if (c?.TEAM_PI_CENTER_URL) require("electron").shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/");
+  if (c?.TEAM_PI_CENTER_URL) shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/");
 });
+
+// ---------- D-5 我的模型 Key（safeStorage 加密存 userData）+ 本地任务循环 ----------
+const MODEL_KEY_FILE = () => path.join(app.getPath("userData"), "model-key.enc");
+function readModelKey(): string | null {
+  try {
+    if (!fs.existsSync(MODEL_KEY_FILE())) return null;
+    const dec = require("electron").safeStorage.decryptString(Buffer.from(fs.readFileSync(MODEL_KEY_FILE(), "utf8"), "base64"));
+    return dec.toString("utf8");
+  } catch { return null; }
+}
+function writeModelKey(key: string): void {
+  fs.mkdirSync(app.getPath("userData"), { recursive: true });
+  const enc = require("electron").safeStorage.encryptString(key);
+  fs.writeFileSync(MODEL_KEY_FILE(), enc.toString("base64"));
+}
+
+ipcMain.handle("desk:getModelKey", () => { const k = readModelKey(); return { has: Boolean(k), masked: k ? k.slice(0, 4) + "****" + k.slice(-4) : null }; });
+ipcMain.handle("desk:setModelKey", (_e, key: string) => {
+  writeModelKey(String(key).trim());
+  return { ok: true };
+});
+ipcMain.handle("desk:runLocalTask", async (_e, input: { instruction: string; worktree?: string }) => {
+  const key = readModelKey();
+  if (!key) return { ok: false, summary: "请先在「我的模型 Key」配置你的 GLM API Key", rounds: 0 };
+  const result = await runLocalTask({ apiKey: key, instruction: input.instruction, worktree: input.worktree, onProgress: (m) => sendToRenderer(`task:progress`, m) });
+  return result;
+});
+function sendToRenderer(channel: string, payload: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
 
 // ---------- 生命周期 ----------
 const gotLock = app.requestSingleInstanceLock();

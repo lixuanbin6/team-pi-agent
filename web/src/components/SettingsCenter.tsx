@@ -4,6 +4,7 @@
 import { SETTINGS_SECTIONS, type SettingsSection } from "../nav";
 import { Schedule, MemoryPanel, KnowledgePanel, McpPanel, PluginsPanel, Providers, SkillsPanel, AgentsWsPanel, DeployConfigPanel } from "../panels";
 import { TeamSecretsPanel } from "../features/team-secrets";
+import { WorkflowPanel } from "../features/workflow-panel";
 import { RolesPanel } from "../roles-panel";
 import { WecomChannelPanel } from "../wecom-channel-panel";
 import type { Role } from "../ui";
@@ -35,6 +36,7 @@ export function SettingsCenter({
         ))}
       </nav>
       <div className="settings-body" role="region" aria-label={meta.label}>
+        {section === "workflow" && <WorkflowPanel onError={onError} />}
         {section === "team-secrets" && <TeamSecretsPanel onError={onError} />}
         {section === "plugins" && <PluginsPanel onError={onError} />}
         {section === "mcp" && <McpPanel onError={onError} />}

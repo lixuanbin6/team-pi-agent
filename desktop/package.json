@@ -1,7 +1,7 @@
 {
   "name": "pi-desk",
   "productName": "Pi Desk",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "team-pi-agent 成员客户端——本机执行器 + 确认卡 + 托盘常驻",
   "main": "dist/main.js",
   "private": true,

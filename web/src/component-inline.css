@@ -3,3 +3,16 @@
 .proj-browse-bar { display: flex; gap: 6px; align-items: center; }
 .proj-browse-bar input { flex: 1; }
 .proj-browse-btn { white-space: nowrap; padding: 6px 12px; }
+
+/* D-3 流程编排器 */
+.wf-stage-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.wf-seq { color: #8a8886; width: 20px; text-align: right; }
+.wf-id { min-width: 100px; }
+.wf-id em { font-style: normal; color: #d9a441; font-size: 10px; margin-left: 4px; border: 1px solid #d9a44155; padding: 0 3px; border-radius: 3px; }
+.wf-stage-row select { flex: 1; }
+.wf-del { padding: 4px 8px; }
+.wf-head, .wf-flow-list { margin: 12px 0 6px; display: flex; justify-content: space-between; align-items: center; }
+.wf-flow-table { width: 100%; border-collapse: collapse; }
+.wf-flow-table th, .wf-flow-table td { border: 1px solid #333; padding: 4px 8px; text-align: left; }
+.wf-flow-table input { width: 100%; background: transparent; border: none; color: inherit; }
+.wf-save { margin-top: 12px; padding: 8px 16px; }
