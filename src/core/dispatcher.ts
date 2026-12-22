@@ -180,6 +180,7 @@ function settle(t: DispatchTask, r: RemoteCallResult, now: number): void {
   } else {
     t.state = "failed";
     t.lastError = r.error ?? "runner 回报执行失败";
+    t.result = r.error; // failed 也带错误结果（调试/看板可见——之前 result 空导致失败原因黑盒）
   }
   releaseLock(t);
 }

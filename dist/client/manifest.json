@@ -1,10 +1,10 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.5",
   "publishedAt": "2026-12-22",
-  "notes": "D-5 本地 agent 循环（个人 key 直连智谱+本机工具）+ 登录接用户层（用户名密码/邀请码）+ 流程编排器 + 本地优先看板",
+  "notes": "本地 agent 循环重试修复（模型过载/网络瞬断自动重试 6 次）+ 本地优先看板 + 流程编排器 + 团队凭据 UI",
   "files": {
-    "darwin-arm64": "pi-desk-0.5.0-darwin-arm64.dmg",
-    "darwin-x64": "pi-desk-0.5.0-darwin-arm64.dmg",
-    "win-x64": "pi-desk-0.5.0-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.5.5-darwin-arm64.dmg",
+    "darwin-x64": "pi-desk-0.5.5-darwin-arm64.dmg",
+    "win-x64": "pi-desk-0.5.5-darwin-arm64.dmg"
   }
 }
