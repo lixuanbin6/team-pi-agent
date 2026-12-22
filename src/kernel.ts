@@ -38,6 +38,7 @@ import { authRoutes } from "./routes/auth";
 import { adminUserRoutes } from "./routes/admin-users";
 import { installSecretBridge } from "./core/secret-resolver";
 import { secretRoutes } from "./routes/admin-secrets";
+import { workflowConfigRoutes } from "./routes/workflow-config";
 import { pluginsRoutes, mcpServerToolsRoute } from "./routes/plugins";
 import { runnerRoutes } from "./routes/runner"; // 模式 C H1：runner 注册/心跳/清单
 import { dispatcherRoutes } from "./routes/dispatcher"; // 模式 C H4：中心任务派发器（手动推单/队列看板/过期重派）
@@ -192,7 +193,7 @@ const routes: Record<string, (req: Request) => Promise<Response> | Response> = {
     ...convsRoutes(),
     ...channelsRoutes(),
     ...decisionsRoutes(),
-    ...authRoutes(), ...adminUserRoutes(), ...secretRoutes(),
+    ...authRoutes(), ...adminUserRoutes(), ...secretRoutes(), ...workflowConfigRoutes(),
     ...pluginsRoutes({ disposeSessionsOfRoles: (roleNames, opts) => agent.disposeSessionsOfRoles(roleNames, opts) }),
     // 模式 C H1：runner 注册表（中心知道谁在线/能执行什么；远程下发属 H2）
     ...runnerRoutes(),

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, resolve as pathResolve } from "node:path";
 import { execFile } from "node:child_process";
 import { WF_ROOT, STATE_FILE, ARTIFACT_DIR, AGENT_DIR, PI_SESSION_DIR, MODELS_FILE, MODELS_CONFIG_FILE, PORT, workspaceConfigFile } from "./paths";
-import { ROLES, NEXT, PREV, getWorkflowFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, } from "./workflow";
+import { ROLES, NEXT, PREV, getWorkflowFor, getFlowsFor, type Stage, type RoleCfg, resolveStage, scaleStageNote, projectTypeOf, type TicketKind, type TicketScale, } from "./workflow";
 import { readHistFile, histFile, curSeq, ekey, loadHist, writeHist, appendHist, normalizeHistory, type HistFile } from "./history";
 import { loadState, saveState, upsert, pinWorktree, ownerNoticeFor, appendTicketEvent, type Ticket, type Artifact, type FileChange } from "./tickets";
 import { ensureWorktree } from "./worktree";
@@ -803,8 +803,9 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
   try {
   const s = loadState();
   const t = s.tickets[id] ?? upsert(id);
-  const backward = PREV[t.stage]?.includes(to);
-  if (!NEXT[t.stage]?.includes(to) && !backward) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
+  const flows = getFlowsFor(t.project); // D-3：流转图可配置（workflow.json flows 覆盖内置缺省）
+  const backward = flows.prev[t.stage]?.includes(to);
+  if (!flows.next[t.stage]?.includes(to) && !backward) throw new Error(`非法流转: ${t.stage} → ${to}（工单 ${id}）`);
   // TEAM-DEPLOY A2：操作者入审计（含人工闸确认）；确认事件进事件流（gate 类型，activity 台账可查）
   const operator = currentOperator();
   audit(operator, "advance", id, `${t.stage} → ${to}${confirm ? "（confirm）" : ""}${backward ? "（回退）" : ""}`);
@@ -1006,7 +1007,7 @@ export async function repairTicket(id: string): Promise<{ ok: boolean; attempts:
   const attempts = t.fixAttempts ?? 0;
   if (attempts >= 2) throw new Error("回修次数已用完（2/2），请人工处理");
   if (t.stage !== "developing") {
-    if (PREV[t.stage]?.includes("developing")) await advance(id, "developing", true);
+    if (getFlowsFor(t.project).prev[t.stage]?.includes("developing")) await advance(id, "developing", true);
     else if (t.stage === "cased") { await advance(id, "done", true); await advance(id, "developing", true); }
     else throw new Error(`当前阶段 ${t.stage} 不支持一键回修`);
   }

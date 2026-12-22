@@ -91,6 +91,8 @@ export function getWorkflowFor(project?: string): Record<Stage, StageCfg> {
 }
 
 // ponytail: NEXT 正向流转；PREV 反向回退（部署后不可退，review-pass 弹回除外）
+// D-3 流程可配置：workflow.json 顶层可带 flows 字段覆盖流转图（缺省用内置表——旧配置向后兼容零变化）。
+// 校验规则（PUT /workflow 强制）：键必须是已知 Stage；值必须是 Stage 数组；目标必须在键集合内（不产生悬空阶段）。
 export const NEXT: Record<Stage, Stage[]> = {
   picked: ["confirmed"], confirmed: ["developing"], developing: ["done"],
   done: ["cased", "developing"], cased: ["testing"], testing: ["deployed"], deployed: [],
@@ -99,6 +101,29 @@ export const PREV: Record<Stage, Stage[]> = {
   confirmed: ["picked"], developing: ["confirmed"], done: ["developing"],
   cased: ["done"], testing: ["cased"], deployed: ["testing"], picked: [],
 };
+
+const isStage = (v: unknown): v is Stage => typeof v === "string" && v in WORKFLOW;
+const sanitizeFlow = (raw: unknown, fallback: Record<Stage, Stage[]>): Record<Stage, Stage[]> => {
+  if (!raw || typeof raw !== "object") return fallback;
+  const out: Record<string, Stage[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isStage(k) || !Array.isArray(v)) continue;
+    const targets = v.filter(isStage);
+    if (targets.length) out[k as Stage] = targets as Stage[];
+  }
+  // 补齐缺失阶段（每个阶段必须有 NEXT/PREV 条目——状态机要求全键覆盖）
+  return { ...fallback, ...out } as Record<Stage, Stage[]>;
+};
+
+/** 生效流转图：workflow.json 顶层 flows 字段覆盖内置缺省（项目级 workflow.json 同样可覆盖——getWorkflowFor 已合并，flows 随之） */
+export function getFlowsFor(project?: string): { next: Record<Stage, Stage[]>; prev: Record<Stage, Stage[]> } {
+  const wf = getWorkflowFor(project) as Record<Stage, StageCfg & { flows?: { next?: unknown; prev?: unknown } }>;
+  const flows = (wf as { flows?: { next?: unknown; prev?: unknown } }).flows;
+  return {
+    next: sanitizeFlow(flows?.next, NEXT),
+    prev: sanitizeFlow(flows?.prev, PREV),
+  };
+}
 
 // 阶段分流（risk/bug 按 kind、light 按 scale、frontend 按 project.type，四层叠加，短路顺序=优先级 risk > bug > light > frontend > 主配置）：
 // - risk 工单优先走 risk 节（风险排查/定性/复查无 bug/light/前端语义——必须全流程）；

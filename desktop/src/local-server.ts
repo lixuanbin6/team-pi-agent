@@ -14,8 +14,22 @@ export function startLocalServer(opts: {
 }): LocalServerHandle {
   const { centerUrl, token, uiDir } = opts;
   const log = opts.onLog ?? (() => {});
-  let cacheState = "{}";          // /state 快照（后台轮询刷新）
+  // 缓存白名单：读密集的 GET（0ms 本地命中），后台轮询 + SSE 触发节流刷新
+  const CACHE_PATHS = ["/state", "/workspaces", "/roles", "/capabilities"];
+  const cache = new Map<string, { body: string; at: number }>();
+  const CACHE_TTL = 4000; // 4s 兜底轮询窗口（SSE 事件触发即时刷新）
   let cacheStateAt = 0;
+  async function refreshCache(p: string): Promise<void> {
+    try {
+      const res = await fetch(`${centerUrl}${p}`, { headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      cache.set(p, { body: await res.text(), at: Date.now() });
+    } catch { /* 离线保留旧快照 */ }
+  }
+  async function refreshAll(): Promise<void> {
+    await Promise.all(CACHE_PATHS.map((p) => refreshCache(p)));
+    cacheStateAt = Date.now();
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const p = url.pathname;
@@ -38,7 +52,7 @@ export function startLocalServer(opts: {
               if (done) break;
               res.write(value);
               // 事件流顺带喂缓存：state 类事件触发后台刷新（节流 500ms）
-              if (cacheStateAt + 500 < Date.now()) void refreshState();
+              if (cacheStateAt + 500 < Date.now()) void refreshAll();
             }
           } catch { /* 断连静默 */ }
         })();
@@ -83,11 +97,13 @@ export function startLocalServer(opts: {
         }
         return;
       }
-      // ---- 读缓存（0ms）：/state 是看板主数据源 ----
-      if (p === "/state") {
-        if (!cacheStateAt) await refreshState();
+      // ---- 读缓存（0ms）：看板主数据源（/state /workspaces /roles /capabilities）----
+      if (CACHE_PATHS.includes(p)) {
+        const hit = cache.get(p);
+        if (!hit) await refreshCache(p);
+        const body = cache.get(p)?.body ?? "{}";
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(cacheState);
+        res.end(body);
         return;
       }
       // ---- 静态看板（同构 /ui/*）----
@@ -125,17 +141,9 @@ export function startLocalServer(opts: {
     }
   });
 
-  // ---- 后台同步：/state 全量快照（启动即拉 + 每 5s 兜底轮询 + SSE 事件触发节流刷新）----
-  async function refreshState(): Promise<void> {
-    try {
-      const res = await fetch(`${centerUrl}/state`, { headers: { authorization: `Bearer ${token}` } });
-      if (!res.ok) return;
-      cacheState = await res.text();
-      cacheStateAt = Date.now();
-    } catch { /* 离线：保留上次快照（offline-first——看板照常渲染旧数据） */ }
-  }
-  void refreshState();
-  const poll = setInterval(() => void refreshState(), 5000);
+  // ---- 后台同步：启动即拉全量 + 每 4s 兜底轮询 + SSE 事件触发节流刷新 ----
+  void refreshAll();
+  const poll = setInterval(() => void refreshAll(), 4000);
 
   // 监听 127.0.0.1 随机端口（0 = 系统分配）
   server.listen(0, "127.0.0.1", () => {
@@ -147,6 +155,6 @@ export function startLocalServer(opts: {
   return {
     get port() { return (server as unknown as { _port: number })._port ?? 0; },
     close: () => { clearInterval(poll); server.close(); },
-    refreshNow: () => void refreshState(),
+    refreshNow: () => void refreshAll(),
   } as LocalServerHandle;
 }

@@ -12,6 +12,7 @@ import { listProviders } from "../core/provider-store";
 import { PROVIDER_PRESETS } from "../core/provider-presets";
 import { loadSkillsList } from "../core/skills";
 import { listWorkspaces } from "../core/workspace";
+import { listRegistered } from "../core/projects-registry";
 import { listMcp } from "../mcp-config";
 import { pickerModels } from "../models";
 import { loadStore, levelsFor } from "../models";
@@ -79,7 +80,17 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
     },
     "GET /mcp": () => Response.json(listMcp(d.workspaceFile()).map((x) => ({ ...x, envReady: !x.env || Boolean(process.env[x.env]) }))),
     "GET /skills": () => Response.json(loadSkillsList(d.currentWorkspace())),
-    "GET /workspaces": () => Response.json({ current: d.currentWorkspace(), list: listWorkspaces() }),
+    "GET /workspaces": () => {
+      const dirList = listWorkspaces();
+      // D-2 边界：本机模式项目（projects-registry）并入列表——它们的数据在成员本机（无云端目录），
+      // 不合并则看板「看不到项目」。runnerMode 标记供前端区分展示。
+      const registered = listRegistered();
+      const dirNames = new Set(dirList.map((w) => w.name));
+      const localOnes = registered
+        .filter((r) => !dirNames.has(r.name))
+        .map((r) => ({ name: r.name, kind: "project" as const, runnerMode: true, runnerOnline: r.runnerOnline }));
+      return Response.json({ current: d.currentWorkspace(), list: [...dirList, ...localOnes] });
+    },
     "GET /apitest": () => {
       const cfg0 = (() => { try { return JSON.parse(readFileSync(d.workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;
       const ready = cfg0 ? Boolean(process.env[cfg0.userEnv ?? ""] && process.env[cfg0.passEnv ?? ""]) : false;
