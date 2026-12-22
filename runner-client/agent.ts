@@ -393,6 +393,7 @@ export async function registerAgent(
 async function handleCall(
   doFetch: typeof fetch, centerUrl: string, identity: AgentIdentity,
   call: { callId: string; tool: string; args?: unknown }, env: AgentEnv,
+  deps: AgentDeps = {},
 ): Promise<void> {
   const args = (call.args && typeof call.args === "object" ? call.args : {}) as Record<string, unknown>;
   let outcome: ExecOutcome;
@@ -476,7 +477,7 @@ export async function runAgent(deps: AgentDeps = {}): Promise<void> {
       await sleep(intervalMs);
       continue;
     }
-    await Promise.all(calls.map((c: { callId: string; tool: string; args?: unknown }) => handleCall(doFetch, centerUrl, identity!, c, env)));
+    await Promise.all(calls.map((c: { callId: string; tool: string; args?: unknown }) => handleCall(doFetch, centerUrl, identity!, c, env, deps)));
     // 有任务处理完立即再 poll（不睡眠——连续负载零空转）
   }
 }
