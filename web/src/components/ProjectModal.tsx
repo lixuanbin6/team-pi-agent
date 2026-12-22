@@ -27,11 +27,20 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
   const [browsing, setBrowsing] = useState(false);
 
   const browseLocal = (dir?: string) => {
-    if (!runnerId) return onError("先选一个在线 Runner");
     setBrowsing(true);
-    api<{ path: string; entries: { dir: boolean; name: string }[] }>("/projects/browse", { runnerId, path: dir })
-      .then((d) => { setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false); })
-      .catch((e: any) => { onError(e.message); setBrowsing(false); });
+    // D-4 本地优先：Pi Desk 内嵌看板（同源）→ 本机直读（1ms 级，绝不出网绕圈）；
+    // 纯浏览器访问（无本地 server）→ 经中心 /projects/browse 中转成员 runner。
+    const localTry = fetch("/local/browse" + (dir ? `?path=${encodeURIComponent(dir)}` : ""))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("no-local"))))
+      .then((d: { path: string; entries: { dir: boolean; name: string }[] }) => {
+        setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false);
+      });
+    localTry.catch(() => {
+      if (!runnerId) { onError("先选一个在线 Runner"); setBrowsing(false); return; }
+      api<{ path: string; entries: { dir: boolean; name: string }[] }>("/projects/browse", { runnerId, path: dir })
+        .then((d) => { setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false); })
+        .catch((e: any) => { onError(e.message); setBrowsing(false); });
+    });
   };
 
   const load = (dir?: string) => {
@@ -64,14 +73,27 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
       if (mode === "local") {
         // 本机模式：云端只登记，文件留在本机
         if (!runnerId) return onError("请选择在线的 Runner（先在本机启动代理）");
+        // D-4 本地优先：Pi Desk 场景（同源本地 server 存在）→ 本地直接建目录（1ms，无确认卡），
+        // 再登记中心（skipLocalCreate——目录已就绪，不再下发 mkdir 弹卡打断）。
+        let localReady = false;
+        try {
+          const r = await fetch("/local/create-project-dir", {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: finalName, localPath: localPath.trim() || undefined }),
+          });
+          if (r.ok) localReady = true;
+        } catch { /* 无本地 server（纯浏览器）→ 走中心确认卡流程 */ }
         const d = await api<{ ok: boolean; note: string; localCreate?: { ok: boolean; error?: string } }>("/projects/create", {
           name: finalName,
           runnerId,
+          skipLocalCreate: localReady || undefined,
           ...(localPath.trim() ? { localPath: localPath.trim() } : {}),
         });
-        onError(d.localCreate?.ok === false
-          ? `项目已登记，但本机工作区创建未完成：${d.localCreate.error ?? "未知原因"}——可在本机手动创建目录后使用`
-          : "项目已登记，文件由你的本机代理管理", d.localCreate?.ok === false ? "warn" : "info");
+        onError(localReady
+          ? `项目已登记：目录已建好（${localPath.trim() || "~/pi-projects/" + finalName}）`
+          : d.localCreate?.ok === false
+            ? `项目已登记，但本机工作区创建未完成：${d.localCreate.error ?? "未知原因"}——可在本机手动创建目录后使用`
+            : "项目已登记，文件由你的本机代理管理", "info");
         onClose(); await refresh(true);
         return;
       }

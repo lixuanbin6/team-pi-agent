@@ -182,7 +182,7 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, path: dir, entries });
     },
     "POST /projects/create": async (req) => {
-      const { name, repo, path, baseBranch, runnerId, localPath, description } = await req.json();
+      const { name, repo, path, baseBranch, runnerId, localPath, description, skipLocalCreate } = await req.json();
       if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
       if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
       if (runnerId) {
@@ -200,7 +200,9 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         // H2 通知创建：mkdir + workspace.json 钉定下发到该 runner（确认卡照常——用户本机确认后才真正建目录）。
         //   失败不回滚登记：元数据（注册表）是事实源，本机创建可重试/可手动——响应里如实带回 localCreate 结果。
         let localCreate: { ok: boolean; error?: string } = { ok: true };
-        try {
+        if (skipLocalCreate) {
+          // D-4 本地优先：客户端（Pi Desk）已在本机建好目录——不再下发 mkdir 弹确认卡打断
+        } else try {
           const r = await enqueueForRunner({
             tool: "bash",
             args: { command: localWorkspaceCreateCommand(String(name), localPath ? String(localPath) : undefined) },

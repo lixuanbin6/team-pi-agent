@@ -163,6 +163,12 @@ export function setConfirmHook(fn: ConfirmFn | null): void {
 /** 终端 y/n 确认。stdin 不可交互（管道/ignore/EOF）→ 拒绝（安全默认）；AUTO_APPROVE=1 信任模式跳过 */
 export async function confirmExecution(tool: string, args: Record<string, unknown>, env: AgentEnv = process.env): Promise<boolean> {
   if (autoApproveFrom(env)) return true;
+  // 低危白名单：纯 mkdir -p 单命令（只建目录，不覆盖/不删除/无管道重定向）——中心建项目登记流程会下发，
+  // 弹卡反而打断登记体验。含任何连接符/替换符一律不放行（防拼接注入）。
+  if (tool === "bash") {
+    const cmd = String(args.command ?? "").trim();
+    if (/^mkdir -p ['""]?[A-Za-z0-9~\/. _-]+['""]?$/.test(cmd) && !/[;&|`>$]/.test(cmd)) return true;
+  }
   const summary = describeCall(tool, args);
   if (confirmHook) {
     const run = confirmChain.then(() => confirmHook!(tool, args, summary));

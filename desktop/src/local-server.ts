@@ -3,6 +3,8 @@
 //   写（提单/审批/推进）即时转发中心（中心唯一真相源）；SSE 从中心透传给看板（实时推送不轮询）。
 import * as http from "node:http";
 import * as path from "node:path";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 
 export interface LocalServerHandle { port: number; close: () => void; refreshNow: () => void }
 
@@ -40,6 +42,45 @@ export function startLocalServer(opts: {
             }
           } catch { /* 断连静默 */ }
         })();
+        return;
+      }
+      // ---- 本机直连端点（D-4 正确实现）：数据源就在本机，绝不出网绕圈 ----
+      // 目录浏览：readdirSync 直读（1ms 级），响应与中心 /projects/browse 同形（看板零改动）
+      if (p === "/local/browse") {
+        const raw = url.searchParams.get("path") || "~";
+        const dir = raw === "~" ? homedir() : raw.startsWith("~/") ? path.join(homedir(), raw.slice(2)) : raw;
+        try {
+          const dirents = readdirSync(dir, { withFileTypes: true });
+          const entries = dirents
+            .filter((d) => d.isDirectory())
+            .map((d) => ({ dir: true, name: d.name }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(JSON.stringify({ ok: true, path: dir, entries }));
+        } catch (e) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: `目录不可读：${(e as Error).message}` }));
+        }
+        return;
+      }
+      // 建项目目录：本地直接 mkdir + workspace.json（不再经中心下发确认卡——本机操作本机可见，无需二次确认）
+      if (p === "/local/create-project-dir" && req.method === "POST") {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as { name?: string; localPath?: string };
+        const name = String(body.name ?? "").trim();
+        if (!/^[a-zA-Z0-9][\w.-]*$/.test(name)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "项目名非法" })); return; }
+        const dir = (body.localPath ?? "").trim() || path.join(homedir(), "pi-projects", name);
+        try {
+          mkdirSync(dir, { recursive: true });
+          const ws = JSON.stringify({ name, mode: "runner", ...( (body.localPath ?? "").trim() ? { localPath: dir } : {} ) }, null, 2);
+          writeFileSync(path.join(dir, "workspace.json"), ws);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, dir, workspace: path.join(dir, "workspace.json") }));
+        } catch (e) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: (e as Error).message }));
+        }
         return;
       }
       // ---- 读缓存（0ms）：/state 是看板主数据源 ----
