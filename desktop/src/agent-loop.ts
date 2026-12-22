@@ -70,8 +70,9 @@ export async function runLocalTask(input: {
 
     const toolCalls = msg.tool_calls ?? [];
     if (!toolCalls.length) {
-      say(msg.content?.slice(0, 200) ?? "（完成）");
-      return { ok: true, summary: String(msg.content ?? "").slice(0, 2000), rounds: rounds + 1 };
+      const final = String(msg.content ?? "").trim() || "（模型未输出文本，任务完成）";
+      say(final.slice(0, 200));
+      return { ok: true, summary: final.slice(0, 2000), rounds: rounds + 1 };
     }
 
     messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: toolCalls });
