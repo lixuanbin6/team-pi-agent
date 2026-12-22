@@ -1,10 +1,10 @@
 {
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publishedAt": "2026-12-22",
-  "notes": "本地优先架构：打开即完整看板（127.0.0.1 镜像，读 0ms 写转发+SSE 实时）+目录浏览/建目录本机直连（1ms）+职责边界修复",
+  "notes": "D-5 本地 agent 循环（个人 key 直连智谱+本机工具）+ 登录接用户层（用户名密码/邀请码）+ 流程编排器 + 本地优先看板",
   "files": {
-    "darwin-arm64": "pi-desk-0.4.1-darwin-arm64.dmg",
-    "darwin-x64": "pi-desk-0.4.1-darwin-arm64.dmg",
-    "win-x64": "pi-desk-0.4.1-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.5.0-darwin-arm64.dmg",
+    "darwin-x64": "pi-desk-0.5.0-darwin-arm64.dmg",
+    "win-x64": "pi-desk-0.5.0-darwin-arm64.dmg"
   }
 }
