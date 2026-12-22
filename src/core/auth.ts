@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { WF_ROOT, AGENT_DIR, AUTH_FILE } from "./paths";
+import { resolveToken, verifyPassword } from "./user-store";
 import { sharedOperatorStore } from "./call-context"; // A2 遗留：store 挂 globalThis，云效写扩展（jiti 独立实例）经桥共享，见 call-context.ts
 
 export const OPERATORS_FILE = join(WF_ROOT, "operators.json");
@@ -51,7 +52,8 @@ export function authMode(): "off" | "bootstrap" | "on" {
 
 export interface OperatorContext { operator: string | null }
 
-/** 从请求解出操作者：Authorization: Bearer <token>；SSE（EventSource 无法带 header）允许 ?token= 查询参数。 */
+/** 从请求解出操作者：Authorization: Bearer <token>；SSE（EventSource 无法带 header）允许 ?token= 查询参数。
+ *  D-1：优先走用户层（会话 token / 迁移的 legacy token，user-store SQLite）；未命中再退回 operators.json 原路（测试/回滚兜底） */
 export function resolveOperator(req: Request): string | null {
   let token = "";
   const h = req.headers.get("authorization");
@@ -59,12 +61,15 @@ export function resolveOperator(req: Request): string | null {
   if (m?.[1]) token = m[1];
   if (!token) { try { token = new URL(req.url).searchParams.get("token") ?? ""; } catch { /* 非 http URL */ } }
   if (!token) return null;
+  const u = resolveToken(token);
+  if (u) return u.user.name;
   const hit = loadOperators().find((o) => tokenMatches(o.token, token));
   return hit?.name ?? null;
 }
 
-/** 登录校验（POST /auth/login）：name+token 双因子匹配 operators.json */
+/** 登录校验（POST /auth/login）：D-1 走用户名+密码；兼容老 name+token 双因子（operators.json 迁移期） */
 export function verifyLogin(name: string, token: string): boolean {
+  if (verifyPassword(String(name), String(token))) return true;
   const hit = loadOperators().find((o) => o.name === String(name));
   return Boolean(hit && token && tokenMatches(hit.token, String(token)));
 }
