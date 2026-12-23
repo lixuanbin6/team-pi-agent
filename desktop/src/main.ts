@@ -33,6 +33,8 @@ let stopAgent = () => {};
 let autoStart = false; // C-3：开机自启（托盘菜单可切换）
 let localServer: LocalServerHandle | null = null;
 let localPort = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let agentRetryMs = 10_000; // 断线重连退避（10s 起，翻倍至 60s 封顶；成功后重置）
 
 const sendState = () => {
   const cfg = readConfig();
@@ -44,7 +46,7 @@ const sendState = () => {
   });
 };
 
-const setStatus = (s: typeof agentStatus) => { agentStatus = s; sendState(); updateTray(); };
+const setStatus = (s: typeof agentStatus) => { agentStatus = s; sendState(); updateTray(); if (s === "online") agentRetryMs = 10_000; };
 
 // ---------- C-2 升级检查：中心 manifest 比对本地版本，有新版 dialog 提示 + 下载 ----------
 async function checkUpdate() {
@@ -120,6 +122,41 @@ const configuredNow = () => {
   return Boolean(c?.TEAM_PI_CENTER_URL && c?.AGENT_RUNNER_OPERATOR_TOKEN);
 };
 
+// D-5 任务包处理器（独立函数——onTaskPackage 注入）
+const onTaskPackageHandler = async (args: Record<string, unknown>): Promise<{ ok: boolean; result?: string; error?: string }> => {
+  const apiKey = readModelKey();
+  if (!apiKey) return { ok: false, error: "未配置我的模型 Key（菜单栏 → 我的模型 Key）" };
+  const instruction = String(args.instruction ?? `工单 ${args.ticketId} 进入 ${args.stage}`);
+  const result = await runLocalTask({
+    apiKey,
+    model: process.env.MODEL_NAME,
+    instruction: `工单 ${args.ticketId}（${args.stage}）：${instruction}`,
+    worktree: typeof args.worktree === "string" ? args.worktree : undefined,
+    onProgress: (m) => sendToRenderer("task:progress", m),
+  });
+  sendToRenderer("task:done", result);
+  return { ok: result.ok, result: result.summary, error: result.ok ? undefined : result.summary };
+};
+
+const attemptAgent = (): void => {
+  const cfg = readConfig();
+  if (!cfg?.TEAM_PI_CENTER_URL || !cfg?.AGENT_RUNNER_OPERATOR_TOKEN) return;
+  if (agentRunning) return;
+  agentRunning = true;
+  void runAgent({
+    env: { ...process.env, ...cfg } as NodeJS.ProcessEnv,
+    shouldStop: () => !agentRunning,
+    onTaskPackage: onTaskPackageHandler,
+  }).catch((e) => {
+    console.error("[pi-desk] agent 断开：", (e as Error)?.message ?? e, `→ ${Math.round(agentRetryMs / 1000)}s 后重连`);
+    setStatus("error");
+    if (!agentRunning) return;
+    reconnectTimer = setTimeout(() => { if (agentRunning) attemptAgent(); }, agentRetryMs);
+    agentRetryMs = Math.min(agentRetryMs * 2, 60_000);
+  });
+  setStatus("online");
+};
+
 const startAgent = () => {
   const cfg = readConfig();
   if (!cfg?.TEAM_PI_CENTER_URL || !cfg?.AGENT_RUNNER_OPERATOR_TOKEN) return false;
@@ -133,25 +170,13 @@ const startAgent = () => {
   void runAgent({
     env,
     shouldStop: () => !agentRunning,
-    // D-5 第二步：任务包（工单 developing 自动下发）→ 本地 agent 循环（个人 key 直连模型+本机工具）
-    onTaskPackage: async (args) => {
-      const apiKey = readModelKey();
-      if (!apiKey) return { ok: false, error: "未配置我的模型 Key（菜单栏 → 我的模型 Key）" };
-      const instruction = String(args.instruction ?? `工单 ${args.ticketId} 进入 ${args.stage}`);
-      const result = await runLocalTask({
-        apiKey,
-        model: env.MODEL_NAME,
-        instruction: `工单 ${args.ticketId}（${args.stage}）：${instruction}`,
-        worktree: typeof args.worktree === "string" ? args.worktree : undefined,
-        onProgress: (m) => sendToRenderer("task:progress", m),
-      });
-      sendToRenderer("task:done", result);
-      return { ok: result.ok, result: result.summary, error: result.ok ? undefined : result.summary };
-    },
+    onTaskPackage: onTaskPackageHandler,
     // poll 间隔由 env（AGENT_RUNNER_POLL_MS）控制；setup.sh 装过的 config 可能带——桌面交互场景同 5s
   }).catch((e) => {
-    console.error("[pi-desk] agent 退出：", (e as Error)?.message ?? e);
+    console.error("[pi-desk] agent 退出：", (e as Error)?.message ?? e, "→ 10s 后自动重连");
     setStatus("error");
+    if (!agentRunning) return; // 用户主动退出/应用退出不再重连
+    reconnectTimer = setTimeout(() => { if (agentRunning) { console.log("[pi-desk] 自动重连 agent…"); attemptAgent(); } }, agentRetryMs);
   });
   // runAgent 本身不回报在线态——靠 poll 成功与否推断：首个成功 poll 由日志/心跳体现，这里以启动即 online 简化（C-2 精化）
   setTimeout(() => { if (agentRunning) setStatus("online"); }, 4000);

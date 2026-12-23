@@ -1,8 +1,8 @@
 {
-  "version": "0.6.3",
+  "version": "0.6.4",
   "publishedAt": "2026-12-23",
-  "notes": "托盘/关于页「打开看板」= 显示本地工作台（不再跳浏览器看云端）；本机模式项目完整支持",
+  "notes": "♞ 极简马图标（骑士剪影·琥珀金主题）+ 本地优先看板 + 流程编排器 + 团队凭据 UI + 本地 agent 循环 + 工单自动触发",
   "files": {
-    "darwin-arm64": "pi-desk-0.6.3-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.4-darwin-arm64.dmg"
   }
 }
