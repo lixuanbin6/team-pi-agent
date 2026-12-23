@@ -2,7 +2,7 @@
 // 登记/响应形状/云端不 mkdir/runner 不在线 400/重复 409/通知创建失败降级（登记不回滚）。
 // 隔离：PI_WORKFLOWS_ROOT 由 bunfig preload 指向临时目录（注册表/runners.json/projects/ 都落在里面）。
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adminRoutes, type AdminDeps } from "./admin";
 import { WF_ROOT } from "../core/paths";
@@ -32,8 +32,12 @@ describe("POST /projects/create：runner 本机模式形态", () => {
     expect(body.localCreate).toBeUndefined();
     expect(body.note).toContain("首次开发时由你的客户端创建");
     expect(body.note).toContain("/Users/lixb/code/demo");
-    // 云端零文件操作：projects/ 下没有该目录（不 mkdir）
-    expect(existsSync(join(WF_ROOT, "projects", NAME))).toBe(false);
+    // 断点根治：workspace.json 配置主副本写中心（会话装配依赖）——projects/<name>/ 只此一文件
+    expect(existsSync(join(WF_ROOT, "projects", NAME, "workspace.json"))).toBe(true);
+    const wsCfg = JSON.parse(readFileSync(join(WF_ROOT, "projects", NAME, "workspace.json"), "utf8"));
+    expect(wsCfg).toMatchObject({ name: NAME, mode: "runner", localPath: "/Users/lixb/code/demo" });
+    // 但不做 repo/clone（执行数据仍在成员本机）
+    expect(existsSync(join(WF_ROOT, "projects", NAME, "repo"))).toBe(false);
     // 注册表已登记（元数据事实源）
     expect(getProjectRunner(NAME)?.runnerId).toBe(runnerId);
     expect(getProjectRunner(NAME)?.localPath).toBe("/Users/lixb/code/demo");
@@ -75,6 +79,7 @@ describe("POST /projects/create：runner 本机模式形态", () => {
     expect(body).toMatchObject({ ok: true, name: NAME, runner: runnerId });
     expect(body.localCreate).toBeUndefined(); // 零下发
     expect(getProjectRunner(NAME)?.runnerId).toBe(runnerId);
+    expect(existsSync(join(WF_ROOT, "projects", NAME, "workspace.json"))).toBe(true); // 配置主副本照写
   });
 });
 

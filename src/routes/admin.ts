@@ -182,7 +182,8 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
       return Response.json({ ok: true, path: dir, entries });
     },
     "POST /projects/create": async (req) => {
-      const { name, repo, path, baseBranch, runnerId, localPath, description, skipLocalCreate } = await req.json();
+      const body = await req.json();
+      const { name, repo, path, baseBranch, runnerId, localPath, description, skipLocalCreate } = body as Record<string, string | undefined>;
       if (!name || !/^[a-zA-Z0-9][\w.-]*$/.test(name)) return Response.json({ error: "项目名必填，且只能含字母数字 . - _" }, { status: 400 });
       if (path && !existsSync(pathResolve(String(path)))) return Response.json({ error: `路径不存在：${path}` }, { status: 400 });
       if (runnerId) {
@@ -200,6 +201,19 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         });
         if (!reg.ok) return Response.json({ error: reg.error }, { status: reg.status });
         auditHere("project.runner.register", String(name), `runner=${runner?.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
+        // 断点根治（复盘 #1/#2）：workspace.json 配置主副本写中心——会话装配（角色工具/MCP 连接器/
+        // 记忆/知识库）全在中心跑，缺它则工具全不装配（模型看到「扩展未启用」，pdp-parent 实测踩坑）。
+        // 客户端执行副本由首开回合自建（tools 路由用）；mcp/yunxiao 节从请求体透传（调用方知情），缺省最小可用。
+        try {
+          const cfg = { name: String(name), mode: "runner", ...(localPath ? { localPath: String(localPath) } : {}) };
+          const extra = (body as Record<string, unknown>).workspaceConfig;
+          if (extra && typeof extra === "object") Object.assign(cfg, extra);
+          const projDir = join(WF_ROOT, "projects", String(name));
+          mkdirSync(projDir, { recursive: true });
+          writeFileSync(join(projDir, "workspace.json"), JSON.stringify(cfg, null, 2) + "\n");
+        } catch (e) {
+          auditHere("project.runner.cfgsync.fail", String(name), `workspace.json 写中心失败: ${(e as Error).message.slice(0, 120)}`);
+        }
         // D-4 边界修正：本机模式登记 = 纯账本操作，中心不再下发建目录命令。
         //   （旧实现下发 mkdir+cat 复合 bash → 客户端弹确认卡，用户在看板操作时注意不到 → 5 分钟超时报「拒绝」
         //    → 登记半途而废——这是「添加项目流程不通」的根因。）
