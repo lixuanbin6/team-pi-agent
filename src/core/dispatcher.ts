@@ -295,11 +295,9 @@ export function dispatchTick(deps: DispatchDeps = {}): { pushed: number; leased:
       .sort((a, b) => a.createdAt - b.createdAt)) {
       // D-5：task-package 标签特判——任务包是「agent 循环任务」，任意在线 runner 可承接
       // （本机工具全量内置；模型调用走成员个人 key，不依赖 runner 声明的静态能力清单）
-      console.log("[dbg dispatch] pending 任务", t.id, "labels:", t.labels, "在线 runner:", online.map((r) => `${r.name}(${r.capabilities.length})`).join(",") || "无");
       const hit = t.labels.includes("task-package")
         ? online.find((r) => t.labels.filter((l) => l !== "task-package").every((l) => r.capabilities.includes(l)))
         : online.find((r) => t.labels.every((l) => r.capabilities.includes(l)));
-      console.log("[dbg dispatch] 命中:", hit ? `${hit.name}(${hit.id})` : "无");
       if (!hit) continue; // 无匹配挂起：保持 pending，等 runner 上线/声明能力
       pushTask(t, hit, deps);
       pushed++;
