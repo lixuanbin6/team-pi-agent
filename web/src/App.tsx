@@ -98,6 +98,7 @@ export default function App() {
   const onError = (m: string, level: ToastLevel = "error", action?: ToastAction) => notify(m, level, action);
 
   const refresh = (reset = false) => Promise.all([api<State>("/state"), api<Record<string, Role>>("/roles"), api<Workspace>("/workspaces")]).then(([s, r, w]) => {
+    stateRef.current = s;
     useTicketStore.getState().setState(s);
     useTicketStore.getState().setLoaded(true); // 任务1：首拉完成，列表/看板才允许出「暂无工单」空态
     useTicketStore.getState().setLoadError(null);
@@ -170,7 +171,17 @@ export default function App() {
 
   // 阶段三·任务 4：云效写闸门（门控条/10s 轮询/gateDecide/自动续跑）已删——
   // 写唯一入口 = 批准清单（AskCard 批准按钮 → POST /decisions/:id/approve），结果见提案卡。
-  const selectWs = async (name: string) => { try { await api("/workspaces/select", { name }); await refresh(); window.dispatchEvent(new Event("pi:refresh")); } catch (e: any) { onError(e.message); } };
+  const stateRef = { current: null as State | null };
+  const selectWs = async (name: string) => {
+    try {
+      await api("/workspaces/select", { name });
+      await refresh();
+      window.dispatchEvent(new Event("pi:refresh"));
+      // 切换反馈：当前项目是全局单例——告知用户切到了哪、该项目有多少工单（空项目不让人误以为「没反应」）
+      const cnt = Object.values(stateRef.current?.tickets ?? {}).filter((t: any) => (t.project ?? name) === name && !t.archived).length;
+      onError(`已切换到项目 ${name}${cnt ? `（${cnt} 张工单）` : "（该项目暂无工单——右上角「全部项目」可看所有工单）"}`, "info");
+    } catch (e: any) { onError(e.message); }
+  };
   const deleteWs = async () => {
     const name = ws.current;
     if (!(await uiConfirm(`删除项目 ${name}？\nrepo 托管模式：pi 的全量克隆与 worktrees 一并删除；path 模式（本机目录引用）：只摘除引用，源目录不动。工单历史保留在 artifacts。`, { danger: true }))) return;
