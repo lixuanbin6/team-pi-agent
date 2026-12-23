@@ -1,8 +1,8 @@
 {
-  "version": "0.6.6",
+  "version": "0.6.7",
   "publishedAt": "2026-12-23",
-  "notes": "状态页直达「关于与下载」入口（版本/检查更新/全平台下载）",
+  "notes": "本机模式添加项目零弹卡（纯账本登记）+ 切换项目明确反馈",
   "files": {
-    "darwin-arm64": "pi-desk-0.6.6-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.7-darwin-arm64.dmg"
   }
 }
