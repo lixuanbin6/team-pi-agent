@@ -59,6 +59,11 @@ $("btnConnect").addEventListener("click", async () => {
 });
 
 $("btnBoard").addEventListener("click", () => window.desk.openBoard());
+$("btnAbout").addEventListener("click", () => {
+  $("statusPage").classList.add("hidden");
+  $("aboutPage").classList.remove("hidden");
+  loadManifest();
+});
 $("btnReconfig").addEventListener("click", () => {
   $("wizard").classList.remove("hidden");
   $("statusPage").classList.add("hidden");

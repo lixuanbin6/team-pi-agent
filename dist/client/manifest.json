@@ -1,8 +1,8 @@
 {
-  "version": "0.6.4",
+  "version": "0.6.6",
   "publishedAt": "2026-12-23",
-  "notes": "♞ 极简马图标（骑士剪影·琥珀金主题）+ 本地优先看板 + 流程编排器 + 团队凭据 UI + 本地 agent 循环 + 工单自动触发",
+  "notes": "状态页直达「关于与下载」入口（版本/检查更新/全平台下载）",
   "files": {
-    "darwin-arm64": "pi-desk-0.6.4-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.6-darwin-arm64.dmg"
   }
 }
