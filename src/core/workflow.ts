@@ -38,8 +38,19 @@ export interface RoleCfg {
   // 背景：dbx_execute_query 被归为「只读工具」但不拦写 SQL，且连接清单混有生产库——不配就是「名为只读实为可写生产」
   dbx?: { readOnlySql?: boolean; denyConnections?: string[] };
 }
-export const WORKFLOW: Record<Stage, StageCfg> = JSON.parse(readFileSync(join(WF_ROOT, "workflow.json"), "utf8"));
-export const ROLES: Record<string, RoleCfg> = JSON.parse(readFileSync(join(WF_ROOT, "roles.json"), "utf8"));
+// 断点 #10（复盘发现）：workflow.json/roles.json 缺失时 kernel 直接启动崩溃——缺省回退 bootstrap 模板，
+// 坏配置不该炸内核（启动横幅告警 + 使用内置缺省，PUT /workflow 重写即恢复）。
+function readJsonOr<T>(file: string, fallback: T, label: string): T {
+  try { return JSON.parse(readFileSync(file, "utf8")) as T; }
+  catch (e) {
+    console.warn(`[workflow] ${label} 读取失败（${(e as Error).message.slice(0, 80)}）——回退 bootstrap 缺省`);
+    const boot = join(import.meta.dir, "../../pi-workflows-bootstrap", file.split(WF_ROOT)[1]?.replace(/^\/+/, "") ?? "");
+    try { return JSON.parse(readFileSync(boot, "utf8")) as T; }
+    catch { return fallback; }
+  }
+}
+export const WORKFLOW: Record<Stage, StageCfg> = readJsonOr(join(WF_ROOT, "workflow.json"), {} as Record<Stage, StageCfg>, "workflow.json");
+export const ROLES: Record<string, RoleCfg> = readJsonOr(join(WF_ROOT, "roles.json"), {} as Record<string, RoleCfg>, "roles.json");
 
 // ---------- TODO-v6.2 #1：项目级 workflow 覆盖（projects/<project>/workflow.json 深合并到全局之上） ----------
 // 形状与 workflow.json 同（{stage: 覆盖节}）；无覆盖文件 / 无项目 = 全局原样（返回同一引用，行为不变）。
