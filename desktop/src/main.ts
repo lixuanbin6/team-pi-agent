@@ -225,7 +225,7 @@ const makeWin = () => {
   const configured = Boolean(cfg?.TEAM_PI_CENTER_URL && cfg?.AGENT_RUNNER_OPERATOR_TOKEN);
   win = new BrowserWindow({
     width: 1440, height: 900, // 完整工作界面（看板是主舞台）
-    title: "Pi Desk",
+    title: configured ? "Pi Desk · 本机工作台（lixb）" : "Pi Desk · 初始化",
     webPreferences: { preload: path.join(HERE, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   if (configured && cfg?.TEAM_PI_CENTER_URL) {
