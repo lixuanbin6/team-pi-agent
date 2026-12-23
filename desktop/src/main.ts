@@ -190,6 +190,7 @@ const restartAgent = () => { stopAgentFn(); setTimeout(() => startAgent(), 300);
 // ---------- 托盘 ----------
 const updateTray = () => {
   const dot = agentStatus === "online" ? "🟢" : agentStatus === "error" ? "🔴" : "🟡";
+  // 托盘 title 用 ♞（与 app 图标呼应）
   tray?.setToolTip(`Pi Desk（${agentStatus === "online" ? "在线" : agentStatus === "error" ? "出错" : "连接中"}）`);
 };
 
