@@ -1,8 +1,8 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.2",
   "publishedAt": "2026-12-23",
-  "notes": "纯粹化双端：客户端与服务端彻底独立（自有执行器实现+contextBridge 本机能力+中心直连看板）；不再伪装本地服务",
+  "notes": "对话即任务包：Pi Desk 看板对话直接在本机执行（个人 key+本机工具，结果实时推回对话流）——不再绕中心",
   "files": {
-    "darwin-arm64": "pi-desk-0.7.0-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.8.2-darwin-arm64.dmg"
   }
 }
