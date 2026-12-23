@@ -1,8 +1,7 @@
 // agent-loop.ts — D-5 客户端本地 agent 循环：个人 key 直连智谱（不走中心——数据中心 IP 被限流），
 //   本机 7 工具 tool-calling 多轮执行。v1 范围：纯本机编码回合（云效等公网工具仍走中心循环）。
 //   循环纪律：最多 15 轮防失控；每轮工具结果截断复用 executeTool 的 truncateOutput。
-import { executeTool, expandTilde } from "../../runner-client/agent";
-import type { AgentEnv } from "../../runner-client/agent";
+import { executeTool, expandTilde, type AgentEnv } from "./tools";
 import { homedir } from "node:os";
 
 const MAX_ROUNDS = 15;

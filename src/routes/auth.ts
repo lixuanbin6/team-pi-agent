@@ -21,17 +21,12 @@ export const authRoutes = (): RouteTable => ({
     const credential = String(password ?? token ?? "");
     if (!credential) return Response.json({ error: "password（或兼容期 token）必填" }, { status: 400 });
 
-    // 用户层密码登录
+    // P-3 纯粹化：密码登录是唯一路径（会话 token 由本响应签发；老 operator token 走 Bearer 直接用，不经登录）
     const pwUser = verifyPassword(String(name), credential);
     if (pwUser) {
       const { token: sessionToken } = createSession(pwUser.id, clientMeta(req));
       audit(pwUser.name, "login.ok", String(name));
       return Response.json({ ok: true, name: pwUser.name, token: sessionToken, role: pwUser.role, displayName: pwUser.displayName });
-    }
-    // 老 token 双因子兼容（迁移期）
-    if (!password && verifyLogin(String(name), String(token))) {
-      audit(String(name), "login.ok", String(name));
-      return Response.json({ ok: true, name: String(name) });
     }
     audit("anonymous", "login.fail", String(name).slice(0, 64)); // 失败也留痕（来源排查），不记凭据
     return Response.json({ error: "用户名或密码不正确" }, { status: 401 });

@@ -17,8 +17,6 @@ Promise.all([
     outfile: path.join(here, "dist/main.js"),
     external: ["electron"],
     sourcemap: "inline",
-    // agent.ts 末尾 import.meta.main 自跑入口：CJS 无 import.meta；桌面版生命周期由 main.ts 控制——打包时替为 false
-    define: { "import.meta.main": "false" },
   }),
   esbuild.build({
     entryPoints: [path.join(here, "src/preload.ts")],

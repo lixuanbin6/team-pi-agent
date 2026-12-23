@@ -1,9 +1,10 @@
 // main.ts — Pi Desk 主进程：单实例锁 → 托盘 → 配置缺失走向导窗 → agent-core 生命周期 → 原生确认卡
 import { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, shell } from "electron";
 import * as path from "node:path";
+import { homedir } from "node:os";
 import * as fs from "node:fs";
-import { runAgent, setConfirmHook } from "../../runner-client/agent";
-import { startLocalServer, type LocalServerHandle } from "./local-server";
+import { setConfirmHook } from "./tools";
+import { runRunner } from "./runner-protocol";
 import { runLocalTask } from "./agent-loop";
 import { existsSync, readFileSync as rfs, mkdirSync as mkd } from "node:fs";
 
@@ -31,8 +32,6 @@ let agentRunning = false;
 let agentStatus: "offline" | "online" | "error" = "offline";
 let stopAgent = () => {};
 let autoStart = false; // C-3：开机自启（托盘菜单可切换）
-let localServer: LocalServerHandle | null = null;
-let localPort = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let agentRetryMs = 10_000; // 断线重连退避（10s 起，翻倍至 60s 封顶；成功后重置）
 
@@ -143,7 +142,7 @@ const attemptAgent = (): void => {
   if (!cfg?.TEAM_PI_CENTER_URL || !cfg?.AGENT_RUNNER_OPERATOR_TOKEN) return;
   if (agentRunning) return;
   agentRunning = true;
-  void runAgent({
+  void runRunner({
     env: { ...process.env, ...cfg } as NodeJS.ProcessEnv,
     shouldStop: () => !agentRunning,
     onTaskPackage: onTaskPackageHandler,
@@ -167,7 +166,7 @@ const startAgent = () => {
   // 能力探测（spawnSync which）与工具执行（grep/find/git 子进程）全部继承此 PATH
   process.env.PATH = `/opt/homebrew/bin:/usr/local/bin:/usr/local/sbin:${process.env.HOME}/.bun/bin:${process.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`;
   const env = { ...process.env, ...cfg } as NodeJS.ProcessEnv;
-  void runAgent({
+  void runRunner({
     env,
     shouldStop: () => !agentRunning,
     onTaskPackage: onTaskPackageHandler,
@@ -178,7 +177,7 @@ const startAgent = () => {
     if (!agentRunning) return; // 用户主动退出/应用退出不再重连
     reconnectTimer = setTimeout(() => { if (agentRunning) { console.log("[pi-desk] 自动重连 agent…"); attemptAgent(); } }, agentRetryMs);
   });
-  // runAgent 本身不回报在线态——靠 poll 成功与否推断：首个成功 poll 由日志/心跳体现，这里以启动即 online 简化（C-2 精化）
+  // runRunner 启动即报 online（首个 poll 失败由 onPollError 修正为 error 态）
   setTimeout(() => { if (agentRunning) setStatus("online"); }, 4000);
   return true;
 };
@@ -294,7 +293,32 @@ ipcMain.handle("desk:connect", async (_e, cfg: { center: string; name?: string; 
   sendState();
   return { ok: true };
 });
-ipcMain.handle("desk:openBoard", () => { makeWin(); }); // 本地窗口即看板（本地优先——不再开浏览器看云端）
+ipcMain.handle("desk:openBoard", () => { makeWin(); }); // 主窗即看板（中心单一真相源 + token 免登录）
+
+// ---------- P-2 本机能力（contextBridge 注入——客户端能力，非本地伪装服务） ----------
+ipcMain.handle("desk:browseLocal", (_e, dir?: string) => {
+  const target = (dir && String(dir).trim()) || "~";
+  const abs = target === "~" ? homedir() : target.startsWith("~/") ? path.join(homedir(), target.slice(2)) : target;
+  try {
+    const entries = require("node:fs").readdirSync(abs, { withFileTypes: true })
+      .filter((d: any) => d.isDirectory())
+      .map((d: any) => ({ dir: true, name: d.name }))
+      .sort((a: any, b: any) => a.name.localeCompare(b.name));
+    return { ok: true, path: abs, entries };
+  } catch (e) { return { ok: false, error: (e as Error).message }; }
+});
+ipcMain.handle("desk:createProjectDir", (_e, input: { name: string; localPath?: string }) => {
+  const name = String(input?.name ?? "").trim();
+  if (!/^[a-zA-Z0-9][\w.-]*$/.test(name)) return { ok: false, error: "项目名非法" };
+  const dir = (input?.localPath ?? "").trim() || path.join(homedir(), "pi-projects", name);
+  try {
+    require("node:fs").mkdirSync(dir, { recursive: true });
+    const ws = JSON.stringify({ name, mode: "runner", ...(input?.localPath ? { localPath: dir } : {}) }, null, 2);
+    require("node:fs").writeFileSync(path.join(dir, "workspace.json"), ws);
+    return { ok: true, dir };
+  } catch (e) { return { ok: false, error: (e as Error).message }; }
+});
+
 
 // ---------- D-4 关于/下载更新页 IPC ----------
 ipcMain.handle("desk:getVersion", () => ({ version: app.getVersion(), platform: process.platform, arch: process.arch }));
@@ -352,18 +376,6 @@ if (!gotLock) { app.quit(); } else {
   app.whenReady().then(() => {
     makeTray();
     const started = startAgent(); // 有配置即常驻启动
-    // D-4 本地优先：起 127.0.0.1 同构镜像（缓存读 0ms + 写转发 + SSE 透传），主窗加载本地看板
-    const c0 = readConfig();
-    if (c0?.TEAM_PI_CENTER_URL) {
-      try {
-        localServer = startLocalServer({
-          centerUrl: c0.TEAM_PI_CENTER_URL, token: c0.AGENT_RUNNER_OPERATOR_TOKEN ?? "",
-          uiDir: path.join(HERE, "ui"),
-          onLog: (m) => console.log(m),
-        });
-        localPort = localServer.port;
-      } catch (e) { console.error("[pi-desk] 本地服务启动失败", e); }
-    }
     makeWin(); // 无配置时是向导；有配置时是状态页（可最小化）
     if (started && configuredNow()) win.show(); // 已配置：主窗=完整看板，打开即用
     void checkUpdate(); // C-2：启动时检查升级（静默，仅新版弹窗）

@@ -47,10 +47,8 @@ function tokenMatches(a: string, b: string): boolean {
  */
 export function authMode(): "off" | "bootstrap" | "on" {
   if (process.env.TEAM_PI_AUTH === "off") return "off";
-  // D-1：用户层（SQLite）有用户 = on；operators.json 迁移后已归档，不能再作为唯一判定
-  if (loadOperators().length) return "on";
-  if (hasAnyUser()) return "on";
-  return "bootstrap";
+  // P-3 纯粹化：用户层（SQLite）是唯一身份源（operators.json 已迁移归档，双轨退役）
+  return hasAnyUser() ? "on" : "bootstrap";
 }
 
 export interface OperatorContext { operator: string | null }
@@ -64,17 +62,14 @@ export function resolveOperator(req: Request): string | null {
   if (m?.[1]) token = m[1];
   if (!token) { try { token = new URL(req.url).searchParams.get("token") ?? ""; } catch { /* 非 http URL */ } }
   if (!token) return null;
+  // P-3 纯粹化：只走用户层（会话 token / legacy_tokens 表——迁移时已入库）。operators.json 原路兜底退役。
   const u = resolveToken(token);
-  if (u) return u.user.name;
-  const hit = loadOperators().find((o) => tokenMatches(o.token, token));
-  return hit?.name ?? null;
+  return u?.user.name ?? null;
 }
 
-/** 登录校验（POST /auth/login）：D-1 走用户名+密码；兼容老 name+token 双因子（operators.json 迁移期） */
+/** 登录校验（POST /auth/login）：用户名+密码（用户层唯一路径） */
 export function verifyLogin(name: string, token: string): boolean {
-  if (verifyPassword(String(name), String(token))) return true;
-  const hit = loadOperators().find((o) => o.name === String(name));
-  return Boolean(hit && token && tokenMatches(hit.token, String(token)));
+  return Boolean(verifyPassword(String(name), String(token)));
 }
 
 // ---------- operator 请求上下文（AsyncLocalStorage，沿 await 链传播；对齐 bus.ts ridStore 模式） ----------

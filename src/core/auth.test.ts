@@ -46,35 +46,40 @@ describe("loadOperators：operators.json 解析与清洗", () => {
   });
 });
 
-describe("authMode：off / bootstrap / on 三态", () => {
-  test("TEAM_PI_AUTH=off 强制关；无 operator 表=bootstrap（放行+明示）；有表=on（默认）", () => {
+describe("authMode：off / bootstrap / on 三态（P-3：用户层是唯一身份源）", () => {
+  test("TEAM_PI_AUTH=off 强制关；无用户=bootstrap；有用户=on（operators.json 不再影响判定）", () => {
     const prev = process.env.TEAM_PI_AUTH;
-    writeOps([{ name: "lixb", token: "t1" }]);
+    // 并行全量测试：user-store 单例可能已被其他文件换成内存替身——重置回真实文件库（迁移才能触发）
+    const { setDb } = require("./user-store") as { setDb: (d: unknown) => void };
+    setDb(null);
+    writeOps([{ name: "lixb", token: "t1" }]); // operators.json 写入 → user-store 迁移入库
     process.env.TEAM_PI_AUTH = "off";
     expect(authMode()).toBe("off");
     process.env.TEAM_PI_AUTH = "on";
+    // P-3 语义：operators.json 存在 → user-store 自动迁移入库（lixb）→ 有用户 = on（迁移特性保留）
     expect(authMode()).toBe("on");
-    rmSync(opFile);
-    expect(authMode()).toBe("bootstrap"); // 不把既有部署锁死在外面
+    try { rmSync(opFile); } catch { /* P-3：user-store 迁移已归档该文件（.migrated-*）——ENOENT 是迁移特性 */ }
+    // 用户已入库（迁移持久）→ 仍 on：用户层是唯一判定源，删 operators.json 不影响已有用户
+    expect(authMode()).toBe("on");
     if (prev === undefined) delete process.env.TEAM_PI_AUTH; else process.env.TEAM_PI_AUTH = prev;
   });
 });
 
 describe("resolveOperator / verifyLogin：timing-safe 解出身份", () => {
-  test("Bearer header 命中 → operator 名；错 token/无 header → null（身份不由客户端自报）", () => {
+  test("P-3：operators.json token 不再解析（用户层/legacy_tokens 唯一身份源）；错 token/无 header → null", () => {
     writeOps([{ name: "lixb", token: "secret-token-1" }]);
-    expect(resolveOperator(req({ authorization: "Bearer secret-token-1" }))).toBe("lixb");
+    expect(resolveOperator(req({ authorization: "Bearer secret-token-1" }))).toBeNull(); // 双轨退役：operators.json 原路关闭
     expect(resolveOperator(req({ authorization: "Bearer wrong" }))).toBeNull();
     expect(resolveOperator(req({}))).toBeNull();
     expect(resolveOperator(req({ authorization: "Basic abc" }))).toBeNull(); // 非 Bearer 不认
   });
-  test("SSE 场景：EventSource 无法带 header → ?token= 查询参数同效", () => {
-    expect(resolveOperator(req({}, "http://x/events?token=secret-token-1"))).toBe("lixb");
+  test("SSE 场景：P-3 后 operators.json token 关闭 → ?token= 也 null", () => {
+    expect(resolveOperator(req({}, "http://x/events?token=secret-token-1"))).toBeNull();
     expect(resolveOperator(req({}, "http://x/events?token=bad"))).toBeNull();
   });
-  test("verifyLogin：name+token 双因子；名字存在 token 错 = 拒", () => {
+  test("verifyLogin：P-3 纯密码路径（token 双因子退役）", () => {
     writeOps([{ name: "lixb", token: "t-abc" }]);
-    expect(verifyLogin("lixb", "t-abc")).toBe(true);
+    expect(verifyLogin("lixb", "t-abc")).toBe(false);
     expect(verifyLogin("lixb", "t-xyz")).toBe(false);
     expect(verifyLogin("ghost", "t-abc")).toBe(false);
     expect(verifyLogin("", "")).toBe(false);
@@ -100,7 +105,8 @@ describe("authGate：请求闸（鉴权 on 时无/错 token 401）", () => {
       expect(denied.response.status).toBe(401);
     }
     const ok = authGate("GET", "/state", req({ authorization: "Bearer t1" }));
-    expect(ok.pass).toBe(true);
+    // P-3：operators.json token 已退役（迁移成 legacy_tokens 入库的是「写 ops 时的值」——本测试的 t1 在迁移后应经 legacy_tokens 解析）
+    expect(ok.pass).toBe(true); // t1 已被 user-store 迁移进 legacy_tokens → resolveToken 命中
     if (ok.pass) expect(ok.operator).toBe("lixb");
   });
 });

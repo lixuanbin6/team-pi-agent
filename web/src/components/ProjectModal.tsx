@@ -28,19 +28,21 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
 
   const browseLocal = (dir?: string) => {
     setBrowsing(true);
-    // D-4 本地优先：Pi Desk 内嵌看板（同源）→ 本机直读（1ms 级，绝不出网绕圈）；
-    // 纯浏览器访问（无本地 server）→ 经中心 /projects/browse 中转成员 runner。
-    const localTry = fetch("/local/browse" + (dir ? `?path=${encodeURIComponent(dir)}` : ""))
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("no-local"))))
-      .then((d: { path: string; entries: { dir: boolean; name: string }[] }) => {
-        setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false);
+    // P-2 纯粹化：Pi Desk 环境（window.desk 注入）→ contextBridge 本机直读（客户端能力，非本地伪装服务）；
+    // 纯浏览器 → 经中心 /projects/browse 中转成员 runner（两端各自的实现路径）。
+    const desk = (window as unknown as { desk?: { browseLocal?: (d?: string) => Promise<{ ok: boolean; path?: string; entries?: { dir: boolean; name: string }[]; error?: string }> } }).desk;
+    if (desk?.browseLocal) {
+      desk.browseLocal(dir).then((d) => {
+        if (d.ok && d.entries) setBrowse({ path: d.path ?? "~", entries: d.entries });
+        else onError(d.error ?? "目录不可读");
+        setBrowsing(false);
       });
-    localTry.catch(() => {
-      if (!runnerId) { onError("先选一个在线 Runner"); setBrowsing(false); return; }
-      api<{ path: string; entries: { dir: boolean; name: string }[] }>("/projects/browse", { runnerId, path: dir })
-        .then((d) => { setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false); })
-        .catch((e: any) => { onError(e.message); setBrowsing(false); });
-    });
+      return;
+    }
+    if (!runnerId) { onError("先选一个在线 Runner"); setBrowsing(false); return; }
+    api<{ path: string; entries: { dir: boolean; name: string }[] }>("/projects/browse", { runnerId, path: dir })
+      .then((d) => { setBrowse({ path: d.path, entries: d.entries }); setBrowsing(false); })
+      .catch((e: any) => { onError(e.message); setBrowsing(false); });
   };
 
   const load = (dir?: string) => {
@@ -77,12 +79,12 @@ export function ProjectModal({ onClose, onError, refresh }: { onClose: () => voi
         // 再登记中心（skipLocalCreate——目录已就绪，不再下发 mkdir 弹卡打断）。
         let localReady = false;
         try {
-          const r = await fetch("/local/create-project-dir", {
-            method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name: finalName, localPath: localPath.trim() || undefined }),
-          });
-          if (r.ok) localReady = true;
-        } catch { /* 无本地 server（纯浏览器）→ 走中心确认卡流程 */ }
+          const desk = (window as unknown as { desk?: { createProjectDir?: (i: { name: string; localPath?: string }) => Promise<{ ok: boolean; dir?: string; error?: string }> } }).desk;
+          if (desk?.createProjectDir) {
+            const r = await desk.createProjectDir({ name: finalName, localPath: localPath.trim() || undefined });
+            localReady = r.ok;
+          }
+        } catch { /* 纯浏览器环境 → 本地建目录跳过（中心纯账本登记） */ }
         const d = await api<{ ok: boolean; note: string; localCreate?: { ok: boolean; error?: string } }>("/projects/create", {
           name: finalName,
           runnerId,
