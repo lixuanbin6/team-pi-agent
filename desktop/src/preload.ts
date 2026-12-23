@@ -42,4 +42,6 @@ contextBridge.exposeInMainWorld("desk", {
   runLocalTask: (input: { instruction: string; worktree?: string }) => ipcRenderer.invoke("desk:runLocalTask", input),
   onProgress: (cb: (m: string) => void) => { ipcRenderer.on("task:progress", (_e, m) => cb(m)); },
   onUiCommand: (cb: (cmd: string) => void) => { ipcRenderer.on("desk:ui-command", (_e, c) => cb(c)); },
+  prepareProject: (name: string) => ipcRenderer.invoke("desk:prepareProject", name),
+  listProjects: () => ipcRenderer.invoke("desk:listProjects"),
 });

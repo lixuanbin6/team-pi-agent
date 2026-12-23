@@ -45,7 +45,7 @@
     "vite": "^8.4.2",
     "vitest": "^5.1.2"
   },
-  "version": "1.0.0",
+  "version": "0.9.1",
   "description": "团队 pi-agent 工单工作流",
   "author": "lixb",
   "main": "electron/main.cjs"

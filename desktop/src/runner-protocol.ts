@@ -41,11 +41,11 @@ async function apiPost(fetchImpl: typeof fetch, center: string, path: string, bo
 
 /** 注册（或凭 401 触发重注册换 token）。身份状态存本机（同中心+同名才复用）。 */
 export async function registerRunner(
-  fetchImpl: typeof fetch, centerUrl: string, env: AgentEnv, opts: { name: string },
+  fetchImpl: typeof fetch, centerUrl: string, env: AgentEnv, opts: { name: string; force?: boolean },
 ): Promise<RunnerIdentity> {
   const saved = loadState();
-  if (saved && saved.centerUrl === centerUrl && saved.name === opts.name) {
-    return { runnerId: saved.runnerId, token: saved.token }; // 复用身份；失效由首个 401 触发重注册
+  if (!opts.force && saved && saved.centerUrl === centerUrl && saved.name === opts.name) {
+    return { runnerId: saved.runnerId, token: saved.token }; // 复用身份；失效由首个 401 触发重注册（force 时强制换新）
   }
   const capabilities = [...CORE_CAPABILITIES, ...probeCapabilities().filter((c) => !CORE_CAPABILITIES.includes(c))];
   const { status, json } = await apiPost(fetchImpl, centerUrl, "/runner/register", {
@@ -92,7 +92,9 @@ export async function runRunner(opts: RunRunnerOpts): Promise<void> {
   console.log(`[pi-desk] runner 注册/复用 id=${identity.runnerId}（poll 间隔 ${pollMs}ms）`);
   opts.onRegistered?.(identity);
   let reRegister = async () => {
-    identity = await registerRunner(doFetch, centerUrl, env, { name });
+    // 401 = 本机保存的 token 失效（中心重启/记录清除）→ 强制重新注册换新 token
+    console.log("[pi-desk] token 失效 → 强制重注册");
+    identity = await registerRunner(doFetch, centerUrl, env, { name, force: true });
     opts.onRegistered?.(identity);
   };
 
@@ -111,7 +113,7 @@ export async function runRunner(opts: RunRunnerOpts): Promise<void> {
       continue;
     }
     if (res.status !== 200) {
-      opts.onPollError?.(`poll ${res.status}: ${res.json?.error ?? ""}`);
+      console.log(`[pi-desk] poll 异常 ${res.status}: ${res.json?.error ?? ""}（10s 后重试）`);
       await new Promise((r) => setTimeout(r, 10_000));
       continue;
     }

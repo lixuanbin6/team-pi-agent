@@ -111,3 +111,23 @@ async function loadManifest() {
 window.desk.onUiCommand?.((cmd) => {
   if (cmd === "open-about") { $("statusPage").classList.add("hidden"); $("wizard").classList.add("hidden"); $("taskPage").classList.add("hidden"); $("modelPage").classList.add("hidden"); $("aboutPage").classList.remove("hidden"); loadManifest(); }
 });
+
+// ---------- W-3 准备项目 ----------
+window.desk.onUiCommand?.((cmd) => {
+  if (cmd === "open-prepare") {
+    $("statusPage").classList.add("hidden"); $("wizard").classList.add("hidden");
+    $("preparePage").classList.remove("hidden");
+    window.desk.listProjects().then((r) => {
+      $("prepSel").innerHTML = (r.list ?? []).map((w) => `<option value="${w.name}">${w.name}</option>`).join("") || "<option>（无团队项目）</option>";
+    });
+  }
+});
+$("btnPrep").addEventListener("click", async () => {
+  const name = $("prepSel").value;
+  if (!name) return;
+  $("btnPrep").disabled = true; $("taskOut2").textContent = "拉取中…";
+  const r = await window.desk.prepareProject(name);
+  $("taskOut2").textContent = (r.ok ? "✅ 就绪：" : "❌ ") + (r.dir || r.error || "");
+  $("btnPrep").disabled = false;
+});
+$("btnPrepBack").addEventListener("click", () => { $("preparePage").classList.add("hidden"); $("statusPage").classList.remove("hidden"); });

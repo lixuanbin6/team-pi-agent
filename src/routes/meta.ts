@@ -85,11 +85,21 @@ export const metaRoutes = (d: MetaDeps): RouteTable => ({
       // D-2 边界：本机模式项目（projects-registry）并入列表——它们的数据在成员本机（无云端目录），
       // 不合并则看板「看不到项目」。runnerMode 标记供前端区分展示。
       const registered = listRegistered();
-      const dirNames = new Set(dirList.map((w) => w.name));
-      const localOnes = registered
-        .filter((r) => !dirNames.has(r.name))
-        .map((r) => ({ name: r.name, kind: "project" as const, runnerMode: true, runnerOnline: r.runnerOnline }));
-      return Response.json({ current: d.currentWorkspace(), list: [...dirList, ...localOnes] });
+      const regByName = new Map(registered.map((r) => [r.name, r]));
+      // W v2：注册表项目统一带团队元数据（repo/基线）——无论有无云端目录（fetchProjectMeta 数据源）
+      const withMeta = dirList.map((w) => {
+        const r = regByName.get(w.name);
+        if (!r) return w;
+        regByName.delete(w.name);
+        return { ...w, runnerMode: true, runnerOnline: r.runnerOnline, ...(r.repo ? { repo: r.repo } : {}), ...(r.worktreeBaseBranch ? { worktreeBaseBranch: r.worktreeBaseBranch } : {}), ...(r.localPath ? { localPath: r.localPath } : {}) };
+      });
+      const localOnes = [...regByName.values()].map((r) => ({
+        name: r.name, kind: "project" as const, runnerMode: true, runnerOnline: r.runnerOnline,
+        ...(r.repo ? { repo: r.repo } : {}),
+        ...(r.worktreeBaseBranch ? { worktreeBaseBranch: r.worktreeBaseBranch } : {}),
+        ...(r.localPath ? { localPath: r.localPath } : {}),
+      }));
+      return Response.json({ current: d.currentWorkspace(), list: [...withMeta, ...localOnes] });
     },
     "GET /apitest": () => {
       const cfg0 = (() => { try { return JSON.parse(readFileSync(d.workspaceFile(), "utf8")); } catch { return {}; } })().apiTest ?? null;

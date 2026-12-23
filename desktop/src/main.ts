@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import { setConfirmHook } from "./tools";
 import { runRunner } from "./runner-protocol";
 import { runLocalTask } from "./agent-loop";
+import { ensureTicketWorkspace, ensureProjectReady, fetchProjectMeta } from "./workspace-ready";
 import { existsSync, readFileSync as rfs, mkdirSync as mkd } from "node:fs";
 
 const HERE = __dirname;
@@ -126,6 +127,22 @@ const configuredNow = () => {
 const onTaskPackageHandler = async (args: Record<string, unknown>): Promise<{ ok: boolean; result?: string; error?: string }> => {
   const apiKey = readModelKey();
   if (!apiKey) return { ok: false, error: "未配置我的模型 Key（菜单栏 → 我的模型 Key）" };
+  // W-3 前置就绪：repo 不在 → 自动 clone；worktree 不在 → 自动 git worktree add（「读不到就自己拉代码」）
+  const ticketId = String(args.ticketId ?? "");
+  const cfgNow = readConfig();
+  if (ticketId && cfgNow?.TEAM_PI_CENTER_URL) {
+    const { loadState } = await import("./ticket-meta");
+    const tm = loadState ? loadState(ticketId, cfgNow.TEAM_PI_CENTER_URL, cfgNow.AGENT_RUNNER_OPERATOR_TOKEN ?? "") : null;
+    const project = String((args as Record<string, unknown>).project ?? tm?.project ?? "");
+    if (project) {
+      sendToRenderer("task:progress", `🔄 就绪检查（项目 ${project}）…`);
+      const ready = await ensureTicketWorkspace(cfgNow.TEAM_PI_CENTER_URL, cfgNow.AGENT_RUNNER_OPERATOR_TOKEN ?? "", ticketId, project,
+        (m) => sendToRenderer("task:progress", m),
+        { legacyPath: typeof args.worktree === "string" ? args.worktree : undefined });
+      if (!ready.ok) return { ok: false, error: ready.error ?? "工作区就绪失败" };
+      (args as Record<string, unknown>).worktree = ready.dir;
+    }
+  }
   const instruction = String(args.instruction ?? `工单 ${args.ticketId} 进入 ${args.stage}`);
   const result = await runLocalTask({
     apiKey,
@@ -212,6 +229,7 @@ const makeTray = () => {
     { type: "separator" },
     { label: "运行本地任务…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-task"); } },
     { label: "我的模型 Key…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-model"); } },
+    { label: "准备项目…", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-prepare"); } },
     { label: "关于与下载", click: () => { makeWin(); win?.webContents.send("desk:ui-command", "open-about"); } },
     { label: "检查更新", click: () => void checkUpdate() },
     { label: "退出", click: () => { agentRunning = false; app.quit(); } },
@@ -298,6 +316,26 @@ ipcMain.handle("desk:connect", async (_e, cfg: { center: string; name?: string; 
   return { ok: true };
 });
 ipcMain.handle("desk:openBoard", () => { makeWin(); }); // 主窗即看板（中心单一真相源 + token 免登录）
+
+// ---------- W-3 准备项目（手动预拉取：睡前挂着 clone 大仓库） ----------
+ipcMain.handle("desk:prepareProject", async (_e, project: string) => {
+  const c = readConfig();
+  if (!c?.TEAM_PI_CENTER_URL) return { ok: false, error: "未配置中心" };
+  sendToRenderer("task:progress", `🔄 准备项目 ${project}…`);
+  const meta = await fetchProjectMeta(c.TEAM_PI_CENTER_URL, c.AGENT_RUNNER_OPERATOR_TOKEN ?? "", String(project));
+  if (!meta) return { ok: false, error: `中心无项目 ${project}` };
+  const r = await ensureProjectReady(meta, (m) => sendToRenderer("task:progress", m));
+  return r;
+});
+ipcMain.handle("desk:listProjects", async () => {
+  const c = readConfig();
+  if (!c?.TEAM_PI_CENTER_URL) return { list: [] };
+  try {
+    const res = await fetch(`${c.TEAM_PI_CENTER_URL}/workspaces`, { headers: { authorization: `Bearer ${c.AGENT_RUNNER_OPERATOR_TOKEN}` } });
+    const d = (await res.json()) as { list?: { name: string; runnerMode?: boolean }[] };
+    return { list: (d.list ?? []).filter((w) => w.runnerMode) };
+  } catch { return { list: [] }; }
+});
 
 // ---------- P-2 本机能力（contextBridge 注入——客户端能力，非本地伪装服务） ----------
 ipcMain.handle("desk:browseLocal", (_e, dir?: string) => {

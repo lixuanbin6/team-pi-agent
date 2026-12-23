@@ -195,18 +195,24 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         // runner 当下在线——执行时路由 guard 自然按在线状态路由，登记不需要「人此刻在场」。
         if (skipLocalCreate && !runner) return Response.json({ error: `runner ${rid} 未注册过（先在客户端连接一次）` }, { status: 400 });
         if (!skipLocalCreate && (!runner || !runner.online)) return Response.json({ error: `runner ${rid} 不在线或未注册（先在本机启动代理）` }, { status: 400 });
+        // W v2 登记：项目 = 团队资产（git 元数据优先；runnerId/localPath 仅 v1 兼容）
+        const extra = (body as Record<string, unknown>).workspaceConfig;
+        const wc = (extra ?? {}) as Record<string, unknown>;
+        const repoCfg = (wc.repo ?? (body as Record<string, unknown>).repo ?? {}) as Record<string, unknown>;
+        const repoRemote = typeof repoCfg.remote === "string" && repoCfg.remote.trim() ? repoCfg.remote.trim()
+          : typeof repo === "string" && repo.trim() ? repo.trim() : "";
         const reg = registerProject(String(name), rid, {
           ...(description ? { description: String(description) } : {}),
+          // v2 团队元数据：repo（各终端自行 clone）+ worktree 基线
+          ...(repoRemote ? { repo: { remote: repoRemote, ...(typeof repoCfg.mainBranch === "string" ? { mainBranch: repoCfg.mainBranch } : {}), ...(typeof repoCfg.developBranch === "string" ? { developBranch: repoCfg.developBranch } : {}) } } : {}),
+          ...(typeof wc.worktreeBaseBranch === "string" ? { worktreeBaseBranch: wc.worktreeBaseBranch } : {}),
           ...(localPath ? { localPath: String(localPath) } : {}),
         });
         if (!reg.ok) return Response.json({ error: reg.error }, { status: reg.status });
-        auditHere("project.runner.register", String(name), `runner=${runner?.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
-        // 断点根治（复盘 #1/#2）：workspace.json 配置主副本写中心——会话装配（角色工具/MCP 连接器/
-        // 记忆/知识库）全在中心跑，缺它则工具全不装配（模型看到「扩展未启用」，pdp-parent 实测踩坑）。
-        // 客户端执行副本由首开回合自建（tools 路由用）；mcp/yunxiao 节从请求体透传（调用方知情），缺省最小可用。
+        auditHere("project.register", String(name), `${repoRemote ? `团队项目 repo=${repoRemote}` : `runner=${runner?.name}(${rid})`} localPath=${localPath ? String(localPath) : "(各终端 ~/pi-projects)"}`);
+        // 断点根治（复盘 #1/#2）：workspace.json 配置主副本写中心（会话装配依赖）。
         try {
           const cfg = { name: String(name), mode: "runner", ...(localPath ? { localPath: String(localPath) } : {}) };
-          const extra = (body as Record<string, unknown>).workspaceConfig;
           if (extra && typeof extra === "object") Object.assign(cfg, extra);
           const projDir = join(WF_ROOT, "projects", String(name));
           mkdirSync(projDir, { recursive: true });

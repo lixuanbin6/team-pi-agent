@@ -46,10 +46,10 @@ describe("registerProject（登记）", () => {
     expect(dup).toMatchObject({ ok: false, status: 409 });
   });
 
-  test("名称校验：空名/非法字符/非法 runnerId → 400", () => {
+  test("名称校验：空名/非法字符 → 400；W v2：runnerId 可选（团队项目无机器绑定）", () => {
     expect(registerProject("", "r-1", opts())).toMatchObject({ ok: false, status: 400 });
     expect(registerProject("bad name!", "r-1", opts())).toMatchObject({ ok: false, status: 400 });
-    expect(registerProject("ok-name", " ", opts())).toMatchObject({ ok: false, status: 400 });
+    expect(registerProject("ok-name", " ", opts())).toMatchObject({ ok: true }); // W v2：空 runnerId = 团队项目（合法）
     expect(PROJECT_NAME_RE.test("a.b_c-d1")).toBe(true);
     expect(PROJECT_NAME_RE.test("-lead")).toBe(false);
   });

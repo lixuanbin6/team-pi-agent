@@ -149,8 +149,9 @@ export function runnerRouteGuardExtension(key: string, deps: RunnerRouteDeps = {
       const args = (event.input ?? event.args ?? {}) as Record<string, unknown>;
       const rawTimeout = args.timeoutMs;
       const timeoutMs = typeof rawTimeout === "number" && Number.isFinite(rawTimeout) ? rawTimeout : undefined;
-      // 归属路由优先：执行节点钉定为项目登记的 runner（不按能力广播——多 runner 在线时不能串机执行）
-      if (pinned) {
+      // 归属路由：v1 项目（登记 runnerId）钉定执行节点；v2 团队项目（无 runnerId）按能力广播（W 批次：
+      // 项目=团队资产，任何就绪终端可执行——repo 自行 clone、worktree 自建）
+      if (pinned?.runnerId) {
         const st = deps.pinnedRunnerOnline ? deps.pinnedRunnerOnline(pinned.runnerId) : runnerOnlineById(pinned.runnerId);
         if (!st || !st.online) {
           audit(key, "runner.route.block", declared, `项目 ${project} 归属 runner=${pinned.runnerId} 当前离线`);

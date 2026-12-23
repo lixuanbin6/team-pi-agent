@@ -91,6 +91,15 @@ textarea#taskInst { width: 100%; border: 1px solid #333; border-radius: 8px; bac
     <button id="btnAboutBack" class="primary" style="margin-top:10px">返回</button>
   </div>
 
+  <div id="preparePage" class="hidden">
+    <h1>准备项目</h1>
+    <p class="sub">提前 clone 团队项目到本机（大仓库建议睡前挂着拉）</p>
+    <div class="field"><label>项目</label><select id="prepSel"></select></div>
+    <button class="primary" id="btnPrep">拉取/检查</button>
+    <pre id="taskOut2" class="task-out"></pre>
+    <button id="btnPrepBack" class="primary" style="margin-top:10px">返回</button>
+  </div>
+
   <div id="statusPage" class="hidden">
     <div class="status-card">
       <div class="row"><span class="k">状态</span><span id="stStatus">—</span></div>

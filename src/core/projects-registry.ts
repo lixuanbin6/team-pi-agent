@@ -22,10 +22,17 @@ export const DEFAULT_LOCAL_DIR_PREFIX = "$HOME/pi-projects";
 
 export interface RegisteredProject {
   name: string;
-  runnerId: string;
   registeredAt: string; // ISO 时间戳
   description?: string;
-  /** 成员本机路径（纯元数据；中心不检查存在性，语义由 runner 侧解释） */
+  // ---- W 批次（2026-12-24）：项目 = 团队资产（git 元数据），与机器无关 ----
+  /** git 远端（团队共享；各终端自行 clone——「读不到就自己拉代码」） */
+  repo?: { remote: string; mainBranch?: string; developBranch?: string };
+  /** 工单 worktree 的基线分支（缺省 main；中心只记逻辑标识，路径各终端解析） */
+  worktreeBaseBranch?: string;
+  // ---- v1 兼容字段（历史登记的机器绑定；新登记不再写入，读取兼容） ----
+  /** @deprecated v1 机器绑定——v2 项目属团队，任何成员终端可执行 */
+  runnerId?: string;
+  /** @deprecated v1 登记机器路径——v2 各终端自己的 ~/pi-projects/<name> */
   localPath?: string;
 }
 
@@ -49,14 +56,25 @@ function readStore(file: string): RegistryStore {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
       if (!v || typeof v !== "object" || Array.isArray(v)) continue;
       const o = v as Record<string, unknown>;
-      if (typeof o.runnerId !== "string" || !o.runnerId.trim()) continue;
-      out[k] = {
-        name: k,
-        runnerId: o.runnerId.trim(),
-        registeredAt: typeof o.registeredAt === "string" ? o.registeredAt : "",
-        ...(typeof o.description === "string" && o.description ? { description: o.description } : {}),
-        ...(typeof o.localPath === "string" && o.localPath ? { localPath: o.localPath } : {}),
-      };
+      // W v2：项目条目 = name + registeredAt（repo 元数据可选——旧条目无 repo 仍可读，执行侧回退旧路径语义）
+      if (typeof o.registeredAt !== "string" || !o.registeredAt) continue;
+      const entry: RegisteredProject = { name: k, registeredAt: o.registeredAt };
+      if (typeof o.description === "string" && o.description) entry.description = o.description;
+      if (o.repo && typeof o.repo === "object" && !Array.isArray(o.repo)) {
+        const r = o.repo as Record<string, unknown>;
+        if (typeof r.remote === "string" && r.remote.trim()) {
+          entry.repo = {
+            remote: r.remote.trim(),
+            ...(typeof r.mainBranch === "string" && r.mainBranch ? { mainBranch: r.mainBranch } : {}),
+            ...(typeof r.developBranch === "string" && r.developBranch ? { developBranch: r.developBranch } : {}),
+          };
+        }
+      }
+      if (typeof o.worktreeBaseBranch === "string" && o.worktreeBaseBranch) entry.worktreeBaseBranch = o.worktreeBaseBranch;
+      // v1 兼容读（旧登记的机器绑定字段——新代码不再消费，但保留不丢）
+      if (typeof o.runnerId === "string" && o.runnerId.trim()) entry.runnerId = o.runnerId.trim();
+      if (typeof o.localPath === "string" && o.localPath) entry.localPath = o.localPath;
+      out[k] = entry;
     }
     return out;
   } catch (e) {
@@ -83,27 +101,30 @@ function writeStore(file: string, store: RegistryStore): void {
 export function registerProject(
   name: string,
   runnerId: string,
-  opts: RegistryOpts & { description?: string; localPath?: string } = {},
+  opts: RegistryOpts & { description?: string; localPath?: string; repo?: { remote: string; mainBranch?: string; developBranch?: string }; worktreeBaseBranch?: string } = {},
 ): { ok: true; project: RegisteredProject } | { ok: false; error: string; status: 400 | 409 } {
   const nm = String(name ?? "");
   if (!nm || !PROJECT_NAME_RE.test(nm)) {
     return { ok: false, error: "项目名必填，且只能含字母数字 . - _", status: 400 };
   }
+  // W v2：runnerId 可选（项目 = 团队资产，任何成员终端可执行；v1 传了仅作兼容记录）
   const rid = String(runnerId ?? "").trim();
-  if (!rid) return { ok: false, error: "runnerId 必填（本机模式项目必须归属一个 runner）", status: 400 };
-  // D-2 边界修复：不再校验云端 projects/ 目录同名——本机模式项目的数据在成员本机，
-  // 云端目录属于云端模式项目，两者并存合法（职责边界：中心只管自己的登记表，不越界管本机文件系统）。
+  // D-2 边界修复：不再校验云端 projects/ 目录同名——两形态并存合法。
   const file = opts.file ?? projectsRegistryFile();
   const store = readStore(file);
   if (store[nm]) {
-    return { ok: false, error: `项目 ${nm} 已登记在本机模式（runner=${store[nm].runnerId}）——重复登记`, status: 409 };
+    return { ok: false, error: `项目 ${nm} 已登记${store[nm].repo ? "（团队项目）" : `（runner=${store[nm].runnerId ?? "?"}）`}——重复登记`, status: 409 };
   }
   const now = opts.now ?? Date.now();
   const project: RegisteredProject = {
     name: nm,
-    runnerId: rid,
     registeredAt: new Date(now).toISOString(),
     ...(opts.description ? { description: String(opts.description) } : {}),
+    // W v2：git 元数据（团队共享）——登记时录入，各终端按需 clone
+    ...(opts.repo?.remote ? { repo: opts.repo } : {}),
+    ...(opts.worktreeBaseBranch ? { worktreeBaseBranch: String(opts.worktreeBaseBranch) } : {}),
+    // v1 兼容（机器绑定字段；新登记无 runnerId 时不写）
+    ...(rid ? { runnerId: rid } : {}),
     ...(opts.localPath ? { localPath: String(opts.localPath) } : {}),
   };
   store[nm] = project;
@@ -127,7 +148,7 @@ export function listRegistered(opts: RegistryOpts & { runnersFile?: string } = {
   const runners = new Map(listRunners({ ...(opts.runnersFile ? { file: opts.runnersFile } : {}), ...(opts.now !== undefined ? { now: opts.now } : {}) }).map((r) => [r.id, r]));
   return Object.values(readStore(file))
     .map((p) => {
-      const r = runners.get(p.runnerId);
+      const r = p.runnerId ? runners.get(p.runnerId) : undefined;
       return { ...p, ...(r ? { runnerName: r.name } : {}), runnerOnline: r?.online === true };
     })
     .sort((a, b) => (a.registeredAt < b.registeredAt ? 1 : a.registeredAt > b.registeredAt ? -1 : a.name < b.name ? -1 : 1));

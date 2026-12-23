@@ -227,9 +227,11 @@ export interface DispatchDeps {
 function dispatchArgs(t: DispatchTask): Record<string, unknown> {
   // D-5 任务包：带 worktree（本机模式项目的 worktree 在成员本机——客户端本地循环用）
   let worktree: string | undefined;
+  let project: string | undefined;
   try {
-    const s = JSON.parse(readFileSync(join(WF_ROOT, "state.json"), "utf8")) as { tickets?: Record<string, { worktree?: string }> };
+    const s = JSON.parse(readFileSync(join(WF_ROOT, "state.json"), "utf8")) as { tickets?: Record<string, { worktree?: string; project?: string }> };
     worktree = s.tickets?.[t.ticketId]?.worktree;
+    project = s.tickets?.[t.ticketId]?.project;
   } catch { /* state 读不到就不带（客户端按指令自行定位） */ }
   return {
     kind: "ticket-dispatch",
@@ -237,6 +239,7 @@ function dispatchArgs(t: DispatchTask): Record<string, unknown> {
     stage: t.stage,
     labels: [...t.labels],
     instruction: t.instruction,
+    ...(project ? { project } : {}),
     ...(worktree ? { worktree } : {}),
     ...(t.command ? { command: t.command } : {}),
   };
@@ -258,9 +261,10 @@ function pushTask(t: DispatchTask, runner: { id: string; name: string }, deps: D
   // 任务包 args 携带工单上下文（客户端本地循环用：个人 key 直连模型+本机工具，完成后回传摘要）。
   const isTaskPackage = t.labels.includes("task-package");
   const tool = t.labels[0]!; // task-package 已声明为 runner 正式能力（poll 按 capability 队列领取）
+  const da = dispatchArgs(t);
   const args = isTaskPackage
-    ? { ticketId: t.ticketId, stage: t.stage, instruction: t.instruction, ...(dispatchArgs(t).worktree ? { worktree: dispatchArgs(t).worktree } : {}) }
-    : dispatchArgs(t);
+    ? { ticketId: t.ticketId, stage: t.stage, instruction: t.instruction, project: da.project, ...(da.worktree ? { worktree: da.worktree } : {}) }
+    : da;
   enqueue({ callId, tool, timeoutMs, args }, { file })
     .then((r) => settle(t, r, now()))
     .catch((e) => reclaim(t, e, env, now()));
