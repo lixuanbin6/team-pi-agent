@@ -80,6 +80,18 @@ export const runnerRoutes = (d: RunnerRouteDeps = {}): RouteTable => ({
       ...(body.truncated === true ? { truncated: true } : {}),
     };
     const res = f(String(body.runnerId ?? ""), bearerToken(req), callId, outcome);
+    // D-5 闭环：任务包（本地 agent 循环）完成 → 结果写入工单事件流（看板活动台账可见，中心记账）。
+    // Pi Desk 回传时带 tool:"task-package" + ticketId + summary——dispatch tool 形态的 result 落工单台账。
+    if (res.ok && body.tool === "task-package" && body.ticketId) {
+      try {
+        const { appendTicketEvent } = require("../core/tickets") as { appendTicketEvent: (id: string, ev: unknown) => unknown };
+        appendTicketEvent(String(body.ticketId), {
+          type: "gate", operator: "runner:task-package", action: outcome.ok ? "task-done" : "task-failed",
+          stage: String(body.stage ?? "developing"), at: new Date().toISOString(),
+          message: outcome.ok ? `本地循环完成：${String(body.summary ?? "").slice(0, 400)}` : `本地循环失败：${String(body.error ?? "").slice(0, 300)}`,
+        });
+      } catch { /* 事件写入失败不影响 result resolve */ }
+    }
     return res.ok ? Response.json(res) : Response.json(res, { status: res.status });
   },
 

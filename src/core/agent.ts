@@ -983,7 +983,14 @@ export async function advance(id: string, to: Stage, confirm = false, opts?: { e
     // 同票同阶段已有在途派发会抛 locked——回炉 developing 属预期场景，静默吞掉（已有在途 = 无需重复入队）；
     // 其余失败只告警不阻断推进（派发是旁路增强，不能卡住工单状态机）。
     if (dispatchAutoEnabled()) {
-      try { const task = enqueueDispatch(id, { stage: "developing" }); console.log(`[dispatch] ${id} developing 已自动入队（${task.id}）`); }
+      // D-5 边界：本机模式项目（登记表有）→ 派发任务包（Pi Desk 本地循环执行，个人 key 直连模型）；
+      // 云端模式项目 → 旧路径（labels 缺省 bash——云端执行）。
+      let labels: string[] | undefined;
+      try {
+        const { getRegistered } = require("./projects-registry") as { getRegistered: (n: string) => unknown };
+        if (getRegistered(tk.project ?? "")) labels = ["task-package"];
+      } catch { /* 登记表读不到按旧路径 */ }
+      try { const task = enqueueDispatch(id, { stage: "developing", ...(labels ? { labels } : {}) }); console.log(`[dispatch] ${id} developing 已自动入队（${task.id}${labels ? " task-package" : ""}）`); }
       catch (e) { if ((e as { code?: string })?.code !== "locked") console.warn(`[dispatch] ${id} 自动入队失败（不阻断）:`, (e as Error)?.message); }
     }
   }

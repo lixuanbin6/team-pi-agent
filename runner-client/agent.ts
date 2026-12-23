@@ -402,6 +402,11 @@ async function handleCall(
       // D-5：任务包（工单开发回合）→ 本地 agent 循环（Pi Desk 注入——个人 key 直连模型+本机工具）
       const r = await deps.onTaskPackage(args);
       outcome = r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error };
+      // 回传体标记（中心落工单台账用：tool+ticketId 驱动事件写入）
+      (outcome as Record<string, unknown>).tool = "task-package";
+      (outcome as Record<string, unknown>).ticketId = String(args.ticketId ?? "");
+      (outcome as Record<string, unknown>).stage = String(args.stage ?? "developing");
+      if (r.ok) (outcome as Record<string, unknown>).summary = r.result;
     } else if (call.tool === "task-package") {
       outcome = { ok: false, error: "该代理不支持任务包（终端版无本地循环）——请用 Pi Desk 客户端或改派 bash" };
     } else {
