@@ -130,7 +130,10 @@ export function enqueueDispatch(ticketId: string, opts: EnqueueOpts = {}): Dispa
   }
   const id = String(ticketId ?? "").trim();
   if (!id) throw new DispatchError("unknown-ticket", "缺少 ticketId");
-  if (!(opts.ticketExists ?? defaultTicketExists)(id)) {
+  // F-1 对话即任务包：c- 独立会话也是合法派发对象（Pi Desk 对话派回本机执行）——
+  // 会话不在 state.json，经 convs 域校验（convs.json 有记录或新会话直接放行——对话天然可新建）
+  const isConv = id.startsWith("c-");
+  if (!isConv && !(opts.ticketExists ?? defaultTicketExists)(id)) {
     throw new DispatchError("unknown-ticket", `未知工单 ${id}（state.json 无此票——派发只接受真实工单）`);
   }
   const stage = String(opts.stage ?? "").trim() || "developing";

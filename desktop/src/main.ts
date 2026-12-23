@@ -30,6 +30,7 @@ let tray: Tray | null = null;
 let win: BrowserWindow | null = null;
 let agentRunning = false;
 let agentStatus: "offline" | "online" | "error" = "offline";
+let currentRunnerId = "";
 let stopAgent = () => {};
 let autoStart = false; // C-3：开机自启（托盘菜单可切换）
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -145,6 +146,7 @@ const attemptAgent = (): void => {
   void runRunner({
     env: { ...process.env, ...cfg } as NodeJS.ProcessEnv,
     shouldStop: () => !agentRunning,
+    onRegistered: (id: { runnerId: string }) => { currentRunnerId = id.runnerId; try { win?.webContents.send("desk:runner-id", id.runnerId); } catch {} },
     onTaskPackage: onTaskPackageHandler,
   }).catch((e) => {
     console.error("[pi-desk] agent 断开：", (e as Error)?.message ?? e, `→ ${Math.round(agentRetryMs / 1000)}s 后重连`);
@@ -169,6 +171,7 @@ const startAgent = () => {
   void runRunner({
     env,
     shouldStop: () => !agentRunning,
+    onRegistered: (id: { runnerId: string }) => { currentRunnerId = id.runnerId; try { win?.webContents.send("desk:runner-id", id.runnerId); } catch {} },
     onTaskPackage: onTaskPackageHandler,
     // poll 间隔由 env（AGENT_RUNNER_POLL_MS）控制；setup.sh 装过的 config 可能带——桌面交互场景同 5s
   }).catch((e) => {
@@ -252,6 +255,7 @@ const makeWin = () => {
 };
 
 // ---------- IPC ----------
+ipcMain.handle("desk:getRunnerId", () => ({ runnerId: currentRunnerId }));
 ipcMain.handle("desk:getState", () => {
   const cfg = readConfig();
   return {

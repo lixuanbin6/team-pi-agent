@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
 import { heartbeatRunner, listRunners, pollForRunner, registerRunner, resultForRunner, type RemoteCallResult } from "../core/runner-hub";
+import { emit } from "../core/bus";
 import type { RouteTable } from "./types";
 
 export interface RunnerRouteDeps {
@@ -91,6 +92,19 @@ export const runnerRoutes = (d: RunnerRouteDeps = {}): RouteTable => ({
           message: outcome.ok ? `本地循环完成：${String(body.summary ?? "").slice(0, 400)}` : `本地循环失败：${String(body.error ?? "").slice(0, 300)}`,
         });
       } catch { /* 事件写入失败不影响 result resolve */ }
+      // F-1 对话即任务包：会话式指令（instruction 带 [会话 id:role] 前缀）→ 结果写会话历史 + SSE 推流，
+      // WebView 对话流实时显示本机执行的回复（对话闭环：本地跑、中心记、看板见）。
+      const convMatch = /^\[会话 ([^\]]+)\]/.exec(String((body as any).instruction ?? ""));
+      if (convMatch) {
+        try {
+          const { appendHist, curSeq } = require("../core/history") as { appendHist: (k: string, who: string, text: string) => unknown; curSeq: (k: string) => number };
+          const convKey = String(convMatch[1]);
+          const reply = outcome.ok ? String(body.result ?? "") : `❌ 本地执行失败：${String(body.error ?? "")}`;
+          appendHist(convKey, "assistant", reply);
+          emit({ key: convKey, type: "agent-message", text: reply, at: new Date().toISOString() });
+          emit({ key: convKey, type: "done", at: new Date().toISOString() });
+        } catch { /* 会话回写失败不影响 dispatch 结算 */ }
+      }
     }
     return res.ok ? Response.json(res) : Response.json(res, { status: res.status });
   },

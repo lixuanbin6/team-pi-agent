@@ -89,6 +89,7 @@ export async function runRunner(opts: RunRunnerOpts): Promise<void> {
   console.log(`[pi-desk] 执行器自检：${capabilities.join(", ")}`);
 
   let identity = await registerRunner(doFetch, centerUrl, env, { name });
+  console.log(`[pi-desk] runner 注册/复用 id=${identity.runnerId}（poll 间隔 ${pollMs}ms）`);
   opts.onRegistered?.(identity);
   let reRegister = async () => {
     identity = await registerRunner(doFetch, centerUrl, env, { name });
@@ -105,6 +106,7 @@ export async function runRunner(opts: RunRunnerOpts): Promise<void> {
       continue;
     }
     if (res.status === 401) {
+      console.log("[pi-desk] poll 401 → 重注册");
       await reRegister();
       continue;
     }
@@ -122,7 +124,7 @@ export async function runRunner(opts: RunRunnerOpts): Promise<void> {
         if (call.tool === "task-package" && opts.onTaskPackage) {
           const r = await opts.onTaskPackage(args);
           outcome = r.ok ? { ok: true, result: r.result } : { ok: false, error: r.error };
-          meta = { tool: "task-package", ticketId: String(args.ticketId ?? ""), stage: String(args.stage ?? "developing"), ...(r.ok ? { summary: r.result } : {}) };
+          meta = { tool: "task-package", ticketId: String(args.ticketId ?? ""), stage: String(args.stage ?? "developing"), instruction: String(args.instruction ?? ""), ...(r.ok ? { summary: r.result } : {}) };
         } else if (call.tool === "task-package") {
           outcome = { ok: false, error: "本执行器不支持任务包" };
         } else {

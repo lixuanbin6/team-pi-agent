@@ -95,6 +95,32 @@ export const agentRoutes = ({ ag, dispatch }: AgentDeps): RouteTable => ({
     },
     "POST /prompt": async (req): Promise<Response> => {
       // {id, message} 默认角色=当前阶段绑定；{id, role, message} 显式召唤（受门控）
+      // ---------- F-1 对话即任务包：Pi Desk WebView 会话（x-desk-runner 头）→ 派回本机执行 ----------
+      // 对话在哪发生，循环就在哪跑：客户端里的对话用客户端的 key+工具（个人 key 直连模型，
+      // 本机工具直达），中心只做记账（结果回写会话历史+SSE 推流）。消除「客户端里说没有执行器」的绕圈。
+      const deskRunner = req.headers.get("x-desk-runner")?.trim();
+      const deskBody = deskRunner ? await req.clone().json().catch(() => ({} as any)) : {};
+      if (deskRunner && !deskBody.steer) {
+        const { enqueueDispatch } = await import("../core/dispatcher");
+        try {
+          const id = String(deskBody.id ?? "");
+          const message = String(deskBody.message ?? "");
+          const role = deskBody.role ? String(deskBody.role) : undefined;
+          if (!id || !message.trim()) throw new Error("id/message 必填");
+          const t0 = isConvId(id) ? convTicket(id) : upsert(id);
+          const roleName0 = role ?? resolveStage((t0 as { kind?: TicketKind }).kind, getWorkflowFor(t0.project)[t0.stage], (t0 as { scale?: TicketScale }).scale, projectTypeOf(t0.project)).role;
+          const task = enqueueDispatch(id, {
+            stage: (t0 as { stage?: string }).stage ?? "developing",
+            labels: ["task-package"],
+            instruction: `[会话 ${id}${roleName0 ? ` · ${roleName0}` : ""}] ${message.slice(0, 2000)}`,
+          });
+          auditHere("prompt.desk", `${id}:${deskRunner}`, `task ${task.id} 派回本机执行`);
+          return Response.json({ reply: "", async: true, deskTaskId: task.id, note: "本机执行中（你的 key + 你的电脑）——结果将实时推送到对话流" });
+        } catch (e) {
+          // 派发失败（如同票同阶段在途）→ 回退中心循环（老路径）
+          auditHere("prompt.desk.fallback", String(deskBody.id ?? "?"), (e as Error).message.slice(0, 120));
+        }
+      }
       try {
         const { id, message, role, thinking, model, image, steer, msgId, dispatch: dispatchReq } = await req.json();
         const t = isConvId(id) ? convTicket(id) : upsert(id); // v11：c- 会话不落 state.json
