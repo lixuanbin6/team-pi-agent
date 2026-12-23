@@ -174,7 +174,7 @@ const makeTray = () => {
   autoStart = app.getLoginItemSettings().openAtLogin;
   const menu = Menu.buildFromTemplate([
     { label: `${dot()} Pi Desk`, enabled: false },
-    { label: "打开看板", click: () => { const c = readConfig(); if (c?.TEAM_PI_CENTER_URL) shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/"); } },
+    { label: "打开 Pi Desk（工作台）", click: () => { makeWin(); } },
     { label: "显示窗口", click: () => { makeWin(); } },
     { type: "separator" },
     { label: "开机自启", type: "checkbox", checked: autoStart, click: (mi) => {
@@ -268,10 +268,7 @@ ipcMain.handle("desk:connect", async (_e, cfg: { center: string; name?: string; 
   sendState();
   return { ok: true };
 });
-ipcMain.handle("desk:openBoard", () => {
-  const c = readConfig();
-  if (c?.TEAM_PI_CENTER_URL) shell.openExternal(c.TEAM_PI_CENTER_URL + "/ui/");
-});
+ipcMain.handle("desk:openBoard", () => { makeWin(); }); // 本地窗口即看板（本地优先——不再开浏览器看云端）
 
 // ---------- D-4 关于/下载更新页 IPC ----------
 ipcMain.handle("desk:getVersion", () => ({ version: app.getVersion(), platform: process.platform, arch: process.arch }));

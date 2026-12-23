@@ -1,8 +1,8 @@
 {
-  "version": "0.6.2",
+  "version": "0.6.3",
   "publishedAt": "2026-12-23",
-  "notes": "本机模式项目完整支持：项目列表可见/可选中/工具调用路由本机执行；马主题图标；关于与下载中心",
+  "notes": "托盘/关于页「打开看板」= 显示本地工作台（不再跳浏览器看云端）；本机模式项目完整支持",
   "files": {
-    "darwin-arm64": "pi-desk-0.6.2-darwin-arm64.dmg"
+    "darwin-arm64": "pi-desk-0.6.3-darwin-arm64.dmg"
   }
 }
