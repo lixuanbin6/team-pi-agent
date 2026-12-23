@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { auditHere } from "../core/audit";
 import { getApproveAllowlist, setApproveAllowlist } from "../core/decision-accounts";
 import { emit } from "../core/bus";
-import { registerProject, localWorkspaceCreateCommand } from "../core/projects-registry";
+import { registerProject } from "../core/projects-registry";
 import { enqueueForRunner, listRunners } from "../core/runner-hub";
 // 本机模式目录浏览：经 runner 的 ls（只读不弹确认卡）中转——浏览器安全模型禁止网页直读客户端 FS，
 // 「选本机已有项目」的唯一正解是让看板经中心下发 ls 到成员代理，列表回染成可点选路径。
@@ -200,24 +200,14 @@ export const adminRoutes = (d: AdminDeps): RouteTable => ({
         });
         if (!reg.ok) return Response.json({ error: reg.error }, { status: reg.status });
         auditHere("project.runner.register", String(name), `runner=${runner?.name}(${rid}) localPath=${localPath ? String(localPath) : "(默认)"}`);
-        // H2 通知创建：mkdir + workspace.json 钉定下发到该 runner（确认卡照常——用户本机确认后才真正建目录）。
-        //   失败不回滚登记：元数据（注册表）是事实源，本机创建可重试/可手动——响应里如实带回 localCreate 结果。
-        let localCreate: { ok: boolean; error?: string } = { ok: true };
-        if (skipLocalCreate) {
-          // D-4 本地优先：客户端（Pi Desk）已在本机建好目录——不再下发 mkdir 弹确认卡打断
-        } else try {
-          const r = await enqueueForRunner({
-            tool: "bash",
-            args: { command: localWorkspaceCreateCommand(String(name), localPath ? String(localPath) : undefined) },
-            pinnedRunnerId: rid,
-            timeoutMs: 300_000, // 确认卡等人：5min（比缺省 120s 宽；用户正在建项目，会盯着本机确认）
-          });
-          if (!r.ok) localCreate = { ok: false, error: r.error };
-        } catch (e) {
-          localCreate = { ok: false, error: (e as Error)?.message ?? String(e) };
-        }
-        if (!localCreate.ok) auditHere("project.runner.localcreate.fail", String(name), (localCreate.error ?? "").slice(0, 160));
-        return Response.json({ ok: true, name, runner: rid, note: "项目文件由 runner 在本机管理", localCreate });
+        // D-4 边界修正：本机模式登记 = 纯账本操作，中心不再下发建目录命令。
+        //   （旧实现下发 mkdir+cat 复合 bash → 客户端弹确认卡，用户在看板操作时注意不到 → 5 分钟超时报「拒绝」
+        //    → 登记半途而废——这是「添加项目流程不通」的根因。）
+        //   目录创建时机：首次开发回合由客户端建（届时确认一次即可），或用户手动建。
+        return Response.json({
+          ok: true, name, runner: rid,
+          note: "已登记。项目目录（" + (localPath ? String(localPath) : "~/pi-projects/" + name) + "）将在首次开发时由你的客户端创建",
+        });
       }
       const dir = join(WF_ROOT, "projects", name);
       mkdirSync(dir, { recursive: true });

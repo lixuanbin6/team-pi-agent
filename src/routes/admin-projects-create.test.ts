@@ -22,26 +22,24 @@ const create = adminRoutes(deps)["POST /projects/create"]!;
 const call = (body: unknown) => new Request("http://local/projects/create", { method: "POST", body: JSON.stringify(body) });
 
 describe("POST /projects/create：runner 本机模式形态", () => {
-  test("登记成功：响应含 ok/name/runner/note；云端 projects/ 不建目录；通知创建钉定到该 runner 并回真结果", async () => {
+  test("D-4 边界：登记=纯账本操作（零下发零弹卡）；响应含新 note 与目录提示；云端 projects/ 不建目录", async () => {
     const NAME = "projcr-success";
     const { runnerId, token } = registerRunner("projcr-runner", ["bash", "read"]);
-    const p = create(call({ name: NAME, runnerId, localPath: "/Users/lixb/code/demo" }));
-    await new Promise((r) => setTimeout(r, 20)); // handler 同步跑到 await 入队
-    const pr = pollForRunner(runnerId, token); // 领走钉定调用
-    expect(pr.ok && pr.calls[0]?.tool === "bash").toBe(true);
-    const cmd = (pr.ok ? (pr.calls[0]?.args as any)?.command : "") ?? "";
-    expect(cmd).toContain("mkdir -p '/Users/lixb/code/demo'"); // localPath 单引号字面路径
-    expect(cmd).toContain("workspace.json"); // 本地 workspace.json 由 runner 创建
-    resultForRunner(runnerId, token, pr.ok ? pr.calls[0]!.callId : "", { ok: true, result: "created" });
-    const res = await p;
+    const res = await create(call({ name: NAME, runnerId, localPath: "/Users/lixb/code/demo" }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toMatchObject({ ok: true, name: NAME, runner: runnerId, note: "项目文件由 runner 在本机管理", localCreate: { ok: true } });
+    // 登记即完成：无 localCreate 下发（旧实现 mkdir+cat 弹确认卡是流程断点）
+    expect(body.localCreate).toBeUndefined();
+    expect(body.note).toContain("首次开发时由你的客户端创建");
+    expect(body.note).toContain("/Users/lixb/code/demo");
     // 云端零文件操作：projects/ 下没有该目录（不 mkdir）
     expect(existsSync(join(WF_ROOT, "projects", NAME))).toBe(false);
     // 注册表已登记（元数据事实源）
     expect(getProjectRunner(NAME)?.runnerId).toBe(runnerId);
     expect(getProjectRunner(NAME)?.localPath).toBe("/Users/lixb/code/demo");
+    // runner 的 capability 队列无任务（纯账本，零下发）
+    const pr = pollForRunner(runnerId, token);
+    expect(pr.ok && (pr.calls?.length ?? 0)).toBe(0);
   });
 
   test("runner 不在线/未注册 → 400（不登记）；空名 → 400", async () => {
@@ -68,18 +66,15 @@ describe("POST /projects/create：runner 本机模式形态", () => {
     expect((await r2.json()).error).toContain("已登记");
   });
 
-  test("在线 runner 未声明 bash → 通知创建降级（localCreate.ok=false 带原因），登记不回滚", async () => {
+  test("D-4 边界：登记不再依赖 runner 能力（纯账本操作，旧 localCreate 降级逻辑退役）", async () => {
     const NAME = "projcr-degrade";
     const { runnerId } = registerRunner("projcr-readonly", ["read"]); // 在线但无 bash 能力
     const res = await create(call({ name: NAME, runnerId }));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toMatchObject({ ok: true, name: NAME, runner: runnerId, note: "项目文件由 runner 在本机管理" });
-    expect(body.localCreate.ok).toBe(false);
-    expect(body.localCreate.error).toContain("bash");
-    // 登记（元数据）是事实源，不回滚
+    expect(body).toMatchObject({ ok: true, name: NAME, runner: runnerId });
+    expect(body.localCreate).toBeUndefined(); // 零下发
     expect(getProjectRunner(NAME)?.runnerId).toBe(runnerId);
-    expect(existsSync(join(WF_ROOT, "projects", NAME))).toBe(false);
   });
 });
 
